@@ -91,7 +91,9 @@
 
 /*
     Max length of a host, network or zone. WARNING: if you change this, you also
-   need to change it in the VRMR_ZONE_REGEX!!!
+   need to change it in the VRMR_ZONE_REGEX!!! The VRMR_MAX_* names below are
+   used as buffer sizes, so they carry the NUL as well: a part of VRMR_MAX_ZONE
+   characters needs VRMR_MAX_ZONE + 1 bytes.
 */
 #define VRMR_MAX_OPTIONS_LENGTH 256
 #define VRMR_MAX_RULE_LENGTH 512
@@ -101,9 +103,9 @@
 
 #define VRMR_MAX_SERVICE 32
 
-#define VRMR_MAX_HOST 32
-#define VRMR_MAX_NETWORK 32
-#define VRMR_MAX_ZONE 32
+#define VRMR_MAX_HOST 33   /* 32 name characters (VRMR_ZONE_REGEX) and a NUL */
+#define VRMR_MAX_NETWORK 33
+#define VRMR_MAX_ZONE 33
 #define VRMR_MAX_NET_ZONE (VRMR_MAX_NETWORK + VRMR_MAX_ZONE)
 #define VRMR_MAX_HOST_NET_ZONE                                                 \
     (VRMR_MAX_HOST + VRMR_MAX_NETWORK + VRMR_MAX_ZONE)
@@ -201,7 +203,10 @@
     regexes
 */
 
-/* zone name */
+/* zone name: three parts of up to 32 characters each - the same cap the
+ * standalone part regexes and the 33 byte buffers use. An earlier edit made the
+ * third group {1,31}, which refused host.net.<32 chars> while the part regex
+ * accepted the same string: a grammar cap is not where a buffer bound belongs */
 #define VRMR_ZONE_REGEX                                                        \
     "^([a-zA-Z0-9_-]{1,32})(([.])([a-zA-Z0-9_-]{1,32})(([.])([a-zA-Z0-9_-]{1," \
     "32}))?)?$"

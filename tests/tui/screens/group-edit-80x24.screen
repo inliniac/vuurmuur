@@ -2,17 +2,17 @@
 | F12:help  F6:members  F10:back                                               |
 +------------------------------------------------------------------------------+
 +------------------------------------------------------------------------------+
-|+---------+-------------+------------------ Edit Zone: Group ----------------+|
-||         |             | Name: grp1.dmznet.dmz                              ||
-|+---------+-------------|                                                    ||
-||-dmz     |-dmznet   10.| Active                                             ||
-|| empty   | emptynet 10.|> Yes <                             Members:    1   ||
-|| lan     +-------------|                                                    ||
-|+---------| <RET> to ent| Comment                                            ||
-|| <RET> to| <INS> new   |  grp1                                              ||
-|| <INS> ne| <DEL> remove|                                                    ||
-|| <DEL> re| < e > edit  |                                                    ||
-|| < e > ed+-------------|                                                    ||
+|+--------+--------------+------------------ Edit Zone: Group ----------------+|
+||        |              | Name: grp1.dmznet.dmz                              ||
+|+--------+--------------|                                                    ||
+||-dmz    |-dmznet   10.1| Active                                             ||
+|| empty  | emptynet 10.2|> Yes <                             Members:    1   ||
+|| lan    +--------------|                                                    ||
+|+--------| <RET> to ente| Comment                                            ||
+|| <RET> t| <INS> new    |  grp1                                              ||
+|| <INS> n| <DEL> remove |                                                    ||
+|| <DEL> r| < e > edit   |                                                    ||
+|| < e > e+--------------|                                                    ||
 |+-----------------------|                                                    ||
 |                        |                                                    ||
 |                        | Press <F6> to manage the members of this group.    ||

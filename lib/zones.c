@@ -927,6 +927,21 @@ int vrmr_add_broadcasts_zonelist(struct vrmr_zones *zones)
    THE SIZES: VRMR_MAX_ZONE, VRMR_MAX_NETWORK, VRMR_MAX_HOST!!! This is for
    bufferoverflow prevention.
 */
+/* a name part must fit the caller's buffer with its NUL; the regex caps a part
+ * at VRMR_MAX_ZONE-1, so failing here means the buffer is too small */
+static int zonepart_cpy(char *dest, const char *src, const regmatch_t *match,
+        size_t size)
+{
+    if (range_strcpy(dest, src, (size_t)match->rm_so, (size_t)match->rm_eo,
+               size) < 0) {
+        vrmr_error(-1, "Error", "the name part '%s' does not fit its buffer",
+                src);
+        return (-1);
+    }
+
+    return (0);
+}
+
 int vrmr_validate_zonename(const char *zonename, int onlyvalidate, char *zone,
         char *network, char *host, regex_t *reg_ex, char quiet)
 {
@@ -984,24 +999,24 @@ int vrmr_validate_zonename(const char *zonename, int onlyvalidate, char *zone,
                     zone[0] = '\0';
                     retval = -1;
                 } else {
-                    (void)range_strcpy(zone, name, (size_t)reg_match[1].rm_so,
-                            (size_t)reg_match[1].rm_eo, VRMR_MAX_ZONE);
+                    if (zonepart_cpy(zone, name, &reg_match[1], VRMR_MAX_ZONE) < 0)
+                                return (-1);
                     vrmr_debug(HIGH, "zone: %s.", zone);
                 }
             } else {
-                (void)range_strcpy(network, name, (size_t)reg_match[1].rm_so,
-                        (size_t)reg_match[1].rm_eo, VRMR_MAX_NETWORK);
-                (void)range_strcpy(zone, name, (size_t)reg_match[4].rm_so,
-                        (size_t)reg_match[4].rm_eo, VRMR_MAX_ZONE);
+                if (zonepart_cpy(network, name, &reg_match[1], VRMR_MAX_NETWORK) < 0)
+                            return (-1);
+                if (zonepart_cpy(zone, name, &reg_match[4], VRMR_MAX_ZONE) < 0)
+                            return (-1);
                 vrmr_debug(HIGH, "zone: %s, network: %s.", zone, network);
             }
         } else {
-            (void)range_strcpy(host, name, (size_t)reg_match[1].rm_so,
-                    (size_t)reg_match[1].rm_eo, VRMR_MAX_HOST);
-            (void)range_strcpy(network, name, (size_t)reg_match[4].rm_so,
-                    (size_t)reg_match[4].rm_eo, VRMR_MAX_NETWORK);
-            (void)range_strcpy(zone, name, (size_t)reg_match[7].rm_so,
-                    (size_t)reg_match[7].rm_eo, VRMR_MAX_ZONE);
+            if (zonepart_cpy(host, name, &reg_match[1], VRMR_MAX_HOST) < 0)
+                        return (-1);
+            if (zonepart_cpy(network, name, &reg_match[4], VRMR_MAX_NETWORK) < 0)
+                        return (-1);
+            if (zonepart_cpy(zone, name, &reg_match[7], VRMR_MAX_ZONE) < 0)
+                        return (-1);
             vrmr_debug(HIGH, "zone: %s, network: %s, host: %s.", zone, network,
                     host);
         }

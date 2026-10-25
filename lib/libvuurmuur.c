@@ -181,7 +181,8 @@ char *libvuurmuur_get_version(void)
 
     Returncodes:
         0: ok
-        -1: error
+        -1: error, or the part does not fit in size bytes (a NUL is always
+           written, so the longest part stored is size - 1 characters)
 
 */
 int range_strcpy(char *dest, const char *src, const size_t start,
@@ -197,10 +198,17 @@ int range_strcpy(char *dest, const char *src, const size_t start,
     if (start >= src_len || end > src_len)
         return (-1);
 
+    if (size == 0 || end - start >= size)
+        return (-1);
+
     for (s = start, d = 0; s < end && d < size && s < src_len; s++, d++) {
         dest[d] = src[s];
     }
     dest[d] = '\0';
+
+    /* a part as long as the buffer used to write its NUL one past the end */
+    if (d != end - start)
+        return (-1);
 
     return (0);
 }

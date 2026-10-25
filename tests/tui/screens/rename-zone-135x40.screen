@@ -14,14 +14,14 @@
 || <DEL> remove                              |                                                                                        |
 || < e > edit                                |                                                                                        |
 |+-------------------------------------------+                                                                                        |
-|                                              +------------- Rename Zone ------------+                                               |
-|                                              |                                      |                                               |
-|                                              |   Enter the new name of the zone     |                                               |
-|                                              |                                      |                                               |
-|                                              |                                      |                                               |
-|                                              |                                      |                                               |
-|                                              |   Note: whitespaces not allowed.     |                                               |
-|                                              +--------------------------------------+                                               |
+|                                              +-------------- Rename Zone ------------+                                              |
+|                                              |                                       |                                              |
+|                                              |   Enter the new name of the zone      |                                              |
+|                                              |                                       |                                              |
+|                                              |                                       |                                              |
+|                                              |                                       |                                              |
+|                                              |   Note: whitespaces not allowed.      |                                              |
+|                                              +---------------------------------------+                                              |
 |                                                                                                                                     |
 |                                                                                                                                     |
 |                                                                                                                                     |
