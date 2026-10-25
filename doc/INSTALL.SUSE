@@ -1,33 +1,25 @@
-Building Vuurmuur on SUSE Linux 9.1 Personal
+Building Vuurmuur on SUSE Linux
 ============================================
 
-By default Suse 9.1 Personal doesn't have all the tools installed
-needed to build and install Vuurmuur. You need to install at least
-the packages below. They can be downloaded from the Suse ftp-server.
+This file used to list direct FTP paths to packages for SUSE Linux 9.1. Those
+paths are gone (the 9.1 trees return 404), and the versions they named -
+gcc 3.3.3, autoconf 2.59, gettext 0.14.1 - are long obsolete, so the list has
+been replaced with what you actually need.
 
-Url:
-ftp://ftp.suse.com/pub/suse/i386/9.1/suse/i586/
-ftp://ftp.suse.com/pub/suse/i386/update/9.1/rpm/i586/
+Vuurmuur needs a normal C toolchain (gcc, make, autoconf, automake, libtool,
+m4, gettext) and the development files for these libraries:
 
+    libmnl
+    libnetfilter_conntrack
+    libnetfilter_log
+    libnfnetlink
+    ncurses (with the panel, menu and form libraries)
 
-These are the packages that are needed (in-order):
+On SUSE those are the packages ending in -devel for each of the libraries
+above; look them up with your installation tool, for example
 
-ftp://ftp.suse.com/pub/suse/i386/9.1/suse/i586/automake-1.8.3-23.i586.rpm
-ftp://ftp.suse.com/pub/suse/i386/9.1/suse/i586/m4-1.4o-622.i586.rpm
-ftp://ftp.suse.com/pub/suse/i386/9.1/suse/i586/autoconf-2.59-75.i586.rpm
+    zypper se -s netfilter mnl ncurses
 
-ftp://ftp.suse.com/pub/suse/i386/9.1/suse/i586/libtool-1.5.2-56.i586.rpm
-ftp://ftp.suse.com/pub/suse/i386/9.1/suse/i586/make-3.80-184.i586.rpm
-
-ftp://ftp.suse.com/pub/suse/i386/9.1/suse/i586/glibc-devel-2.3.3-98.i586.rpm
-ftp://ftp.suse.com/pub/suse/i386/9.1/suse/i586/gcc-3.3.3-41.i586.rpm
-
-ftp://ftp.suse.com/pub/suse/i386/9.1/suse/i586/ncurses-5.4-59.i586.rpm
-ftp://ftp.suse.com/pub/suse/i386/9.1/suse/i586/ncurses-devel-5.4-59.i586.rpm
-
-Also needed gettext:
-ftp://ftp.suse.com/pub/suse/i386/9.1/suse/i586/gettext-0.14.1-30.i586.rpm
-
-Install them using 'rpm -ivh <filename>'.
-
-After this follow the install procedure as described in INSTALL.
+Install them, then follow the install procedure described in INSTALL. If your
+distribution ships a vuurmuur package, that is the easier route; building from
+source gives you the release you downloaded.

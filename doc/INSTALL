@@ -1,30 +1,254 @@
 Installation instructions for Vuurmuur
 ======================================
 
-Unpack the installer package with:
-gzip -cd Vuurmuur-0.8rc2.tar.gz | tar -xvf -
-
-After this run install.sh like this:
-'sh install.sh --install' for a new installation.
-'sh install.sh --upgrade' for upgrading an installation.
-
-During the installation you will be asked a number of questions. Pressing <enter>
-will select the default. This is recommended. The default value is printed between
-the braces after the question. If you are sure you want to select all the default
-options you can run the installer like this:
-'sh install.sh --install --defaults'
-
-This will install Vuurmuur into '/usr' (/usr/bin, /usr/lib, /usr/include, /usr/share/vuurmuur)
-and will use '/etc/vuurmuur' as configdir and '/var/log/vuurmuur' as logdir.
-
-New (versions of) services will be installed in the services map in $PREFIX/share/vuurmuur.
-Please copy them to your services map if you need them.
-
-If anything goes wrong see the install.log. It will (hopefully) contain pointers
-to what went wrong. Please contact me at victor@vuurmuur.org if you run into trouble.
+Vuurmuur 0.8.2
 
 
-TROUBLESHOOTING:
+I.   Prerequisites
+ II.  Getting the source
+ III. Installing with the installer script
+ IV.  Installing by hand
+ V.   Where everything ends up
+ VI.  Uninstalling
+ VII. Troubleshooting
 
-- If building vuurmuur_conf fails with a message of an missing macro AM_GNU_GETTEXT, then
-  make sure gettext is installed.
+
+I. Prerequisites
+----------------
+
+Building vuurmuur, vuurmuur_log, vuurmuur_script and vuurmuur_conf needs:
+
+  - a C compiler (gcc), make
+  - autoconf, automake, libtool, m4 (only when building from git, or when
+    you regenerate the build system yourself)
+  - gettext
+  - the development files (headers and .so links) for these libraries:
+
+        libmnl
+        libnetfilter_conntrack
+        libnetfilter_log
+        libnfnetlink
+        ncurses, with the panel, menu and form libraries
+
+    Use the -dev / -devel package of your distribution for each of them.
+    The libmnl and libnfnetlink headers are included directly by the sources,
+    so a missing one stops the compile in its tracks; libnfnetlink itself
+    also arrives through libnetfilter_conntrack. vuurmuur_conf can build
+    against the wide-character ncurses (ncursesw) instead of the narrow one;
+    see --with-widec below.
+
+Running it needs iptables, and ip6tables as well unless you configure with
+--disable-ipv6 (IPv6 support is built by default). The ruleset is handed to
+iptables-restore, so those binaries must exist and their paths must be correct
+in /etc/vuurmuur/config.conf. Packet logging goes through the netfilter log
+subsystem, so the nfnetlink_log kernel module has to be present for
+vuurmuur_log to see any traffic.
+
+
+II. Getting the source
+----------------------
+
+The source distribution is a single tarball, vuurmuur-0.8.2.tar.gz:
+
+    tar -xzf vuurmuur-0.8.2.tar.gz
+    cd vuurmuur-0.8.2
+
+There is no separate installer package: installer/install.sh is part of the
+source tree, and it runs configure and make for you.
+
+A git checkout has no generated configure script. Either run
+
+    bash autogen.sh
+
+yourself, or let install.sh do it - it triggers a build update when configure
+is missing.
+
+
+III. Installing with the installer script
+-----------------------------------------
+
+From the top of the source tree:
+
+    sh installer/install.sh --install           new installation
+    sh installer/install.sh --upgrade           reinstall, config untouched
+    sh installer/install.sh --install --defaults
+
+Run it from the root of the source tree, and pick exactly one of --install,
+--upgrade, --uninstall or --dryrun; the script refuses otherwise.
+
+Without --defaults you are asked three questions; pressing <enter> takes the
+default, which is shown between parentheses and is what most people want:
+
+    the installation directory        default /usr
+    the config directory              default /etc
+    the log directory                 default /var/log/vuurmuur
+
+Vuurmuur keeps its files in a vuurmuur subdirectory of the config directory, so
+with the default answer that is /etc/vuurmuur.
+
+--install and --upgrade differ only in what happens to your config: --install
+creates /etc/vuurmuur and the directories under it (see V), --upgrade leaves
+them exactly as they are.
+
+Other options:
+
+    --dryrun        configure and build, but do not install anything
+    --uninstall     remove the installed files, leave the config alone
+    --defaults      take the default answer for every question
+    --widec         build vuurmuur_conf against ncursesw (UTF-8); without it
+                    the installer asks for plain ncurses
+    --no-ipv6       build without IPv6 support
+    --debug         extra output from the install script itself
+    --build-update  regenerate the build system (autogen.sh and friends)
+    --from-git      operate on a git checkout; normally detected for you
+
+install.sh runs configure and make for you and keeps its own log in
+install.log in the directory you started it from. Look there first when
+anything fails.
+
+
+IV. Installing by hand
+----------------------
+
+    ./configure --prefix=/usr --sysconfdir=/etc
+    make
+    make install
+
+configure options worth knowing:
+
+    --disable-ipv6                    build without IPv6 support
+    --with-widec=yes|no|auto          ncursesw (wide) or ncurses; the default
+                                      is auto, which uses whichever is
+                                      installed. installer/install.sh passes
+                                      yes or no, never auto.
+    --with-localedir=DIR              where the translations go
+    --with-shareddir=DIR              defaults to $prefix/share/vuurmuur
+    --with-libmnl-includes=DIR            \
+    --with-libmnl-libraries=DIR            |  for each of the four netfilter
+    --with-libnfnetlink-includes=DIR       |  libraries, when they are not in
+    --with-libnfnetlink-libraries=DIR      |  the default include/lib path
+    --with-libnetfilter_conntrack-includes=DIR
+    --with-libnetfilter_conntrack-libraries=DIR
+    --with-libnetfilter_log-includes=DIR
+    --with-libnetfilter_log-libraries=DIR
+    --with-libncurses-includes=DIR
+    --with-libncurses-libraries=DIR
+
+After 'make install' the config directory still has to be set up. The easiest
+way is to let the installer do the whole thing (section III) - if you run
+
+    sh installer/install.sh --install --defaults
+
+after a manual build it will configure and build once more before setting up
+/etc/vuurmuur. To do the config by hand instead: make /etc/vuurmuur (mode 0700)
+and the interfaces, services, zones, rules and plugins directories under it,
+copy config/config.conf.sample to /etc/vuurmuur/config.conf and adjust the tool
+paths in it (the installer fills in IPTABLES, IPTABLES_RESTORE, IP6TABLES,
+IP6TABLES_RESTORE, TC, MODPROBE and LOGDIR from what it finds on your system;
+SYSCTL is left as the sample has it, so check it by hand), copy
+config/vuurmuur_conf.conf.sample to /etc/vuurmuur/vuurmuur_conf.conf, and write
+the single line
+
+    LOCATION="/etc/vuurmuur"
+
+to /etc/vuurmuur/plugins/textdir.conf. Then start with vuurmuur_conf to build
+a ruleset.
+
+
+V. Where everything ends up
+---------------------------
+
+With the defaults (prefix /usr, config /etc):
+
+    /usr/bin                  vuurmuur, vuurmuur_log, vuurmuur_script,
+                              vuurmuur_conf
+    /etc/vuurmuur             your configuration: interfaces, services,
+                              zones, rules, plugins (all mode 0700)
+    /etc/vuurmuur/config.conf backends, tool paths (iptables, tc, sysctl,
+                              modprobe), logdir, module loading - generated
+                              from config/config.conf.sample, with the tool
+                              paths filled in by what install.sh finds
+    /etc/vuurmuur/vuurmuur_conf.conf
+                              settings of the front-end itself: advanced mode,
+                              logview buffer, colours, iptrafvol path
+    /var/log/vuurmuur         traffic.log and the other log files
+    /usr/share/vuurmuur/services
+                              the sample services map that ships with the
+                              release
+    /usr/share/vuurmuur/scripts
+                              rc.vuurmuur, vuurmuur-initd.sh, vuurmuur-logrotate
+    /var/run/vuurmuur.pid     pid of the vuurmuur process
+    /var/run/vuurmuur_log.pid pid of the vuurmuur_log process
+
+The services map vuurmuur actually reads is /etc/vuurmuur/services. Which
+directory the object files live in comes from the LOCATION line in
+/etc/vuurmuur/plugins/textdir.conf: move the objects without fixing that line
+and Vuurmuur will not find them.
+
+On a new install the installer copies the shipped samples there for you. It only
+does that when the directory does not exist yet, so after an upgrade any new or
+updated service file you want has to be copied over by hand from
+/usr/share/vuurmuur/services.
+
+To have Vuurmuur start at boot, install scripts/rc.vuurmuur (or the init.d
+script) for your distribution and enable the logrotate file.
+
+
+VI. Uninstalling
+----------------
+
+    sh installer/install.sh --uninstall
+
+removes the installed programs and data and leaves /etc/vuurmuur and your log
+files in place. Remove them yourself if you want the machine clean.
+
+
+VII. Troubleshooting
+--------------------
+
+- If configure fails with a message about a missing AM_GNU_GETTEXT macro, make
+  sure gettext (and its development files) is installed, then run
+  'bash autogen.sh' again.
+
+- If the build stops in po/ with "gettext infrastructure mismatch: using a
+  Makefile.in.in from gettext version 0.20 but the autoconf macros are from
+  gettext version 0.22", the version recorded in the tree disagrees with the
+  gettext macros installed on your machine.
+
+  Building from a git checkout should not show you this: configure is not in
+  the tree, so you run 'bash autogen.sh' first anyway, and that rewrites po/ to
+  match your installed macros. If you do see it, something restored the tracked
+  po/ files after autogen ran - 'git checkout -- po/' is the usual culprit, and
+  it only puts back one half of the pair because the m4/ directory is not
+  tracked at all. Re-run 'bash autogen.sh' and build again, and leave the
+  regenerated files alone while you build (they show as modified; do not commit
+  them).
+
+- configure stops outright when a required library or header is missing, and
+  it names the one it wanted. The netfilter checks print "ERROR
+  libnetfilter_conntrack was not found" and "ERROR libnetfilter_log was not
+  found"; the terminal-library checks print "ERROR!  ncurses.h header not
+  found!", "ERROR!  panel.h header not found!", "ERROR!  menu.h header not
+  found!" and the matching "ERROR!  Ncurses ... library not found!" lines,
+  with a separate set for the wide-character (ncursesw) headers. Install the
+  development package the message points at.
+
+  Two dependencies are not checked by configure at all: libmnl and
+  libnfnetlink. A missing libmnl shows up later as a compile error - most
+  often "fatal error: libmnl/libmnl.h: No such file or directory", because
+  that header is pulled in by vuurmuur.h and so by every source file.
+
+- vuurmuur runs but nothing is logged: check that the nfnetlink_log module is
+  loaded and that vuurmuur_log is running (vuurmuur_conf shows both). The
+  daemon loads the netfilter modules it needs when LOAD_MODULES in
+  /etc/vuurmuur/config.conf is Yes; set it to No and you have to load them
+  yourself.
+
+- If vuurmuur_conf is built with --with-widec, its terminal must be able to
+  deliver UTF-8; otherwise run it without that option.
+
+
+Please mail victor@vuurmuur.org if you run into trouble, with install.log and
+the output of configure attached. For anything about running Vuurmuur once it
+is installed, see the vuurmuur(8), vuurmuur_conf(8), vuurmuur_log(8) and
+vuurmuur_script(8) manual pages.

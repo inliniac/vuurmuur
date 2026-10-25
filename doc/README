@@ -1,5 +1,15 @@
-Please refer to INSTALL for information on installing Vuurmuur.
+Please refer to INSTALL for information on installing Vuurmuur, and to the
+INSTALL.<distro> files in this directory for distribution specific notes.
 
-Other documentation is currently only available online. Please visit
-https://www.vuurmuur.org/
+Once installed, the manual pages are the primary documentation:
 
+    vuurmuur(8)         the daemon
+    vuurmuur_conf(8)    the curses front-end
+    vuurmuur_log(8)     the logging daemon
+    vuurmuur_script(8)  the rule/script helper
+
+Read them with 'man vuurmuur_conf' after installing. If man reports that no
+manual entry exists, your 'make install' did not run the man subdirectory -
+check with 'make -C man install'.
+
+More documentation is available online at https://www.vuurmuur.org/

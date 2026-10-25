@@ -1,33 +1,21 @@
 Installation instructions for Mandrake Linux
 ============================================
 
-Installing Vuurmuur on Mandrake Linux 10.1 requires some extra
-attention. This because for some reason Mandrake decided not to
-include two basic tools into the free edition of Mandrake.
+This file was written for Mandrake Linux 10.1, a release from 2005; the
+distribution became Mandriva and the FTP tree named here is gone (it answers
+404). It is kept because the one thing that mattered about Mandrake - that the
+free edition did not ship every build tool - is worth checking on any
+derivative, so verify with your package tool rather than trusting this file.
 
-For successfully building and installing Vuurmuur on Mandrake 10.1
-you need to install at least the following packages:
+Vuurmuur needs a normal C toolchain (gcc, make, autoconf, automake, libtool,
+m4, gettext) and the development files for these libraries:
 
-libtool
-automake
-autoconf
-glibc-devel
-libgpm1-devel
-libncurses5-devel
-libbinutils
-binutils
-gcc-cpp
-gcc
-m4
-gettext
-gettext-devel
-libgettextmisc
+    libmnl
+    libnetfilter_conntrack
+    libnetfilter_log
+    libnfnetlink
+    ncurses (with the panel, menu and form libraries)
 
-At least two of these packages are not in the free edition. I read
-they are on CD4...
-
-However, you can download them from here:
-ftp://ftp.linux.cz/pub/linux/mandrakelinux/official/10.1/i586/media/main/
-
-If you have installed these, you can follow the normal installation
-procedure.
+Install the development package for each of them - on Mandrake and its
+successors those are usually named lib<something>-devel - with urpmi or the
+control centre, then follow the install procedure described in INSTALL.
