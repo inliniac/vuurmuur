@@ -11,9 +11,10 @@ libnetfilter-log-dev
 libnetfilter-conntrack-dev
 libncurses-dev
 
-That list is not enough to build the package, because debian/rules starts by
-running 'sh autogen.sh', which calls libtoolize, gettextize, aclocal, autoconf,
-autoheader and automake. Install these as well:
+That list is not enough to build the package, for two separate reasons.
+debian/rules starts by running 'sh autogen.sh', which calls libtoolize, aclocal,
+autoheader, automake and autoconf. And po/ compiles the translations with
+msgfmt, which comes from gettext. Install these as well:
 
 autoconf
 automake
@@ -21,9 +22,12 @@ gettext
 gcc and make (from build-essential, which also brings dpkg-dev and the libc
 headers)
 
-None of autoconf, automake or gettext appears in Build-Depends, and
-build-essential does not provide them, so a clean chroot build stops in the
-autogen step until they are added there or installed by hand.
+None of the three appears in Build-Depends, and build-essential does not provide
+them, so a clean chroot build stops in the autogen step on the missing autotools
+and, if those are present, later in po/ on a missing msgfmt - until they are
+added there or installed by hand. ('bash autogen.sh' no longer runs gettextize,
+so gettext belongs on this list for msgfmt rather than for regenerating the
+build system.)
 
 First unpack the source:
 
