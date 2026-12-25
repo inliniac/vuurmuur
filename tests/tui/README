@@ -14,8 +14,8 @@ uses TERM=xterm and LC_ALL=C. No root, firewall, or daemons are needed.
 Snapshots live in tests/tui/screens/<name>-<cols>x<rows>.screen as the rendered
 text grid: ACS line-drawing is mapped to +-|, colours/attributes are dropped,
 trailing spaces and trailing blank rows are trimmed, leading columns/rows are
-kept. They are reviewed in diffs like goldens; refresh after an intended layout
-change with:
+kept, and the printed version is replaced with X.Y.Z. They are reviewed in
+diffs like goldens; refresh after an intended layout change with:
 
     make check UPDATE=--update
 

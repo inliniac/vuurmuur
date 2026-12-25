@@ -159,12 +159,53 @@ static void report_snapshot_diff(const char *want, const char *got)
     tap_note("actual: %s", gl);
 }
 
+/* The main menu prints Vuurmuur's version; keep it out of the layout golden
+ * so a version bump does not churn the snapshots. */
+static char *normalize_version(char *snap)
+{
+    const char *ver = PACKAGE_VERSION;
+    const char *repl = "X.Y.Z";
+    size_t ver_len = strlen(ver);
+    size_t repl_len = strlen(repl);
+    size_t count = 0;
+    size_t old_len = strlen(snap);
+    char *out = NULL;
+    const char *p = snap;
+    const char *s = snap;
+    size_t o = 0;
+
+    if (ver_len == 0)
+        return snap;
+    while ((p = strstr(p, ver)) != NULL) {
+        count++;
+        p += ver_len;
+    }
+    if (count == 0)
+        return snap;
+    out = malloc(old_len + count * (repl_len + 1) + 1);
+    if (out == NULL) {
+        free(snap);
+        return NULL;
+    }
+    while ((p = strstr(s, ver)) != NULL) {
+        size_t n = (size_t)(p - s);
+        memcpy(out + o, s, n);
+        o += n;
+        memcpy(out + o, repl, repl_len);
+        o += repl_len;
+        s = p + ver_len;
+    }
+    (void)strcpy(out + o, s);
+    free(snap);
+    return out;
+}
+
 static int expect_snapshot(const struct tui_screen *scr, const char *name,
         int cols, int rows, const char *tests_dir, int update)
 {
     char path[PATH_MAX];
     char msg[160] = "";
-    char *got = tui_screen_snapshot(scr);
+    char *got = normalize_version(tui_screen_snapshot(scr));
     char *want = NULL;
     size_t want_len = 0;
     int ok = 0;
