@@ -275,7 +275,6 @@ jobs:
                 git \
                 libmnl-devel \
                 libtool \
-                libnfnetlink-devel \
                 libnetfilter_conntrack-devel \
                 libnetfilter_queue-devel \
                 libtool \

@@ -69,28 +69,6 @@ else
    CPPFLAGS="${CPPFLAGS} -DDATADIR=\"${datadir}/vuurmuur\""
 fi
 
-# nfnetlink lib
-AC_ARG_WITH(libnfnetlink_includes,
-        [  --with-libnfnetlink-includes=DIR  libnfnetlink include directory],
-        [with_libnfnetlink_includes="$withval"],[with_libnfnetlink_includes=no])
-AC_ARG_WITH(libnfnetlink_libraries,
-        [  --with-libnfnetlink-libraries=DIR    libnfnetlink library directory],
-        [with_libnfnetlink_libraries="$withval"],[with_libnfnetlink_libraries="no"])
-
-if test "$with_libnfnetlink_includes" != "no"; then
-CPPFLAGS="${CPPFLAGS} -I${with_libnfnetlink_includes}"
-fi
-AC_CHECK_HEADER(libnfnetlink/libnfnetlink.h,,)
-
-if test "$with_libnfnetlink_libraries" != "no"; then
-LDFLAGS="${LDFLAGS}  -L${with_libnfnetlink_libraries}"
-fi
-
-AC_CHECK_LIB(nfnetlink, nfnl_fd, [LIBNFNETLINK_LIBS="-lnfnetlink"], NFNETLINK="no")
-if test "$NFNETLINK" != "no"; then
-    AC_DEFINE([HAVE_NFNETLINK],[1],[libnfnetlink available])
-fi
-
 # mnl lib
 AC_ARG_WITH(libmnl_includes,
         [  --with-libmnl-includes=DIR  libmnl include directory],
@@ -409,7 +387,6 @@ LIBVUURMUUR_LDADD="../lib/libvuurmuur.la"
 AC_SUBST(LIBVUURMUUR_LDADD)
 # make sure vuurmuur.h is added to the includes
 CPPFLAGS="-I\${top_srcdir}/include/ ${CPPFLAGS}"
-AC_SUBST(LIBNFNETLINK_LIBS)
 AC_SUBST(LIBMNL_LIBS)
 AC_SUBST(LIBNETFILTER_CONNTRACK_LIBS)
 AC_SUBST(LIBNETFILTER_LOG_LIBS)
