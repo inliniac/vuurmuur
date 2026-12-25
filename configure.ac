@@ -80,16 +80,14 @@ AC_ARG_WITH(libmnl_libraries,
 if test "$with_libmnl_includes" != "no"; then
 CPPFLAGS="${CPPFLAGS} -I${with_libmnl_includes}"
 fi
-AC_CHECK_HEADER(libmnl/libmnl.h,,)
+AC_CHECK_HEADER(libmnl/libmnl.h,,[AC_MSG_ERROR([libmnl headers not found])])
 
 if test "$with_libmnl_libraries" != "no"; then
 LDFLAGS="${LDFLAGS}  -L${with_libmnl_libraries}"
 fi
 
-AC_CHECK_LIB(mnl, mnl_socket_open, [LIBMNL_LIBS="-lmnl"], MNL="no")
-if test "$MNL" != "no"; then
-    AC_DEFINE([HAVE_MNL],[1],[libmnl available])
-fi
+# required: include/vuurmuur.h includes libmnl/libmnl.h, so every TU needs it
+AC_CHECK_LIB(mnl, mnl_socket_open, [LIBMNL_LIBS="-lmnl"], [AC_MSG_ERROR([libmnl was not found])])
 
 # netfilter_conntrack lib
 AC_ARG_WITH(libnetfilter_conntrack_includes,
@@ -102,7 +100,7 @@ AC_ARG_WITH(libnetfilter_conntrack_libraries,
 if test "$with_libnetfilter_conntrack_includes" != "no"; then
 CPPFLAGS="${CPPFLAGS} -I${with_libnetfilter_conntrack_includes}"
 fi
-AC_CHECK_HEADER(libnetfilter_conntrack/libnetfilter_conntrack.h,,)
+AC_CHECK_HEADER(libnetfilter_conntrack/libnetfilter_conntrack.h,,[AC_MSG_ERROR([libnetfilter_conntrack headers not found])])
 
 if test "$with_libnetfilter_conntrack_libraries" != "no"; then
 LDFLAGS="${LDFLAGS}  -L${with_libnetfilter_conntrack_libraries}"
@@ -113,7 +111,6 @@ if test "$NFCONNTRACK" = "no"; then
     echo "ERROR libnetfilter_conntrack was not found"
     exit 1
 fi
-AC_DEFINE([HAVE_LIBNETFILTER_CONNTRACK],[1],[libnetfilter_conntrack available])
 
 # netfilter_log lib
 AC_ARG_WITH(libnetfilter_log_includes,
@@ -126,7 +123,7 @@ AC_ARG_WITH(libnetfilter_log_libraries,
 if test "$with_libnetfilter_log_includes" != "no"; then
 CPPFLAGS="${CPPFLAGS} -I${with_libnetfilter_log_includes}"
 fi
-AC_CHECK_HEADER(libnetfilter_log/libnetfilter_log.h,,)
+AC_CHECK_HEADER(libnetfilter_log/libnetfilter_log.h,,[AC_MSG_ERROR([libnetfilter_log headers not found])])
 
 if test "$with_libnetfilter_log_libraries" != "no"; then
 LDFLAGS="${LDFLAGS}  -L${with_libnetfilter_log_libraries}"
@@ -137,7 +134,6 @@ if test "$NFLOG" = "no"; then
     echo "ERROR libnetfilter_log was not found"
     exit 1
 fi
-AC_DEFINE([HAVE_LIBNETFILTER_LOG],[1],[libnetfilter_log available])
 
 AC_ARG_WITH(ncurses_includes,
 	[  --with-libncurses-includes=DIR  libncurses includes directory],
