@@ -77,6 +77,8 @@ tests/unit/devicename
 tests/unit/ipaddr
 tests/unit/logrecord
 tests/unit/lognames
+tests/unit/env
+tests/tui/conf-smoke
 
 # automake stamp files in build directories
 .dirstamp

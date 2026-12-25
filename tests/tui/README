@@ -1,0 +1,22 @@
+TUI tests
+
+conf-smoke starts the real vuurmuur_conf binary on a fixture tree inside a pty
+and checks the main menu at 80x24 and 175x50: the expected items are present,
+a canonical 80x24/175x50 screen-grid snapshot matches, and q exits cleanly.
+
+The fixture is tests/cases/common/etc plus the TUI overlay in
+tests/tui/cases/common/etc, with a sandbox datadir (help/vuurmuur.hlp and an
+empty scripts dir) and an empty run dir. Test-only seams keep it deterministic:
+VUURMUUR_SYSCONFDIR, VUURMUUR_DATADIR, VUURMUUR_TRUSTED_UID=auto,
+VUURMUUR_RUNDIR, VUURMUUR_HOSTNAME and VUURMUUR_TEST_USERNAME. The terminal
+uses TERM=xterm and LC_ALL=C. No root, firewall, or daemons are needed.
+
+Snapshots live in tests/tui/screens/<name>-<cols>x<rows>.screen as the rendered
+text grid: ACS line-drawing is mapped to +-|, colours/attributes are dropped,
+trailing spaces and trailing blank rows are trimmed, leading columns/rows are
+kept. They are reviewed in diffs like goldens; refresh after an intended layout
+change with:
+
+    make check UPDATE=--update
+
+VRMR_TEST_KEEP=1 preserves the sandbox and prints its path for manual replay.

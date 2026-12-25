@@ -65,10 +65,15 @@ static void setup_topmenu(WINDOW *local_win)
 
     max_width = getmaxx(stdscr);
 
-    /* get the hostname */
-    if (gethostname(TopMenu.hostname, sizeof(TopMenu.hostname)) < 0)
+    /* get the hostname; test-only override for deterministic screenshots */
+    const char *host_override = getenv("VUURMUUR_HOSTNAME");
+    if (host_override != NULL && host_override[0] != '\0') {
+        (void)strlcpy(
+                TopMenu.hostname, host_override, sizeof(TopMenu.hostname));
+    } else if (gethostname(TopMenu.hostname, sizeof(TopMenu.hostname)) < 0) {
         (void)strlcpy(
                 TopMenu.hostname, gettext("error"), sizeof(TopMenu.hostname));
+    }
 
     wattron(local_win, vccnf.color_bgd | A_BOLD);
     mvwprintw(local_win, 0, (int)(max_width - 4 - StrLen(TopMenu.hostname)),

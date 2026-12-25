@@ -67,6 +67,19 @@ unit_configfile_LDADD = $(LIBVUURMUUR_LDADD)
 
 check_PROGRAMS += unit/configfile
 
+unit_env_SOURCES = unit/env.c lib/tap.c lib/tap.h
+unit_env_LDADD = $(LIBVUURMUUR_LDADD)
+
+check_PROGRAMS += unit/env
+
+# tier TUI smoke: real vuurmuur_conf on a fixture pty, 80x24 and 175x50
+tui_conf_smoke_SOURCES = tui/conf_smoke.c tui/pty.c tui/pty.h \
+	tui/screen.c tui/screen.h tui/fixture.c tui/fixture.h \
+	lib/tap.c lib/tap.h
+tui_conf_smoke_LDADD = $(LIBINTL)
+
+check_PROGRAMS += tui/conf-smoke
+
 unit_port_range_SOURCES = unit/portrange.c lib/tap.c lib/tap.h \
 	lib/vrmr_test.c lib/vrmr_test.h
 unit_port_range_LDADD = $(LIBVUURMUUR_LDADD)
@@ -95,15 +108,16 @@ check_PROGRAMS += unit/blocklist-read
 # automake does not export srcdir to test programs, and the binaries live under
 # the libtool wrapper: the .sh finds the fixtures and execs the program
 AM_TESTS_ENVIRONMENT = abs_srcdir="$(abs_srcdir)"; export abs_srcdir; \
+	VUURMUUR_CONF_BIN="$(abs_top_builddir)/vuurmuur_conf/vuurmuur_conf"; export VUURMUUR_CONF_BIN; \
 	UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1"; export UBSAN_OPTIONS;
 
 TESTS = unit/rules-parse unit/rules-options unit/lineread unit/ifstats \
-	unit/markers unit/exec-status unit/configfile unit/port-range \
+	unit/markers unit/exec-status unit/configfile unit/env unit/port-range \
 	unit/devicename unit/ipaddr unit/blocklist-read unit/logrecord \
-	unit/lognames \
+	unit/lognames tui/conf-smoke \
 	gen/ruleset.sh gen/help-coverage.sh
 
-EXTRA_DIST = DESIGN.md unit/README gen/ruleset.sh gen/help-coverage.sh \
+EXTRA_DIST = DESIGN.md unit/README tui/README gen/ruleset.sh gen/help-coverage.sh \
 	cases/common/etc/state/interfaces/dmz.conf \
 	cases/common/etc/state/interfaces/lan.conf \
 	cases/common/etc/state/services/http \
@@ -141,4 +155,10 @@ EXTRA_DIST = DESIGN.md unit/README gen/ruleset.sh gen/help-coverage.sh \
 	cases/virtspoof/etc/state/zones/lan/networks/dyn/network.config \
 	cases/virtspoof/etc/state/zones/lan/networks/virt/network.config \
 	$(wildcard cases/*/README) \
-	$(wildcard golden/*.txt)
+	$(wildcard golden/*.txt) \
+	tui/cases/common/etc/vuurmuur/config.conf \
+	tui/cases/common/etc/vuurmuur/vuurmuur_conf.conf \
+	tui/cases/common/etc/vuurmuur/plugins/textdir.conf \
+	tui/cases/common/etc/state/interfaces/lan.conf \
+	tui/cases/common/etc/state/interfaces/dmz.conf \
+	$(wildcard tui/screens/*.screen)

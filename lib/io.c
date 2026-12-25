@@ -91,6 +91,11 @@ void vrmr_set_trusted_owner(uid_t uid, gid_t gid)
     trusted_gid = gid;
 }
 
+int vrmr_trusted_owner_ok(uid_t uid, gid_t gid)
+{
+    return uid == trusted_uid && gid == trusted_gid;
+}
+
 void vrmr_set_iface_probe_config(int use_config)
 {
     iface_probe_config = use_config;
@@ -297,7 +302,7 @@ int vrmr_stat_ok(const struct vrmr_config *cnf, const char *file_loc, char type,
 
     /* we demand that all files are owned by the trusted user, root unless
      * the harness says otherwise */
-    if (stat_buf.st_uid != trusted_uid || stat_buf.st_gid != trusted_gid) {
+    if (!vrmr_trusted_owner_ok(stat_buf.st_uid, stat_buf.st_gid)) {
         if (output == VRMR_STATOK_VERBOSE)
             vrmr_error(-1, "Error",
                     "opening '%s': For security reasons Vuurmuur will not open "
@@ -892,9 +897,20 @@ pid_t get_vuurmuur_pid(char *vuurmuur_pidfile_location, int *shmid)
     FILE *fp = NULL;
     pid_t pid = -1;
     char line[32] = "", pid_c[16] = "", shm_c[16] = "";
+    char resolved[PATH_MAX] = "";
+    const char *pidfile = vuurmuur_pidfile_location;
+    const char *rundir = getenv("VUURMUUR_RUNDIR");
+
+    if (rundir != NULL && rundir[0] != '\0' &&
+            strncmp(vuurmuur_pidfile_location, "/var/run/", 9) == 0) {
+        int n = snprintf(resolved, sizeof(resolved), "%s/%s", rundir,
+                vuurmuur_pidfile_location + 9);
+        if (n > 0 && (size_t)n < sizeof(resolved))
+            pidfile = resolved;
+    }
 
     /* open the pidfile */
-    if (!(fp = fopen(vuurmuur_pidfile_location, "r")))
+    if (!(fp = fopen(pidfile, "r")))
         return (-1);
 
     /* read the first line */
@@ -903,7 +919,7 @@ pid_t get_vuurmuur_pid(char *vuurmuur_pidfile_location, int *shmid)
 
         if (!sanitize_pid_string(pid_c)) {
             vrmr_error(-1, "Error", "invalid pid string '%s' in '%s'", pid_c,
-                    vuurmuur_pidfile_location);
+                    pidfile);
             (void)fclose(fp);
             return (-1);
         }
@@ -913,13 +929,13 @@ pid_t get_vuurmuur_pid(char *vuurmuur_pidfile_location, int *shmid)
         int64_t r = (pid_t)strtoll(pid_c, &endptr, 10);
         if (errno == ERANGE || endptr == NULL || *endptr != '\0') {
             vrmr_error(-1, "Error", "pid string '%s' in '%s'", pid_c,
-                    vuurmuur_pidfile_location);
+                    pidfile);
             (void)fclose(fp);
             return (-1);
         }
         if (!(r < (int64_t)LONG_MAX)) {
             vrmr_error(-1, "Error", "pid invalid '%s' in '%s'", pid_c,
-                    vuurmuur_pidfile_location);
+                    pidfile);
             (void)fclose(fp);
             return (-1);
         }
@@ -929,14 +945,14 @@ pid_t get_vuurmuur_pid(char *vuurmuur_pidfile_location, int *shmid)
         *shmid = (int)strtol(shm_c, &endptr, 10);
         if (endptr == NULL || *endptr != '\0') {
             vrmr_error(-1, "Error", "shmid string '%s' in '%s'", shm_c,
-                    vuurmuur_pidfile_location);
+                    pidfile);
             (void)fclose(fp);
             return (-1);
         }
     } else {
         /* no need to return, because pid isn't touched, so still -1 */
         vrmr_error(-1, "Error", "empty or corrupted pid file: '%s'",
-                vuurmuur_pidfile_location);
+                pidfile);
     }
 
     /* close the file again */

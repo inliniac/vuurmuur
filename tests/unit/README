@@ -10,6 +10,7 @@ lognames         what get_names() writes as the service name, and what the
                  two ends of the line are called
 exec-status      vrmr_cmdout_open/nextline/close: a command's output and its exit
 configfile       vrmr_ask_configfile: one value out of one config file
+env              test-only startup, rundir and username environment seams
 port-range       vrmr_process_portrange: ports and ranges as rules write them
                  (the source is portrange.c, the binary is port-range)
 devicename       vrmr_validate_devicename: what an interface may call its device

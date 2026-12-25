@@ -21,6 +21,8 @@
 #include "config.h"
 #include "vuurmuur.h"
 
+#include "vrmr_exec_priv.h"
+
 static int check_logfile(const char *logloc)
 {
     int fd;
@@ -1378,12 +1380,31 @@ static int vrmr_pre_init_config(struct vrmr_config *cnf)
     }
     // printf("cnf->libdir %s\n", cnf->libdir);
 
-    /* set the datadir location */
-    if (strlcpy(cnf->datadir, xstr(DATADIR), sizeof(cnf->datadir)) >=
-            sizeof(cnf->datadir)) {
+    /* set the datadir location; the test harness points help/scripts at a
+     * sandbox with this override */
+    const char *datadir_loc = getenv("VUURMUUR_DATADIR");
+
+    if (datadir_loc != NULL) {
+        vrmr_warning("Warning",
+                "data directory taken from VUURMUUR_DATADIR ('%s'), "
+                "not from the compiled-in %s",
+                datadir_loc, xstr(DATADIR));
+    }
+
+    if (strlcpy(cnf->datadir,
+                datadir_loc != NULL ? datadir_loc : xstr(DATADIR),
+                sizeof(cnf->datadir)) >= sizeof(cnf->datadir)) {
         vrmr_error(-1, "Error",
                 "buffer too small for sysconfdir supplied at compile-time");
         return (-1);
+    }
+
+    /* test-only: allow the harness's sandbox tree to be owned by the caller
+     * instead of root; any value other than "auto" is ignored */
+    const char *trusted_uid_loc = getenv("VUURMUUR_TRUSTED_UID");
+
+    if (trusted_uid_loc != NULL && strcmp(trusted_uid_loc, "auto") == 0) {
+        vrmr_set_trusted_owner(geteuid(), getegid());
     }
 
     /* default to yes */

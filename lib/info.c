@@ -1192,6 +1192,15 @@ int vrmr_user_get_info(struct vrmr_user *user)
     user->user = getuid();
     user->group = getgid();
 
+    const char *test_user = getenv("VUURMUUR_TEST_USERNAME");
+    if (test_user != NULL && test_user[0] != '\0') {
+        (void)strlcpy(user->username, test_user, sizeof(user->username));
+        (void)strlcpy(user->realusername, test_user,
+                sizeof(user->realusername));
+        user->realuser = user->user;
+        return (0);
+    }
+
     pwd = getpwuid(user->user);
     if (pwd != NULL) {
         (void)strlcpy(user->username, pwd->pw_name, sizeof(user->username));

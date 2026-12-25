@@ -1,0 +1,577 @@
+/***************************************************************************
+ *   Copyright (C) 2002-2026 by Victor Julien                              *
+ *   victor@vuurmuur.org                                                   *
+ *                                                                         *
+ *   This program is free software; you can redistribute it and/or modify  *
+ *   it under the terms of the GNU General Public License as published by  *
+ *   the Free Software Foundation; either version 2 of the License, or     *
+ *   (at your option) any later version.                                   *
+ *                                                                         *
+ *   This program is distributed in the hope that it will be useful,       *
+ *   but WITHOUT ANY WARRANTY; without even the implied warranty of        *
+ *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the         *
+ *   GNU General Public License for more details.                          *
+ *                                                                         *
+ *   You should have received a copy of the GNU General Public License     *
+ *   along with this program; if not, write to the                         *
+ *   Free Software Foundation, Inc.,                                       *
+ *   59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.             *
+ ***************************************************************************/
+
+#include "config.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "screen.h"
+
+enum {
+    SCREEN_STATE_GROUND = 0,
+    SCREEN_STATE_ESC,
+    SCREEN_STATE_CSI,
+    SCREEN_STATE_CHARSET,
+    SCREEN_STATE_OSC,
+};
+
+static void row_clear(struct tui_screen *s, int y)
+{
+    if (y < 0 || y >= s->rows)
+        return;
+    memset(s->cells[y], ' ', (size_t)s->cols);
+    s->cells[y][s->cols] = '\0';
+}
+
+static void screen_clear_all(struct tui_screen *s)
+{
+    for (int y = 0; y < s->rows; y++)
+        row_clear(s, y);
+    s->y = 0;
+    s->x = 0;
+}
+
+static void scroll_up(struct tui_screen *s, int n)
+{
+    if (n <= 0)
+        return;
+    if (n >= s->rows) {
+        screen_clear_all(s);
+        return;
+    }
+    for (int y = 0; y < s->rows - n; y++)
+        memcpy(s->cells[y], s->cells[y + n], (size_t)s->cols);
+    for (int y = s->rows - n; y < s->rows; y++)
+        row_clear(s, y);
+}
+
+static void scroll_down(struct tui_screen *s, int n)
+{
+    if (n <= 0)
+        return;
+    if (n >= s->rows) {
+        screen_clear_all(s);
+        return;
+    }
+    for (int y = s->rows - 1; y >= n; y--)
+        memcpy(s->cells[y], s->cells[y - n], (size_t)s->cols);
+    for (int y = 0; y < n; y++)
+        row_clear(s, y);
+}
+
+static void line_feed(struct tui_screen *s)
+{
+    if (s->y + 1 >= s->rows) {
+        scroll_up(s, 1);
+        s->y = s->rows - 1;
+    } else {
+        s->y++;
+    }
+}
+
+static char acs_char(char c)
+{
+    switch (c) {
+        case 'q':
+            return '-';
+        case 'x':
+            return '|';
+        case 'l':
+        case 'k':
+        case 'm':
+        case 'j':
+        case 't':
+        case 'u':
+        case 'v':
+        case 'w':
+        case 'n':
+            return '+';
+        case 'a':
+            return '#';
+        default:
+            return c;
+    }
+}
+
+static void put_mapped(struct tui_screen *s, char c)
+{
+    if (s->x >= s->cols) {
+        s->x = 0;
+        line_feed(s);
+    }
+    if (s->y >= 0 && s->y < s->rows && s->x >= 0 && s->x < s->cols)
+        s->cells[s->y][s->x] = c;
+    s->x++;
+    s->last_ch = c;
+    s->has_last = 1;
+}
+
+static void put_char(struct tui_screen *s, char c)
+{
+    if (s->acs)
+        c = acs_char(c);
+    put_mapped(s, c);
+}
+
+static int parse_params(const char *p, int *vals, int max)
+{
+    int n = 0;
+    int v = 0;
+    int have = 0;
+
+    while (*p != '\0' && *p != '?' && *p != '>' && *p != ' ' && *p != '<' &&
+            *p != '=') {
+        if (*p >= '0' && *p <= '9') {
+            v = v * 10 + (*p - '0');
+            have = 1;
+        } else if (*p == ';') {
+            if (n < max)
+                vals[n++] = have ? v : 0;
+            v = 0;
+            have = 0;
+        } else {
+            break;
+        }
+        p++;
+    }
+    if ((have || n > 0) && n < max)
+        vals[n++] = v;
+    return n;
+}
+
+static int param_or(const int *vals, int n, int idx, int def)
+{
+    if (idx < n && vals[idx] > 0)
+        return vals[idx];
+    return def;
+}
+
+static void handle_csi(struct tui_screen *s, const char *csi, char final)
+{
+    int vals[8] = {0};
+    const char *params = csi;
+    int private_mode = 0;
+
+    if (params[0] == '?') {
+        private_mode = 1;
+        params++;
+    } else if (params[0] == '>' || params[0] == '<' || params[0] == '=') {
+        params++;
+    }
+    int n = parse_params(params, vals, 8);
+
+    if (private_mode) {
+        if (final == 'h') {
+            for (int i = 0; i < n; i++) {
+                if (vals[i] == 1049 || vals[i] == 1047 || vals[i] == 47)
+                    screen_clear_all(s);
+            }
+        }
+        return;
+    }
+
+    switch (final) {
+        case 'H':
+        case 'f': {
+            int row = param_or(vals, n, 0, 1);
+            int col = param_or(vals, n, 1, 1);
+            s->y = row - 1;
+            s->x = col - 1;
+            if (s->y < 0)
+                s->y = 0;
+            if (s->y >= s->rows)
+                s->y = s->rows - 1;
+            if (s->x < 0)
+                s->x = 0;
+            if (s->x >= s->cols)
+                s->x = s->cols - 1;
+            break;
+        }
+        case 'A':
+            s->y -= param_or(vals, n, 0, 1);
+            if (s->y < 0)
+                s->y = 0;
+            break;
+        case 'B':
+            s->y += param_or(vals, n, 0, 1);
+            if (s->y >= s->rows)
+                s->y = s->rows - 1;
+            break;
+        case 'C':
+            s->x += param_or(vals, n, 0, 1);
+            if (s->x >= s->cols)
+                s->x = s->cols - 1;
+            break;
+        case 'D':
+            s->x -= param_or(vals, n, 0, 1);
+            if (s->x < 0)
+                s->x = 0;
+            break;
+        case 'E': {
+            int k = param_or(vals, n, 0, 1);
+            s->y += k;
+            if (s->y >= s->rows)
+                s->y = s->rows - 1;
+            s->x = 0;
+            break;
+        }
+        case 'F': {
+            int k = param_or(vals, n, 0, 1);
+            s->y -= k;
+            if (s->y < 0)
+                s->y = 0;
+            s->x = 0;
+            break;
+        }
+        case 'G':
+            s->x = param_or(vals, n, 0, 1) - 1;
+            if (s->x < 0)
+                s->x = 0;
+            if (s->x >= s->cols)
+                s->x = s->cols - 1;
+            break;
+        case 'd':
+            s->y = param_or(vals, n, 0, 1) - 1;
+            if (s->y < 0)
+                s->y = 0;
+            if (s->y >= s->rows)
+                s->y = s->rows - 1;
+            break;
+        case 'J': {
+            int mode = (n > 0) ? vals[0] : 0;
+            if (mode == 2 || mode == 3) {
+                for (int y = 0; y < s->rows; y++)
+                    row_clear(s, y);
+            } else if (mode == 1) {
+                for (int y = 0; y < s->y; y++)
+                    row_clear(s, y);
+                memset(s->cells[s->y], ' ', (size_t)s->x);
+                s->cells[s->y][s->cols] = '\0';
+            } else {
+                if (s->y >= 0 && s->y < s->rows) {
+                    for (int x = s->x; x < s->cols; x++)
+                        s->cells[s->y][x] = ' ';
+                }
+                for (int y = s->y + 1; y < s->rows; y++)
+                    row_clear(s, y);
+            }
+            break;
+        }
+        case 'K': {
+            int mode = (n > 0) ? vals[0] : 0;
+            if (s->y >= 0 && s->y < s->rows) {
+                if (mode == 2) {
+                    row_clear(s, s->y);
+                } else if (mode == 1) {
+                    for (int x = 0; x <= s->x && x < s->cols; x++)
+                        s->cells[s->y][x] = ' ';
+                } else {
+                    for (int x = s->x; x < s->cols; x++)
+                        s->cells[s->y][x] = ' ';
+                }
+            }
+            break;
+        }
+        case 'X': {
+            int k = param_or(vals, n, 0, 1);
+            if (s->y >= 0 && s->y < s->rows) {
+                for (int x = s->x; x < s->x + k && x < s->cols; x++)
+                    s->cells[s->y][x] = ' ';
+            }
+            break;
+        }
+        case 'P': {
+            int k = param_or(vals, n, 0, 1);
+            if (s->y >= 0 && s->y < s->rows) {
+                for (int x = s->x; x < s->cols; x++) {
+                    if (x + k < s->cols)
+                        s->cells[s->y][x] = s->cells[s->y][x + k];
+                    else
+                        s->cells[s->y][x] = ' ';
+                }
+            }
+            break;
+        }
+        case '@': {
+            int k = param_or(vals, n, 0, 1);
+            if (s->y >= 0 && s->y < s->rows) {
+                for (int x = s->cols - 1; x >= s->x; x--) {
+                    if (x - k >= s->x)
+                        s->cells[s->y][x] = s->cells[s->y][x - k];
+                    else
+                        s->cells[s->y][x] = ' ';
+                }
+            }
+            break;
+        }
+        case 'L': {
+            int k = param_or(vals, n, 0, 1);
+            if (k > s->rows - s->y)
+                k = s->rows - s->y;
+            for (int y = s->rows - 1; y >= s->y + k; y--)
+                memcpy(s->cells[y], s->cells[y - k], (size_t)s->cols);
+            for (int y = s->y; y < s->y + k; y++)
+                row_clear(s, y);
+            break;
+        }
+        case 'M': {
+            int k = param_or(vals, n, 0, 1);
+            if (k > s->rows - s->y)
+                k = s->rows - s->y;
+            for (int y = s->y; y < s->rows - k; y++)
+                memcpy(s->cells[y], s->cells[y + k], (size_t)s->cols);
+            for (int y = s->rows - k; y < s->rows; y++)
+                row_clear(s, y);
+            break;
+        }
+        case 'b': {
+            int k = param_or(vals, n, 0, 1);
+            if (s->has_last) {
+                for (int i = 0; i < k; i++)
+                    put_mapped(s, s->last_ch);
+            }
+            break;
+        }
+        case 'S':
+            scroll_up(s, param_or(vals, n, 0, 1));
+            break;
+        case 'T':
+            scroll_down(s, param_or(vals, n, 0, 1));
+            break;
+        case 's':
+            s->saved_y = s->y;
+            s->saved_x = s->x;
+            break;
+        case 'u':
+            s->y = s->saved_y;
+            s->x = s->saved_x;
+            break;
+        default:
+            break;
+    }
+    if (s->y < 0)
+        s->y = 0;
+    if (s->y >= s->rows)
+        s->y = s->rows - 1;
+    if (s->x < 0)
+        s->x = 0;
+    if (s->x >= s->cols)
+        s->x = s->cols - 1;
+}
+
+int tui_screen_init(struct tui_screen *s, int rows, int cols)
+{
+    if (s == NULL || rows <= 0 || cols <= 0)
+        return -1;
+    memset(s, 0, sizeof(*s));
+    s->rows = rows;
+    s->cols = cols;
+    s->cells = calloc((size_t)rows, sizeof(char *));
+    if (s->cells == NULL)
+        return -1;
+    for (int y = 0; y < rows; y++) {
+        s->cells[y] = malloc((size_t)cols + 1);
+        if (s->cells[y] == NULL) {
+            tui_screen_free(s);
+            return -1;
+        }
+        row_clear(s, y);
+    }
+    return 0;
+}
+
+void tui_screen_free(struct tui_screen *s)
+{
+    if (s == NULL)
+        return;
+    if (s->cells != NULL) {
+        for (int y = 0; y < s->rows; y++)
+            free(s->cells[y]);
+        free(s->cells);
+    }
+    memset(s, 0, sizeof(*s));
+}
+
+void tui_screen_feed(struct tui_screen *s, const char *data, size_t len)
+{
+    if (s == NULL || data == NULL)
+        return;
+
+    for (size_t i = 0; i < len; i++) {
+        unsigned char uc = (unsigned char)data[i];
+        char c = (char)uc;
+
+        switch (s->state) {
+            case SCREEN_STATE_GROUND:
+                if (c == '\x1b') {
+                    s->state = SCREEN_STATE_ESC;
+                } else if (c == '\r') {
+                    s->x = 0;
+                } else if (c == '\n') {
+                    line_feed(s);
+                } else if (c == '\b') {
+                    if (s->x > 0)
+                        s->x--;
+                } else if (c == '\t') {
+                    s->x = (s->x / 8 + 1) * 8;
+                    if (s->x >= s->cols)
+                        s->x = s->cols - 1;
+                } else if (c == '\a') {
+                    /* ignore */
+                } else if (uc >= 0x20 && uc < 0x7f) {
+                    put_char(s, c);
+                }
+                break;
+
+            case SCREEN_STATE_ESC:
+                if (c == '[') {
+                    s->state = SCREEN_STATE_CSI;
+                    s->csi_len = 0;
+                    s->csi[0] = '\0';
+                } else if (c == '(' || c == ')') {
+                    s->state = SCREEN_STATE_CHARSET;
+                } else if (c == ']') {
+                    s->state = SCREEN_STATE_OSC;
+                } else if (c == '7') {
+                    s->saved_y = s->y;
+                    s->saved_x = s->x;
+                    s->state = SCREEN_STATE_GROUND;
+                } else if (c == '8') {
+                    s->y = s->saved_y;
+                    s->x = s->saved_x;
+                    s->state = SCREEN_STATE_GROUND;
+                } else if (c == 'M') {
+                    if (s->y == 0)
+                        scroll_down(s, 1);
+                    else
+                        s->y--;
+                    s->state = SCREEN_STATE_GROUND;
+                } else if (c == 'D') {
+                    line_feed(s);
+                    s->state = SCREEN_STATE_GROUND;
+                } else if (c == 'E') {
+                    s->x = 0;
+                    line_feed(s);
+                    s->state = SCREEN_STATE_GROUND;
+                } else {
+                    s->state = SCREEN_STATE_GROUND;
+                }
+                break;
+
+            case SCREEN_STATE_CSI:
+                if (uc >= 0x40 && uc <= 0x7e) {
+                    handle_csi(s, s->csi, c);
+                    s->state = SCREEN_STATE_GROUND;
+                } else if (s->csi_len + 1 < sizeof(s->csi)) {
+                    s->csi[s->csi_len++] = c;
+                    s->csi[s->csi_len] = '\0';
+                } else {
+                    s->state = SCREEN_STATE_GROUND;
+                }
+                break;
+
+            case SCREEN_STATE_CHARSET:
+                s->acs = (c == '0');
+                s->state = SCREEN_STATE_GROUND;
+                break;
+
+            case SCREEN_STATE_OSC:
+                if (c == '\a')
+                    s->state = SCREEN_STATE_GROUND;
+                else if (c == '\x1b')
+                    s->state = SCREEN_STATE_ESC;
+                break;
+
+            default:
+                s->state = SCREEN_STATE_GROUND;
+                break;
+        }
+    }
+}
+
+int tui_screen_contains(const struct tui_screen *s, const char *needle)
+{
+    if (s == NULL || needle == NULL || needle[0] == '\0')
+        return 0;
+    for (int y = 0; y < s->rows; y++) {
+        if (strstr(s->cells[y], needle) != NULL)
+            return 1;
+    }
+    return 0;
+}
+
+char *tui_screen_snapshot(const struct tui_screen *s)
+{
+    size_t cap = 0;
+    size_t len = 0;
+    char *out = NULL;
+    int last = -1;
+
+    if (s == NULL || s->cells == NULL)
+        return NULL;
+
+    cap = (size_t)s->rows * ((size_t)s->cols + 2) + 2;
+    out = malloc(cap);
+    if (out == NULL)
+        return NULL;
+    out[0] = '\0';
+
+    for (int y = 0; y < s->rows; y++) {
+        int row_len = s->cols;
+        while (row_len > 0 && s->cells[y][row_len - 1] == ' ')
+            row_len--;
+        if (row_len > 0)
+            last = y;
+    }
+    /* preserve leading blank rows and stop at the last non-blank row */
+    if (last >= 0) {
+        for (int y = 0; y <= last; y++) {
+            int row_len = s->cols;
+            while (row_len > 0 && s->cells[y][row_len - 1] == ' ')
+                row_len--;
+            if (len + (size_t)row_len + 1 >= cap)
+                break;
+            memcpy(out + len, s->cells[y], (size_t)row_len);
+            len += (size_t)row_len;
+            out[len++] = '\n';
+            out[len] = '\0';
+        }
+    }
+    return out;
+}
+
+void tui_screen_dump(const struct tui_screen *s, const char *label)
+{
+    char *snap = tui_screen_snapshot(s);
+    char *line = NULL;
+    char *save = NULL;
+
+    if (snap == NULL)
+        return;
+    if (label == NULL)
+        label = "screen";
+    for (line = strtok_r(snap, "\n", &save); line != NULL;
+            line = strtok_r(NULL, "\n", &save)) {
+        (void)fprintf(stderr, "# %s: %s\n", label, line);
+    }
+    free(snap);
+}
