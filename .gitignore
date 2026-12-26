@@ -101,6 +101,9 @@ tests/failures/
 tests/unit/blocklist-read
 tests/unit/blocklist-read.log
 tests/unit/blocklist-read.trs
+tests/unit/textdir-tell
+tests/unit/textdir-tell.log
+tests/unit/textdir-tell.trs
 
 # TUI log fixtures are tracked despite the *.log rule
 !tests/tui/cases/common/log/*.log

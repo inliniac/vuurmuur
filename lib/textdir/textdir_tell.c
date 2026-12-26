@@ -54,6 +54,10 @@ int tell_textdir(void *backend, const char *name, const char *question,
     FILE *fp = NULL;
     struct vrmr_list storelist;
     struct vrmr_list_node *d_node = NULL;
+    char tmp_location[PATH_MAX] = "";
+    struct stat orig_stat, tmp_stat;
+    int fd = -1, write_err = 0;
+    bool tmp_file = false;
 
     assert(backend && name && question && answer);
 
@@ -255,28 +259,137 @@ int tell_textdir(void *backend, const char *name, const char *question,
         line_ptr = NULL;
     }
 
-    /* close the file */
-    (void)fclose(fp);
+    /* remember the original file's mode and owner for the replacement */
+    if (fstat(fileno(fp), &orig_stat) != 0) {
+        int saved_errno = errno;
+        vrmr_error(-1, "Error", "stat of '%s' failed: %s.", file_location,
+                strerror(saved_errno));
 
-    /* now open the file for writing */
-    if (!(fp = vuurmuur_fopen(tb->cfg, file_location, "w+"))) {
-        vrmr_error(-1, "Error", "unable to open file '%s' for writing: %s",
-                file_location, strerror(errno));
+        /* cleanup */
+        vrmr_list_cleanup(&storelist);
+        free(file_location);
+        (void)fclose(fp);
+        return (-1);
+    }
+
+    /* close the file */
+    if (fclose(fp) != 0) {
+        int saved_errno = errno;
+        vrmr_error(-1, "Error", "closing '%s' failed: %s.", file_location,
+                strerror(saved_errno));
 
         /* cleanup */
         vrmr_list_cleanup(&storelist);
         free(file_location);
         return (-1);
     }
+    fp = NULL;
+
+    /* write a temporary file next to the original so a failed write cannot
+     * truncate the object; the rename below replaces it atomically */
+    if (snprintf(tmp_location, sizeof(tmp_location), "%s.tmp.XXXXXX",
+                file_location) >= (int)sizeof(tmp_location)) {
+        vrmr_error(-1, "Error", "buffer overflow");
+        vrmr_list_cleanup(&storelist);
+        free(file_location);
+        return (-1);
+    }
+
+    fd = mkstemp(tmp_location);
+    if (fd < 0) {
+        vrmr_error(-1, "Error",
+                "unable to create temporary file for '%s': %s", file_location,
+                strerror(errno));
+        vrmr_list_cleanup(&storelist);
+        free(file_location);
+        return (-1);
+    }
+    tmp_file = true;
+
+    if (!(fp = fdopen(fd, "w"))) {
+        int saved_errno = errno;
+        vrmr_error(-1, "Error", "unable to open temporary file '%s': %s",
+                tmp_location, strerror(saved_errno));
+        retval = -1;
+        goto write_cleanup;
+    }
+    fd = -1;
 
     /* print the list into the file */
     for (d_node = storelist.top; d_node; d_node = d_node->next) {
         if (d_node->data == NULL)
             continue;
-        fprintf(fp, "%s", (char *)d_node->data);
+        if (fprintf(fp, "%s", (char *)d_node->data) < 0) {
+            write_err = errno != 0 ? errno : EIO;
+            break;
+        }
+    }
+    if (write_err == 0 && fflush(fp) != 0)
+        write_err = errno != 0 ? errno : EIO;
+    if (write_err == 0 && ferror(fp))
+        write_err = errno != 0 ? errno : EIO;
+
+    if (write_err != 0) {
+        vrmr_error(-1, "Error", "writing '%s' failed: %s", file_location,
+                strerror(write_err));
+        retval = -1;
+        goto write_cleanup;
     }
 
-    (void)fclose(fp);
+    /* preserve the owner and mode vuurmuur_fopen() expects on the object,
+     * after writing so set-id bits are not cleared by the write */
+    if (fstat(fileno(fp), &tmp_stat) != 0) {
+        int saved_errno = errno;
+        vrmr_error(-1, "Error", "stat of temporary file '%s' failed: %s",
+                tmp_location, strerror(saved_errno));
+        retval = -1;
+        goto write_cleanup;
+    }
+    if ((tmp_stat.st_uid != orig_stat.st_uid ||
+                tmp_stat.st_gid != orig_stat.st_gid) &&
+            fchown(fileno(fp), orig_stat.st_uid, orig_stat.st_gid) != 0) {
+        int saved_errno = errno;
+        vrmr_error(-1, "Error", "setting owner of '%s' failed: %s",
+                tmp_location, strerror(saved_errno));
+        retval = -1;
+        goto write_cleanup;
+    }
+    if (fchmod(fileno(fp), orig_stat.st_mode & 07777) != 0) {
+        int saved_errno = errno;
+        vrmr_error(-1, "Error", "setting mode of '%s' failed: %s",
+                tmp_location, strerror(saved_errno));
+        retval = -1;
+        goto write_cleanup;
+    }
+
+    if (fclose(fp) == EOF) {
+        write_err = errno != 0 ? errno : EIO;
+        fp = NULL;
+        vrmr_error(-1, "Error", "writing '%s' failed: %s", file_location,
+                strerror(write_err));
+        retval = -1;
+        goto write_cleanup;
+    }
+    fp = NULL;
+
+    if (rename(tmp_location, file_location) != 0) {
+        int saved_errno = errno;
+        vrmr_error(-1, "Error", "replacing '%s' failed: %s", file_location,
+                strerror(saved_errno));
+        retval = -1;
+        goto write_cleanup;
+    }
+    tmp_file = false;
+
+write_cleanup:
+    if (fp != NULL) {
+        (void)fclose(fp);
+        fp = NULL;
+    }
+    if (fd >= 0)
+        (void)close(fd);
+    if (tmp_file)
+        (void)unlink(tmp_location);
 
     /* destroy the temp storage */
     vrmr_list_cleanup(&storelist);

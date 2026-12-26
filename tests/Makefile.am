@@ -151,6 +151,13 @@ unit_blocklist_read_LDADD = $(LIBVUURMUUR_LDADD)
 
 check_PROGRAMS += unit/blocklist-read
 
+# the textdir writer: a failed write leaves the object intact and reports -1
+unit_textdir_tell_SOURCES = unit/textdir_tell.c lib/tap.c lib/tap.h \
+	lib/vrmr_test.c lib/vrmr_test.h
+unit_textdir_tell_LDADD = $(LIBVUURMUUR_LDADD)
+
+check_PROGRAMS += unit/textdir-tell
+
 unit_proc_SOURCES = unit/proc.c lib/tap.c lib/tap.h lib/vrmr_test.c \
 	lib/vrmr_test.h
 unit_proc_LDADD = $(LIBVUURMUUR_LDADD)
@@ -167,7 +174,8 @@ AM_TESTS_ENVIRONMENT = abs_srcdir="$(abs_srcdir)"; export abs_srcdir; \
 TESTS = unit/rules-parse unit/rules-options unit/firewall-name unit/lineread \
 	unit/ifstats unit/markers unit/exec-status unit/configfile unit/env \
 	unit/max-permission unit/port-range unit/devicename unit/ipaddr \
-	unit/range-strcpy unit/blocklist-read unit/proc unit/logrecord \
+	unit/range-strcpy unit/blocklist-read unit/textdir-tell unit/proc \
+	unit/logrecord \
 	unit/lognames unit/linkedlist unit/conntrack \
 	tui/conf-smoke tui/conf-windows script/script-cli \
 	gen/ruleset.sh gen/help-coverage.sh
