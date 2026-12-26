@@ -144,6 +144,12 @@ unit_range_strcpy_LDADD = $(LIBVUURMUUR_LDADD)
 
 check_PROGRAMS += unit/range-strcpy
 
+unit_textdir_group_list_SOURCES = unit/textdir_group_list.c lib/tap.c \
+	lib/tap.h lib/vrmr_test.c lib/vrmr_test.h
+unit_textdir_group_list_LDADD = $(LIBVUURMUUR_LDADD)
+
+check_PROGRAMS += unit/textdir-group-list
+
 # a backend that stops answering, so the short read cannot pass as end of file
 unit_blocklist_read_SOURCES = unit/blocklist_read.c lib/tap.c lib/tap.h \
 	lib/vrmr_test.c lib/vrmr_test.h
@@ -174,9 +180,9 @@ AM_TESTS_ENVIRONMENT = abs_srcdir="$(abs_srcdir)"; export abs_srcdir; \
 TESTS = unit/rules-parse unit/rules-options unit/firewall-name unit/lineread \
 	unit/ifstats unit/markers unit/exec-status unit/configfile unit/env \
 	unit/max-permission unit/port-range unit/devicename unit/ipaddr \
-	unit/range-strcpy unit/blocklist-read unit/textdir-tell unit/proc \
-	unit/logrecord \
-	unit/lognames unit/linkedlist unit/conntrack \
+	unit/range-strcpy unit/textdir-group-list unit/blocklist-read \
+	unit/textdir-tell unit/proc unit/logrecord unit/lognames unit/linkedlist \
+	unit/conntrack \
 	tui/conf-smoke tui/conf-windows script/script-cli \
 	gen/ruleset.sh gen/help-coverage.sh
 

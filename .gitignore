@@ -78,6 +78,7 @@ tests/unit/port-range
 tests/unit/devicename
 tests/unit/ipaddr
 tests/unit/range-strcpy
+tests/unit/textdir-group-list
 tests/unit/logrecord
 tests/unit/lognames
 tests/unit/env

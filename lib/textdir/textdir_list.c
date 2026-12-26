@@ -344,20 +344,26 @@ char *list_textdir(
                 vrmr_debug(HIGH, "getting a groupname.");
 
                 if ((dir_entry_p = readdir(tb->group_p)) != NULL) {
+                    static const char group_suffix[] = ".group";
+                    const size_t name_len = strlen(dir_entry_p->d_name);
+                    const size_t suffix_len = sizeof(group_suffix) - 1;
+
                     // make sure that we dont use '.' and '..' and files that
                     // are not long enough to be serious
                     if ((strncmp(dir_entry_p->d_name, ".", 1) != 0) &&
                             (strcmp(dir_entry_p->d_name, "..") != 0) &&
-                            (strlen(dir_entry_p->d_name) > 5)) {
+                            (name_len > suffix_len) &&
+                            (strcmp(dir_entry_p->d_name +
+                                            (name_len - suffix_len),
+                                    group_suffix) == 0)) {
                         vrmr_debug(
                                 HIGH, "group name: %s.", dir_entry_p->d_name);
 
                         // max sure the name is not too long
-                        if (strlen(dir_entry_p->d_name) < VRMR_MAX_HOST + 5) {
+                        if (name_len < VRMR_MAX_HOST + suffix_len) {
                             (void)strlcpy(tb->cur_host, dir_entry_p->d_name,
-                                    (strlen(dir_entry_p->d_name) - 6) + 1);
-                            tb->cur_host[strlen(dir_entry_p->d_name) - 6] =
-                                    '\0';
+                                    (name_len - suffix_len) + 1);
+                            tb->cur_host[name_len - suffix_len] = '\0';
 
                             snprintf(cur_zonename, sizeof(cur_zonename),
                                     "%s.%s.%s", tb->cur_host, tb->cur_network,
