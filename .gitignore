@@ -84,6 +84,7 @@ tests/unit/lognames
 tests/unit/env
 tests/tui/conf-smoke
 tests/tui/conf-windows
+tests/tui/conf-modals
 tests/tui/pty-resize
 tests/unit/linkedlist
 tests/unit/conntrack

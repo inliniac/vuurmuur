@@ -95,6 +95,9 @@ struct ui_app {
     bool too_small;
     bool initialized;
     int quit_code;
+    int legacy_depth;
+    int last_rows;
+    int last_cols;
 };
 
 int ui_app_init(struct ui_app *app, struct vrmr_ctx *vctx);
@@ -118,5 +121,11 @@ void ui_shell_set_status(struct ui_app *app, const char *fmt, ...)
 void ui_shell_clear_status(struct ui_app *app);
 
 void ui_shell_destroy(struct ui_shell *shell);
+int ui_delwin(WINDOW *win);
+
+void ui_set_current_app(struct ui_app *app);
+struct ui_app *ui_app_current(void);
+void ui_app_legacy_enter(struct ui_app *app);
+void ui_app_legacy_leave(struct ui_app *app);
 
 #endif /* __VRMR_UI_H__ */

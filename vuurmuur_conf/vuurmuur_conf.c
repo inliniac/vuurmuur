@@ -392,6 +392,7 @@ int main(int argc, char *argv[])
     /* create the shell windows and panels */
     if (ui_app_init(&app, &vctx) != 0)
         exit(EXIT_FAILURE);
+    ui_set_current_app(&app);
 
     /* init the vrprint functions for the Gui */
     vrprint.error = vuumuurconf_print_error;
@@ -469,6 +470,7 @@ int main(int argc, char *argv[])
     VrBusyWinDelete();
 
     /* delete views, shell panels and windows */
+    ui_set_current_app(NULL);
     ui_app_destroy(&app);
     /* clear screen */
     (void)refresh();

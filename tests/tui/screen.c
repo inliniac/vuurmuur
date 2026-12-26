@@ -486,8 +486,14 @@ int tui_screen_resize(struct tui_screen *s, int rows, int cols)
         memset(cells[y], ' ', (size_t)cols);
         cells[y][cols] = '\0';
     }
-
+    /* A real terminal preserves the overlapping area on resize (top-left)
+     * and blanks newly exposed cells.  Ncurses relies on that when it sends
+     * incremental repaint updates. */
     if (s->cells != NULL) {
+        int copy_rows = rows < s->rows ? rows : s->rows;
+        int copy_cols = cols < s->cols ? cols : s->cols;
+        for (int y = 0; y < copy_rows; y++)
+            memcpy(cells[y], s->cells[y], (size_t)copy_cols);
         for (int y = 0; y < s->rows; y++)
             free(s->cells[y]);
         free(s->cells);

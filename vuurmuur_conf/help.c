@@ -604,156 +604,304 @@ static int help_clamp_geom(int max_height, int max_width, int *height,
     return (0);
 }
 
-static void print_list(struct vrmr_list *list, const char *title, int height,
-        int width, int starty, int startx, char utf8 ATTR_UNUSED)
-{
-    WINDOW *boxwin = NULL, *printwin = NULL;
-    PANEL *panel[2];
-    int ch;
+enum print_list_mode {
+    PRINT_MODE_HELP,
+    PRINT_MODE_STATUS,
+    PRINT_MODE_ABOUT,
+};
 
-    struct helpword *hw = NULL;
-    size_t start_print = 1, end_print = 1;
-    char done = 0;
+struct print_list_ctx {
+    struct vrmr_list *list;
+    const char *title;
+    enum print_list_mode mode;
+    char utf8;
+    bool wide;
+    WINDOW *boxwin;
+    WINDOW *printwin;
+    PANEL *panel_box;
+    PANEL *panel_print;
+    int height;
+    int width;
+    int starty;
+    int startx;
+    size_t start_print;
+    size_t end_print;
+    struct ui_topbar topbar;
+    const char *keys[1];
+    const char *cmds[1];
+};
+
+static void print_list_cleanup(struct print_list_ctx *ctx)
+{
+    if (ctx->panel_box != NULL) {
+        (void)del_panel(ctx->panel_box);
+        ctx->panel_box = NULL;
+    }
+    if (ctx->panel_print != NULL) {
+        (void)del_panel(ctx->panel_print);
+        ctx->panel_print = NULL;
+    }
+    if (ctx->printwin != NULL) {
+        (void)ui_delwin(ctx->printwin);
+        ctx->printwin = NULL;
+    }
+    if (ctx->boxwin != NULL) {
+        (void)ui_delwin(ctx->boxwin);
+        ctx->boxwin = NULL;
+    }
+}
+
+static size_t print_list_last_line(struct vrmr_list *list, bool wide)
+{
+    if (list->len == 0 || list->bot == NULL || list->bot->data == NULL)
+        return 0;
+    if (wide) {
+#ifdef USE_WIDEC
+        struct whelpword *hw = list->bot->data;
+        return hw->line_num;
+#else
+        return 0;
+#endif
+    }
+    struct helpword *hw = list->bot->data;
+    return hw->line_num;
+}
+
+static int print_list_geometry(struct print_list_ctx *ctx, int max_height,
+        int max_width)
+{
+    ctx->width = 72;
+    switch (ctx->mode) {
+        case PRINT_MODE_HELP:
+            ctx->height = max_height - 6;
+            ctx->startx = max_width - ctx->width - 5;
+            ctx->starty = 3;
+            break;
+        case PRINT_MODE_STATUS:
+            ctx->height = max_height - 6;
+            ctx->startx = (max_width - ctx->width) / 2;
+            ctx->starty = 3;
+            break;
+        case PRINT_MODE_ABOUT:
+            ctx->height = max_height - 8;
+            ctx->startx = (max_width - ctx->width) / 2;
+            ctx->starty = 4;
+            break;
+    }
+    return help_clamp_geom(max_height, max_width, &ctx->height, &ctx->width,
+            &ctx->starty, &ctx->startx);
+}
+
+static void print_list_layout(struct ui_view *view, struct ui_app *app,
+        struct ui_rect area)
+{
+    struct print_list_ctx *ctx = view->ctx;
+    int max_height = 0, max_width = 0;
     size_t size = 0;
 
-    end_print = (size_t)height - 2;
-
-    boxwin = create_newwin(
-            height, width, starty, startx, title, vccnf.color_win);
-    vrmr_fatal_if_null(boxwin);
-    panel[0] = new_panel(boxwin);
-    vrmr_fatal_if_null(panel[0]);
-    printwin = newwin(height - 2, width - 4, starty + 1, startx + 2);
-    vrmr_fatal_if_null(printwin);
-    (void)wbkgd(printwin, vccnf.color_win);
-    panel[1] = new_panel(printwin);
-    vrmr_fatal_if_null(panel[1]);
-    keypad(printwin, TRUE);
-
-    size = StrLen(gettext("Press <F10> to close this window."));
-    mvwprintw(boxwin, height - 1, (int)(width - size) / 2, " %s ",
-            gettext("Press <F10> to close this window."));
-    wrefresh(boxwin);
-
-    while (!done) {
-        werase(printwin);
-
-        if (list->len == 0) {
-            wprintw(printwin,
-                    gettext("The requested helptext was not found.\n"));
-        }
-
-#ifdef USE_WIDEC
-        if (utf8 == UTF8_TRUE)
-            do_wide_print(printwin, list, start_print, end_print);
-        else
-#endif /* USE_WIDEC */
-            do_print(printwin, list, start_print, end_print);
-        update_panels();
-        doupdate();
-
-        /* get user input */
-        ch = wgetch(printwin);
-        switch (ch) {
-            case KEY_DOWN:
-
-                if (list->len > 0) {
-                    hw = list->bot->data;
-                    vrmr_fatal_if_null(hw);
-
-                    if (end_print < hw->line_num) {
-                        start_print++;
-                        end_print++;
-                    }
-                }
-                break;
-
-            case KEY_UP:
-
-                if (list->len > 0) {
-                    if (start_print > 1) {
-                        start_print--;
-                        end_print--;
-                    }
-                }
-                break;
-
-            case KEY_PPAGE:
-
-                if (list->len > 0) {
-                    size_t up = (size_t)((height - 2) / 3);
-
-                    if (start_print > 1) {
-                        size_t max_up = start_print - 1;
-                        if (up > max_up)
-                            up = max_up;
-                        start_print -= up;
-                        end_print -= up;
-                    }
-                }
-                break;
-
-            case KEY_NPAGE:
-
-                if (list->len > 0) {
-                    size_t down = (size_t)((height - 2) / 3);
-
-                    hw = list->bot->data;
-                    vrmr_fatal_if_null(hw);
-
-                    if (end_print < hw->line_num) {
-                        size_t max_down = (size_t)hw->line_num - end_print;
-                        if (down > max_down)
-                            down = max_down;
-                        start_print += down;
-                        end_print += down;
-                    }
-                }
-
-                break;
-
-            default:
-
-                done = 1;
-                break;
-        }
+    (void)app;
+    (void)area;
+    getmaxyx(stdscr, max_height, max_width);
+    if (print_list_geometry(ctx, max_height, max_width) < 0) {
+        view->done = true;
+        return;
     }
 
-    del_panel(panel[0]);
-    del_panel(panel[1]);
-    destroy_win(printwin);
-    destroy_win(boxwin);
+    print_list_cleanup(ctx);
 
-    update_panels();
-    doupdate();
-    return;
+    if (ctx->wide) {
+#ifdef USE_WIDEC
+        set_wide_lines(ctx->list, ctx->width - 4);
+#endif
+    } else {
+        set_lines(ctx->list, (size_t)(ctx->width - 4));
+    }
+
+    size_t maxline = print_list_last_line(ctx->list, ctx->wide);
+    if (ctx->start_print < 1)
+        ctx->start_print = 1;
+    if (maxline > 0 && ctx->start_print > maxline)
+        ctx->start_print = maxline;
+    size_t rows = (ctx->height > 2) ? (size_t)(ctx->height - 2) : 1;
+    ctx->end_print = ctx->start_print + rows - 1;
+
+    ctx->boxwin = create_newwin(
+            ctx->height, ctx->width, ctx->starty, ctx->startx, ctx->title,
+            vccnf.color_win);
+    vrmr_fatal_if_null(ctx->boxwin);
+    ctx->panel_box = new_panel(ctx->boxwin);
+    vrmr_fatal_if_null(ctx->panel_box);
+    ctx->printwin = newwin(ctx->height - 2, ctx->width - 4, ctx->starty + 1,
+            ctx->startx + 2);
+    vrmr_fatal_if_null(ctx->printwin);
+    (void)wbkgd(ctx->printwin, vccnf.color_win);
+    ctx->panel_print = new_panel(ctx->printwin);
+    vrmr_fatal_if_null(ctx->panel_print);
+    keypad(ctx->printwin, TRUE);
+
+    size = StrLen(gettext("Press <F10> to close this window."));
+    mvwprintw(ctx->boxwin, ctx->height - 1, (int)(ctx->width - size) / 2,
+            " %s ", gettext("Press <F10> to close this window."));
+}
+
+static void print_list_draw(struct ui_view *view, struct ui_app *app)
+{
+    struct print_list_ctx *ctx = view->ctx;
+
+    (void)app;
+    if (ctx->printwin == NULL)
+        return;
+    (void)werase(ctx->printwin);
+    if (ctx->list->len == 0) {
+        wprintw(ctx->printwin,
+                gettext("The requested helptext was not found.\n"));
+    }
+#ifdef USE_WIDEC
+    if (ctx->wide)
+        do_wide_print(ctx->printwin, ctx->list, (int)ctx->start_print,
+                (int)ctx->end_print);
+    else
+#endif
+        do_print(ctx->printwin, ctx->list, ctx->start_print, ctx->end_print);
+}
+
+static int print_list_key(struct ui_view *view, struct ui_app *app, int ch)
+{
+    struct print_list_ctx *ctx = view->ctx;
+
+    (void)app;
+    switch (ch) {
+        case KEY_RESIZE:
+            break;
+        case KEY_DOWN:
+            if (ctx->list->len > 0) {
+                size_t maxline = print_list_last_line(ctx->list, ctx->wide);
+                if (maxline > 0 && ctx->end_print < maxline) {
+                    ctx->start_print++;
+                    ctx->end_print++;
+                }
+            }
+            break;
+        case KEY_UP:
+            if (ctx->list->len > 0 && ctx->start_print > 1) {
+                ctx->start_print--;
+                ctx->end_print--;
+            }
+            break;
+        case KEY_PPAGE: {
+            if (ctx->list->len > 0) {
+                size_t up = (size_t)((ctx->height - 2) / 3);
+                if (ctx->start_print > 1) {
+                    size_t max_up = ctx->start_print - 1;
+                    if (up > max_up)
+                        up = max_up;
+                    ctx->start_print -= up;
+                    ctx->end_print -= up;
+                }
+            }
+            break;
+        }
+        case KEY_NPAGE: {
+            if (ctx->list->len > 0) {
+                size_t down = (size_t)((ctx->height - 2) / 3);
+                size_t maxline = print_list_last_line(ctx->list, ctx->wide);
+                if (maxline > 0 && ctx->end_print < maxline) {
+                    size_t max_down = maxline - ctx->end_print;
+                    if (down > max_down)
+                        down = max_down;
+                    ctx->start_print += down;
+                    ctx->end_print += down;
+                }
+            }
+            break;
+        }
+        default:
+            view->done = true;
+            view->result = 0;
+            break;
+    }
+    return 0;
+}
+
+static WINDOW *print_list_focus(struct ui_view *view)
+{
+    struct print_list_ctx *ctx = view->ctx;
+
+    return ctx->printwin;
+}
+
+static const struct ui_topbar *print_list_topbar(struct ui_view *view)
+{
+    struct print_list_ctx *ctx = view->ctx;
+
+    if (ctx->mode != PRINT_MODE_ABOUT)
+        return NULL;
+    return &ctx->topbar;
+}
+
+static void print_list_destroy(struct ui_view *view)
+{
+    struct print_list_ctx *ctx = view->ctx;
+
+    if (ctx != NULL)
+        print_list_cleanup(ctx);
+}
+
+static const struct ui_view_ops print_list_ops = {
+    .name = "print-list",
+    .layout = print_list_layout,
+    .draw = print_list_draw,
+    .key = print_list_key,
+    .topbar = print_list_topbar,
+    .focus_win = print_list_focus,
+    .destroy = print_list_destroy,
+};
+
+static void print_list_modal(struct vrmr_list *list, const char *title,
+        enum print_list_mode mode, char utf8)
+{
+    struct ui_app *app = ui_app_current();
+    struct print_list_ctx ctx;
+    struct ui_view *view = NULL;
+
+    if (app == NULL || !app->initialized)
+        return;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.list = list;
+    ctx.title = title;
+    ctx.mode = mode;
+    ctx.utf8 = utf8;
+#ifdef USE_WIDEC
+    ctx.wide = (utf8 == UTF8_TRUE);
+#else
+    ctx.wide = false;
+#endif
+    ctx.start_print = 1;
+    ctx.end_print = 0;
+    if (mode == PRINT_MODE_ABOUT) {
+        ctx.keys[0] = "F10";
+        ctx.cmds[0] = gettext("back");
+        ctx.topbar.title = gettext("About");
+        ctx.topbar.keys = (const char **)ctx.keys;
+        ctx.topbar.cmds = (const char **)ctx.cmds;
+        ctx.topbar.n = 1;
+    }
+    view = ui_view_new(&print_list_ops, &ctx, UI_LAYER_MODAL);
+    (void)ui_app_modal_run(app, view);
+    print_list_cleanup(&ctx);
 }
 
 void print_help(const char *part)
 {
     struct vrmr_list HelpList;
-    int max_height = 0, max_width = 0, height = 0, width = 0, startx = 0,
-        starty = 0;
-
-    /* get screensize */
-    getmaxyx(stdscr, max_height, max_width);
-    width = 72;
-    height = max_height - 6;
-    startx = max_width - width - 5;
-    starty = 3;
-    if (help_clamp_geom(max_height, max_width, &height, &width, &starty,
-                &startx) < 0)
-        return;
 
 #ifdef USE_WIDEC
     if (utf8_mode == FALSE) {
 #endif /* USE_WIDEC */
-        /* read the helpfile */
         if (read_helpfile(&HelpList, part) < 0)
             return;
-        set_lines(&HelpList, (size_t)(width - 4));
-        print_list(&HelpList, gettext("Help"), height, width, starty, startx,
-                UTF8_FALSE);
+        print_list_modal(
+                &HelpList, gettext("Help"), PRINT_MODE_HELP, UTF8_FALSE);
         vrmr_list_cleanup(&HelpList);
 #ifdef USE_WIDEC
     } else {
@@ -768,18 +916,15 @@ void print_help(const char *part)
             vrmr_debug(NONE, "mbslen %" PRIuMAX, (uintmax_t) mbslen);
             return;
         }
-        /* convert the part name to a wchar_t string */
         mbstowcs(wpart, part, mbslen);
         vrmr_debug(
                 LOW, "part: %s, wpart %ls, %" PRIuMAX, part, wpart,
                 (uintmax_t) wsizeof(wpart));
 
-        /* read the helpfile */
         if (read_wide_helpfile(&HelpList, wpart) < 0)
             return;
-        set_wide_lines(&HelpList, width - 4);
-        print_list(&HelpList, gettext("Help"), height, width, starty, startx,
-                UTF8_TRUE);
+        print_list_modal(
+                &HelpList, gettext("Help"), PRINT_MODE_HELP, UTF8_TRUE);
         vrmr_list_cleanup(&HelpList);
     }
 #endif /* USE_WIDEC */
@@ -787,29 +932,14 @@ void print_help(const char *part)
 
 void print_status(void)
 {
-    int max_height = 0, max_width = 0, height = 0, width = 0, startx = 0,
-        starty = 0;
-
-    /* get screensize */
-    getmaxyx(stdscr, max_height, max_width);
-    width = 72;
-    height = max_height - 6;
-    startx = (max_width - width) / 2;
-    starty = 3;
-    if (help_clamp_geom(max_height, max_width, &height, &width, &starty,
-                &startx) < 0)
-        return;
-
     /* should not happen */
     if (vuurmuur_status.StatusList.len == 0) {
         (void)read_helpline(&vuurmuur_status.StatusList,
                 gettext("No problems were detected in the current setup.\n"));
     }
 
-    set_lines(&vuurmuur_status.StatusList, (size_t)(width - 4));
-    /* print the status list */
-    print_list(&vuurmuur_status.StatusList, gettext("Status"), height, width,
-            starty, startx, UTF8_FALSE);
+    print_list_modal(&vuurmuur_status.StatusList, gettext("Status"),
+            PRINT_MODE_STATUS, UTF8_FALSE);
 }
 
 void setup_statuslist(void)
@@ -842,27 +972,18 @@ void print_about(void)
         starty = 0;
     struct vrmr_list about_list;
 
-    /* top menu */
-    const char *key_choices[] = {"F10"};
-    int key_choices_n = 1;
-    const char *cmd_choices[] = {gettext("back")};
-    int cmd_choices_n = 1;
     char about_version_string[sizeof(version_string) + 16];
+
+    (void)max_height;
+    (void)max_width;
+    (void)height;
+    (void)width;
+    (void)startx;
+    (void)starty;
 
     /* create the about version string */
     snprintf(about_version_string, sizeof(about_version_string),
             "Version: %s\n", version_string);
-
-    /* get screensize */
-    getmaxyx(stdscr, max_height, max_width);
-
-    width = 72;
-    height = max_height - 8;
-    startx = (max_width - width) / 2;
-    starty = 4;
-    if (help_clamp_geom(max_height, max_width, &height, &width, &starty,
-                &startx) < 0)
-        return;
 
     vrmr_list_setup(&about_list, free_helpword);
 
@@ -929,13 +1050,8 @@ void print_about(void)
             "the latest information.\n");
     (void)read_helpline(&about_list, "\n");
 
-    set_lines(&about_list, (size_t)(width - 4));
-
-    draw_top_menu(top_win, gettext("About"), key_choices_n, key_choices,
-            cmd_choices_n, cmd_choices);
-    /* print the status list */
-    print_list(&about_list, gettext("About"), height, width, starty, startx,
-            UTF8_FALSE);
+    print_list_modal(
+            &about_list, gettext("About"), PRINT_MODE_ABOUT, UTF8_FALSE);
 
     vrmr_list_cleanup(&about_list);
 }

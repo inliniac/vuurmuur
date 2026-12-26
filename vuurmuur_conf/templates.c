@@ -33,36 +33,84 @@
 
     returns 1 if yes, 0 if no
 */
-int confirm(const char *title, const char *text, chtype forecolor,
-        chtype backcolor, int def)
-{
-    int retval = 0;
+struct confirm_ctx {
+    const char *title;
+    const char *text;
+    chtype forecolor;
+    chtype backcolor;
+    int selected;
+    int retval;
     ITEM **menu_items;
+    size_t n_choices;
     MENU *confirm_menu;
-    PANEL *my_panels[1];
-    WINDOW *confirm_win, *dw;
-    ITEM *cur;
-
-    int height = 7, width = 25, startx = 5, starty = 5, max_x = 0, max_y = 0;
-    const char *choices[] = {STR_YES, STR_NO};
-
-    size_t n_choices = 2, i = 0;
-
-    int ch, quit = 0;
-
+    WINDOW *confirm_win;
+    WINDOW *dw;
+    PANEL *panel;
     char *print_title;
+};
 
-    /* safety */
-    vrmr_fatal_if_null(title);
-    vrmr_fatal_if_null(text);
+static void confirm_cleanup(struct confirm_ctx *ctx)
+{
+    size_t i = 0;
 
-    if (width - 4 < (int)StrLen(text))
-        width = (int)StrLen(text) + 4;
-    if (width - 6 < (int)StrLen(title))
-        width = (int)StrLen(title) + 6;
+    if (ctx->confirm_menu != NULL) {
+        (void)unpost_menu(ctx->confirm_menu);
+        (void)free_menu(ctx->confirm_menu);
+        ctx->confirm_menu = NULL;
+    }
+    if (ctx->menu_items != NULL) {
+        for (i = 0; i < ctx->n_choices; i++) {
+            if (ctx->menu_items[i] != NULL)
+                (void)free_item(ctx->menu_items[i]);
+        }
+        free(ctx->menu_items);
+        ctx->menu_items = NULL;
+    }
+    if (ctx->panel != NULL) {
+        (void)del_panel(ctx->panel);
+        ctx->panel = NULL;
+    }
+    if (ctx->dw != NULL) {
+        (void)ui_delwin(ctx->dw);
+        ctx->dw = NULL;
+    }
+    if (ctx->confirm_win != NULL) {
+        (void)ui_delwin(ctx->confirm_win);
+        ctx->confirm_win = NULL;
+    }
+    free(ctx->print_title);
+    ctx->print_title = NULL;
+}
+
+static void confirm_layout(struct ui_view *view, struct ui_app *app,
+        struct ui_rect area)
+{
+    struct confirm_ctx *ctx = view->ctx;
+    const char *choices[] = {STR_YES, STR_NO};
+    int height = 7, width = 25, startx = 5, starty = 5, max_x = 0, max_y = 0;
+    size_t i = 0;
+
+    (void)app;
+    (void)area;
+    if (ctx->confirm_menu != NULL) {
+        ITEM *cur = current_item(ctx->confirm_menu);
+        if (cur != NULL) {
+            int idx = item_index(cur);
+            if (idx >= 0 && (size_t)idx < ctx->n_choices)
+                ctx->selected = idx;
+        }
+    }
+    confirm_cleanup(ctx);
+
+    if (width - 4 < (int)StrLen(ctx->text))
+        width = (int)StrLen(ctx->text) + 4;
+    if (width - 6 < (int)StrLen(ctx->title))
+        width = (int)StrLen(ctx->title) + 6;
     getmaxyx(stdscr, max_y, max_x);
-    if (max_x < 1 || max_y < 1)
-        return (retval);
+    if (max_x < 1 || max_y < 1) {
+        view->done = true;
+        return;
+    }
     if (width > max_x)
         width = max_x;
     if (height > max_y)
@@ -71,195 +119,261 @@ int confirm(const char *title, const char *text, chtype forecolor,
         height = (max_y < 4) ? max_y : 4;
     startx = (max_x - width) / 2;
     starty = (max_y - height) / 2;
-    if (startx < 0)
-        startx = 0;
-    if (starty < 0)
-        starty = 0;
+    if (startx < 0) startx = 0;
+    if (starty < 0) starty = 0;
 
-    print_title = malloc(StrMemLen(title) + 3);
-    vrmr_fatal_alloc("malloc", print_title);
-    snprintf(print_title, StrMemLen(title) + 3, " %s ", title);
+    ctx->print_title = malloc(StrMemLen(ctx->title) + 3);
+    vrmr_fatal_alloc("malloc", ctx->print_title);
+    (void)snprintf(ctx->print_title, StrMemLen(ctx->title) + 3, " %s ",
+            ctx->title);
 
-    menu_items = (ITEM **)calloc(n_choices + 1, sizeof(ITEM *));
-    vrmr_fatal_alloc("calloc", menu_items);
-    for (i = 0; i < n_choices; ++i) {
-        menu_items[i] = new_item(choices[i], NULL);
+    ctx->n_choices = 2;
+    ctx->menu_items = calloc(ctx->n_choices + 1, sizeof(ITEM *));
+    vrmr_fatal_alloc("calloc", ctx->menu_items);
+    for (i = 0; i < ctx->n_choices; ++i)
+        ctx->menu_items[i] = new_item(choices[i], NULL);
+    ctx->menu_items[ctx->n_choices] = NULL;
+    ctx->confirm_menu = new_menu((ITEM **)ctx->menu_items);
+    vrmr_fatal_if_null(ctx->confirm_menu);
+    ctx->confirm_win = newwin(height, width, starty, startx);
+    if (ctx->confirm_win == NULL) {
+        confirm_cleanup(ctx);
+        view->done = true;
+        return;
     }
-    menu_items[n_choices] = (ITEM *)NULL;
-    confirm_menu = new_menu((ITEM **)menu_items);
-    vrmr_fatal_if_null(confirm_menu);
-    confirm_win = newwin(height, width, starty, startx);
-    if (confirm_win == NULL) {
-        free(print_title);
-        free_menu(confirm_menu);
-        for (i = 0; i < n_choices; ++i)
-            free_item(menu_items[i]);
-        free(menu_items);
-        return (retval);
-    }
-    wbkgd(confirm_win, backcolor);
-    keypad(confirm_win, TRUE);
-    wrefresh(confirm_win);
-    my_panels[0] = new_panel(confirm_win);
-    set_menu_win(confirm_menu, confirm_win);
+    (void)wbkgd(ctx->confirm_win, ctx->backcolor);
+    keypad(ctx->confirm_win, TRUE);
+    ctx->panel = new_panel(ctx->confirm_win);
+    set_menu_win(ctx->confirm_menu, ctx->confirm_win);
     int dw_h = height - 4, dw_w = 10, dw_y = 4, dw_x = (width) / 2 - 5;
     if (dw_h < 1) dw_h = 1;
     if (dw_y + dw_h > height) dw_y = height > dw_h ? height - dw_h : 0;
     if (dw_x < 0) dw_x = 0;
     if (dw_x + dw_w > width) dw_w = width - dw_x;
     if (dw_w < 1) dw_w = 1;
-    dw = derwin(confirm_win, dw_h, dw_w, dw_y, dw_x);
-    if (dw == NULL) {
-        del_panel(my_panels[0]);
-        destroy_win(confirm_win);
-        free_menu(confirm_menu);
-        for (i = 0; i < n_choices; ++i)
-            free_item(menu_items[i]);
-        free(menu_items);
-        free(print_title);
-        return (retval);
+    ctx->dw = derwin(ctx->confirm_win, dw_h, dw_w, dw_y, dw_x);
+    if (ctx->dw == NULL) {
+        confirm_cleanup(ctx);
+        view->done = true;
+        return;
     }
-    set_menu_sub(confirm_menu, dw);
-    set_menu_format(confirm_menu, height - 4, 2);
-    box(confirm_win, 0, 0);
-    print_in_middle(confirm_win, 0, 0, width, print_title, backcolor);
-    print_in_middle(confirm_win, 2, 0, width, text, backcolor);
-    set_menu_back(confirm_menu, backcolor);
-    set_menu_fore(confirm_menu, forecolor);
-    post_menu(confirm_menu);
+    set_menu_sub(ctx->confirm_menu, ctx->dw);
+    set_menu_format(ctx->confirm_menu, height - 4, 2);
+    (void)box(ctx->confirm_win, 0, 0);
+    print_in_middle(ctx->confirm_win, 0, 0, width, ctx->print_title,
+            ctx->backcolor);
+    print_in_middle(ctx->confirm_win, 2, 0, width, ctx->text,
+            ctx->backcolor);
+    set_menu_back(ctx->confirm_menu, ctx->backcolor);
+    set_menu_fore(ctx->confirm_menu, ctx->forecolor);
+    post_menu(ctx->confirm_menu);
+    if (ctx->selected >= 0 && (size_t)ctx->selected < ctx->n_choices)
+        (void)set_current_item(ctx->confirm_menu,
+                ctx->menu_items[ctx->selected]);
+}
 
-    /* set the cursor to the 'no' position */
-    if (!def) {
-        menu_driver(confirm_menu, REQ_RIGHT_ITEM);
-    }
-    update_panels();
-    doupdate();
+static int confirm_key(struct ui_view *view, struct ui_app *app, int ch)
+{
+    struct confirm_ctx *ctx = view->ctx;
 
-    while (quit == 0) {
-        ch = wgetch(confirm_win);
-        switch (ch) {
-            case KEY_DOWN:
-                menu_driver(confirm_menu, REQ_LEFT_ITEM);
-                break;
-            case KEY_UP:
-                menu_driver(confirm_menu, REQ_RIGHT_ITEM);
-                break;
-            case KEY_LEFT:
-                menu_driver(confirm_menu, REQ_LEFT_ITEM);
-                break;
-            case KEY_RIGHT:
-                menu_driver(confirm_menu, REQ_RIGHT_ITEM);
-                break;
-
-            case 10: // enter
-            {
-                cur = current_item(confirm_menu);
-                vrmr_fatal_if_null(cur);
-                if (strcmp((char *)item_name(cur), STR_YES) == 0) {
-                    retval = 1;
-                }
-                quit = 1;
-                break;
-            }
-
-            case 'y':
-            case 'Y':
-                retval = 1;
-                quit = 1;
-                break;
-
-            case 'n':
-            case 'N':
-                retval = 0;
-                quit = 1;
-                break;
-
-            case 27:
-            case KEY_F(10):
-            case 'q':
-            case 'Q':
-                quit = 1;
-                break;
+    (void)app;
+    switch (ch) {
+        case KEY_DOWN:
+            menu_driver(ctx->confirm_menu, REQ_LEFT_ITEM);
+            break;
+        case KEY_UP:
+            menu_driver(ctx->confirm_menu, REQ_RIGHT_ITEM);
+            break;
+        case KEY_LEFT:
+            menu_driver(ctx->confirm_menu, REQ_LEFT_ITEM);
+            break;
+        case KEY_RIGHT:
+            menu_driver(ctx->confirm_menu, REQ_RIGHT_ITEM);
+            break;
+        case 10: {
+            ITEM *cur = current_item(ctx->confirm_menu);
+            vrmr_fatal_if_null(cur);
+            ctx->retval = strcmp((char *)item_name(cur), STR_YES) == 0;
+            view->result = ctx->retval;
+            view->done = true;
+            break;
         }
+        case 'y':
+        case 'Y':
+            ctx->retval = 1;
+            view->result = 1;
+            view->done = true;
+            break;
+        case 'n':
+        case 'N':
+            ctx->retval = 0;
+            view->result = 0;
+            view->done = true;
+            break;
+        case 27:
+        case KEY_F(10):
+        case 'q':
+        case 'Q':
+            ctx->retval = 0;
+            view->result = 0;
+            view->done = true;
+            break;
+        case KEY_RESIZE:
+            break;
     }
+    return 0;
+}
 
-    unpost_menu(confirm_menu);
-    free_menu(confirm_menu);
-    for (i = 0; i < n_choices; ++i)
-        free_item(menu_items[i]);
-    free(menu_items);
-    destroy_win(dw);
-    del_panel(my_panels[0]);
-    destroy_win(confirm_win);
-    free(print_title);
-    update_panels();
-    doupdate();
-    return (retval);
+static WINDOW *confirm_focus(struct ui_view *view)
+{
+    struct confirm_ctx *ctx = view->ctx;
+
+    return ctx->confirm_win;
+}
+
+static void confirm_destroy(struct ui_view *view)
+{
+    struct confirm_ctx *ctx = view->ctx;
+
+    if (ctx != NULL)
+        confirm_cleanup(ctx);
+}
+
+static const struct ui_view_ops confirm_ops = {
+    .name = "confirm",
+    .layout = confirm_layout,
+    .key = confirm_key,
+    .focus_win = confirm_focus,
+    .destroy = confirm_destroy,
+};
+
+int confirm(const char *title, const char *text, chtype forecolor,
+        chtype backcolor, int def)
+{
+    struct ui_app *app = ui_app_current();
+    struct confirm_ctx ctx;
+    struct ui_view *view = NULL;
+
+    vrmr_fatal_if_null(title);
+    vrmr_fatal_if_null(text);
+    if (app == NULL || !app->initialized)
+        return 0;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.title = title;
+    ctx.text = text;
+    ctx.forecolor = forecolor;
+    ctx.backcolor = backcolor;
+    ctx.selected = def ? 0 : 1;
+    view = ui_view_new(&confirm_ops, &ctx, UI_LAYER_MODAL);
+    (void)ui_app_modal_run(app, view);
+    confirm_cleanup(&ctx);
+    return ctx.retval;
 }
 
 int input_box_cancelled = 0;
 
-char *input_box(size_t length, const char *title, const char *description)
-{
-    WINDOW *ib_win = NULL;
-    PANEL *my_panels[1];
+struct input_box_ctx {
+    size_t length;
+    const char *title;
+    const char *description;
+    char *edit;
+    char *result;
+    bool cancelled;
     FIELD **fields;
-    FORM *my_form = NULL;
-    int height, width, startx, starty, max_height, max_width, ch = 0, rows,
-                                                              cols, quit = 0, i;
-    int cancelled = 0;
-    char *result_ptr = NULL, *temp_ptr = NULL;
+    FIELD *field;
+    FORM *form;
+    WINDOW *ib_win;
+    WINDOW *sub;
+    PANEL *panel;
+};
 
-    input_box_cancelled = 1;
-
-    /* create a buffer with the size of 'length' */
-    if (!(temp_ptr = malloc(length))) {
-        vrmr_error(-1, VR_ERR, gettext("malloc failed: %s"), strerror(errno));
-        return (NULL);
+static void input_box_cleanup(struct input_box_ctx *ctx)
+{
+    if (ctx->form != NULL) {
+        (void)unpost_form(ctx->form);
+        (void)free_form(ctx->form);
+        ctx->form = NULL;
     }
+    if (ctx->fields != NULL) {
+        if (ctx->fields[0] != NULL)
+            (void)free_field(ctx->fields[0]);
+        free(ctx->fields);
+        ctx->fields = NULL;
+        ctx->field = NULL;
+    }
+    if (ctx->sub != NULL) {
+        (void)ui_delwin(ctx->sub);
+        ctx->sub = NULL;
+    }
+    if (ctx->panel != NULL) {
+        (void)del_panel(ctx->panel);
+        ctx->panel = NULL;
+    }
+    if (ctx->ib_win != NULL) {
+        (void)ui_delwin(ctx->ib_win);
+        ctx->ib_win = NULL;
+    }
+}
 
-    // set the window size
+static void input_box_capture(struct input_box_ctx *ctx)
+{
+    if (ctx->form != NULL)
+        (void)form_driver_wrap(ctx->form, REQ_VALIDATION);
+    if (ctx->field != NULL) {
+        const char *buf = field_buffer(ctx->field, 0);
+        if (buf != NULL)
+            (void)strlcpy(ctx->edit, buf, ctx->length + 1);
+    }
+}
+
+static void input_box_layout(struct ui_view *view, struct ui_app *app,
+        struct ui_rect area)
+{
+    struct input_box_ctx *ctx = view->ctx;
+    int height, width, startx, starty, max_height, max_width, rows, cols;
+
+    (void)app;
+    (void)area;
+    input_box_capture(ctx);
+    input_box_cleanup(ctx);
+
     getmaxyx(stdscr, max_height, max_width);
     if (max_height < 4 || max_width < 4) {
-        free(temp_ptr);
-        return NULL;
+        view->done = true;
+        return;
     }
     height = 8;
     if (height > max_height)
         height = max_height;
-    if (length < 16) {
-        width = 37; // minimum TODO: why 37?
+    if (ctx->length < 16) {
+        width = 37;
     } else {
-        width = (int)length + 8;
-        if ((int)StrLen(title) + 8 > width)
-            width = (int)StrLen(title) + 8;
-        if ((int)StrLen(description) + 8 > width)
-            width = (int)StrLen(description) + 8;
+        width = (int)ctx->length + 8;
+        if ((int)StrLen(ctx->title) + 8 > width)
+            width = (int)StrLen(ctx->title) + 8;
+        if ((int)StrLen(ctx->description) + 8 > width)
+            width = (int)StrLen(ctx->description) + 8;
     }
     if (width > max_width)
         width = max_width;
     if (width < 4)
         width = 4;
-    // print on the centre of the screen
     starty = (max_height - height) / 2;
     startx = (max_width - width) / 2;
-    if (starty < 0)
-        starty = 0;
-    if (startx < 0)
-        startx = 0;
+    if (starty < 0) starty = 0;
+    if (startx < 0) startx = 0;
 
-    // create window
-    ib_win = create_newwin(
-            height, width, starty, startx, title, vccnf.color_win);
-    if (ib_win == NULL) {
-        free(temp_ptr);
-        return NULL;
+    ctx->ib_win = create_newwin(
+            height, width, starty, startx, ctx->title, vccnf.color_win);
+    if (ctx->ib_win == NULL) {
+        view->done = true;
+        return;
     }
-    my_panels[0] = new_panel(ib_win);
-    fields = (FIELD **)calloc(1 + 1, sizeof(FIELD *));
-    vrmr_fatal_alloc("calloc", fields);
-    int field_w = (int)length - 1;
-    int field_x = (int)(((width - (int)length) / 2) - 2);
+    ctx->panel = new_panel(ctx->ib_win);
+    ctx->fields = calloc(1 + 1, sizeof(FIELD *));
+    vrmr_fatal_alloc("calloc", ctx->fields);
+    int field_w = (int)ctx->length - 1;
+    int field_x = (int)(((width - (int)ctx->length) / 2) - 2);
     if (field_w > width - 6)
         field_w = width - 6;
     if (field_w < 1)
@@ -270,109 +384,206 @@ char *input_box(size_t length, const char *title, const char *description)
         field_x = width - 2 - field_w;
     if (field_x < 1)
         field_x = 1;
-    fields[0] = new_field_wrap(1, field_w, 3, field_x, 0, 0);
-    set_field_back(fields[0], vccnf.color_win_rev);
-    field_opts_off(fields[0], O_AUTOSKIP);
-    set_field_status(fields[0], FALSE);
-    my_form = new_form(fields);
-    scale_form(my_form, &rows, &cols);
-    keypad(ib_win, TRUE);
-    set_form_win(my_form, ib_win);
-    set_form_sub(my_form, derwin(ib_win, rows, cols, 1, 2));
-    post_form(my_form);
+    ctx->fields[0] = new_field_wrap(1, field_w, 3, field_x, 0, 0);
+    ctx->field = ctx->fields[0];
+    set_field_back(ctx->field, vccnf.color_win_rev);
+    field_opts_off(ctx->field, O_AUTOSKIP);
+    set_field_status(ctx->field, FALSE);
+    set_field_buffer_wrap(ctx->field, 0, ctx->edit);
+    ctx->form = new_form(ctx->fields);
+    scale_form(ctx->form, &rows, &cols);
+    keypad(ctx->ib_win, TRUE);
+    set_form_win(ctx->form, ctx->ib_win);
+    ctx->sub = derwin(ctx->ib_win, rows, cols, 1, 2);
+    vrmr_fatal_if_null(ctx->sub);
+    set_form_sub(ctx->form, ctx->sub);
+    (void)post_form(ctx->form);
+    (void)set_current_field(ctx->form, ctx->field);
 
     if (height > 3)
-        mvwprintw(ib_win, 2, 4 < width ? 4 : 0, "%.*s", width - 5 < 0 ? 0 : width - 5, description);
+        mvwprintw(ctx->ib_win, 2, 4 < width ? 4 : 0, "%.*s",
+                width - 5 < 0 ? 0 : width - 5, ctx->description);
     if (height > 6)
-        mvwprintw(ib_win, 6, 4 < width ? 4 : 0, "%.*s", width - 5 < 0 ? 0 : width - 5, gettext("Note: whitespaces not allowed."));
+        mvwprintw(ctx->ib_win, 6, 4 < width ? 4 : 0, "%.*s",
+                width - 5 < 0 ? 0 : width - 5,
+                gettext("Note: whitespaces not allowed."));
+}
 
-    update_panels();
-    doupdate();
+static void input_box_commit(struct input_box_ctx *ctx)
+{
+    char *temp_ptr = NULL;
+    int i = 0;
 
-    while (quit == 0) {
-        ch = wgetch(ib_win);
-        switch (ch) {
-            case 27:
-            case KEY_F(10):
-                cancelled = 1;
-                quit = 1;
-                break;
-            case 10: // enter
-                // Go to next field
-                form_driver_wrap(my_form, REQ_NEXT_FIELD);
-                form_driver_wrap(my_form, REQ_END_LINE);
-                quit = 1;
-                break;
-            case KEY_BACKSPACE:
-            case 127:
-                if (form_driver_wrap(my_form, REQ_PREV_CHAR) == E_OK)
-                    form_driver_wrap(my_form, REQ_DEL_CHAR);
-                break;
-            case KEY_DC:
-                form_driver_wrap(my_form, REQ_DEL_CHAR);
-                break;
-            default:
-                // If this is a normal character, it gets printed
-                form_driver_wrap(my_form, ch);
-                break;
-        }
-    }
-
-    // status_print(status_win, "data: '%s' (%d)", field_buffer(fields[0], 0),
-    // length);
-    if (cancelled)
-        goto end;
+    if (ctx->cancelled)
+        return;
     input_box_cancelled = 0;
-    (void)strlcpy(temp_ptr, field_buffer(fields[0], 0), length);
-
-    // get the length of the entry
-    i = strlen(temp_ptr);
+    input_box_capture(ctx);
+    temp_ptr = strdup(ctx->edit);
+    if (temp_ptr == NULL) {
+        vrmr_error(-1, VR_ERR, gettext("malloc failed: %s"),
+                strerror(errno));
+        return;
+    }
+    i = (int)strlen(temp_ptr);
     while (i--) {
-        if (isspace(temp_ptr[i]))
+        if (isspace((unsigned char)temp_ptr[i]))
             temp_ptr[i] = '\0';
         else
             break;
     }
-
-    if (!(result_ptr = strdup(temp_ptr))) {
-        vrmr_error(-1, VR_ERR, gettext("malloc failed: %s"), strerror(errno));
-        goto end;
+    ctx->result = strdup(temp_ptr);
+    if (ctx->result == NULL) {
+        vrmr_error(-1, VR_ERR, gettext("malloc failed: %s"),
+                strerror(errno));
+    } else if (ctx->result[0] == '\0') {
+        free(ctx->result);
+        ctx->result = NULL;
     }
-
-    if (result_ptr[0] == '\0') {
-        free(result_ptr);
-        result_ptr = NULL;
-    }
-
-end:
     free(temp_ptr);
-    unpost_form(my_form);
-    free_form(my_form);
-    free_field(fields[0]);
-    free(fields);
-    del_panel(my_panels[0]);
-    destroy_win(ib_win);
-    update_panels();
-    doupdate();
-    return (result_ptr);
 }
 
-int vuumuurconf_print_warning(const char *title, char *fmt, ...)
+static int input_box_key(struct ui_view *view, struct ui_app *app, int ch)
 {
-    va_list ap;
-    char long_str[512] = "";
+    struct input_box_ctx *ctx = view->ctx;
 
-    WINDOW *err_win = NULL, *print_err_win = NULL;
-    PANEL *my_panels[1];
-    int height = 8, width, startx, starty, max_height, max_width;
+    (void)app;
+    switch (ch) {
+        case 27:
+        case KEY_F(10):
+            ctx->cancelled = true;
+            input_box_cancelled = 1;
+            view->done = true;
+            break;
+        case 10:
+            form_driver_wrap(ctx->form, REQ_NEXT_FIELD);
+            form_driver_wrap(ctx->form, REQ_END_LINE);
+            input_box_commit(ctx);
+            view->done = true;
+            break;
+        case KEY_BACKSPACE:
+        case 127:
+            if (form_driver_wrap(ctx->form, REQ_PREV_CHAR) == E_OK)
+                form_driver_wrap(ctx->form, REQ_DEL_CHAR);
+            break;
+        case KEY_DC:
+            form_driver_wrap(ctx->form, REQ_DEL_CHAR);
+            break;
+        case KEY_RESIZE:
+            break;
+        default:
+            form_driver_wrap(ctx->form, ch);
+            break;
+    }
+    return 0;
+}
 
-    // coverity[uninit:FALSE] false positive: va_start initializes ap
-    va_start(ap, fmt);
-    vsnprintf(long_str, sizeof(long_str), fmt, ap);
-    va_end(ap);
+static void input_box_cursor(struct ui_view *view, struct ui_app *app)
+{
+    struct input_box_ctx *ctx = view->ctx;
 
+    (void)app;
+    if (ctx->form != NULL)
+        pos_form_cursor(ctx->form);
+}
+
+static WINDOW *input_box_focus(struct ui_view *view)
+{
+    struct input_box_ctx *ctx = view->ctx;
+
+    return ctx->ib_win;
+}
+
+static void input_box_destroy(struct ui_view *view)
+{
+    struct input_box_ctx *ctx = view->ctx;
+
+    if (ctx != NULL) {
+        input_box_capture(ctx);
+        input_box_cleanup(ctx);
+    }
+}
+
+static const struct ui_view_ops input_box_ops = {
+    .name = "input-box",
+    .layout = input_box_layout,
+    .key = input_box_key,
+    .cursor = input_box_cursor,
+    .focus_win = input_box_focus,
+    .destroy = input_box_destroy,
+};
+
+char *input_box(size_t length, const char *title, const char *description)
+{
+    struct ui_app *app = ui_app_current();
+    struct input_box_ctx ctx;
+    struct ui_view *view = NULL;
+    char *result = NULL;
+
+    if (app == NULL || !app->initialized)
+        return NULL;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.length = length;
+    ctx.title = title;
+    ctx.description = description;
+    ctx.edit = calloc(1, length + 2);
+    if (ctx.edit == NULL) {
+        vrmr_error(-1, VR_ERR, gettext("malloc failed: %s"),
+                strerror(errno));
+        return NULL;
+    }
+    input_box_cancelled = 1;
+    view = ui_view_new(&input_box_ops, &ctx, UI_LAYER_MODAL);
+    (void)ui_app_modal_run(app, view);
+    result = ctx.result;
+    free(ctx.edit);
+    return result;
+}
+
+struct msg_ctx {
+    char long_str[512];
+    char full[640];
+    const char *title;
+    bool is_error;
+    WINDOW *err_win;
+    WINDOW *print_err_win;
+    PANEL *err_panel;
+    PANEL *print_panel;
+};
+
+static void msg_cleanup(struct msg_ctx *ctx)
+{
+    if (ctx->print_panel != NULL) {
+        (void)del_panel(ctx->print_panel);
+        ctx->print_panel = NULL;
+    }
+    if (ctx->err_panel != NULL) {
+        (void)del_panel(ctx->err_panel);
+        ctx->err_panel = NULL;
+    }
+    if (ctx->print_err_win != NULL) {
+        (void)ui_delwin(ctx->print_err_win);
+        ctx->print_err_win = NULL;
+    }
+    if (ctx->err_win != NULL) {
+        (void)ui_delwin(ctx->err_win);
+        ctx->err_win = NULL;
+    }
+}
+
+static void msg_layout(struct ui_view *view, struct ui_app *app,
+        struct ui_rect area)
+{
+    struct msg_ctx *ctx = view->ctx;
+    int height = 8, width = 0, startx, starty, max_height, max_width;
+
+    (void)app;
+    (void)area;
+    msg_cleanup(ctx);
     getmaxyx(stdscr, max_height, max_width);
-    width = (int)StrLen(long_str) + 15;
+    if (ctx->is_error)
+        width = (int)StrLen(ctx->long_str) + 13;
+    else
+        width = (int)StrLen(ctx->long_str) + 15;
     if (width > max_width - 4)
         width = max_width - 4;
     if (width < 12)
@@ -383,18 +594,20 @@ int vuumuurconf_print_warning(const char *title, char *fmt, ...)
         height = max_height;
     if (height < 5)
         height = 5;
-    if (max_height < 5 || max_width < 10)
-        return (0);
+    if (max_height < 5 || max_width < 10) {
+        view->done = true;
+        return;
+    }
     starty = (max_height - height) / 2;
     startx = (max_width - width) / 2;
-    if (startx < 0)
-        startx = 0;
-    if (starty < 0)
-        starty = 0;
-    err_win = create_newwin(
-            height, width, starty, startx, title, vccnf.color_win);
-    if (err_win == NULL)
-        return (0);
+    if (startx < 0) startx = 0;
+    if (starty < 0) starty = 0;
+    ctx->err_win = create_newwin(height, width, starty, startx, ctx->title,
+            ctx->is_error ? (vccnf.color_win_warn | A_BOLD) : vccnf.color_win);
+    if (ctx->err_win == NULL) {
+        view->done = true;
+        return;
+    }
     int pew_h = height - 4, pew_w = width - 6;
     if (pew_h < 1) pew_h = 1;
     if (pew_w < 1) pew_w = 1;
@@ -404,96 +617,97 @@ int vuumuurconf_print_warning(const char *title, char *fmt, ...)
     if (pew_x + pew_w > max_width) pew_x = max_width - pew_w;
     if (pew_y < 0) pew_y = 0;
     if (pew_x < 0) pew_x = 0;
-    print_err_win = newwin(pew_h, pew_w, pew_y, pew_x);
-    if (print_err_win == NULL) {
-        destroy_win(err_win);
-        return (0);
+    ctx->print_err_win = newwin(pew_h, pew_w, pew_y, pew_x);
+    if (ctx->print_err_win == NULL) {
+        msg_cleanup(ctx);
+        view->done = true;
+        return;
     }
-    wbkgd(print_err_win, vccnf.color_win);
-    my_panels[0] = new_panel(err_win);
-    keypad(err_win, TRUE);
-    wprintw(print_err_win, "%s: %s", gettext("Warning"), long_str);
-    mvwprintw(err_win, height - 2, 2, gettext("Press any key to continue..."));
-    update_panels();
-    doupdate();
+    (void)wbkgd(ctx->print_err_win,
+            ctx->is_error ? (vccnf.color_win_warn | A_BOLD) : vccnf.color_win);
+    ctx->err_panel = new_panel(ctx->err_win);
+    ctx->print_panel = new_panel(ctx->print_err_win);
+    (void)keypad(ctx->print_err_win, TRUE);
+    (void)wprintw(ctx->print_err_win, "%s", ctx->full);
+    mvwprintw(ctx->err_win, height - 2, 2,
+            gettext("Press any key to continue..."));
+}
 
-    (void)wgetch(print_err_win);
+static int msg_key(struct ui_view *view, struct ui_app *app, int ch)
+{
+    (void)app;
+    if (ch == KEY_RESIZE)
+        return 0;
+    view->result = 0;
+    view->done = true;
+    return 0;
+}
 
-    del_panel(my_panels[0]);
-    destroy_win(print_err_win);
-    destroy_win(err_win);
-    update_panels();
-    doupdate();
-    return (0);
+static WINDOW *msg_focus(struct ui_view *view)
+{
+    struct msg_ctx *ctx = view->ctx;
+
+    return ctx->print_err_win;
+}
+
+static void msg_destroy(struct ui_view *view)
+{
+    struct msg_ctx *ctx = view->ctx;
+
+    if (ctx != NULL)
+        msg_cleanup(ctx);
+}
+
+static const struct ui_view_ops msg_ops = {
+    .name = "message",
+    .layout = msg_layout,
+    .key = msg_key,
+    .focus_win = msg_focus,
+    .destroy = msg_destroy,
+};
+
+int vuumuurconf_print_warning(const char *title, char *fmt, ...)
+{
+    struct ui_app *app = ui_app_current();
+    struct msg_ctx ctx;
+    va_list ap;
+
+    if (app == NULL || !app->initialized)
+        return 0;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.title = title;
+    ctx.is_error = false;
+    va_start(ap, fmt);
+    (void)vsnprintf(ctx.long_str, sizeof(ctx.long_str), fmt, ap);
+    va_end(ap);
+    (void)snprintf(ctx.full, sizeof(ctx.full), "%s: %s",
+            gettext("Warning"), ctx.long_str);
+    (void)ui_app_modal_run(
+            app, ui_view_new(&msg_ops, &ctx, UI_LAYER_MODAL));
+    msg_cleanup(&ctx);
+    return 0;
 }
 
 int vuumuurconf_print_error(int error_no, const char *title, char *fmt, ...)
 {
+    struct ui_app *app = ui_app_current();
+    struct msg_ctx ctx;
     va_list ap;
-    char long_str[512] = "";
-    WINDOW *err_win = NULL, *print_err_win = NULL;
-    PANEL *my_panels[1];
-    int height = 8, width, startx, starty, max_height, max_width;
 
-    // coverity[uninit:FALSE] false positive: va_start initializes ap
+    if (app == NULL || !app->initialized)
+        return 0;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.title = title;
+    ctx.is_error = true;
     va_start(ap, fmt);
-    vsnprintf(long_str, sizeof(long_str), fmt, ap);
+    (void)vsnprintf(ctx.long_str, sizeof(ctx.long_str), fmt, ap);
     va_end(ap);
-
-    getmaxyx(stdscr, max_height, max_width);
-    width = (int)StrLen(long_str) + 13;
-    if (width > max_width - 4)
-        width = max_width - 4;
-    if (width < 12)
-        width = 12;
-    if (width > max_width)
-        width = max_width;
-    if (height > max_height)
-        height = max_height;
-    if (height < 5)
-        height = 5;
-    if (max_height < 5 || max_width < 10)
-        return (0);
-    starty = (max_height - height) / 2;
-    startx = (max_width - width) / 2;
-    if (startx < 0)
-        startx = 0;
-    if (starty < 0)
-        starty = 0;
-    err_win = create_newwin(height, width, starty, startx, title,
-            vccnf.color_win_warn | A_BOLD);
-    if (err_win == NULL)
-        return (0);
-    int pew_h = height - 4, pew_w = width - 6;
-    if (pew_h < 1) pew_h = 1;
-    if (pew_w < 1) pew_w = 1;
-    int pew_y = starty + 2;
-    int pew_x = startx + 3;
-    if (pew_y + pew_h > max_height) pew_y = max_height - pew_h;
-    if (pew_x + pew_w > max_width) pew_x = max_width - pew_w;
-    if (pew_y < 0) pew_y = 0;
-    if (pew_x < 0) pew_x = 0;
-    print_err_win = newwin(pew_h, pew_w, pew_y, pew_x);
-    if (print_err_win == NULL) {
-        destroy_win(err_win);
-        return (0);
-    }
-    wbkgd(print_err_win, vccnf.color_win_warn | A_BOLD);
-    my_panels[0] = new_panel(err_win);
-    keypad(err_win, TRUE);
-    wprintw(print_err_win, "%s: %s (%d)", gettext("Error"), long_str, error_no);
-    mvwprintw(err_win, height - 2, 2, gettext("Press any key to continue..."));
-    update_panels();
-    doupdate();
-
-    (void)wgetch(print_err_win);
-
-    del_panel(my_panels[0]);
-    destroy_win(print_err_win);
-    destroy_win(err_win);
-    update_panels();
-    doupdate();
-    return (0);
+    (void)snprintf(ctx.full, sizeof(ctx.full), "%s: %s (%d)",
+            gettext("Error"), ctx.long_str, error_no);
+    (void)ui_app_modal_run(
+            app, ui_view_new(&msg_ops, &ctx, UI_LAYER_MODAL));
+    msg_cleanup(&ctx);
+    return 0;
 }
 
 int vuumuurconf_print_info(const char *title ATTR_UNUSED, char *fmt, ...)
@@ -513,70 +727,126 @@ int vuumuurconf_print_info(const char *title ATTR_UNUSED, char *fmt, ...)
     return (0);
 }
 
-/*
-    draws a box where the user can make a choice
-    returns a pointer to the selection, or NULL in case
-    of error or no selection
-
-    the user must free the selection
-*/
-char *selectbox(const char *title, const char *text, size_t n_choices,
-        const char **choices, unsigned int cols,
-        /*@null@*/ const char *set_to_name)
-{
-    ITEM **menu_items = NULL, *cur = NULL, *first_item = NULL;
+struct selectbox_ctx {
+    const char *title;
+    const char *text;
+    size_t n_choices;
+    const char **choices;
+    unsigned int cols;
+    unsigned int eff_cols;
+    const char *set_to_name;
+    char *print_title;
+    char *result;
+    ITEM **menu_items;
+    ITEM *top;
+    ITEM *bot;
     MENU *confirm_menu;
-    PANEL *my_panels[1];
     WINDOW *confirm_win;
-
-    /* for (more) indicators */
-    ITEM *top, *bot;
-    PANEL *panel_top[1];
-    PANEL *panel_bot[1];
+    WINDOW *sub;
     WINDOW *win_top;
     WINDOW *win_bot;
+    PANEL *panel_main;
+    PANEL *panel_top;
+    PANEL *panel_bot;
+    int selected;
+};
 
+static void selectbox_cleanup(struct selectbox_ctx *ctx)
+{
+    size_t i = 0;
+
+    if (ctx->confirm_menu != NULL) {
+        (void)unpost_menu(ctx->confirm_menu);
+        (void)free_menu(ctx->confirm_menu);
+        ctx->confirm_menu = NULL;
+    }
+    if (ctx->menu_items != NULL) {
+        for (i = 0; i < ctx->n_choices; i++) {
+            if (ctx->menu_items[i] != NULL)
+                (void)free_item(ctx->menu_items[i]);
+        }
+        free(ctx->menu_items);
+        ctx->menu_items = NULL;
+    }
+    if (ctx->panel_main != NULL) {
+        (void)del_panel(ctx->panel_main);
+        ctx->panel_main = NULL;
+    }
+    if (ctx->panel_top != NULL) {
+        (void)del_panel(ctx->panel_top);
+        ctx->panel_top = NULL;
+    }
+    if (ctx->panel_bot != NULL) {
+        (void)del_panel(ctx->panel_bot);
+        ctx->panel_bot = NULL;
+    }
+    if (ctx->win_top != NULL) {
+        (void)ui_delwin(ctx->win_top);
+        ctx->win_top = NULL;
+    }
+    if (ctx->win_bot != NULL) {
+        (void)ui_delwin(ctx->win_bot);
+        ctx->win_bot = NULL;
+    }
+    if (ctx->sub != NULL) {
+        (void)ui_delwin(ctx->sub);
+        ctx->sub = NULL;
+    }
+    if (ctx->confirm_win != NULL) {
+        (void)ui_delwin(ctx->confirm_win);
+        ctx->confirm_win = NULL;
+    }
+    free(ctx->print_title);
+    ctx->print_title = NULL;
+}
+
+static void selectbox_layout(struct ui_view *view, struct ui_app *app,
+        struct ui_rect area)
+{
+    struct selectbox_ctx *ctx = view->ctx;
     int height = 0, width = 0, startx = 0, starty = 0, max_height = 0,
         max_width = 0;
-
-    int ch = 0, quit = 0;
-
     size_t len = 0, i = 0, x = 0, item_len = 0, min_len = 0;
-
-    char *print_title, *select_ptr = NULL;
-    char done = 0, found = 0, down = 0;
+    unsigned int cols = ctx->cols;
     unsigned int col_n = 1, first_col = 0;
 
-    vrmr_fatal_if(n_choices == 0);
-    vrmr_fatal_if(cols == 0);
-
-    getmaxyx(stdscr, max_height, max_width);
-    if (max_height < 5 || max_width < 10)
-        return NULL;
-    len = StrLen(title);
-    if (StrLen(text) > len)
-        len = StrLen(text);
-
-    for (i = 0; i < n_choices; i++) {
-        if (StrLen(choices[i]) > item_len) {
-            item_len = StrLen(choices[i]);
+    (void)app;
+    (void)area;
+    if (ctx->confirm_menu != NULL) {
+        ITEM *cur = current_item(ctx->confirm_menu);
+        if (cur != NULL) {
+            int idx = item_index(cur);
+            if (idx >= 0 && (size_t)idx < ctx->n_choices)
+                ctx->selected = idx;
         }
     }
+    selectbox_cleanup(ctx);
 
+    getmaxyx(stdscr, max_height, max_width);
+    if (max_height < 5 || max_width < 10) {
+        view->done = true;
+        return;
+    }
+    len = StrLen(ctx->title);
+    if (StrLen(ctx->text) > len)
+        len = StrLen(ctx->text);
+    for (i = 0; i < ctx->n_choices; i++) {
+        if (StrLen(ctx->choices[i]) > item_len)
+            item_len = StrLen(ctx->choices[i]);
+    }
     if ((int)(item_len * cols + 8) > max_width)
         cols = 1;
+    ctx->eff_cols = cols;
     min_len = len + 8;
-    if (cols == 1) {
+    if (cols == 1)
         width = (int)item_len + 8;
-    } else {
+    else
         width = (int)item_len * cols + 8;
-    }
     if (width < (int)min_len)
         width = (int)min_len;
-    height = 6 + (n_choices / cols);
-    if (height > max_height - 8 && max_height > 10) {
+    height = 6 + (int)(ctx->n_choices / cols);
+    if (height > max_height - 8 && max_height > 10)
         height = max_height - 8;
-    }
     if (height > max_height - 2)
         height = max_height - 2;
     if (height < 5)
@@ -591,229 +861,247 @@ char *selectbox(const char *title, const char *text, size_t n_choices,
         width = max_width;
     starty = (max_height - height) / 2;
     startx = (max_width - width) / 2;
-    if (starty < 0)
-        starty = 0;
-    if (startx < 0)
-        startx = 0;
+    if (starty < 0) starty = 0;
+    if (startx < 0) startx = 0;
 
-    print_title = malloc(StrMemLen(title) + 3);
-    vrmr_fatal_alloc("malloc", print_title);
-    snprintf(print_title, StrMemLen(title) + 3, " %s ", title);
+    ctx->print_title = malloc(StrMemLen(ctx->title) + 3);
+    vrmr_fatal_alloc("malloc", ctx->print_title);
+    (void)snprintf(ctx->print_title, StrMemLen(ctx->title) + 3, " %s ",
+            ctx->title);
 
-    menu_items = (ITEM **)calloc(n_choices + 1, sizeof(ITEM *));
-    vrmr_fatal_if_null(menu_items);
-    for (i = 0; i < n_choices; ++i) {
-        menu_items[i] = new_item(choices[i], NULL);
-    }
-    menu_items[n_choices] = (ITEM *)NULL;
+    ctx->menu_items = calloc(ctx->n_choices + 1, sizeof(ITEM *));
+    vrmr_fatal_if_null(ctx->menu_items);
+    for (i = 0; i < ctx->n_choices; ++i)
+        ctx->menu_items[i] = new_item(ctx->choices[i], NULL);
+    ctx->menu_items[ctx->n_choices] = NULL;
 
-    top = menu_items[0];
+    ctx->top = ctx->menu_items[0];
     if (cols == 1) {
-        bot = menu_items[i - 1];
+        ctx->bot = ctx->menu_items[ctx->n_choices - 1];
     } else {
-        for (x = 0; x < n_choices; x++) {
+        for (x = 0; x < ctx->n_choices; x++) {
             if (col_n == 1)
                 first_col++;
             if (col_n == cols)
                 col_n = 0;
             col_n++;
         }
-        bot = menu_items[first_col - 1];
+        ctx->bot = ctx->menu_items[first_col - 1];
     }
 
-    confirm_menu = new_menu((ITEM **)menu_items);
-    confirm_win = newwin(height, width, starty, startx);
-    if (confirm_win == NULL) {
-        free(print_title);
-        free_menu(confirm_menu);
-        for (i = 0; i < n_choices; ++i)
-            free_item(menu_items[i]);
-        free(menu_items);
-        return NULL;
+    ctx->confirm_menu = new_menu((ITEM **)ctx->menu_items);
+    ctx->confirm_win = newwin(height, width, starty, startx);
+    if (ctx->confirm_win == NULL) {
+        selectbox_cleanup(ctx);
+        view->done = true;
+        return;
     }
-    wbkgd(confirm_win, vccnf.color_win);
-    keypad(confirm_win, TRUE);
-    wrefresh(confirm_win);
-    my_panels[0] = new_panel(confirm_win);
-    set_menu_win(confirm_menu, confirm_win);
+    (void)wbkgd(ctx->confirm_win, vccnf.color_win);
+    keypad(ctx->confirm_win, TRUE);
+    ctx->panel_main = new_panel(ctx->confirm_win);
+    set_menu_win(ctx->confirm_menu, ctx->confirm_win);
     int sub_h = height - 5;
     int sub_w = width - 3;
-    if (sub_h < 1)
-        sub_h = 1;
-    if (sub_w < 1)
-        sub_w = 1;
-    WINDOW *sub = derwin(confirm_win, sub_h, sub_w, 4, 2);
-    if (sub == NULL) {
-        del_panel(my_panels[0]);
-        destroy_win(confirm_win);
-        free(print_title);
-        free_menu(confirm_menu);
-        for (i = 0; i < n_choices; ++i)
-            free_item(menu_items[i]);
-        free(menu_items);
-        return NULL;
+    if (sub_h < 1) sub_h = 1;
+    if (sub_w < 1) sub_w = 1;
+    ctx->sub = derwin(ctx->confirm_win, sub_h, sub_w, 4, 2);
+    if (ctx->sub == NULL) {
+        selectbox_cleanup(ctx);
+        view->done = true;
+        return;
     }
-    set_menu_sub(confirm_menu, sub);
-    set_menu_format(confirm_menu, sub_h, (int)cols);
-    box(confirm_win, 0, 0);
-    print_in_middle(confirm_win, 0, 0, width, print_title, vccnf.color_win);
-    print_in_middle(confirm_win, 2, 0, width, text, vccnf.color_win);
-    set_menu_back(confirm_menu, vccnf.color_win);
-    set_menu_fore(confirm_menu, vccnf.color_win_rev);
+    set_menu_sub(ctx->confirm_menu, ctx->sub);
+    set_menu_format(ctx->confirm_menu, sub_h, (int)cols);
+    (void)box(ctx->confirm_win, 0, 0);
+    print_in_middle(ctx->confirm_win, 0, 0, width, ctx->print_title,
+            vccnf.color_win);
+    print_in_middle(ctx->confirm_win, 2, 0, width, ctx->text, vccnf.color_win);
+    set_menu_back(ctx->confirm_menu, vccnf.color_win);
+    set_menu_fore(ctx->confirm_menu, vccnf.color_win_rev);
+    menu_opts_off(ctx->confirm_menu, O_ROWMAJOR);
+    post_menu(ctx->confirm_menu);
 
-    /* make sure the colums are filled top->down, not left->right */
-    menu_opts_off(confirm_menu, O_ROWMAJOR);
-    post_menu(confirm_menu);
-
-    if (set_to_name != NULL) {
-        down = 1;
-        done = 0;
-        first_item = current_item(confirm_menu);
-
-        while (done == 0) {
-            if (down != 0) {
-                down++;
-
-                if (menu_driver(confirm_menu, REQ_RIGHT_ITEM) < 0)
-                    down = 0;
-            } else /* down is 0 */
-            {
-                while (menu_driver(confirm_menu, REQ_LEFT_ITEM) == E_OK)
-                    ;
-
-                if (menu_driver(confirm_menu, REQ_DOWN_ITEM) < 0)
-                    done = 1;
-
-                down = 1;
-            }
-
-            cur = current_item(confirm_menu);
-            if (strcmp(set_to_name, (char *)item_name(cur)) == 0) {
-                found = 1;
-                done = 1;
-            }
-        }
-
-        if (found == 0) {
-            set_current_item(confirm_menu, first_item);
-            pos_menu_cursor(confirm_menu);
-        }
-    }
-
-    /* create the top and bottom fields */
-    win_top = newwin(1, 6, starty + 3, startx + width - 8);
-    vrmr_fatal_if_null(win_top);
-    wbkgd(win_top, vccnf.color_win);
-    panel_top[0] = new_panel(win_top);
-    /* TRANSLATORS: max 4 chars */
-    wprintw(win_top, "(%s)", gettext("more"));
-    hide_panel(panel_top[0]);
-    win_bot = newwin(1, 6, starty + height - 1, startx + width - 8);
-    vrmr_fatal_if_null(win_bot);
-    wbkgd(win_bot, vccnf.color_win);
-    panel_bot[0] = new_panel(win_bot);
-    /* TRANSLATORS: max 4 chars */
-    wprintw(win_bot, "(%s)", gettext("more"));
-    hide_panel(panel_bot[0]);
-    update_panels();
-    doupdate();
-
-    while (quit == 0) {
-        if (!item_visible(top))
-            show_panel(panel_top[0]);
-        else
-            hide_panel(panel_top[0]);
-
-        if (!item_visible(bot))
-            show_panel(panel_bot[0]);
-        else
-            hide_panel(panel_bot[0]);
-        update_panels();
-        doupdate();
-
-        /* restore the cursor */
-        pos_menu_cursor(confirm_menu);
-
-        ch = wgetch(confirm_win);
-        switch (ch) {
-            case KEY_DOWN:
-                menu_driver(confirm_menu, REQ_DOWN_ITEM);
-                break;
-            case KEY_UP:
-                menu_driver(confirm_menu, REQ_UP_ITEM);
-                break;
-            case KEY_NPAGE:
-                if (menu_driver(confirm_menu, REQ_SCR_DPAGE) != E_OK) {
-                    while (menu_driver(confirm_menu, REQ_DOWN_ITEM) == E_OK)
-                        ;
-                }
-                break;
-            case KEY_PPAGE:
-                if (menu_driver(confirm_menu, REQ_SCR_UPAGE) != E_OK) {
-                    while (menu_driver(confirm_menu, REQ_UP_ITEM) == E_OK)
-                        ;
-                }
-                break;
-            case KEY_HOME:
-                menu_driver(confirm_menu, REQ_FIRST_ITEM); // home
-                break;
-            case KEY_END:
-                menu_driver(confirm_menu, REQ_LAST_ITEM); // end
-                break;
-
-            case KEY_LEFT:
-                if (cols > 1)
-                    menu_driver(confirm_menu, REQ_LEFT_ITEM);
-                else
-                    quit = 1;
-
-                break;
-
-            case KEY_RIGHT:
-                if (cols > 1) {
-                    menu_driver(confirm_menu, REQ_RIGHT_ITEM);
+    if (ctx->selected < 0 || (size_t)ctx->selected >= ctx->n_choices ||
+            ctx->menu_items[ctx->selected] == NULL) {
+        ctx->selected = 0;
+        if (ctx->set_to_name != NULL) {
+            for (i = 0; i < ctx->n_choices; i++) {
+                if (strcmp(ctx->set_to_name,
+                            (char *)item_name(ctx->menu_items[i])) == 0) {
+                    ctx->selected = (int)i;
                     break;
                 }
-                /* fall through */
-
-            case 32:
-            case 10: // enter
-            {
-                ITEM *cur_item = current_item(confirm_menu);
-                vrmr_fatal_if_null(cur_item);
-                select_ptr = strdup((char *)item_name(cur_item));
-                vrmr_fatal_alloc("strdup", select_ptr);
-                quit = 1;
-                break;
             }
-
-            case 27:
-            case KEY_F(10):
-            case 'q':
-            case 'Q':
-                quit = 1;
-                break;
         }
     }
+    (void)set_current_item(ctx->confirm_menu,
+            ctx->menu_items[ctx->selected]);
 
-    /*
-        cleanup
-    */
-    unpost_menu(confirm_menu);
-    free_menu(confirm_menu);
-    for (i = 0; i < n_choices; ++i)
-        free_item(menu_items[i]);
-    free(menu_items);
-    del_panel(my_panels[0]);
-    destroy_win(confirm_win);
-    del_panel(panel_top[0]);
-    destroy_win(win_top);
-    del_panel(panel_bot[0]);
-    destroy_win(win_bot);
-    free(print_title);
-    update_panels();
-    doupdate();
-    return (select_ptr);
+    ctx->win_top = newwin(1, 6, starty + 3, startx + width - 8);
+    vrmr_fatal_if_null(ctx->win_top);
+    (void)wbkgd(ctx->win_top, vccnf.color_win);
+    ctx->panel_top = new_panel(ctx->win_top);
+    (void)wprintw(ctx->win_top, "(%s)", gettext("more"));
+    (void)hide_panel(ctx->panel_top);
+    ctx->win_bot = newwin(1, 6, starty + height - 1, startx + width - 8);
+    vrmr_fatal_if_null(ctx->win_bot);
+    (void)wbkgd(ctx->win_bot, vccnf.color_win);
+    ctx->panel_bot = new_panel(ctx->win_bot);
+    (void)wprintw(ctx->win_bot, "(%s)", gettext("more"));
+    (void)hide_panel(ctx->panel_bot);
+}
+
+static void selectbox_draw(struct ui_view *view, struct ui_app *app)
+{
+    struct selectbox_ctx *ctx = view->ctx;
+
+    (void)app;
+    if (!item_visible(ctx->top))
+        (void)show_panel(ctx->panel_top);
+    else
+        (void)hide_panel(ctx->panel_top);
+    if (!item_visible(ctx->bot))
+        (void)show_panel(ctx->panel_bot);
+    else
+        (void)hide_panel(ctx->panel_bot);
+}
+
+static void selectbox_cursor(struct ui_view *view, struct ui_app *app)
+{
+    struct selectbox_ctx *ctx = view->ctx;
+
+    (void)app;
+    if (ctx->confirm_menu != NULL)
+        pos_menu_cursor(ctx->confirm_menu);
+}
+
+static WINDOW *selectbox_focus(struct ui_view *view)
+{
+    struct selectbox_ctx *ctx = view->ctx;
+
+    return ctx->confirm_win;
+}
+
+static int selectbox_key(struct ui_view *view, struct ui_app *app, int ch)
+{
+    struct selectbox_ctx *ctx = view->ctx;
+
+    (void)app;
+    switch (ch) {
+        case KEY_DOWN:
+            menu_driver(ctx->confirm_menu, REQ_DOWN_ITEM);
+            break;
+        case KEY_UP:
+            menu_driver(ctx->confirm_menu, REQ_UP_ITEM);
+            break;
+        case KEY_NPAGE:
+            if (menu_driver(ctx->confirm_menu, REQ_SCR_DPAGE) != E_OK) {
+                while (menu_driver(ctx->confirm_menu, REQ_DOWN_ITEM) == E_OK)
+                    ;
+            }
+            break;
+        case KEY_PPAGE:
+            if (menu_driver(ctx->confirm_menu, REQ_SCR_UPAGE) != E_OK) {
+                while (menu_driver(ctx->confirm_menu, REQ_UP_ITEM) == E_OK)
+                    ;
+            }
+            break;
+        case KEY_HOME:
+            menu_driver(ctx->confirm_menu, REQ_FIRST_ITEM);
+            break;
+        case KEY_END:
+            menu_driver(ctx->confirm_menu, REQ_LAST_ITEM);
+            break;
+        case KEY_LEFT:
+            if (ctx->eff_cols > 1)
+                menu_driver(ctx->confirm_menu, REQ_LEFT_ITEM);
+            else {
+                view->done = true;
+                view->result = 0;
+            }
+            break;
+        case KEY_RIGHT:
+            if (ctx->eff_cols > 1) {
+                menu_driver(ctx->confirm_menu, REQ_RIGHT_ITEM);
+                break;
+            }
+            /* fall through */
+        case 32:
+        case 10: {
+            ITEM *cur = current_item(ctx->confirm_menu);
+            if (cur != NULL) {
+                ctx->result = strdup((char *)item_name(cur));
+                vrmr_fatal_alloc("strdup", ctx->result);
+            }
+            view->done = true;
+            view->result = ctx->result != NULL ? 0 : -1;
+            break;
+        }
+        case 27:
+        case KEY_F(10):
+        case 'q':
+        case 'Q':
+            view->done = true;
+            view->result = 0;
+            break;
+        case KEY_RESIZE:
+            break;
+    }
+    return 0;
+}
+
+static void selectbox_destroy(struct ui_view *view)
+{
+    struct selectbox_ctx *ctx = view->ctx;
+
+    if (ctx != NULL)
+        selectbox_cleanup(ctx);
+}
+
+static const struct ui_view_ops selectbox_ops = {
+    .name = "selectbox",
+    .layout = selectbox_layout,
+    .draw = selectbox_draw,
+    .key = selectbox_key,
+    .cursor = selectbox_cursor,
+    .focus_win = selectbox_focus,
+    .destroy = selectbox_destroy,
+};
+
+char *selectbox(const char *title, const char *text, size_t n_choices,
+        const char **choices, unsigned int cols,
+        const char *set_to_name)
+{
+    struct ui_app *app = ui_app_current();
+    struct selectbox_ctx ctx;
+    struct ui_view *view = NULL;
+    char *result = NULL;
+
+    vrmr_fatal_if(n_choices == 0);
+    vrmr_fatal_if(cols == 0);
+    if (app == NULL || !app->initialized)
+        return NULL;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.title = title;
+    ctx.text = text;
+    ctx.n_choices = n_choices;
+    ctx.choices = choices;
+    ctx.cols = cols;
+    ctx.eff_cols = cols;
+    ctx.set_to_name = set_to_name;
+    ctx.selected = 0;
+    if (set_to_name != NULL) {
+        for (size_t i = 0; i < n_choices; i++) {
+            if (strcmp(set_to_name, choices[i]) == 0) {
+                ctx.selected = (int)i;
+                break;
+            }
+        }
+    }
+    view = ui_view_new(&selectbox_ops, &ctx, UI_LAYER_MODAL);
+    (void)ui_app_modal_run(app, view);
+    result = ctx.result;
+    return result;
 }
 
 int status_print(WINDOW *local_win, const char *fmt, ...)
@@ -836,6 +1124,12 @@ int status_print(WINDOW *local_win, const char *fmt, ...)
     mvwprintw(local_win, 0, 0, "%s", long_str);
     wattroff(local_win, vccnf.color_bgd | A_BOLD);
     wrefresh(local_win);
+
+    struct ui_app *app = ui_app_current();
+    if (app != NULL && local_win == status_win) {
+        (void)strlcpy(app->shell.status_text, long_str,
+                sizeof(app->shell.status_text));
+    }
     return (0);
 }
 

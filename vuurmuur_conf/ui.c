@@ -20,10 +20,48 @@
 
 #include "main.h"
 
+#include <sys/ioctl.h>
+
+static struct ui_app *current_app = NULL;
+
+void ui_set_current_app(struct ui_app *app)
+{
+    current_app = app;
+}
+
+struct ui_app *ui_app_current(void)
+{
+    return current_app;
+}
+
+void ui_app_legacy_enter(struct ui_app *app)
+{
+    if (app != NULL)
+        app->legacy_depth++;
+}
+
+void ui_app_legacy_leave(struct ui_app *app)
+{
+    if (app != NULL && app->legacy_depth > 0)
+        app->legacy_depth--;
+}
+
 static void ui_present(void)
 {
     update_panels();
     doupdate();
+}
+
+int ui_delwin(WINDOW *win)
+{
+    int r;
+
+    if (win == NULL)
+        return 0;
+    r = delwin(win);
+    if (r != 0)
+        vrmr_debug(NONE, "delwin(%p) failed: %d", (void *)win, r);
+    return r;
 }
 
 static int shell_create_win(struct vrmr_gui_win *w, int h, int width, int y,
@@ -47,15 +85,6 @@ static int shell_create_win(struct vrmr_gui_win *w, int h, int width, int y,
     w->y = y;
     w->x = x;
     return 0;
-}
-
-static void shell_destroy_win(struct vrmr_gui_win *w)
-{
-    if (w->p != NULL)
-        (void)del_panel(w->p);
-    if (w->w != NULL)
-        destroy_win(w->w);
-    memset(w, 0, sizeof(*w));
 }
 
 static void shell_draw_frame(struct ui_shell *sh)
@@ -86,7 +115,7 @@ void ui_shell_destroy(struct ui_shell *shell)
     }
     for (size_t i = 0; i < sizeof(wins) / sizeof(wins[0]); i++) {
         if (wins[i]->w != NULL) {
-            (void)delwin(wins[i]->w);
+            (void)ui_delwin(wins[i]->w);
             wins[i]->w = NULL;
         }
         wins[i]->height = 0;
@@ -118,7 +147,7 @@ static int shell_rebuild(struct ui_shell *shell)
     (void)strlcpy(status_text, shell->status_text, sizeof(status_text));
     ui_shell_destroy(shell);
     (void)strlcpy(shell->username, username, sizeof(shell->username));
-    (void)strlcpy(shell->status_text, status_text, sizeof(status_text));
+    (void)strlcpy(shell->status_text, status_text, sizeof(shell->status_text));
     shell->rows = maxy;
     shell->cols = maxx;
 
@@ -202,6 +231,8 @@ int ui_app_init(struct ui_app *app, struct vrmr_ctx *vctx)
     app->dirty = true;
     app->need_layout = true;
     app->initialized = true;
+    app->last_rows = app->shell.rows;
+    app->last_cols = app->shell.cols;
     ui_present();
     return 0;
 }
@@ -411,6 +442,26 @@ static void draw_too_small_overlay(struct ui_app *app)
     doupdate();
 }
 
+static bool ui_resize_pending(struct ui_app *app)
+{
+    int rows = 0, cols = 0;
+    bool small = false;
+    struct winsize ws;
+
+    if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == 0 && ws.ws_row > 0 &&
+            ws.ws_col > 0) {
+        if ((int)ws.ws_row != LINES || (int)ws.ws_col != COLS)
+            (void)resizeterm(ws.ws_row, ws.ws_col);
+    }
+    getmaxyx(stdscr, rows, cols);
+    small = rows < UI_MIN_ROWS || cols < UI_MIN_COLS;
+    if (small != app->too_small)
+        return true;
+    if (rows != app->last_rows || cols != app->last_cols)
+        return true;
+    return false;
+}
+
 static void ui_relayout(struct ui_app *app)
 {
     int rows = 0, cols = 0;
@@ -418,6 +469,8 @@ static void ui_relayout(struct ui_app *app)
     bool was_too_small = app->too_small;
 
     getmaxyx(stdscr, rows, cols);
+    app->last_rows = rows;
+    app->last_cols = cols;
     app->too_small = rows < UI_MIN_ROWS || cols < UI_MIN_COLS;
     if (app->too_small)
         return;
@@ -479,8 +532,21 @@ static int ui_getch(struct ui_app *app)
         w = top->ops->focus_win(top);
     if (w == NULL)
         w = stdscr;
-    keypad(w, TRUE);
+    wtimeout(w, 100);
     return wgetch(w);
+}
+
+/* A resize can arrive just as a key is returned (or be consumed inside a
+ * legacy loop).  Reconcile before dispatching the key; push the key back so
+ * it is handled after the relayout/overlay has been drawn. */
+static bool ui_post_getch_resize(struct ui_app *app, int ch)
+{
+    if (!ui_resize_pending(app))
+        return false;
+    ui_app_request_layout(app);
+    if (ch >= 0)
+        (void)ungetch(ch);
+    return true;
 }
 
 int ui_app_run(struct ui_app *app)
@@ -489,6 +555,8 @@ int ui_app_run(struct ui_app *app)
         return -1;
     app->running = true;
     while (app->running) {
+        if (ui_resize_pending(app))
+            ui_app_request_layout(app);
         if (app->need_layout) {
             ui_relayout(app);
             app->need_layout = false;
@@ -500,7 +568,7 @@ int ui_app_run(struct ui_app *app)
         }
 
         int ch = ui_getch(app);
-        if (ch == KEY_RESIZE) {
+        if (ch == KEY_RESIZE || ui_post_getch_resize(app, ch)) {
             app->need_layout = true;
             app->dirty = true;
             continue;
@@ -527,6 +595,100 @@ int ui_app_run(struct ui_app *app)
     return app->quit_code;
 }
 
+static void ui_modal_layout_views(struct ui_app *app)
+{
+    int rows = 0, cols = 0;
+
+    getmaxyx(stdscr, rows, cols);
+    struct ui_rect full = ui_rect_make(0, 0, rows, cols);
+    for (int i = 0; i < app->depth; i++) {
+        struct ui_view *view = app->stack[i];
+        if (view->layer < UI_LAYER_MODAL)
+            continue;
+        view->rect = full;
+        if (view->ops != NULL && view->ops->layout != NULL)
+            view->ops->layout(view, app, full);
+    }
+}
+
+static void ui_modal_relayout(struct ui_app *app)
+{
+    int rows = 0, cols = 0;
+    bool was_too_small = app->too_small;
+
+    getmaxyx(stdscr, rows, cols);
+    app->last_rows = rows;
+    app->last_cols = cols;
+    app->too_small = rows < UI_MIN_ROWS || cols < UI_MIN_COLS;
+    if (app->too_small)
+        return;
+
+    if (app->legacy_depth == 0) {
+        if (was_too_small || app->shell.rows != rows ||
+                app->shell.cols != cols) {
+            if (shell_rebuild(&app->shell) != 0)
+                return;
+            app->shell.rows = rows;
+            app->shell.cols = cols;
+            clearok(stdscr, TRUE);
+        }
+    } else if (was_too_small) {
+        clearok(stdscr, TRUE);
+    }
+    ui_modal_layout_views(app);
+}
+
+static const struct ui_topbar *ui_modal_effective_topbar(
+        struct ui_app *app, struct ui_view *top)
+{
+    if (top == NULL)
+        return NULL;
+    if (top->ops != NULL && top->ops->topbar != NULL) {
+        const struct ui_topbar *tb = top->ops->topbar(top);
+        if (tb != NULL)
+            return tb;
+    }
+    for (int i = app->depth - 1; i >= 0; i--) {
+        struct ui_view *view = app->stack[i];
+        if (view->layer >= UI_LAYER_MODAL)
+            continue;
+        if (view->ops != NULL && view->ops->topbar != NULL)
+            return view->ops->topbar(view);
+    }
+    return NULL;
+}
+
+static void ui_modal_draw(struct ui_app *app)
+{
+    struct ui_view *top = ui_app_top(app);
+
+    if (app->too_small) {
+        draw_too_small_overlay(app);
+        return;
+    }
+
+    /* Draw modal views only; the parent screen is not redrawn while a modal
+     * is open.  In non-legacy mode the shell topbar/status stay visible. */
+    for (int i = 0; i < app->depth; i++) {
+        struct ui_view *view = app->stack[i];
+        if (view->layer < UI_LAYER_MODAL)
+            continue;
+        if (view->ops != NULL && view->ops->draw != NULL)
+            view->ops->draw(view, app);
+    }
+
+    if (app->legacy_depth == 0) {
+        const struct ui_topbar *tb = ui_modal_effective_topbar(app, top);
+        if (tb != NULL)
+            draw_top_menu_into(app->shell.top.w, tb->title, tb->n, tb->keys,
+                    tb->n, tb->cmds);
+        shell_draw_status(&app->shell);
+    }
+    ui_present();
+    if (top != NULL && top->ops != NULL && top->ops->cursor != NULL)
+        top->ops->cursor(top, app);
+}
+
 int ui_app_modal_run(struct ui_app *app, struct ui_view *dialog)
 {
     if (app == NULL || dialog == NULL)
@@ -534,18 +696,22 @@ int ui_app_modal_run(struct ui_app *app, struct ui_view *dialog)
     if (ui_app_push(app, dialog) != 0)
         return -1;
     dialog->done = false;
+    app->need_layout = true;
+    app->dirty = true;
     while (app->running && !dialog->done) {
+        if (ui_resize_pending(app))
+            ui_app_request_layout(app);
         if (app->need_layout) {
-            ui_relayout(app);
+            ui_modal_relayout(app);
             app->need_layout = false;
             app->dirty = true;
         }
         if (app->dirty) {
-            ui_draw(app);
+            ui_modal_draw(app);
             app->dirty = false;
         }
         int ch = ui_getch(app);
-        if (ch == KEY_RESIZE) {
+        if (ch == KEY_RESIZE || ui_post_getch_resize(app, ch)) {
             app->need_layout = true;
             app->dirty = true;
             continue;
@@ -571,5 +737,8 @@ int ui_app_modal_run(struct ui_app *app, struct ui_view *dialog)
     int result = dialog->done ? dialog->result : -1;
     if (ui_app_top(app) == dialog)
         (void)ui_app_pop(app);
+    if (app->running) {
+        ui_present();
+    }
     return result;
 }

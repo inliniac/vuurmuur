@@ -109,8 +109,8 @@ static void screen_resize_test(void)
             tui_screen_resize(&scr, 30, 100), 0);
     (void)tap_int_eq("screen resize: rows updated", scr.rows, 30);
     (void)tap_int_eq("screen resize: cols updated", scr.cols, 100);
-    (void)tap_ok(!tui_screen_contains(&scr, "hello"),
-            "screen resize: buffer cleared for repaint");
+    (void)tap_ok(tui_screen_contains(&scr, "hello"),
+            "screen resize: overlapping content preserved");
     tui_screen_feed(&scr, "ok", 2);
     (void)tap_ok(tui_screen_contains(&scr, "ok"),
             "screen resize: feed after resize works");

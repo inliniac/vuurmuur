@@ -10,6 +10,10 @@ pty-resize exercises the harness resize helpers independently of
 vuurmuur_conf: TIOCSWINSZ/SIGWINCH delivery to a child and screen-buffer
 resizing.
 
+conf-modals resizes the help/status/about/error dialogs and the legacy
+section selectbox/input/confirm dialogs (including the too-small overlay and
+restoring state after growing back), using fresh fixtures per group.
+
 conf-windows drives the real binary through each unique window/panel at both
 80x24 and 135x40, using a fresh fixture per case. Each screen or dialog gets a
 snapshot plus TAP assertions for the action it exercises:

@@ -1256,9 +1256,11 @@ struct mm_view_ctx {
     size_t n_choices;
     MENU *main_menu;
     WINDOW *mainmenu_win;
+    WINDOW *menu_sub;
     PANEL *mm_panel;
     bool draw_status;
     int cur_item;
+    WINDOW *form_sub;
     struct ui_topbar topbar;
     const char *key_choices[1];
     const char *cmd_choices[1];
@@ -1273,6 +1275,10 @@ static void mm_view_destroy_widgets(struct mm_view_ctx *ctx)
         (void)free_menu(ctx->main_menu);
         ctx->main_menu = NULL;
     }
+    if (ctx->menu_sub != NULL) {
+        (void)ui_delwin(ctx->menu_sub);
+        ctx->menu_sub = NULL;
+    }
     if (ctx->menu_items != NULL) {
         for (i = 0; i < ctx->n_choices; i++) {
             if (ctx->menu_items[i] != NULL)
@@ -1285,6 +1291,10 @@ static void mm_view_destroy_widgets(struct mm_view_ctx *ctx)
         (void)unpost_form(StatusFlds.form);
         (void)free_form(StatusFlds.form);
         StatusFlds.form = NULL;
+    }
+    if (ctx->form_sub != NULL) {
+        (void)ui_delwin(ctx->form_sub);
+        ctx->form_sub = NULL;
     }
     if (StatusFlds.fields != NULL) {
         for (i = 0; i < StatusFlds.n_fields; i++) {
@@ -1300,7 +1310,7 @@ static void mm_view_destroy_widgets(struct mm_view_ctx *ctx)
         ctx->mm_panel = NULL;
     }
     if (ctx->mainmenu_win != NULL) {
-        (void)delwin(ctx->mainmenu_win);
+        (void)ui_delwin(ctx->mainmenu_win);
         ctx->mainmenu_win = NULL;
     }
 }
@@ -1429,8 +1439,10 @@ static void mm_view_layout(struct ui_view *view, struct ui_app *app,
     ctx->mm_panel = new_panel(ctx->mainmenu_win);
 
     set_menu_win(ctx->main_menu, ctx->mainmenu_win);
-    set_menu_sub(ctx->main_menu,
-            derwin(ctx->mainmenu_win, sub_h, sub_w, sub_y, sub_x));
+    ctx->menu_sub = derwin(
+            ctx->mainmenu_win, sub_h, sub_w, sub_y, sub_x);
+    vrmr_fatal_if_null(ctx->menu_sub);
+    set_menu_sub(ctx->main_menu, ctx->menu_sub);
     set_menu_format(ctx->main_menu, (y < 20) ? sub_h : y - 4, 1);
     set_menu_back(ctx->main_menu, vccnf.color_win);
     set_menu_fore(ctx->main_menu, vccnf.color_win_rev);
@@ -1483,8 +1495,9 @@ static void mm_view_layout(struct ui_view *view, struct ui_app *app,
             fw_sub_h = y - 1;
         if (fw_sub_h < 1)
             fw_sub_h = 1;
-        set_form_sub(StatusFlds.form,
-                derwin(ctx->mainmenu_win, fw_sub_h, fw_sub_w, 1, 60));
+        ctx->form_sub = derwin(ctx->mainmenu_win, fw_sub_h, fw_sub_w, 1, 60);
+        vrmr_fatal_if_null(ctx->form_sub);
+        set_form_sub(StatusFlds.form, ctx->form_sub);
 
         mvwprintw(ctx->mainmenu_win, 2, 19,
                 gettext("Welcome to Vuurmuur_conf %s"),
@@ -1662,42 +1675,66 @@ static int mm_view_key(struct ui_view *view, struct ui_app *app, int ch)
             (void)hide_panel(ctx->mm_panel);
 
         if (strcmp(choice_ptr, MM_ITEM_RULES) == 0) {
+            ui_app_legacy_enter(app);
             rules_form(ctx->vctx, ctx->rules, ctx->zones, ctx->interfaces,
                     ctx->services, ctx->reg);
+            ui_app_legacy_leave(app);
             mm_check_status_rules(&ctx->vctx->conf, ctx->rules);
             mm_check_status_interfaces(NULL, ctx->interfaces);
         } else if (strcmp(choice_ptr, MM_ITEM_ZONES) == 0) {
+            ui_app_legacy_enter(app);
             zones_section(ctx->vctx, ctx->zones, ctx->interfaces, ctx->rules,
                     ctx->blocklist, ctx->reg);
+            ui_app_legacy_leave(app);
             mm_check_status_zones(NULL, ctx->zones);
         } else if (strcmp(choice_ptr, MM_ITEM_INTERFACES) == 0) {
+            ui_app_legacy_enter(app);
             interfaces_section(ctx->vctx, ctx->interfaces, ctx->zones,
                     ctx->rules, ctx->reg);
+            ui_app_legacy_leave(app);
             mm_check_status_interfaces(NULL, ctx->interfaces);
         } else if (strcmp(choice_ptr, MM_ITEM_SERVICES) == 0) {
+            ui_app_legacy_enter(app);
             services_section(ctx->vctx, ctx->services, ctx->rules, ctx->reg);
+            ui_app_legacy_leave(app);
             mm_check_status_services(ctx->services);
         } else if (strcmp(choice_ptr, MM_ITEM_VRCONFIG) == 0) {
+            ui_app_legacy_enter(app);
             config_menu(&ctx->vctx->conf);
+            ui_app_legacy_leave(app);
             mm_check_status_config(&ctx->vctx->conf, NULL);
             mm_check_status_rules(&ctx->vctx->conf, ctx->rules);
         } else if (strcmp(choice_ptr, "traffic") == 0) {
+            ui_app_legacy_enter(app);
             logview_section(ctx->vctx, &ctx->vctx->conf, ctx->zones,
                     ctx->blocklist, ctx->interfaces, ctx->services, NULL);
+            ui_app_legacy_leave(app);
         } else if (strcmp(choice_ptr, MM_ITEM_LOGVIEW) == 0) {
+            ui_app_legacy_enter(app);
             mm_select_logfile(ctx->vctx, &ctx->vctx->conf, ctx->zones,
                     ctx->blocklist, ctx->interfaces, ctx->services);
+            ui_app_legacy_leave(app);
         } else if (strcmp(choice_ptr, MM_ITEM_STATUS) == 0) {
+            ui_app_legacy_enter(app);
             status_section(&ctx->vctx->conf, ctx->interfaces);
+            ui_app_legacy_leave(app);
         } else if (strcmp(choice_ptr, MM_ITEM_CONNECTIONS) == 0) {
+            ui_app_legacy_enter(app);
             connections_section(ctx->vctx, &ctx->vctx->conf, ctx->zones,
                     ctx->interfaces, ctx->services, ctx->blocklist);
+            ui_app_legacy_leave(app);
         } else if (strcmp(choice_ptr, MM_ITEM_BLOCKLIST) == 0) {
+            ui_app_legacy_enter(app);
             zones_blocklist(ctx->vctx, ctx->blocklist, ctx->zones, ctx->reg);
+            ui_app_legacy_leave(app);
         } else if (strcmp(choice_ptr, MM_ITEM_TRAFVOL) == 0) {
+            ui_app_legacy_enter(app);
             trafvol_section(&ctx->vctx->conf, ctx->interfaces);
+            ui_app_legacy_leave(app);
         } else if (strcmp(choice_ptr, MM_ITEM_SETTINGS) == 0) {
+            ui_app_legacy_enter(app);
             edit_vcconfig();
+            ui_app_legacy_leave(app);
             mm_check_status_settings(NULL);
             ui_app_request_layout(app);
         } else if (strcmp(choice_ptr, MM_ITEM_ABOUT) == 0) {
