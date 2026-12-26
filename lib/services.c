@@ -403,7 +403,8 @@ void vrmr_portrange_print_dlist(const struct vrmr_list *dlist)
          0: ok
         -1: error
 */
-int vrmr_split_portrange(char *portrange, int *lowport, int *highport)
+static int split_portrange_internal(char *portrange, int *lowport,
+        int *highport, int require_order)
 {
     char *end = NULL;
     long lp = 0, /* low port */
@@ -434,7 +435,7 @@ int vrmr_split_portrange(char *portrange, int *lowport, int *highport)
         if (errno != 0 || end == high || *end != '\0' || hp < 0 || hp > 65535)
             return (-1);
 
-        if (lp > hp)
+        if (require_order && lp > hp)
             return (-1);
 
         *highport = (int)hp;
@@ -444,6 +445,11 @@ int vrmr_split_portrange(char *portrange, int *lowport, int *highport)
 
     *lowport = (int)lp;
     return (0);
+}
+
+int vrmr_split_portrange(char *portrange, int *lowport, int *highport)
+{
+    return (split_portrange_internal(portrange, lowport, highport, 1));
 }
 
 /*  portrange_take
@@ -621,8 +627,14 @@ int vrmr_process_portrange(
                 return (-1);
             }
 
-            if (vrmr_split_portrange(dst_portrange, &portrange_ptr->dst_low,
-                        &portrange_ptr->dst_high) < 0) {
+            /* ICMP/ICMPv6 carry type:code, not a port range: type may be
+             * larger than code (e.g. echo request 8:0) */
+            int require_order = !(portrange_ptr->protocol == 1 ||
+                    portrange_ptr->protocol == 58);
+
+            if (split_portrange_internal(dst_portrange,
+                        &portrange_ptr->dst_low, &portrange_ptr->dst_high,
+                        require_order) < 0) {
                 free(portrange_ptr);
                 return (-1);
             }
@@ -638,9 +650,9 @@ int vrmr_process_portrange(
 
             /* an omitted source half means any source port */
             if (src_portrange[0] != '\0' &&
-                    vrmr_split_portrange(src_portrange,
+                    split_portrange_internal(src_portrange,
                             &portrange_ptr->src_low,
-                            &portrange_ptr->src_high) < 0) {
+                            &portrange_ptr->src_high, require_order) < 0) {
                 free(portrange_ptr);
                 return (-1);
             }

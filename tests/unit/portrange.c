@@ -217,6 +217,26 @@ int main(void)
     (void)tap_int_eq("portrange: low above high is refused",
             parse("TCP", "90:80", &count), -1);
 
+    /* ICMP dst_low/dst_high are type:code, not ports: type 8 code 0 is valid
+     * even though 8 > 0 */
+    (void)tap_int_eq("portrange: ICMP type 8 code 0 is accepted",
+            parse("ICMP", "8:0*0:0", &count), 0);
+    (void)tap_int_eq("portrange: ICMP type:code makes one entry", (long)count,
+            1);
+    parse_first("ICMP", "8:0*0:0", &pd);
+    (void)tap_int_eq("portrange: ICMP type is dst low", pd.dst_low, 8);
+    (void)tap_int_eq("portrange: ICMP code is dst high", pd.dst_high, 0);
+    (void)tap_int_eq("portrange: ICMP protocol is 1", pd.protocol, 1);
+    (void)tap_int_eq("portrange: ICMP type 3 code 0 is accepted",
+            parse("ICMP", "3:0*0:0", &count), 0);
+    (void)tap_int_eq(
+            "portrange: RANGE ICMPv6 type 128 code 0 is accepted",
+            parse("RANGE", "58;128:0*0", &count), 0);
+    parse_first("RANGE", "58;128:0*0", &pd);
+    (void)tap_int_eq("portrange: ICMPv6 type is dst low", pd.dst_low, 128);
+    (void)tap_int_eq("portrange: ICMPv6 code is dst high", pd.dst_high, 0);
+    (void)tap_int_eq("portrange: ICMPv6 protocol is 58", pd.protocol, 58);
+
     /* the source half goes through the same parser */
     (void)tap_int_eq("portrange: a junk source half is refused",
             parse("TCP", "80*443abc", &count), -1);
