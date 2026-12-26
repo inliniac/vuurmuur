@@ -76,6 +76,26 @@ static void parse_first(
     list_free(&svc.PortrangeList);
 }
 
+/* one vrmr_portopts_to_list() call: what it returns, how many entries */
+static int portopts(const char *opt, size_t *count)
+{
+    struct vrmr_list list;
+    struct vrmr_list_node *d_node = NULL;
+    int r = 0;
+
+    vrmr_list_setup(&list, free);
+
+    r = vrmr_portopts_to_list(opt, &list);
+
+    *count = 0;
+    for (d_node = list.top; d_node != NULL; d_node = d_node->next)
+        (*count)++;
+
+    list_free(&list);
+
+    return r;
+}
+
 int main(void)
 {
     struct vrmr_portdata pd;
@@ -130,6 +150,80 @@ int main(void)
     /* no ';' at all: the parse used to walk past the end of the entry */
     (void)tap_int_eq("portrange: RANGE without a separator is refused",
             parse("RANGE", "6*80:90", &count), -1);
+
+    /* more than five digits used to be cut to five: 100000 became 10000 and
+     * 655350 became 65535 */
+    (void)tap_int_eq("portrange: a six digit port is refused",
+            parse("TCP", "123456", &count), -1);
+    (void)tap_int_eq("portrange: a refused port adds no entry", (long)count, 0);
+    (void)tap_int_eq("portrange: 100000 is refused",
+            parse("TCP", "100000", &count), -1);
+    (void)tap_int_eq("portrange: 655350 is refused",
+            parse("TCP", "655350", &count), -1);
+    (void)tap_int_eq("portrange: an over-long high half is refused",
+            parse("TCP", "12345:234567", &count), -1);
+
+    /* trailing characters are no longer silently dropped */
+    (void)tap_int_eq("portrange: trailing letters are refused",
+            parse("TCP", "80abc", &count), -1);
+    (void)tap_int_eq("portrange: trailing letters after a range are refused",
+            parse("TCP", "80:90xyz", &count), -1);
+    (void)tap_int_eq("portrange: an x separator is not a delimiter",
+            parse("TCP", "80x443", &count), -1);
+
+    /* empty, non-numeric and negative halves are errors, not port 0 */
+    (void)tap_int_eq("portrange: a negative port is refused",
+            parse("TCP", "-1", &count), -1);
+    (void)tap_int_eq("portrange: a non-numeric port is refused",
+            parse("TCP", "abc", &count), -1);
+    (void)tap_int_eq("portrange: a non-numeric low half is refused",
+            parse("TCP", "abc:80", &count), -1);
+    (void)tap_int_eq("portrange: a non-numeric high half is refused",
+            parse("TCP", "80:abc", &count), -1);
+    (void)tap_int_eq("portrange: an empty high half is refused",
+            parse("TCP", "80:", &count), -1);
+    (void)tap_int_eq("portrange: an empty low half is refused",
+            parse("TCP", ":80", &count), -1);
+
+    /* a reversed range is malformed, not a range to hand to iptables */
+    (void)tap_int_eq("portrange: low above high is refused",
+            parse("TCP", "90:80", &count), -1);
+
+    /* the source half goes through the same parser */
+    (void)tap_int_eq("portrange: a junk source half is refused",
+            parse("TCP", "80*443abc", &count), -1);
+    (void)tap_int_eq("portrange: a six digit source port is refused",
+            parse("TCP", "80*100000", &count), -1);
+
+    /* valid edges still parse */
+    parse_first("TCP", "65535", &pd);
+    (void)tap_int_eq("portrange: 65535 is a valid port", pd.dst_low, 65535);
+    (void)tap_int_eq("portrange: a single port keeps high 0", pd.dst_high, 0);
+    (void)tap_int_eq(
+            "portrange: omitted source half is any source port", pd.src_low, 0);
+    (void)tap_int_eq(
+            "portrange: omitted source half keeps high 0", pd.src_high, 0);
+    parse_first("TCP", "12345:23456", &pd);
+    (void)tap_int_eq("portrange: valid range low", pd.dst_low, 12345);
+    (void)tap_int_eq("portrange: valid range high", pd.dst_high, 23456);
+
+    /* vrmr_portopts_to_list() shares the parser for colon input and its
+     * single-port branch used atoi() */
+    (void)tap_int_eq("portopts: trailing letters after a range are refused",
+            portopts("80:90xyz", &count), -1);
+    (void)tap_int_eq("portopts: a refused range adds no entry", (long)count, 0);
+    (void)tap_int_eq("portopts: a truncated range is refused",
+            portopts("100000:200000", &count), -1);
+    (void)tap_int_eq("portopts: a truncated range with a small high is refused",
+            portopts("655350:1", &count), -1);
+    (void)tap_int_eq("portopts: a non-numeric low half is refused",
+            portopts("abc:80", &count), -1);
+    (void)tap_int_eq(
+            "portopts: trailing letters after a single port are refused",
+            portopts("80abc", &count), -1);
+    (void)tap_int_eq("portopts: a valid range still parses",
+            portopts("80:90", &count), 0);
+    (void)tap_int_eq("portopts: a valid range makes one entry", (long)count, 1);
 
     vrmr_test_teardown();
 

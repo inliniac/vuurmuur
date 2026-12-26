@@ -394,7 +394,10 @@ void vrmr_portrange_print_dlist(const struct vrmr_list *dlist)
 
 /*  vrmr_split_portrange
 
-    Splits a portrange like 135:139 into two integers.
+    Splits a portrange like 135:139 into two integers. A single port has
+    highport 0. Each half must be a non-empty decimal number in 0..65535 and
+    a range must have low <= high; trailing or non-numeric input is refused
+    instead of being truncated or read as port 0.
 
     Returncodes:
          0: ok
@@ -402,11 +405,9 @@ void vrmr_portrange_print_dlist(const struct vrmr_list *dlist)
 */
 int vrmr_split_portrange(char *portrange, int *lowport, int *highport)
 {
-    int retval = 0;
-    int lp = 0,     /* low port */
+    char *end = NULL;
+    long lp = 0, /* low port */
             hp = 0; /* high port */
-    size_t count = 0, low_count = 0, high_count = 0;
-    char low[6] = "", high[6] = "";
 
     assert(portrange);
 
@@ -414,40 +415,35 @@ int vrmr_split_portrange(char *portrange, int *lowport, int *highport)
     *lowport = 0;
     *highport = 0;
 
-    /* now split */
-    for (; isdigit(portrange[count]) && low_count < sizeof(low) - 1;
-            low_count++, count++)
-        low[low_count] = portrange[count];
-    low[low_count] = '\0';
+    if (!isdigit((unsigned char)portrange[0]))
+        return (-1);
 
-    if (portrange[count] == ':') {
-        count++;
-        for (; isdigit(portrange[count]) && high_count < sizeof(high) - 1;
-                high_count++, count++)
-            high[high_count] = portrange[count];
-    }
-    high[high_count] = '\0';
+    errno = 0;
+    lp = strtol(portrange, &end, 10);
+    if (errno != 0 || end == portrange || lp < 0 || lp > 65535)
+        return (-1);
 
-    /*
-       convert and check. port 0 is allowed
-       */
-    lp = atoi(low);
-    if (lp >= 0 && lp <= 65535)
-        *lowport = lp;
-    else {
-        *lowport = 0;
-        retval = -1;
-    }
+    if (*end == ':') {
+        const char *high = end + 1;
 
-    hp = atoi(high);
-    if (hp >= 0 && hp <= 65535)
-        *highport = hp;
-    else {
-        *highport = 0;
-        retval = -1;
+        if (!isdigit((unsigned char)*high))
+            return (-1);
+
+        errno = 0;
+        hp = strtol(high, &end, 10);
+        if (errno != 0 || end == high || *end != '\0' || hp < 0 || hp > 65535)
+            return (-1);
+
+        if (lp > hp)
+            return (-1);
+
+        *highport = (int)hp;
+    } else if (*end != '\0') {
+        return (-1);
     }
 
-    return (retval);
+    *lowport = (int)lp;
+    return (0);
 }
 
 /*  portrange_take
@@ -640,8 +636,11 @@ int vrmr_process_portrange(
                 return (-1);
             }
 
-            if (vrmr_split_portrange(src_portrange, &portrange_ptr->src_low,
-                        &portrange_ptr->src_high) < 0) {
+            /* an omitted source half means any source port */
+            if (src_portrange[0] != '\0' &&
+                    vrmr_split_portrange(src_portrange,
+                            &portrange_ptr->src_low,
+                            &portrange_ptr->src_high) < 0) {
                 free(portrange_ptr);
                 return (-1);
             }

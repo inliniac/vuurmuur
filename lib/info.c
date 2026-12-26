@@ -383,8 +383,11 @@ int vrmr_portopts_to_list(const char *opt, struct vrmr_list *dlist)
                 portrange_ptr->dst_high = -1;
 
                 if (range == 0) {
-                    portrange_ptr->dst_low = atoi(option_string);
-                    if (portrange_ptr->dst_low <= 0 ||
+                    int high = 0;
+
+                    if (vrmr_split_portrange(option_string,
+                                &portrange_ptr->dst_low, &high) < 0 ||
+                            high != 0 || portrange_ptr->dst_low <= 0 ||
                             portrange_ptr->dst_low > 65535) {
                         vrmr_error(-1, "Error", "listenport must be 1-65535.");
 
