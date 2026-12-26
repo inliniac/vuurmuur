@@ -21,90 +21,251 @@
 #include "main.h"
 
 #include <assert.h>
+#include <stddef.h>
 
-char *VrShapeUnitMenu(char *unit, int y, int x, char bps)
+struct shape_unit_ctx {
+    int anchor_y, anchor_x;
+    int bps;
+    int selected;
+    char *result;
+    ITEM **items;
+    size_t n_items;
+    MENU *menu;
+    WINDOW *win;
+    WINDOW *sub;
+    PANEL *panel;
+    int height, width, y, x;
+};
+
+static void shape_unit_cleanup(struct shape_unit_ctx *ctx)
 {
-    struct vrmr_gui_win *win = NULL;
-    struct vrmr_gui_menu *menu = NULL;
-    int ch = 0;
-    int menu_items = bps ? 4 : 2;
-    const int width = 8;
-    char *r = strdup(unit); /* default to unit --
-                               dup because we free at the caller*/
+    size_t i = 0;
 
-    /* create the window and put it in the middle of the screen */
-    win = VrNewWin(menu_items + 2, width, y, x, vccnf.color_win);
-    if (win == NULL) {
-        vrmr_fatal("VrNewWin failed");
+    if (ctx->menu != NULL) {
+        (void)unpost_menu(ctx->menu);
+        (void)free_menu(ctx->menu);
+        ctx->menu = NULL;
     }
-
-    menu = VrNewMenu(menu_items, width - 2, 1, 1, menu_items, vccnf.color_win,
-            vccnf.color_win_rev);
-    if (menu == NULL) {
-        vrmr_fatal("VrNewMenu failed");
+    if (ctx->items != NULL) {
+        for (i = 0; i < ctx->n_items; i++) {
+            if (ctx->items[i] != NULL)
+                (void)free_item(ctx->items[i]);
+        }
+        free(ctx->items);
+        ctx->items = NULL;
     }
-
-    VrMenuSetDescFreeFunc(menu, NULL);
-    VrMenuSetupNameList(menu);
-    // VrMenuSetupDescList(menu);
-
-    /* setup menu items */
-    VrMenuAddItem(menu, "kbit", NULL);
-    VrMenuAddItem(menu, "mbit", NULL);
-    if (bps) {
-        VrMenuAddItem(menu, "kbps", NULL);
-        VrMenuAddItem(menu, "mbps", NULL);
+    if (ctx->sub != NULL) {
+        (void)ui_delwin(ctx->sub);
+        ctx->sub = NULL;
     }
+    if (ctx->panel != NULL) {
+        (void)del_panel(ctx->panel);
+        ctx->panel = NULL;
+    }
+    if (ctx->win != NULL) {
+        (void)ui_delwin(ctx->win);
+        ctx->win = NULL;
+    }
+}
 
-    VrMenuConnectToWin(menu, win);
-    VrMenuPost(menu);
+static void shape_unit_layout(struct ui_view *view, struct ui_app *app,
+        struct ui_rect area)
+{
+    struct shape_unit_ctx *ctx = view->ctx;
+    static const char *const names[] = {"kbit", "mbit", "kbps", "mbps"};
+    unsigned int maxy = 0, maxx = 0;
+    int height = 0, width = 8, y = 0, x = 0, i = 0;
+    size_t n = ctx->bps ? 4 : 2;
 
-    update_panels();
-    doupdate();
-
-    /* user input */
-    char quit = FALSE;
-    while (quit == FALSE) {
-        ch = VrWinGetch(win);
-
-        switch (ch) {
-            case 27:
-            case 'q':
-            case 'Q':
-            case KEY_F(10):
-                quit = TRUE;
-                break;
-
-            case 10: {
-                ITEM *cur = current_item(menu->m);
-                if (cur != NULL) {
-                    if (r)
-                        free(r);
-                    r = strdup((char *)item_name(cur));
-                    quit = TRUE;
-                }
-
-                break;
-            }
-
-            case KEY_F(12):
-            case 'h':
-            case 'H':
-            case '?':
-                // print_help(ctl->help_actions);
-                break;
-
-            default:
-                (void)VrMenuDefaultNavigation(menu, ch);
-                break;
+    (void)app;
+    (void)area;
+    if (ctx->menu != NULL) {
+        ITEM *cur = current_item(ctx->menu);
+        if (cur != NULL) {
+            int idx = item_index(cur);
+            if (idx >= 0 && (size_t)idx < n)
+                ctx->selected = idx;
         }
     }
 
-    VrDelMenu(menu);
-    VrDelWin(win);
-    update_panels();
-    doupdate();
-    return r;
+    getmaxyx(stdscr, maxy, maxx);
+    if (maxy < 1 || maxx < 1) {
+        view->done = true;
+        return;
+    }
+    height = (int)n + 2;
+    if (height > (int)maxy)
+        height = (int)maxy;
+    if (width > (int)maxx)
+        width = (int)maxx;
+    y = ctx->anchor_y;
+    x = ctx->anchor_x;
+    if (y == 0)
+        y = ((int)maxy - height) / 2;
+    if (x == 0)
+        x = ((int)maxx - width) / 2;
+    if (y < 0)
+        y = 0;
+    if (x < 0)
+        x = 0;
+    if (y + height > (int)maxy)
+        y = (int)maxy - height;
+    if (x + width > (int)maxx)
+        x = (int)maxx - width;
+
+    if (ctx->win != NULL && ctx->height == height && ctx->width == width &&
+            ctx->y == y && ctx->x == x) {
+        (void)top_panel(ctx->panel);
+        return;
+    }
+    shape_unit_cleanup(ctx);
+    ctx->height = height;
+    ctx->width = width;
+    ctx->y = y;
+    ctx->x = x;
+
+    ctx->win = newwin(height, width, y, x);
+    if (ctx->win == NULL) {
+        view->done = true;
+        return;
+    }
+    (void)box(ctx->win, 0, 0);
+    (void)wbkgd(ctx->win, vccnf.color_win);
+    keypad(ctx->win, TRUE);
+    ctx->panel = new_panel(ctx->win);
+    vrmr_fatal_if_null(ctx->panel);
+
+    ctx->n_items = n;
+    ctx->items = calloc(n + 1, sizeof(ITEM *));
+    vrmr_fatal_alloc("calloc", ctx->items);
+    for (i = 0; i < (int)n; i++)
+        ctx->items[i] = new_item(names[i], NULL);
+    ctx->items[n] = NULL;
+    ctx->menu = new_menu(ctx->items);
+    vrmr_fatal_if_null(ctx->menu);
+    (void)set_menu_win(ctx->menu, ctx->win);
+    int sub_h = height - 2;
+    int sub_w = width - 2;
+    if (sub_h < 1)
+        sub_h = 1;
+    if (sub_w < 1)
+        sub_w = 1;
+    ctx->sub = derwin(ctx->win, sub_h, sub_w, 1, 1);
+    vrmr_fatal_if_null(ctx->sub);
+    (void)set_menu_sub(ctx->menu, ctx->sub);
+    (void)set_menu_format(ctx->menu, sub_h, 1);
+    set_menu_back(ctx->menu, vccnf.color_win);
+    set_menu_grey(ctx->menu, vccnf.color_win);
+    set_menu_fore(ctx->menu, vccnf.color_win_rev);
+    (void)post_menu(ctx->menu);
+    if (ctx->selected >= 0 && (size_t)ctx->selected < n &&
+            ctx->items[ctx->selected] != NULL)
+        (void)set_current_item(ctx->menu, ctx->items[ctx->selected]);
+    (void)top_panel(ctx->panel);
+}
+
+static int shape_unit_key(struct ui_view *view, struct ui_app *app, int ch)
+{
+    struct shape_unit_ctx *ctx = view->ctx;
+
+    (void)app;
+    switch (ch) {
+        case KEY_RESIZE:
+            break;
+        case 27:
+        case 'q':
+        case 'Q':
+        case KEY_F(10):
+            view->done = true;
+            break;
+        case 10: {
+            ITEM *cur = current_item(ctx->menu);
+            if (cur != NULL) {
+                free(ctx->result);
+                ctx->result = strdup((char *)item_name(cur));
+                view->done = true;
+            }
+            break;
+        }
+        case KEY_F(12):
+        case 'h':
+        case 'H':
+        case '?':
+            break;
+        case KEY_DOWN:
+            menu_driver(ctx->menu, REQ_DOWN_ITEM);
+            break;
+        case KEY_UP:
+            menu_driver(ctx->menu, REQ_UP_ITEM);
+            break;
+        case KEY_NPAGE:
+            if (menu_driver(ctx->menu, REQ_SCR_DPAGE) != E_OK) {
+                while (menu_driver(ctx->menu, REQ_DOWN_ITEM) == E_OK)
+                    ;
+            }
+            break;
+        case KEY_PPAGE:
+            if (menu_driver(ctx->menu, REQ_SCR_UPAGE) != E_OK) {
+                while (menu_driver(ctx->menu, REQ_UP_ITEM) == E_OK)
+                    ;
+            }
+            break;
+        case KEY_HOME:
+            menu_driver(ctx->menu, REQ_FIRST_ITEM);
+            break;
+        case KEY_END:
+            menu_driver(ctx->menu, REQ_LAST_ITEM);
+            break;
+        case 9:
+            menu_driver(ctx->menu, REQ_NEXT_ITEM);
+            break;
+        default:
+            break;
+    }
+    return 0;
+}
+
+static WINDOW *shape_unit_focus(struct ui_view *view)
+{
+    struct shape_unit_ctx *ctx = view->ctx;
+
+    return ctx->win;
+}
+
+static void shape_unit_destroy(struct ui_view *view)
+{
+    struct shape_unit_ctx *ctx = view->ctx;
+
+    if (ctx != NULL)
+        shape_unit_cleanup(ctx);
+}
+
+static const struct ui_view_ops shape_unit_ops = {
+    .name = "shape-unit-menu",
+    .layout = shape_unit_layout,
+    .key = shape_unit_key,
+    .focus_win = shape_unit_focus,
+    .destroy = shape_unit_destroy,
+};
+
+char *VrShapeUnitMenu(char *unit, int y, int x, char bps)
+{
+    struct ui_app *app = ui_app_current();
+    struct shape_unit_ctx ctx;
+    struct ui_view *view = NULL;
+
+    /* default to unit -- dup because we free at the caller */
+    if (app == NULL || !app->initialized)
+        return strdup(unit);
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.anchor_y = y;
+    ctx.anchor_x = x;
+    ctx.bps = bps ? 1 : 0;
+    ctx.result = strdup(unit);
+    ctx.selected = 0;
+    view = ui_view_new(&shape_unit_ops, &ctx, UI_LAYER_MODAL);
+    (void)ui_app_modal_run(app, view);
+    return ctx.result;
 }
 
 struct shape_rule_cnf {
@@ -186,117 +347,593 @@ static int VrShapeRuleSave(void *ctx, char *name, char *value)
     return (0);
 }
 
+struct shape_rule_ctx {
+    struct shape_rule_cnf config;
+    FIELD **fields;
+    size_t n_fields;
+    FORM *form;
+    WINDOW *win;
+    WINDOW *sub;
+    PANEL *panel;
+    FIELD *prev;
+    int cur_index;
+    int height, width, y, x;
+    bool redraw_under;
+};
+
+enum shape_rule_field {
+    SHAPE_FLD_IN_MIN_LABEL = 0,
+    SHAPE_FLD_IN_MIN,
+    SHAPE_FLD_UNIT1,
+    SHAPE_FLD_IN_MAX_LABEL,
+    SHAPE_FLD_IN_MAX,
+    SHAPE_FLD_UNIT2,
+    SHAPE_FLD_OUT_MIN_LABEL,
+    SHAPE_FLD_OUT_MIN,
+    SHAPE_FLD_UNIT3,
+    SHAPE_FLD_OUT_MAX_LABEL,
+    SHAPE_FLD_OUT_MAX,
+    SHAPE_FLD_UNIT4,
+    SHAPE_FLD_PRIO_LABEL,
+    SHAPE_FLD_PRIO,
+    SHAPE_FLD_OK,
+    SHAPE_FLD_CANCEL,
+    SHAPE_FLD_COUNT
+};
+
+static void shape_rule_cleanup(struct shape_rule_ctx *ctx)
+{
+    size_t i = 0;
+
+    if (ctx->form != NULL) {
+        (void)unpost_form(ctx->form);
+        (void)free_form(ctx->form);
+        ctx->form = NULL;
+    }
+    if (ctx->fields != NULL) {
+        for (i = 0; i < ctx->n_fields; i++) {
+            if (ctx->fields[i] != NULL)
+                (void)free_field(ctx->fields[i]);
+        }
+        free(ctx->fields);
+        ctx->fields = NULL;
+        ctx->n_fields = 0;
+    }
+    if (ctx->sub != NULL) {
+        (void)ui_delwin(ctx->sub);
+        ctx->sub = NULL;
+    }
+    if (ctx->panel != NULL) {
+        (void)del_panel(ctx->panel);
+        ctx->panel = NULL;
+    }
+    if (ctx->win != NULL) {
+        (void)ui_delwin(ctx->win);
+        ctx->win = NULL;
+    }
+    ctx->prev = NULL;
+}
+
+static void shape_rule_capture(struct shape_rule_ctx *ctx)
+{
+    size_t i = 0;
+
+    if (ctx->fields == NULL)
+        return;
+    (void)form_driver_wrap(ctx->form, REQ_VALIDATION);
+    copy_field2buf(ctx->config.in_min,
+            field_buffer(ctx->fields[SHAPE_FLD_IN_MIN], 0),
+            sizeof(ctx->config.in_min));
+    copy_field2buf(ctx->config.in_min_unit,
+            field_buffer(ctx->fields[SHAPE_FLD_UNIT1], 0),
+            sizeof(ctx->config.in_min_unit));
+    copy_field2buf(ctx->config.in_max,
+            field_buffer(ctx->fields[SHAPE_FLD_IN_MAX], 0),
+            sizeof(ctx->config.in_max));
+    copy_field2buf(ctx->config.in_max_unit,
+            field_buffer(ctx->fields[SHAPE_FLD_UNIT2], 0),
+            sizeof(ctx->config.in_max_unit));
+    copy_field2buf(ctx->config.out_min,
+            field_buffer(ctx->fields[SHAPE_FLD_OUT_MIN], 0),
+            sizeof(ctx->config.out_min));
+    copy_field2buf(ctx->config.out_min_unit,
+            field_buffer(ctx->fields[SHAPE_FLD_UNIT3], 0),
+            sizeof(ctx->config.out_min_unit));
+    copy_field2buf(ctx->config.out_max,
+            field_buffer(ctx->fields[SHAPE_FLD_OUT_MAX], 0),
+            sizeof(ctx->config.out_max));
+    copy_field2buf(ctx->config.out_max_unit,
+            field_buffer(ctx->fields[SHAPE_FLD_UNIT4], 0),
+            sizeof(ctx->config.out_max_unit));
+    copy_field2buf(ctx->config.prio,
+            field_buffer(ctx->fields[SHAPE_FLD_PRIO], 0),
+            sizeof(ctx->config.prio));
+    FIELD *cur = current_field(ctx->form);
+    if (cur != NULL) {
+        for (i = 0; i < ctx->n_fields; i++) {
+            if (ctx->fields[i] == cur) {
+                ctx->cur_index = (int)i;
+                break;
+            }
+        }
+    }
+}
+
+static FIELD *shape_rule_add_label(struct shape_rule_ctx *ctx, int width,
+        int row, int col, const char *value)
+{
+    FIELD *f = new_field_wrap(1, width, row, col, 0, 2);
+    vrmr_fatal_if_null(f);
+    set_field_buffer_wrap(f, 0, value);
+    set_field_buffer_wrap(f, 1, "lbl");
+    set_field_buffer_wrap(f, 2, "lbl");
+    field_opts_off(f, O_ACTIVE);
+    (void)set_field_back(f, vccnf.color_win);
+    ctx->fields[ctx->n_fields++] = f;
+    return f;
+}
+
+static FIELD *shape_rule_add_text(struct shape_rule_ctx *ctx, int width,
+        int row, int col, const char *name, const char *value)
+{
+    FIELD *f = new_field_wrap(1, width, row, col, 0, 2);
+    vrmr_fatal_if_null(f);
+    set_field_buffer_wrap(f, 0, value);
+    set_field_buffer_wrap(f, 1, name);
+    set_field_buffer_wrap(f, 2, "txt");
+    (void)set_field_back(f, vccnf.color_win_rev | A_BOLD);
+    ctx->fields[ctx->n_fields++] = f;
+    return f;
+}
+
+static void shape_rule_build(struct shape_rule_ctx *ctx)
+{
+    int height = 16, width = 51, y = 0, x = 0, rows = 0, cols = 0;
+    int maxy = 0, maxx = 0;
+    char window_title[32] = "";
+
+    getmaxyx(stdscr, maxy, maxx);
+    if (height > maxy)
+        height = maxy;
+    if (width > maxx)
+        width = maxx;
+    if (height < 1)
+        height = 1;
+    if (width < 1)
+        width = 1;
+    y = (maxy - height) / 2;
+    x = (maxx - width) / 2;
+    if (y < 0)
+        y = 0;
+    if (x < 0)
+        x = 0;
+
+    ctx->n_fields = 0;
+    ctx->fields = calloc(SHAPE_FLD_COUNT + 1, sizeof(FIELD *));
+    vrmr_fatal_alloc("calloc", ctx->fields);
+
+    (void)shape_rule_add_label(ctx, 25, 1, 1,
+            gettext("Incoming guaranteed rate"));
+    (void)shape_rule_add_text(ctx, 10, 1, 28, "in_min", ctx->config.in_min);
+    (void)shape_rule_add_text(
+            ctx, 5, 1, 41, "unit1", ctx->config.in_min_unit);
+    (void)shape_rule_add_label(ctx, 25, 3, 1,
+            gettext("Incoming maximum rate"));
+    (void)shape_rule_add_text(ctx, 10, 3, 28, "in_max", ctx->config.in_max);
+    (void)shape_rule_add_text(
+            ctx, 5, 3, 41, "unit2", ctx->config.in_max_unit);
+    (void)shape_rule_add_label(ctx, 25, 5, 1,
+            gettext("Outgoing guaranteed rate"));
+    (void)shape_rule_add_text(ctx, 10, 5, 28, "out_min", ctx->config.out_min);
+    (void)shape_rule_add_text(
+            ctx, 5, 5, 41, "unit3", ctx->config.out_min_unit);
+    (void)shape_rule_add_label(ctx, 25, 7, 1,
+            gettext("Outgoing maximum rate"));
+    (void)shape_rule_add_text(ctx, 10, 7, 28, "out_max", ctx->config.out_max);
+    (void)shape_rule_add_text(
+            ctx, 5, 7, 41, "unit4", ctx->config.out_max_unit);
+    (void)shape_rule_add_label(ctx, 25, 9, 1, gettext("Priority"));
+    (void)shape_rule_add_text(ctx, 5, 9, 28, "prio", ctx->config.prio);
+
+    FIELD *ok = new_field_wrap(1, 10, 12, 2, 0, 2);
+    vrmr_fatal_if_null(ok);
+    set_field_buffer_wrap(ok, 0, gettext("    OK"));
+    set_field_buffer_wrap(ok, 1, "save");
+    set_field_buffer_wrap(ok, 2, "btn");
+    (void)set_field_back(ok, vccnf.color_win_green_rev | A_BOLD);
+    field_opts_off(ok, O_EDIT);
+    ctx->fields[ctx->n_fields++] = ok;
+
+    FIELD *cancel = new_field_wrap(1, 10, 12, 16, 0, 2);
+    vrmr_fatal_if_null(cancel);
+    set_field_buffer_wrap(cancel, 0, gettext("  Cancel"));
+    set_field_buffer_wrap(cancel, 1, "nosave");
+    set_field_buffer_wrap(cancel, 2, "btn");
+    (void)set_field_back(cancel, vccnf.color_win_red_rev | A_BOLD);
+    field_opts_off(cancel, O_EDIT);
+    ctx->fields[ctx->n_fields++] = cancel;
+    ctx->fields[ctx->n_fields] = NULL;
+    vrmr_fatal_if(ctx->n_fields != SHAPE_FLD_COUNT);
+
+    ctx->win = newwin(height, width, y, x);
+    vrmr_fatal_if_null(ctx->win);
+    (void)box(ctx->win, 0, 0);
+    (void)wbkgd(ctx->win, vccnf.color_win);
+    keypad(ctx->win, TRUE);
+    ctx->panel = new_panel(ctx->win);
+    vrmr_fatal_if_null(ctx->panel);
+
+    (void)strlcpy(window_title, gettext("Shaping"), sizeof(window_title));
+    int printstart = (width - (int)StrLen(window_title) - 2) / 2;
+    mvwprintw(ctx->win, 0, printstart, " %s ", window_title);
+
+    ctx->form = new_form(ctx->fields);
+    vrmr_fatal_if_null(ctx->form);
+    (void)scale_form(ctx->form, &rows, &cols);
+    if (rows < 1)
+        rows = 1;
+    if (cols < 1)
+        cols = 1;
+    if (rows > height - 1)
+        rows = height - 1;
+    if (cols > width - 2)
+        cols = width - 2;
+    (void)set_form_win(ctx->form, ctx->win);
+    ctx->sub = derwin(ctx->win, rows, cols, 1, 1);
+    vrmr_fatal_if_null(ctx->sub);
+    (void)set_form_sub(ctx->form, ctx->sub);
+    (void)post_form(ctx->form);
+
+    if (ctx->cur_index > 0 && ctx->cur_index < (int)ctx->n_fields &&
+            ctx->fields[ctx->cur_index] != NULL)
+        (void)set_current_field(ctx->form, ctx->fields[ctx->cur_index]);
+    ctx->prev = NULL;
+    ctx->height = height;
+    ctx->width = width;
+    ctx->y = y;
+    ctx->x = x;
+    (void)top_panel(ctx->panel);
+}
+
+static void shape_rule_layout(
+        struct ui_view *view, struct ui_app *app, struct ui_rect area)
+{
+    struct shape_rule_ctx *ctx = view->ctx;
+    int maxy = 0, maxx = 0;
+    int height = 0, width = 0, y = 0, x = 0;
+
+    (void)app;
+    (void)area;
+    getmaxyx(stdscr, maxy, maxx);
+    height = MIN(16, maxy);
+    width = MIN(51, maxx);
+    if (height < 1)
+        height = 1;
+    if (width < 1)
+        width = 1;
+    y = (maxy - height) / 2;
+    x = (maxx - width) / 2;
+    if (y < 0)
+        y = 0;
+    if (x < 0)
+        x = 0;
+    if (ctx->win != NULL && ctx->height == height && ctx->width == width &&
+            ctx->y == y && ctx->x == x) {
+        (void)top_panel(ctx->panel);
+        return;
+    }
+    if (ctx->form != NULL)
+        shape_rule_capture(ctx);
+    shape_rule_cleanup(ctx);
+    shape_rule_build(ctx);
+    ctx->redraw_under = true;
+}
+
+static void shape_rule_draw_frame(struct shape_rule_ctx *ctx)
+{
+    int pos_x, pos_y, x, y, off_row, wrk_buff;
+    int ch = vccnf.color_win_mark | A_BOLD;
+    FIELD *cur = current_field(ctx->form);
+
+    if (ctx->prev != NULL) {
+        if (field_info(ctx->prev, &y, &x, &pos_y, &pos_x, &off_row,
+                    &wrk_buff) >= 0) {
+            mvwprintw(ctx->win, pos_y + 1, pos_x - 1, " ");
+            mvwprintw(ctx->win, pos_y + 1, pos_x + x + 2, " ");
+        }
+    }
+    if (cur != NULL && field_info(cur, &y, &x, &pos_y, &pos_x, &off_row,
+                                    &wrk_buff) >= 0) {
+        wattron(ctx->win, ch);
+        mvwprintw(ctx->win, pos_y + 1, pos_x - 1, ">");
+        mvwprintw(ctx->win, pos_y + 1, pos_x + x + 2, "<");
+        wattroff(ctx->win, ch);
+    }
+    ctx->prev = cur;
+    wrefresh(ctx->win);
+}
+
+static void shape_rule_draw(struct ui_view *view, struct ui_app *app)
+{
+    struct shape_rule_ctx *ctx = view->ctx;
+
+    if (ctx->form == NULL || ctx->win == NULL)
+        return;
+    if (ui_app_top(app) != view && !ctx->redraw_under)
+        return;
+    ctx->redraw_under = false;
+    shape_rule_draw_frame(ctx);
+}
+
+static int shape_rule_is_text(const struct shape_rule_ctx *ctx, FIELD *f)
+{
+    return f == ctx->fields[SHAPE_FLD_IN_MIN] ||
+           f == ctx->fields[SHAPE_FLD_UNIT1] ||
+           f == ctx->fields[SHAPE_FLD_IN_MAX] ||
+           f == ctx->fields[SHAPE_FLD_UNIT2] ||
+           f == ctx->fields[SHAPE_FLD_OUT_MIN] ||
+           f == ctx->fields[SHAPE_FLD_UNIT3] ||
+           f == ctx->fields[SHAPE_FLD_OUT_MAX] ||
+           f == ctx->fields[SHAPE_FLD_UNIT4] ||
+           f == ctx->fields[SHAPE_FLD_PRIO];
+}
+
+static void shape_rule_save_fields(struct shape_rule_ctx *ctx)
+{
+    static const struct {
+        int idx;
+        const char *name;
+        size_t offset;
+        size_t size;
+    } map[] = {
+            {SHAPE_FLD_IN_MIN, "in_min", offsetof(struct shape_rule_cnf, in_min),
+                    sizeof(ctx->config.in_min)},
+            {SHAPE_FLD_UNIT1, "unit1",
+                    offsetof(struct shape_rule_cnf, in_min_unit),
+                    sizeof(ctx->config.in_min_unit)},
+            {SHAPE_FLD_IN_MAX, "in_max", offsetof(struct shape_rule_cnf, in_max),
+                    sizeof(ctx->config.in_max)},
+            {SHAPE_FLD_UNIT2, "unit2",
+                    offsetof(struct shape_rule_cnf, in_max_unit),
+                    sizeof(ctx->config.in_max_unit)},
+            {SHAPE_FLD_OUT_MIN, "out_min",
+                    offsetof(struct shape_rule_cnf, out_min),
+                    sizeof(ctx->config.out_min)},
+            {SHAPE_FLD_UNIT3, "unit3",
+                    offsetof(struct shape_rule_cnf, out_min_unit),
+                    sizeof(ctx->config.out_min_unit)},
+            {SHAPE_FLD_OUT_MAX, "out_max",
+                    offsetof(struct shape_rule_cnf, out_max),
+                    sizeof(ctx->config.out_max)},
+            {SHAPE_FLD_UNIT4, "unit4",
+                    offsetof(struct shape_rule_cnf, out_max_unit),
+                    sizeof(ctx->config.out_max_unit)},
+            {SHAPE_FLD_PRIO, "prio", offsetof(struct shape_rule_cnf, prio),
+                    sizeof(ctx->config.prio)},
+    };
+
+    (void)form_driver_wrap(ctx->form, REQ_VALIDATION);
+    for (size_t i = 0; i < sizeof(map) / sizeof(map[0]); i++) {
+        FIELD *f = ctx->fields[map[i].idx];
+        char value[32] = "";
+
+        (void)set_current_field(ctx->form, f);
+        (void)form_driver_wrap(ctx->form, REQ_VALIDATION);
+        copy_field2buf(value, field_buffer(f, 0), sizeof(value));
+        (void)strlcpy(
+                (char *)&ctx->config + map[i].offset, value, map[i].size);
+        VrShapeRuleSave(&ctx->config, (char *)map[i].name, value);
+    }
+}
+
+static int shape_rule_key(struct ui_view *view, struct ui_app *app, int ch)
+{
+    struct shape_rule_ctx *ctx = view->ctx;
+    FIELD *cur = NULL;
+
+    (void)app;
+    if (ctx->form == NULL)
+        return 0;
+    if (ch == KEY_RESIZE)
+        return 0;
+    cur = current_field(ctx->form);
+    if (cur == NULL)
+        return 0;
+
+    if (ch == 27 || ch == KEY_F(10)) {
+        view->done = true;
+        return 0;
+    }
+    if (ch == 10) {
+        if (cur == ctx->fields[SHAPE_FLD_OK]) {
+            shape_rule_save_fields(ctx);
+            view->done = true;
+            return 0;
+        }
+        if (cur == ctx->fields[SHAPE_FLD_CANCEL]) {
+            view->done = true;
+            return 0;
+        }
+    }
+
+    if (ch == 32 && (cur == ctx->fields[SHAPE_FLD_UNIT1] ||
+                            cur == ctx->fields[SHAPE_FLD_UNIT2] ||
+                            cur == ctx->fields[SHAPE_FLD_UNIT3] ||
+                            cur == ctx->fields[SHAPE_FLD_UNIT4])) {
+        int h = 0, w = 0, i = 0;
+
+        field_info(cur, &i, &i, &h, &w, &i, &i);
+        char *u = VrShapeUnitMenu(field_buffer(cur, 0),
+                h + 2 + ctx->y, w - 1 + ctx->x, /* draw bps */ 1);
+        vrmr_debug(NONE, "u %s", u);
+        if (u) {
+            cur = current_field(ctx->form);
+            if (cur != NULL)
+                set_field_buffer_wrap(cur, 0, u);
+            free(u);
+        }
+        return 0;
+    }
+
+    if (shape_rule_is_text(ctx, cur)) {
+        switch (ch) {
+            case 127:
+            case KEY_BACKSPACE:
+                if (form_driver_wrap(ctx->form, REQ_PREV_CHAR) == E_OK)
+                    form_driver_wrap(ctx->form, REQ_DEL_CHAR);
+                return 0;
+            case KEY_DC:
+                form_driver_wrap(ctx->form, REQ_DEL_CHAR);
+                return 0;
+            case KEY_RIGHT:
+                form_driver_wrap(ctx->form, REQ_NEXT_CHAR);
+                return 0;
+            case KEY_LEFT:
+                form_driver_wrap(ctx->form, REQ_PREV_CHAR);
+                return 0;
+            case KEY_DOWN:
+                form_driver_wrap(ctx->form, REQ_NEXT_FIELD);
+                return 0;
+            case KEY_UP:
+                form_driver_wrap(ctx->form, REQ_PREV_FIELD);
+                return 0;
+            case KEY_NPAGE:
+                if (form_driver_wrap(ctx->form, REQ_NEXT_PAGE) != E_OK) {
+                    while (form_driver_wrap(ctx->form, REQ_NEXT_FIELD) == E_OK)
+                        ;
+                }
+                return 0;
+            case KEY_PPAGE:
+                if (form_driver_wrap(ctx->form, REQ_PREV_PAGE) != E_OK) {
+                    while (form_driver_wrap(ctx->form, REQ_PREV_FIELD) == E_OK)
+                        ;
+                }
+                return 0;
+            case KEY_HOME:
+                form_driver_wrap(ctx->form, REQ_BEG_LINE);
+                return 0;
+            case KEY_END:
+                form_driver_wrap(ctx->form, REQ_END_LINE);
+                return 0;
+            case 9:
+                form_driver_wrap(ctx->form, REQ_NEXT_FIELD);
+                return 0;
+            default:
+                if (isprint(ch)) {
+                    form_driver_wrap(ctx->form, ch);
+                    return 0;
+                }
+                break;
+        }
+    } else {
+        switch (ch) {
+            case KEY_RIGHT:
+                form_driver_wrap(ctx->form, REQ_NEXT_CHAR);
+                return 0;
+            case KEY_LEFT:
+                form_driver_wrap(ctx->form, REQ_PREV_CHAR);
+                return 0;
+            case KEY_DOWN:
+                form_driver_wrap(ctx->form, REQ_NEXT_FIELD);
+                return 0;
+            case KEY_UP:
+                form_driver_wrap(ctx->form, REQ_PREV_FIELD);
+                return 0;
+            case KEY_NPAGE:
+                if (form_driver_wrap(ctx->form, REQ_NEXT_PAGE) != E_OK) {
+                    while (form_driver_wrap(ctx->form, REQ_NEXT_FIELD) == E_OK)
+                        ;
+                }
+                return 0;
+            case KEY_PPAGE:
+                if (form_driver_wrap(ctx->form, REQ_PREV_PAGE) != E_OK) {
+                    while (form_driver_wrap(ctx->form, REQ_PREV_FIELD) == E_OK)
+                        ;
+                }
+                return 0;
+            case KEY_HOME:
+                form_driver_wrap(ctx->form, REQ_FIRST_FIELD);
+                return 0;
+            case KEY_END:
+                form_driver_wrap(ctx->form, REQ_LAST_FIELD);
+                return 0;
+            case 9:
+                form_driver_wrap(ctx->form, REQ_NEXT_FIELD);
+                return 0;
+            default:
+                break;
+        }
+    }
+
+    switch (ch) {
+        case KEY_DOWN:
+        case 10:
+            form_driver_wrap(ctx->form, REQ_NEXT_FIELD);
+            form_driver_wrap(ctx->form, REQ_BEG_LINE);
+            break;
+        case 27:
+        case 'q':
+        case 'Q':
+        case KEY_F(10):
+            view->done = true;
+            break;
+        case KEY_F(12):
+        case 'h':
+        case 'H':
+        case '?':
+            print_help(":[VUURMUUR:RULES:SHAPE]:");
+            break;
+    }
+    return 0;
+}
+
+static void shape_rule_cursor(struct ui_view *view, struct ui_app *app)
+{
+    struct shape_rule_ctx *ctx = view->ctx;
+
+    (void)app;
+    if (ctx->form != NULL)
+        (void)pos_form_cursor(ctx->form);
+}
+
+static WINDOW *shape_rule_focus(struct ui_view *view)
+{
+    struct shape_rule_ctx *ctx = view->ctx;
+
+    return ctx->win;
+}
+
+static void shape_rule_destroy(struct ui_view *view)
+{
+    struct shape_rule_ctx *ctx = view->ctx;
+
+    if (ctx != NULL)
+        shape_rule_cleanup(ctx);
+}
+
+static const struct ui_view_ops shape_rule_ops = {
+    .name = "rule-shape",
+    .layout = shape_rule_layout,
+    .draw = shape_rule_draw,
+    .key = shape_rule_key,
+    .cursor = shape_rule_cursor,
+    .focus_win = shape_rule_focus,
+    .destroy = shape_rule_destroy,
+};
+
 void VrShapeRule(struct vrmr_rule_options *opt)
 {
-    struct vrmr_gui_win *win = NULL;
-    struct vrmr_gui_form *form = NULL;
-    int ch = 0, result = 0;
-    struct shape_rule_cnf config;
+    struct ui_app *app = ui_app_current();
+    struct shape_rule_ctx ctx;
+    struct ui_view *view = NULL;
 
-    VrShapeRuleSetup(&config, opt);
-
-    /* create the window and put it in the middle of the screen */
-    win = VrNewWin(16, 51, 0, 0, vccnf.color_win);
-    if (win == NULL) {
-        vrmr_fatal("VrNewWin failed");
-    }
-    VrWinSetTitle(win, gettext("Shaping"));
-
-    form = VrNewForm(14, 58, 1, 1, vccnf.color_win, vccnf.color_win | A_BOLD);
-
-    VrFormSetSaveFunc(form, VrShapeRuleSave, &config);
-
-    VrFormAddLabelField(form, 1, 25, 1, 1, vccnf.color_win,
-            gettext("Incoming guaranteed rate"));
-    VrFormAddTextField(form, 1, 10, 1, 28, vccnf.color_win_rev | A_BOLD,
-            "in_min", config.in_min);
-    VrFormAddTextField(form, 1, 5, 1, 41, vccnf.color_win_rev | A_BOLD, "unit1",
-            config.in_min_unit);
-    VrFormAddLabelField(form, 1, 25, 3, 1, vccnf.color_win,
-            gettext("Incoming maximum rate"));
-    VrFormAddTextField(form, 1, 10, 3, 28, vccnf.color_win_rev | A_BOLD,
-            "in_max", config.in_max);
-    VrFormAddTextField(form, 1, 5, 3, 41, vccnf.color_win_rev | A_BOLD, "unit2",
-            config.in_max_unit);
-
-    VrFormAddLabelField(form, 1, 25, 5, 1, vccnf.color_win,
-            gettext("Outgoing guaranteed rate"));
-    VrFormAddTextField(form, 1, 10, 5, 28, vccnf.color_win_rev | A_BOLD,
-            "out_min", config.out_min);
-    VrFormAddTextField(form, 1, 5, 5, 41, vccnf.color_win_rev | A_BOLD, "unit3",
-            config.out_min_unit);
-    VrFormAddLabelField(form, 1, 25, 7, 1, vccnf.color_win,
-            gettext("Outgoing maximum rate"));
-    VrFormAddTextField(form, 1, 10, 7, 28, vccnf.color_win_rev | A_BOLD,
-            "out_max", config.out_max);
-    VrFormAddTextField(form, 1, 5, 7, 41, vccnf.color_win_rev | A_BOLD, "unit4",
-            config.out_max_unit);
-
-    VrFormAddLabelField(
-            form, 1, 25, 9, 1, vccnf.color_win, gettext("Priority"));
-    VrFormAddTextField(form, 1, 5, 9, 28, vccnf.color_win_rev | A_BOLD, "prio",
-            config.prio);
-
-    VrFormConnectToWin(form, win);
-    VrFormPost(form);
-    update_panels();
-    doupdate();
-
-    /* user input */
-    char quit = FALSE;
-    while (quit == FALSE) {
-        VrFormDrawMarker(win, form);
-
-        ch = VrWinGetch(win);
-
-        /* check OK/Cancel buttons */
-        result = VrFormCheckOKCancel(form, ch);
-        if (result != 0) {
-            break;
-        }
-
-        char *b = field_buffer(form->cur, 1);
-        if (ch == 32 &&
-                (strcmp(b, "unit1") == 0 || strcmp(b, "unit2") == 0 ||
-                        strcmp(b, "unit3") == 0 || strcmp(b, "unit4") == 0)) {
-            int h, w, i;
-            field_info(form->cur, &i, &i, &h, &w, &i, &i);
-
-            char *u = VrShapeUnitMenu(field_buffer(form->cur, 0),
-                    h + 2 + win->y, w - 1 + win->x, /* draw bps */ 1);
-            vrmr_debug(NONE, "u %s", u);
-            if (u) {
-                set_field_buffer_wrap(form->cur, 0, u);
-                free(u);
-            }
-        } else if (VrFormDefaultNavigation(form, ch) == FALSE) {
-            switch (ch) {
-                case KEY_DOWN:
-                case 10: // enter
-                    form_driver_wrap(form->f, REQ_NEXT_FIELD);
-                    form_driver_wrap(form->f, REQ_BEG_LINE);
-                    break;
-                case 27:
-                case 'q':
-                case 'Q':
-                case KEY_F(10):
-                    quit = TRUE;
-                    break;
-                case KEY_F(12):
-                case 'h':
-                case 'H':
-                case '?':
-                    print_help(":[VUURMUUR:RULES:SHAPE]:");
-                    break;
-            }
-        }
-    }
-
-    VrFormUnPost(form);
-    VrDelForm(form);
-    VrDelWin(win);
-    update_panels();
-    doupdate();
+    if (app == NULL || !app->initialized)
+        return;
+    memset(&ctx, 0, sizeof(ctx));
+    VrShapeRuleSetup(&ctx.config, opt);
+    ctx.cur_index = SHAPE_FLD_IN_MIN;
+    view = ui_view_new(&shape_rule_ops, &ctx, UI_LAYER_MODAL);
+    (void)ui_app_modal_run(app, view);
 }
 
 #define FIELDS_PER_BAR 8
@@ -408,7 +1045,8 @@ static bool rules_match_filter(const struct vrmr_rule *rule_ptr,
         /*@null@*/ regex_t *reg, bool only_ingress, bool only_egress,
         bool only_forward);
 static void Toggle_RuleBar(struct rulebar *bar, struct vrmr_rules *rules);
-static void draw_rules(struct vrmr_rules *, struct rulebar_form *);
+static void draw_rules(
+        struct vrmr_rules *, struct rulebar_form *, bool manage_panels);
 static int Enter_RuleBar(struct rulebar *, struct vrmr_config *,
         struct vrmr_rules *, struct vrmr_zones *, struct vrmr_interfaces *,
         struct vrmr_services *, struct vrmr_regex *);
@@ -416,33 +1054,16 @@ static int edit_rule_separator(struct vrmr_rule *, struct vrmr_regex *);
 static void insert_new_rule(
         struct vrmr_rules *rules, unsigned int rule_num, const char *action);
 
-static void SetupRuleBarForm(struct rulebar_form *rbform,
-        unsigned int max_bars_on_screen, struct vrmr_rules *rules,
-        int screen_width)
+static void RuleBarCalcSizes(struct rulebar_form *rbform,
+        unsigned int max_bars_on_screen, int screen_width)
 {
     size_t sum = 0, i = 0;
 
-    /* safety checks */
     vrmr_fatal_if_null(rbform);
-    vrmr_fatal_if_null(rules);
     vrmr_fatal_if(max_bars_on_screen <= 0);
     vrmr_fatal_if(screen_width <= 0);
 
-    /* init bars */
-    rbform->bars = 0;
     rbform->max_bars_on_screen = max_bars_on_screen;
-
-    rbform->filtered_rules = 0;
-    rbform->printable_rules = 0;
-    rbform->scroll_offset = 0;
-
-    rbform->use_filter = 0;
-    rbform->show_only_input = 0;
-    rbform->show_only_output = 0;
-    rbform->show_only_forward = 0;
-
-    /* setup list */
-    vrmr_list_setup(&rbform->RuleBar_list, free);
 
     /* calculate field sizes */
     rbform->active_size = MIN_ACTIVE;
@@ -479,6 +1100,35 @@ static void SetupRuleBarForm(struct rulebar_form *rbform,
                   rbform->from_size + rbform->to_size + rbform->options_size;
         }
     }
+}
+
+static void SetupRuleBarForm(struct rulebar_form *rbform,
+        unsigned int max_bars_on_screen, struct vrmr_rules *rules,
+        int screen_width)
+{
+    /* safety checks */
+    vrmr_fatal_if_null(rbform);
+    vrmr_fatal_if_null(rules);
+    vrmr_fatal_if(max_bars_on_screen <= 0);
+    vrmr_fatal_if(screen_width <= 0);
+
+    /* init bars */
+    rbform->bars = 0;
+    rbform->max_bars_on_screen = max_bars_on_screen;
+
+    rbform->filtered_rules = 0;
+    rbform->printable_rules = 0;
+    rbform->scroll_offset = 0;
+
+    rbform->use_filter = 0;
+    rbform->show_only_input = 0;
+    rbform->show_only_output = 0;
+    rbform->show_only_forward = 0;
+
+    /* setup list */
+    vrmr_list_setup(&rbform->RuleBar_list, free);
+
+    RuleBarCalcSizes(rbform, max_bars_on_screen, screen_width);
 
     vrmr_debug(HIGH, "success.");
     return;
@@ -522,112 +1172,229 @@ static void move_rule(
     return;
 }
 
-/*  Move_RuleBarForm
-
-    display a screen TODO
-*/
-static void MoveRuleBarForm(struct vrmr_rules *rules, unsigned int cur_rule)
-{
-    int ch, quit = 0;
-    WINDOW *move_win;
-    PANEL *panels[1];
+struct move_rule_ctx {
+    struct vrmr_rules *rules;
+    unsigned int cur_rule;
     FIELD **fields;
     FORM *form;
+    WINDOW *win;
+    WINDOW *sub;
+    PANEL *panel;
+    char *value;
+    bool invalid;
+    int starty, startx;
+    bool redraw_under;
+};
 
-    vrmr_fatal_if_null(rules);
-    vrmr_fatal_if(cur_rule == 0);
+static void move_rule_cleanup(struct move_rule_ctx *ctx)
+{
+    if (ctx->form != NULL) {
+        (void)unpost_form(ctx->form);
+        (void)free_form(ctx->form);
+        ctx->form = NULL;
+    }
+    if (ctx->fields != NULL) {
+        if (ctx->fields[0] != NULL)
+            (void)free_field(ctx->fields[0]);
+        free(ctx->fields);
+        ctx->fields = NULL;
+    }
+    if (ctx->sub != NULL) {
+        (void)ui_delwin(ctx->sub);
+        ctx->sub = NULL;
+    }
+    if (ctx->panel != NULL) {
+        (void)del_panel(ctx->panel);
+        ctx->panel = NULL;
+    }
+    if (ctx->win != NULL) {
+        (void)ui_delwin(ctx->win);
+        ctx->win = NULL;
+    }
+}
 
-    // create window, panel, fields, form and post it
-    move_win = create_newwin(6, 40, (LINES - 6) / 2, (COLS - 40) / 2,
-            gettext("Move Rule"), vccnf.color_win);
-    vrmr_fatal_if_null(move_win);
-    keypad(move_win, TRUE);
-    panels[0] = new_panel(move_win);
+static void move_rule_capture(struct move_rule_ctx *ctx)
+{
+    if (ctx->fields == NULL || ctx->fields[0] == NULL)
+        return;
+    (void)form_driver_wrap(ctx->form, REQ_VALIDATION);
+    free(ctx->value);
+    ctx->value = strdup(field_buffer(ctx->fields[0], 0));
+}
 
-    fields = (FIELD **)calloc(1 + 1, sizeof(FIELD *));
-    vrmr_fatal_alloc("calloc", fields);
-    fields[0] = new_field_wrap(1, 5, 1, 28, 0, 0);
-    set_field_type(fields[0], TYPE_INTEGER, 5, 1, 99999);
-    fields[1] = NULL;
+static void move_rule_layout(
+        struct ui_view *view, struct ui_app *app, struct ui_rect area)
+{
+    struct move_rule_ctx *ctx = view->ctx;
+    int maxy = 0, maxx = 0, starty = 0, startx = 0;
 
-    set_field_back(fields[0], vccnf.color_win_rev);
-    field_opts_off(fields[0], O_AUTOSKIP);
-    set_field_status(fields[0], FALSE);
+    (void)app;
+    (void)area;
+    getmaxyx(stdscr, maxy, maxx);
+    starty = (maxy - 6) / 2;
+    startx = (maxx - 40) / 2;
+    if (ctx->win != NULL && ctx->starty == starty && ctx->startx == startx) {
+        (void)top_panel(ctx->panel);
+        return;
+    }
+    move_rule_capture(ctx);
+    move_rule_cleanup(ctx);
+    ctx->starty = starty;
+    ctx->startx = startx;
 
-    // Create the form and post it
-    form = new_form(fields);
-    // Set main window and sub window and post the form
-    set_form_win(form, move_win);
-    set_form_sub(form, derwin(move_win, 4, 36, 1, 1));
-    post_form(form);
+    ctx->win = create_newwin(6, 40, starty, startx, gettext("Move Rule"),
+            vccnf.color_win);
+    if (ctx->win == NULL) {
+        view->done = true;
+        return;
+    }
+    (void)keypad(ctx->win, TRUE);
+    ctx->panel = new_panel(ctx->win);
+    vrmr_fatal_if_null(ctx->panel);
+
+    ctx->fields = calloc(1 + 1, sizeof(FIELD *));
+    vrmr_fatal_alloc("calloc", ctx->fields);
+    ctx->fields[0] = new_field_wrap(1, 5, 1, 28, 0, 0);
+    vrmr_fatal_if_null(ctx->fields[0]);
+    set_field_type(ctx->fields[0], TYPE_INTEGER, 5, 1, 99999);
+    ctx->fields[1] = NULL;
+
+    set_field_back(ctx->fields[0], vccnf.color_win_rev);
+    field_opts_off(ctx->fields[0], O_AUTOSKIP);
+    set_field_status(ctx->fields[0], FALSE);
+
+    ctx->form = new_form(ctx->fields);
+    vrmr_fatal_if_null(ctx->form);
+    (void)set_form_win(ctx->form, ctx->win);
+    ctx->sub = derwin(ctx->win, 4, 36, 1, 1);
+    vrmr_fatal_if_null(ctx->sub);
+    (void)set_form_sub(ctx->form, ctx->sub);
+    (void)post_form(ctx->form);
+
+    if (ctx->value != NULL) {
+        set_field_buffer_wrap(ctx->fields[0], 0, ctx->value);
+        set_field_status(ctx->fields[0], FALSE);
+    }
 
     // labels
-    mvwprintw(move_win, 2, 2, gettext("Enter the new rule number:"));
-    mvwprintw(move_win, 4, 2, gettext("Cur: %d, Min: 1, Max: %d"), cur_rule,
-            rules->list.len);
+    mvwprintw(ctx->win, 2, 2, gettext("Enter the new rule number:"));
+    mvwprintw(ctx->win, 4, 2, gettext("Cur: %d, Min: 1, Max: %d"),
+            ctx->cur_rule, ctx->rules->list.len);
+    if (ctx->invalid)
+        mvwprintw(ctx->win, 3, 2, "%s",
+                gettext("Invalid rule number."));
 
-    vrmr_debug(HIGH, "cur_rule: %u, rules->list.len: %u.", cur_rule,
-            rules->list.len);
+    vrmr_debug(HIGH, "cur_rule: %u, rules->list.len: %u.", ctx->cur_rule,
+            ctx->rules->list.len);
+    (void)top_panel(ctx->panel);
+    ctx->redraw_under = true;
+}
 
-    update_panels();
-    doupdate();
+static void move_rule_draw(struct ui_view *view, struct ui_app *app)
+{
+    struct move_rule_ctx *ctx = view->ctx;
 
-    while (quit == 0) {
-        // get user input
-        ch = wgetch(move_win);
+    if (ctx->win == NULL)
+        return;
+    if (ui_app_top(app) != view && !ctx->redraw_under)
+        return;
+    ctx->redraw_under = false;
+    if (ctx->invalid)
+        mvwprintw(ctx->win, 3, 2, "%s",
+                gettext("Invalid rule number."));
+}
 
-        switch (ch) {
-            case 10: // enter
-            {
-                unsigned long new_pos = 0;
+static int move_rule_key(struct ui_view *view, struct ui_app *app, int ch)
+{
+    struct move_rule_ctx *ctx = view->ctx;
 
-                form_driver_wrap(form, REQ_VALIDATION);
-                if (parse_field_ulong(field_buffer(fields[0], 0),
-                            rules->list.len, &new_pos) < 0 ||
-                        new_pos < 1) {
-                    mvwprintw(move_win, 3, 2, "%s",
-                            gettext("Invalid rule number."));
-                    wrefresh(move_win);
-                    break;
-                }
+    (void)app;
+    if (ctx->form == NULL)
+        return 0;
+    if (ch == KEY_RESIZE)
+        return 0;
 
-                move_rule(rules, cur_rule, (unsigned int)new_pos);
-                quit = 1;
+    switch (ch) {
+        case 10: // enter
+        {
+            unsigned long new_pos = 0;
+
+            (void)form_driver_wrap(ctx->form, REQ_VALIDATION);
+            if (parse_field_ulong(field_buffer(ctx->fields[0], 0),
+                        ctx->rules->list.len, &new_pos) < 0 ||
+                    new_pos < 1) {
+                ctx->invalid = true;
                 break;
             }
 
-            case KEY_BACKSPACE:
-            case 127:
-                if (form_driver_wrap(form, REQ_PREV_CHAR) == E_OK)
-                    form_driver_wrap(form, REQ_DEL_CHAR);
-                break;
-
-            case KEY_DC:
-                form_driver_wrap(form, REQ_DEL_CHAR);
-                break;
-
-            case 27:
-            case KEY_F(10):
-            case 'q':
-            case 'Q':
-                quit = 1;
-                break;
-
-            default:
-                form_driver_wrap(form, ch);
-                break;
+            ctx->invalid = false;
+            move_rule(ctx->rules, ctx->cur_rule, (unsigned int)new_pos);
+            view->done = true;
+            break;
         }
+        case KEY_BACKSPACE:
+        case 127:
+            if (form_driver_wrap(ctx->form, REQ_PREV_CHAR) == E_OK)
+                form_driver_wrap(ctx->form, REQ_DEL_CHAR);
+            break;
+        case KEY_DC:
+            form_driver_wrap(ctx->form, REQ_DEL_CHAR);
+            break;
+        case 27:
+        case KEY_F(10):
+        case 'q':
+        case 'Q':
+            view->done = true;
+            break;
+        default:
+            form_driver_wrap(ctx->form, ch);
+            break;
     }
+    return 0;
+}
 
-    /* cleanup */
-    unpost_form(form);
-    free_form(form);
-    free_field(fields[0]);
-    free(fields);
-    del_panel(panels[0]);
-    destroy_win(move_win);
-    update_panels();
-    doupdate();
+static WINDOW *move_rule_focus(struct ui_view *view)
+{
+    struct move_rule_ctx *ctx = view->ctx;
+
+    return ctx->win;
+}
+
+static void move_rule_destroy(struct ui_view *view)
+{
+    struct move_rule_ctx *ctx = view->ctx;
+
+    if (ctx != NULL) {
+        move_rule_cleanup(ctx);
+        free(ctx->value);
+        ctx->value = NULL;
+    }
+}
+
+static const struct ui_view_ops move_rule_ops = {
+    .name = "move-rule",
+    .layout = move_rule_layout,
+    .draw = move_rule_draw,
+    .key = move_rule_key,
+    .focus_win = move_rule_focus,
+    .destroy = move_rule_destroy,
+};
+
+static void MoveRuleBarForm(struct vrmr_rules *rules, unsigned int cur_rule)
+{
+    struct ui_app *app = ui_app_current();
+    struct move_rule_ctx ctx;
+    struct ui_view *view = NULL;
+
+    vrmr_fatal_if_null(rules);
+    vrmr_fatal_if(cur_rule == 0);
+    if (app == NULL || !app->initialized)
+        return;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.rules = rules;
+    ctx.cur_rule = cur_rule;
+    view = ui_view_new(&move_rule_ops, &ctx, UI_LAYER_MODAL);
+    (void)ui_app_modal_run(app, view);
 }
 
 static struct rulebar *CurrentBar(struct rulebar_form *rbform, FORM *form)
@@ -1008,7 +1775,8 @@ static bool rules_match_filter(const struct vrmr_rule *rule_ptr,
         return false;
 }
 
-static void draw_rules(struct vrmr_rules *rules, struct rulebar_form *rbform)
+static void draw_rules(struct vrmr_rules *rules, struct rulebar_form *rbform,
+        bool manage_panels)
 {
     struct vrmr_rule *rule_ptr = NULL;
     struct rulebar *cur_bar = NULL;
@@ -1249,14 +2017,17 @@ static void draw_rules(struct vrmr_rules *rules, struct rulebar_form *rbform)
     }
 
     /* don' t show (more) panel if list size is 0 */
-    if (bot_visible == TRUE || rules->list.len == 0)
-        hide_panel(rbform->more_pan[0]);
-    else
-        show_panel(rbform->more_pan[0]);
-
-    /* finally update the screen */
-    update_panels();
-    doupdate();
+    if (manage_panels && rbform->more_pan[0] != NULL) {
+        if (bot_visible == TRUE || rules->list.len == 0) {
+            if (!panel_hidden(rbform->more_pan[0]))
+                (void)hide_panel(rbform->more_pan[0]);
+        } else {
+            /* Avoid moving an already visible panel to the top of the
+             * stack while a nested modal dialog is above this view. */
+            if (panel_hidden(rbform->more_pan[0]))
+                (void)show_panel(rbform->more_pan[0]);
+        }
+    }
     return;
 }
 
@@ -1317,851 +2088,1068 @@ static void rules_update_filter(
         0: ok
         -1: error
 */
-int rules_form(struct vrmr_ctx *vctx, struct vrmr_rules *rules,
-        struct vrmr_zones *zones, struct vrmr_interfaces *interfaces,
-        struct vrmr_services *services, struct vrmr_regex *reg)
-{
-    WINDOW *rules_win;
-    PANEL *panels[1];
-    FIELD **fields;
-    FORM *form;
-    int rows, cols, ch,
-            quit = 0, x, field_x,
-            rules_changed = 0; /* 1 if rules are changed, 0 if not */
-    size_t n_fields = 0;
-    unsigned int bars = 0, current_bar_num = 1, pgdn_offset = 0,
-                 insert_rule_num = 0, cur_rule_num = 0;
+struct rules_view_ctx {
+    struct vrmr_ctx *vctx;
+    struct vrmr_rules *rules;
+    struct vrmr_zones *zones;
+    struct vrmr_interfaces *interfaces;
+    struct vrmr_services *services;
+    struct vrmr_regex *reg;
+
     struct rulebar_form *rbform;
-    struct rulebar *cur_bar = NULL;
+    FIELD **fields;
+    size_t n_fields;
+    FORM *form;
+    WINDOW *rules_win;
+    WINDOW *form_sub;
+    PANEL *rules_pan;
+    int height, width, startx, starty;
+    unsigned int bars;
+    bool redraw_under;
 
-    int max_height = 0, max_width = 0, height = 0, width = 0, startx = 0,
-        starty = 0;
+    unsigned int rules_changed;
+    int update_filter;
+    int result;
 
-    char *filter_ptr = NULL, *filter_string_regex = NULL;
+    const char *key_choices[7];
+    const char *cmd_choices[7];
+    struct ui_topbar topbar;
+};
 
-    int result = 0;
-    char update_filter = 1; /* do it on start*/
+static void rules_view_destroy_widgets(struct rules_view_ctx *ctx)
+{
+    size_t i = 0;
 
-    const char *key_choices[] = {"F12", "INS", "DEL", "RET", "m", "f", "F10"};
-    int key_choices_n = 7;
-    const char *cmd_choices[] = {gettext("help"), gettext("new"),
-            gettext("del"), gettext("edit"), gettext("move"), gettext("filter"),
-            gettext("back")};
-    int cmd_choices_n = 7;
-    struct vrmr_list_node *d_node = NULL;
-    struct vrmr_rule *rule_ptr = NULL;
-    char *str = NULL;
-
-    /* safety */
-    vrmr_fatal_if_null(rules);
-    vrmr_fatal_if_null(reg);
-
-    // get the dimentions of the screen
-    getmaxyx(stdscr, max_height, max_width);
-
-    // set windowsize and start position
-    height = max_height - 6;
-    width = max_width; // = minimum screensize - 2
-    startx = 0;
-    starty = 3;
-
-    // max bars on the screen
-    bars = (unsigned int)(max_height - 10);
-
-    /* Create the window to be associated with the menu */
-    if (!(rules_win = create_newwin(height, width, starty, startx,
-                  gettext("Rules Section"), vccnf.color_win_rev))) {
-        vrmr_error(-1, VR_ERR, gettext("creating window failed."));
-        return (-1);
+    if (ctx->form != NULL) {
+        (void)unpost_form(ctx->form);
+        (void)free_form(ctx->form);
+        ctx->form = NULL;
     }
-    panels[0] = new_panel(rules_win);
-    keypad(rules_win, TRUE);
+    if (ctx->fields != NULL) {
+        for (i = 0; i < ctx->n_fields; i++) {
+            if (ctx->fields[i] != NULL)
+                (void)free_field(ctx->fields[i]);
+        }
+        free(ctx->fields);
+        ctx->fields = NULL;
+        ctx->n_fields = 0;
+    }
+    if (ctx->form_sub != NULL) {
+        (void)ui_delwin(ctx->form_sub);
+        ctx->form_sub = NULL;
+    }
+    if (ctx->rbform != NULL) {
+        if (ctx->rbform->more_pan[0] != NULL) {
+            (void)del_panel(ctx->rbform->more_pan[0]);
+            ctx->rbform->more_pan[0] = NULL;
+        }
+        if (ctx->rbform->more_win != NULL) {
+            (void)ui_delwin(ctx->rbform->more_win);
+            ctx->rbform->more_win = NULL;
+        }
+        (void)vrmr_list_cleanup(&ctx->rbform->RuleBar_list);
+    }
+    if (ctx->rules_pan != NULL) {
+        (void)del_panel(ctx->rules_pan);
+        ctx->rules_pan = NULL;
+    }
+    if (ctx->rules_win != NULL) {
+        (void)ui_delwin(ctx->rules_win);
+        ctx->rules_win = NULL;
+    }
+}
 
-    /* malloc the rbform struct */
-    rbform = malloc(sizeof(struct rulebar_form));
-    vrmr_fatal_alloc("malloc", rbform);
+static void rules_view_build(struct rules_view_ctx *ctx,
+        unsigned int bars, int height, int width, int startx, int starty,
+        unsigned int selected_bar)
+{
+    struct rulebar_form *rbform = ctx->rbform;
+    int rows = 0, cols = 0, x = 0, field_x = 0;
 
-    /* now set it up */
-    SetupRuleBarForm(rbform, bars, rules, width - 4);
+    rbform->bars = 0;
+    rbform->filtered_rules = 0;
+    rbform->printable_rules = 0;
+    vrmr_list_setup(&rbform->RuleBar_list, free);
+    RuleBarCalcSizes(rbform, bars, width - 4);
+
+    ctx->rules_win = create_newwin(height, width, starty, startx,
+            gettext("Rules Section"), vccnf.color_win_rev);
+    if (ctx->rules_win == NULL)
+        return;
+    ctx->rules_pan = new_panel(ctx->rules_win);
+    vrmr_fatal_if_null(ctx->rules_pan);
+    (void)keypad(ctx->rules_win, TRUE);
 
     /* create the (more) win+pan */
     rbform->more_win = newwin(1, 6, starty + height - 1, 2);
     vrmr_fatal_if_null(rbform->more_win);
-    wbkgd(rbform->more_win, vccnf.color_win_rev);
+    (void)wbkgd(rbform->more_win, vccnf.color_win_rev);
     rbform->more_pan[0] = new_panel(rbform->more_win);
+    vrmr_fatal_if_null(rbform->more_pan[0]);
     /* TRANSLATORS: max 4 chars */
-    wprintw(rbform->more_win, "(%s)", gettext("more"));
-    hide_panel(rbform->more_pan[0]);
+    (void)wprintw(rbform->more_win, "(%s)", gettext("more"));
+    (void)hide_panel(rbform->more_pan[0]);
 
     /* calloc and create the fields */
-    n_fields = bars * FIELDS_PER_BAR;
-    fields = (FIELD **)calloc(n_fields + 1, sizeof(FIELD *));
-    vrmr_fatal_alloc("calloc", fields);
+    ctx->n_fields = (size_t)bars * FIELDS_PER_BAR;
+    ctx->fields = (FIELD **)calloc(ctx->n_fields + 1, sizeof(FIELD *));
+    vrmr_fatal_alloc("calloc", ctx->fields);
 
     for (size_t i = 1, field_bar_num = 0, field_y = 2; i <= bars;
             i++, field_y++) {
         for (x = 1, field_x = 0; x <= FIELDS_PER_BAR; x++) {
             /* active field */
             if (x == 1) {
-                fields[field_bar_num] = new_field_wrap(
-                        1, (int)rbform->active_size, field_y, field_x, 0, 1);
+                ctx->fields[field_bar_num] = new_field_wrap(1,
+                        (int)rbform->active_size, (int)field_y, field_x, 0, 1);
                 field_x = field_x + (int)rbform->active_size;
             }
             /* num field */
             else if (x == 2) {
-                fields[field_bar_num] = new_field_wrap(
-                        1, (int)rbform->num_field_size, field_y, field_x, 0, 1);
+                ctx->fields[field_bar_num] = new_field_wrap(1,
+                        (int)rbform->num_field_size, (int)field_y, field_x, 0,
+                        1);
                 field_x = field_x + (int)rbform->num_field_size;
             }
             /* action field */
             else if (x == 3) {
-                fields[field_bar_num] = new_field_wrap(
-                        1, (int)rbform->action_size, field_y, field_x, 0, 1);
+                ctx->fields[field_bar_num] = new_field_wrap(1,
+                        (int)rbform->action_size, (int)field_y, field_x, 0, 1);
                 field_x = field_x + (int)rbform->action_size;
             }
             /* service field */
             else if (x == 4) {
-                fields[field_bar_num] = new_field_wrap(
-                        1, (int)rbform->service_size, field_y, field_x, 0, 1);
+                ctx->fields[field_bar_num] = new_field_wrap(1,
+                        (int)rbform->service_size, (int)field_y, field_x, 0,
+                        1);
                 field_x = field_x + (int)rbform->service_size;
             }
             /* from field */
             else if (x == 5) {
-                fields[field_bar_num] = new_field_wrap(
-                        1, (int)rbform->from_size, field_y, field_x, 0, 1);
+                ctx->fields[field_bar_num] = new_field_wrap(1,
+                        (int)rbform->from_size, (int)field_y, field_x, 0, 1);
                 field_x = field_x + (int)rbform->from_size;
             }
             /* to field */
             else if (x == 6) {
-                fields[field_bar_num] = new_field_wrap(
-                        1, (int)rbform->to_size, field_y, field_x, 0, 1);
+                ctx->fields[field_bar_num] = new_field_wrap(1,
+                        (int)rbform->to_size, (int)field_y, field_x, 0, 1);
                 field_x = field_x + (int)rbform->to_size;
             }
             /* options field */
             else if (x == 7) {
-                fields[field_bar_num] = new_field_wrap(
-                        1, (int)rbform->options_size, field_y, field_x, 0, 1);
+                ctx->fields[field_bar_num] = new_field_wrap(1,
+                        (int)rbform->options_size, (int)field_y, field_x, 0,
+                        1);
                 field_x = field_x + (int)rbform->options_size;
             } else {
-                fields[field_bar_num] =
-                        new_field_wrap(1, width - 12, field_y, 8, 0, 1);
+                ctx->fields[field_bar_num] =
+                        new_field_wrap(1, width - 12, (int)field_y, 8, 0, 1);
                 rbform->separator_size = (size_t)(width - 12);
             }
 
             /* only the first field active */
             if (x > 1)
-                field_opts_off(fields[field_bar_num], O_ACTIVE);
+                field_opts_off(ctx->fields[field_bar_num], O_ACTIVE);
 
             field_bar_num++;
         }
 
         /* create & insert bar */
-        Insert_RuleBar(rbform, fields[field_bar_num - x + 1], /* active */
-                fields[field_bar_num - x + 1 + 1],            /* num */
-                fields[field_bar_num - x + 2 + 1],            /* action */
-                fields[field_bar_num - x + 3 + 1],            /* service */
-                fields[field_bar_num - x + 4 + 1],            /* from */
-                fields[field_bar_num - x + 5 + 1],            /* to */
-                fields[field_bar_num - x + 6 + 1],            /* options */
-                fields[field_bar_num - x + 7 + 1]);           /* separator */
+        Insert_RuleBar(rbform, ctx->fields[field_bar_num - x + 1],  /* active */
+                ctx->fields[field_bar_num - x + 1 + 1],             /* num */
+                ctx->fields[field_bar_num - x + 2 + 1],             /* action */
+                ctx->fields[field_bar_num - x + 3 + 1],            /* service */
+                ctx->fields[field_bar_num - x + 4 + 1],               /* from */
+                ctx->fields[field_bar_num - x + 5 + 1],                 /* to */
+                ctx->fields[field_bar_num - x + 6 + 1],            /* options */
+                ctx->fields[field_bar_num - x + 7 + 1]); /* separator */
     }
-    fields[n_fields] = NULL;
+    ctx->fields[ctx->n_fields] = NULL;
 
     /* set field attr */
-    for (unsigned int i = 0; i < (unsigned int)n_fields; i++) {
+    for (unsigned int i = 0; i < (unsigned int)ctx->n_fields; i++) {
         // set field options
-        set_field_back(fields[i], vccnf.color_win_rev);
-        field_opts_off(fields[i], O_AUTOSKIP);
+        set_field_back(ctx->fields[i], vccnf.color_win_rev);
+        field_opts_off(ctx->fields[i], O_AUTOSKIP);
         // set status to false
-        set_field_status(fields[i], FALSE);
+        set_field_status(ctx->fields[i], FALSE);
     }
 
     // Create the form and post it
-    form = new_form(fields);
+    ctx->form = new_form(ctx->fields);
+    vrmr_fatal_if_null(ctx->form);
     // Calculate the area required for the form
-    scale_form(form, &rows, &cols);
+    (void)scale_form(ctx->form, &rows, &cols);
     // Set main window and sub window
-    set_form_win(form, rules_win);
-    set_form_sub(form, derwin(rules_win, rows, cols, 1, 2));
-    post_form(form);
+    (void)set_form_win(ctx->form, ctx->rules_win);
+    ctx->form_sub = derwin(ctx->rules_win, rows, cols, 1, 2);
+    vrmr_fatal_if_null(ctx->form_sub);
+    (void)set_form_sub(ctx->form, ctx->form_sub);
+    (void)post_form(ctx->form);
 
     /* print labels, must be after the form is posted
 
      this is a bit of a mess, but we need to do it like this because the
      field sizes aren't fixed. */
-    wattron(rules_win, vccnf.color_win_rev | A_BOLD);
+    wattron(ctx->rules_win, vccnf.color_win_rev | A_BOLD);
     /* TRANSLATORS: max 3 chars */
-    mvwprintw(rules_win, 1, (int)(2 + rbform->active_size), gettext("Nr."));
-    mvwprintw(rules_win, 1,
+    mvwprintw(ctx->rules_win, 1, (int)(2 + rbform->active_size),
+            gettext("Nr."));
+    mvwprintw(ctx->rules_win, 1,
             (int)(2 + rbform->num_field_size + rbform->active_size),
             gettext("Action"));
-    mvwprintw(rules_win, 1,
+    mvwprintw(ctx->rules_win, 1,
             (int)(2 + rbform->num_field_size + rbform->active_size +
                     rbform->action_size),
             gettext("Service"));
-    mvwprintw(rules_win, 1,
+    mvwprintw(ctx->rules_win, 1,
             (int)(2 + rbform->num_field_size + rbform->active_size +
                     rbform->action_size + rbform->service_size),
             gettext("Source"));
-    mvwprintw(rules_win, 1,
+    mvwprintw(ctx->rules_win, 1,
             (int)(2 + rbform->num_field_size + rbform->active_size +
                     rbform->action_size + rbform->service_size +
                     rbform->from_size),
             gettext("Destination"));
-    mvwprintw(rules_win, 1,
+    mvwprintw(ctx->rules_win, 1,
             (int)(2 + rbform->num_field_size + rbform->active_size +
                     rbform->action_size + rbform->service_size +
                     rbform->from_size + rbform->to_size),
             gettext("Options"));
-    wattroff(rules_win, vccnf.color_win_rev | A_BOLD);
+    wattroff(ctx->rules_win, vccnf.color_win_rev | A_BOLD);
 
     /* horizontal bar below the labels */
-    mvwhline(rules_win, 2, 1, ACS_HLINE, width - 2);
+    mvwhline(ctx->rules_win, 2, 1, ACS_HLINE, width - 2);
 
-    draw_top_menu(top_win, gettext("Rules"), key_choices_n, key_choices,
-            cmd_choices_n, cmd_choices);
+    if (selected_bar > 0 && selected_bar <= bars) {
+        size_t idx = (size_t)(selected_bar - 1) * FIELDS_PER_BAR;
+        if (idx < ctx->n_fields && ctx->fields[idx] != NULL)
+            (void)set_current_field(ctx->form, ctx->fields[idx]);
+    }
+    (void)top_panel(ctx->rules_pan);
+}
 
-    update_panels();
-    doupdate();
-    wrefresh(rules_win);
+static void rules_view_layout(
+        struct ui_view *view, struct ui_app *app, struct ui_rect area)
+{
+    struct rules_view_ctx *ctx = view->ctx;
+    int max_height = 0, max_width = 0, height = 0, width = 0, startx = 0,
+        starty = 0;
+    unsigned int bars = 0, selected_bar = 1;
 
-    status_print(status_win, gettext("Ready."));
+    (void)app;
+    (void)area;
+    getmaxyx(stdscr, max_height, max_width);
 
-rules_loop:
-    while (quit == 0) {
-        if (update_filter == 1) {
-            /* count the number of lines that are filtered */
-            (void)rules_update_filter(rules, rbform);
-            vrmr_debug(HIGH, "filtered_rules: %u", rbform->filtered_rules);
-            update_filter = 0;
-        }
+    height = max_height - 6;
+    width = max_width;
+    startx = 0;
+    starty = 3;
+    bars = (max_height > 10) ? (unsigned int)(max_height - 10) : 1;
+    if (height < 1)
+        height = 1;
 
-        /* calculate the number of printable rules */
-        rbform->printable_rules = rules->list.len - rbform->filtered_rules;
-        vrmr_debug(HIGH, "printable_rules: %u (current_bar_num: %u)",
-                rbform->printable_rules, current_bar_num);
+    if (ctx->rules_win != NULL && ctx->height == height &&
+            ctx->width == width && ctx->startx == startx &&
+            ctx->starty == starty && ctx->bars == bars) {
+        (void)top_panel(ctx->rules_pan);
+        if (ctx->rbform->more_pan[0] != NULL &&
+                !panel_hidden(ctx->rbform->more_pan[0]))
+            (void)top_panel(ctx->rbform->more_pan[0]);
+        return;
+    }
 
-        /* get current bar num */
-        cur_bar = CurrentBar(rbform, form);
-        current_bar_num = cur_bar->bar_num;
-        vrmr_debug(HIGH, "current_bar_num: %u", current_bar_num);
-
-        /* if we filter, position the bar at the top of the list if needed */
-        if (rbform->use_filter || rbform->show_only_forward ||
-                rbform->show_only_input || rbform->show_only_output) {
-            vrmr_debug(HIGH, "see if the bar fits the number of rules");
-
-            if (current_bar_num > rbform->printable_rules) {
-                vrmr_debug(HIGH, "no, adjusting");
-
-                Set_RuleBar(rbform, form, rbform->printable_rules);
-                rbform->scroll_offset = 0;
-
-                /* we changed the position of the bar */
-                cur_bar = CurrentBar(rbform, form);
-                current_bar_num = cur_bar->bar_num;
+    if (ctx->form != NULL) {
+        FIELD *cur = current_field(ctx->form);
+        if (cur != NULL) {
+            for (size_t i = 0; i < ctx->n_fields; i++) {
+                if (ctx->fields[i] == cur) {
+                    selected_bar = (unsigned int)(i / FIELDS_PER_BAR) + 1;
+                    break;
+                }
             }
         }
+    }
 
-        /*  print the rules
+    if (ctx->form != NULL && selected_bar > bars) {
+        unsigned int ordinal = ctx->rbform->scroll_offset + selected_bar;
+        ctx->rbform->scroll_offset = (ordinal > bars) ? ordinal - bars : 0;
+        selected_bar = bars;
+    }
 
-            this will also hide or show the (more) panel
-        */
-        draw_rules(rules, rbform);
+    rules_view_destroy_widgets(ctx);
+    ctx->height = height;
+    ctx->width = width;
+    ctx->startx = startx;
+    ctx->starty = starty;
+    ctx->bars = bars;
+    rules_view_build(ctx, bars, height, width, startx, starty, selected_bar);
+    ctx->redraw_under = true;
+}
 
-        /* highlight the current bar */
+static void rules_prepare(struct rules_view_ctx *ctx,
+        struct rulebar **out_bar, unsigned int *out_bar_num)
+{
+    struct rulebar_form *rbform = ctx->rbform;
+    struct rulebar *cur_bar = NULL;
+    unsigned int current_bar_num = 0;
+
+    if (ctx->update_filter == 1) {
+        /* count the number of lines that are filtered */
+        (void)rules_update_filter(ctx->rules, rbform);
+        vrmr_debug(HIGH, "filtered_rules: %u", rbform->filtered_rules);
+        ctx->update_filter = 0;
+    }
+
+    /* calculate the number of printable rules */
+    rbform->printable_rules = ctx->rules->list.len - rbform->filtered_rules;
+    vrmr_debug(HIGH, "printable_rules: %u", rbform->printable_rules);
+
+    /* get current bar num */
+    cur_bar = CurrentBar(rbform, ctx->form);
+    current_bar_num = cur_bar->bar_num;
+    vrmr_debug(HIGH, "current_bar_num: %u", current_bar_num);
+
+    /* if we filter, position the bar at the top of the list if needed */
+    if (rbform->use_filter || rbform->show_only_forward ||
+            rbform->show_only_input || rbform->show_only_output) {
+        vrmr_debug(HIGH, "see if the bar fits the number of rules");
+
+        if (current_bar_num > rbform->printable_rules) {
+            vrmr_debug(HIGH, "no, adjusting");
+
+            Set_RuleBar(rbform, ctx->form, rbform->printable_rules);
+            rbform->scroll_offset = 0;
+
+            /* we changed the position of the bar */
+            cur_bar = CurrentBar(rbform, ctx->form);
+            current_bar_num = cur_bar->bar_num;
+        }
+    }
+
+    *out_bar = cur_bar;
+    *out_bar_num = current_bar_num;
+}
+
+static void rules_view_draw(struct ui_view *view, struct ui_app *app)
+{
+    struct rules_view_ctx *ctx = view->ctx;
+    struct rulebar *cur_bar = NULL;
+    unsigned int current_bar_num = 0;
+
+    if (ctx->form == NULL || ctx->rules_win == NULL)
+        return;
+    if (ui_app_top(app) != view && !ctx->redraw_under)
+        return;
+    ctx->redraw_under = false;
+    rules_prepare(ctx, &cur_bar, &current_bar_num);
+
+    /*  print the rules
+
+        this will also hide or show the (more) panel
+    */
+    draw_rules(ctx->rules, ctx->rbform, ui_app_top(app) == view);
+
+    /* highlight the current bar */
+    if (cur_bar != NULL)
         HighlightRuleBar(cur_bar);
 
-        /* get user input */
-        ch = wgetch(rules_win);
-        vrmr_debug(HIGH, "user pressed (ch): %d", ch);
+    draw_top_menu_into(top_win, ctx->topbar.title, ctx->topbar.n,
+            (const char **)ctx->key_choices, ctx->topbar.n,
+            (const char **)ctx->cmd_choices);
+}
 
-        /* now handle it */
-        switch (ch) {
-            /* to the bottom */
-            case 360: /* end */
-                if (rbform->printable_rules > rbform->max_bars_on_screen) {
+static const struct ui_topbar *rules_view_topbar(struct ui_view *view)
+{
+    struct rules_view_ctx *ctx = view->ctx;
+
+    return &ctx->topbar;
+}
+
+static WINDOW *rules_view_focus(struct ui_view *view)
+{
+    struct rules_view_ctx *ctx = view->ctx;
+
+    return ctx->rules_win;
+}
+
+static void rules_view_destroy(struct ui_view *view)
+{
+    struct rules_view_ctx *ctx = view->ctx;
+
+    if (ctx != NULL)
+        rules_view_destroy_widgets(ctx);
+}
+
+static bool rules_save_changes(struct rules_view_ctx *ctx)
+{
+    struct vrmr_list_node *d_node = NULL;
+    struct vrmr_rule *rule_ptr = NULL;
+    char *str = NULL;
+
+    if (!ctx->rules_changed)
+        return true;
+    if (vrmr_rules_save_list(ctx->vctx, ctx->rules, &ctx->vctx->conf) < 0) {
+        vrmr_error(-1, VR_ERR, gettext("saving rules failed."));
+        ctx->update_filter = 1;
+        status_print(status_win, gettext("Ready."));
+        return false;
+    }
+
+    /* audit log */
+    vrmr_audit("%s: %s: %u (%s).", STR_RULES_ARE_CHANGED,
+            STR_NUMBER_OF_RULES, ctx->rules->list.len, STR_LISTED_BELOW);
+
+    int i;
+    for (i = 1, d_node = ctx->rules->list.top; d_node;
+            d_node = d_node->next, i++) {
+        vrmr_fatal_if_null(d_node->data);
+        rule_ptr = d_node->data;
+
+        if (rule_ptr->action == VRMR_AT_SEPARATOR) {
+            if (rule_ptr->opt != NULL && rule_ptr->opt->comment[0] != '\0')
+                vrmr_audit("%2d: === %s ===", i, rule_ptr->opt->comment);
+            else
+                vrmr_audit("%2d: ===", i);
+        } else {
+            str = vrmr_rules_assemble_rule(rule_ptr);
+            if (str[StrMemLen(str) - 1] == '\n')
+                str[StrMemLen(str) - 1] = '\0';
+            vrmr_audit("%2d: %s", i, str);
+            free(str);
+        }
+    }
+    ctx->rules_changed = 0;
+    return true;
+}
+
+static int rules_view_key(struct ui_view *view, struct ui_app *app, int ch)
+{
+    struct rules_view_ctx *ctx = view->ctx;
+    struct vrmr_ctx *vctx = ctx->vctx;
+    struct vrmr_rules *rules = ctx->rules;
+    struct vrmr_zones *zones = ctx->zones;
+    struct vrmr_interfaces *interfaces = ctx->interfaces;
+    struct vrmr_services *services = ctx->services;
+    struct vrmr_regex *reg = ctx->reg;
+    struct rulebar_form *rbform = ctx->rbform;
+    FORM *form = ctx->form;
+    struct rulebar *cur_bar = NULL;
+    unsigned int current_bar_num = 0, pgdn_offset = 0, insert_rule_num = 0,
+                 cur_rule_num = 0;
+    int result = 0;
+    char *filter_ptr = NULL, *filter_string_regex = NULL;
+    struct vrmr_rule *rule_ptr = NULL;
+
+    (void)app;
+    if (ch == KEY_RESIZE)
+        return 0;
+    if (ctx->form == NULL)
+        return 0;
+
+    rules_prepare(ctx, &cur_bar, &current_bar_num);
+    vrmr_debug(HIGH, "user pressed (ch): %d", ch);
+
+    /* now handle it */
+    switch (ch) {
+        /* to the bottom */
+        case 360: /* end */
+            if (rbform->printable_rules > rbform->max_bars_on_screen) {
+                vrmr_debug(HIGH,
+                        "360 (end): rbform->printable_rules > "
+                        "rbform->max_bars_on_screen (%u > %u).",
+                        rbform->printable_rules, rbform->max_bars_on_screen);
+                rbform->scroll_offset =
+                        rbform->printable_rules - rbform->max_bars_on_screen;
+                Set_RuleBar(rbform, form, rbform->max_bars_on_screen);
+            } else {
+                vrmr_debug(HIGH,
+                        "360 (end): rbform->printable_rules <= "
+                        "rbform->max_bars_on_screen (%u <= %u).",
+                        rbform->printable_rules, rbform->max_bars_on_screen);
+                rbform->scroll_offset = 0;
+                Set_RuleBar(rbform, form, rbform->printable_rules);
+            }
+            break;
+
+        /* to the top */
+        case 262: /* home key */
+            rbform->scroll_offset = 0;
+
+            Set_RuleBar(rbform, form, 1);
+            break;
+
+        /* half a page up */
+        case 339: /* page up */
+            for (unsigned int i = 0; i < (rbform->max_bars_on_screen); i++) {
+                if (current_bar_num > 1) {
+                    form_driver_wrap(form, REQ_PREV_FIELD);
+
+                    current_bar_num--;
+                } else {
+                    if (rbform->scroll_offset > 0)
+                        rbform->scroll_offset--;
+                }
+            }
+            break;
+
+        /* half a page down */
+        case 338: /* page down */
+            pgdn_offset = 0;
+
+            for (unsigned int i = 0; i < (rbform->max_bars_on_screen); i++) {
+                vrmr_debug(HIGH,
+                        "338 (pgdn): current_bar_num : %u, "
+                        "rbform->max_bars_on_screen: %u, "
+                        "rbform->printable_rules: %u, "
+                        "rbform->scroll_offset: %u, "
+                        "rule_num: %u, pgdn_offset: %u.",
+                        current_bar_num, rbform->max_bars_on_screen,
+                        rbform->printable_rules, rbform->scroll_offset,
+                        cur_bar->rule_num, pgdn_offset);
+
+                /* make sure we dont move to the next field if we:
+                    1. scroll
+                    2. are at the end of a list that is shorter than the
+                   number of bars on screen
+                */
+                if (current_bar_num < rbform->max_bars_on_screen &&
+                        (cur_bar->rule_num + pgdn_offset) <
+                                rbform->printable_rules) {
                     vrmr_debug(HIGH,
-                            "360 (end): rbform->printable_rules > "
-                            "rbform->max_bars_on_screen (%u > %u).",
-                            rbform->printable_rules,
-                            rbform->max_bars_on_screen);
-                    rbform->scroll_offset = rbform->printable_rules -
-                                            rbform->max_bars_on_screen;
-                    Set_RuleBar(rbform, form, rbform->max_bars_on_screen);
+                            "338 (pgdn): current_bar_num < "
+                            "rbform->max_bars_on_screen (%u < %u).",
+                            current_bar_num, rbform->max_bars_on_screen);
+                    vrmr_debug(HIGH,
+                            "338 (pgdn): current_bar_num < printable_rules "
+                            "(%u < %u).",
+                            current_bar_num, rbform->printable_rules);
+
+                    form_driver_wrap(form, REQ_NEXT_FIELD);
+                    current_bar_num++;
+
+                    pgdn_offset++;
+                } else if (current_bar_num == rbform->printable_rules ||
+                           current_bar_num + rbform->scroll_offset ==
+                                   rbform->printable_rules) {
+                    // just do'in nothin'
+                    vrmr_debug(HIGH,
+                            "338 (pgdn): current_bar_num == "
+                            "rbform->printable_rules (%u == %u), OR",
+                            current_bar_num, rbform->printable_rules);
+                    vrmr_debug(HIGH,
+                            "338 (pgdn): rule_num + pgdn_offset == "
+                            "rbform->printable_rules (%u + %u == %u).",
+                            cur_bar->rule_num, pgdn_offset,
+                            rbform->printable_rules);
+                } else {
+                    vrmr_debug(HIGH, "338 (pgdn): rbform->scroll_offset: %u.",
+                            rbform->scroll_offset);
+
+                    rbform->scroll_offset++;
+                }
+            }
+
+            break;
+
+        /* one up */
+        case KEY_UP:
+            if (current_bar_num > 1)
+                form_driver_wrap(form, REQ_PREV_FIELD);
+            else {
+                if (rbform->scroll_offset > 0)
+                    rbform->scroll_offset--;
+            }
+
+            form_driver_wrap(form, REQ_BEG_LINE);
+            break;
+
+        /* one down */
+        case KEY_DOWN:
+            /* make sure we dont move to the next field if we:
+                1. scroll
+                2. are at the end of a list that is shorter than the number
+               of bars on screen
+            */
+            if (current_bar_num < rbform->max_bars_on_screen &&
+                    current_bar_num < rbform->printable_rules) {
+                vrmr_debug(HIGH,
+                        "KEY_DOWN: current_bar_num < "
+                        "rbform->max_bars_on_screen (%u < %u).",
+                        current_bar_num, rbform->max_bars_on_screen);
+                vrmr_debug(HIGH,
+                        "KEY_DOWN: current_bar_num < printable_rules (%u < "
+                        "%u).",
+                        current_bar_num, rbform->printable_rules);
+
+                form_driver_wrap(form, REQ_NEXT_FIELD);
+            } else if (current_bar_num == rbform->printable_rules ||
+                       cur_bar->rule_num == rbform->printable_rules) {
+                /* do nothing, just sit here */
+                vrmr_debug(HIGH,
+                        "KEY_DOWN: current_bar_num == printable_rules (%u "
+                        "== %u), OR",
+                        current_bar_num, rbform->printable_rules);
+                vrmr_debug(HIGH,
+                        "KEY_DOWN: rule_num == printable_rules (%u == %u)",
+                        cur_bar->rule_num, rbform->printable_rules);
+            } else {
+                vrmr_debug(HIGH,
+                        "KEY_DOWN: current_bar_num >= "
+                        "rbform->max_bars_on_screen (%u >= %u).",
+                        current_bar_num, rbform->max_bars_on_screen);
+                vrmr_debug(HIGH,
+                        "KEY_DOWN: current_bar_num >= printable_rules (%u "
+                        ">= %u).",
+                        current_bar_num, rbform->printable_rules);
+
+                rbform->scroll_offset++;
+            }
+
+            form_driver_wrap(form, REQ_BEG_LINE);
+            break;
+
+        case 32: /* spacebar */
+
+            cur_rule_num = cur_bar->rule_num;
+            if (cur_rule_num > 0) {
+                Toggle_RuleBar(cur_bar, rules);
+                ctx->rules_changed = 1;
+            }
+            break;
+
+        /* edit the rule */
+        case 10: /* enter key */
+        case KEY_RIGHT:
+        case 'e':
+        case 'E':
+
+            result = Enter_RuleBar(cur_bar, &vctx->conf, rules, zones,
+                    interfaces, services, reg);
+            form = ctx->form;
+            cur_bar = CurrentBar(rbform, form);
+            current_bar_num = cur_bar->bar_num;
+            if (result == 1) {
+                ctx->rules_changed = 1;
+                ctx->update_filter = 1;
+            }
+            /* we have removed the rule from the list, so now we need to
+               make sure that the screen is updated properly */
+            else if (result == -1) {
+                /* we removed an existing rule, so the rules are changed */
+                ctx->rules_changed = 1;
+                ctx->update_filter = 1;
+
+                /*  if we remove the last rule in a none scrolling list make
+                   sure the bar is set to the last rule, otherwise we can
+                   scroll of the screen */
+                if (current_bar_num > rbform->printable_rules - 1) {
+                    vrmr_debug(HIGH,
+                            "edit: current_bar_num > printable_rules - 1 "
+                            "(%u > %u).",
+                            current_bar_num, rbform->printable_rules - 1);
+
+                    form_driver_wrap(form, REQ_PREV_FIELD);
                 } else {
                     vrmr_debug(HIGH,
-                            "360 (end): rbform->printable_rules <= "
-                            "rbform->max_bars_on_screen (%u <= %u).",
-                            rbform->printable_rules,
-                            rbform->max_bars_on_screen);
-                    rbform->scroll_offset = 0;
-                    Set_RuleBar(rbform, form, rbform->printable_rules);
+                            "edit: current_bar_num <= printable_rules - 1 "
+                            "(%u <= %u).",
+                            current_bar_num, rbform->printable_rules - 1);
                 }
-                break;
+            }
+            break;
 
-            /* to the top */
-            case 262: /* home key */
-                rbform->scroll_offset = 0;
+        case KEY_DC: /* delete key */
+        case 'd':
+        case 'D':
 
-                Set_RuleBar(rbform, form, 1);
-                break;
+            /* delete the rule */
+            cur_rule_num = cur_bar->rule_num;
+            if (cur_rule_num > 0) {
+                result = delete_rule(rules, cur_rule_num, 1);
+                form = ctx->form;
+                cur_bar = CurrentBar(rbform, form);
+                current_bar_num = cur_bar->bar_num;
+                if (result == 0) {
+                    status_print(
+                            status_win, gettext("Delete rule cancelled."));
+                } else {
+                    vrmr_info(VR_INFO, gettext("rule %u removed."),
+                            cur_rule_num);
 
-            /* half a page up */
-            case 339: /* page up */
-                for (unsigned int i = 0; i < (rbform->max_bars_on_screen);
-                        i++) {
-                    if (current_bar_num > 1) {
-                        form_driver_wrap(form, REQ_PREV_FIELD);
+                    ctx->rules_changed = 1;
+                    ctx->update_filter = 1;
 
-                        current_bar_num--;
-                    } else {
-                        if (rbform->scroll_offset > 0)
-                            rbform->scroll_offset--;
-                    }
-                }
-                break;
-
-            /* half a page down */
-            case 338: /* page down */
-                pgdn_offset = 0;
-
-                for (unsigned int i = 0; i < (rbform->max_bars_on_screen);
-                        i++) {
-                    vrmr_debug(HIGH,
-                            "338 (pgdn): current_bar_num : %u, "
-                            "rbform->max_bars_on_screen: %u, "
-                            "rbform->printable_rules: %u, "
-                            "rbform->scroll_offset: %u, "
-                            "rule_num: %u, pgdn_offset: %u.",
-                            current_bar_num, rbform->max_bars_on_screen,
-                            rbform->printable_rules, rbform->scroll_offset,
-                            cur_bar->rule_num, pgdn_offset);
-
-                    /* make sure we dont move to the next field if we:
-                        1. scroll
-                        2. are at the end of a list that is shorter than the
-                       number of bars on screen
-                    */
-                    if (current_bar_num < rbform->max_bars_on_screen &&
-                            (cur_bar->rule_num + pgdn_offset) <
-                                    rbform->printable_rules) {
+                    /* decrease the scroll_offset so we don't scroll of the
+                     * list */
+                    if (rbform->scroll_offset > 0) {
                         vrmr_debug(HIGH,
-                                "338 (pgdn): current_bar_num < "
-                                "rbform->max_bars_on_screen (%u < %u).",
-                                current_bar_num, rbform->max_bars_on_screen);
-                        vrmr_debug(HIGH,
-                                "338 (pgdn): current_bar_num < printable_rules "
-                                "(%u < %u).",
-                                current_bar_num, rbform->printable_rules);
-
-                        form_driver_wrap(form, REQ_NEXT_FIELD);
-                        current_bar_num++;
-
-                        pgdn_offset++;
-                    } else if (current_bar_num == rbform->printable_rules ||
-                               current_bar_num + rbform->scroll_offset ==
-                                       rbform->printable_rules) {
-                        // just do'in nothin'
-                        vrmr_debug(HIGH,
-                                "338 (pgdn): current_bar_num == "
-                                "rbform->printable_rules (%u == %u), OR",
-                                current_bar_num, rbform->printable_rules);
-                        vrmr_debug(HIGH,
-                                "338 (pgdn): rule_num + pgdn_offset == "
-                                "rbform->printable_rules (%u + %u == %u).",
-                                cur_bar->rule_num, pgdn_offset,
-                                rbform->printable_rules);
-                    } else {
-                        vrmr_debug(HIGH,
-                                "338 (pgdn): rbform->scroll_offset: %u.",
+                                "KEY_DC: scroll_offset > 0 (%u) decreasing.",
                                 rbform->scroll_offset);
+                        rbform->scroll_offset--;
+                    } else {
+                        vrmr_debug(HIGH,
+                                "KEY_DC: scroll_offset <= 0 (%u) doing "
+                                "nothing.",
+                                rbform->scroll_offset);
+                    }
 
-                        rbform->scroll_offset++;
+                    /*  if we remove the last rule in a none scrolling list
+                       make sure the bar is set to the last rule */
+                    if (current_bar_num > rbform->printable_rules - 1) {
+                        vrmr_debug(HIGH,
+                                "KEY_DC: current_bar_num > printable_rules - 1 "
+                                "(%u > %u).",
+                                current_bar_num, rbform->printable_rules - 1);
+                        form_driver_wrap(form, REQ_PREV_FIELD);
+                    } else {
+                        vrmr_debug(HIGH,
+                                "KEY_DC: current_bar_num <= "
+                                "printable_rules - 1 (%u <= %u).",
+                                current_bar_num, rbform->printable_rules - 1);
                     }
                 }
+            }
 
-                break;
+            break;
 
-            /* one up */
-            case KEY_UP:
-                if (current_bar_num > 1)
+        /* insert separator line */
+        case 'l':
+        case 'L':
+
+            /* insert a new rule into the list */
+            insert_rule_num = cur_bar->rule_num;
+            if (insert_rule_num == 0)
+                insert_rule_num = 1;
+
+            insert_new_rule(rules, insert_rule_num, "Separator");
+
+            ctx->rules_changed = 1;
+            ctx->update_filter = 1;
+
+            break;
+
+        /* insert a new rule */
+        case KEY_IC: /* insert key */
+        case 'i':
+        case 'I':
+
+            /* insert a new rule into the list */
+            insert_rule_num = cur_bar->rule_num;
+            if (insert_rule_num == 0)
+                insert_rule_num = 1;
+
+            insert_new_rule(rules, insert_rule_num, "Drop");
+
+            /* now edit the rule */
+            if (edit_rule(&vctx->conf, rules, zones, interfaces, services,
+                        insert_rule_num, reg) < 0) {
+                /* editting failed so remove the rule again */
+                rule_ptr = vrmr_rules_remove_rule_from_list(
+                        rules, insert_rule_num, 1);
+                vrmr_fatal_if_null(rule_ptr);
+                vrmr_rules_free_options(rule_ptr->opt);
+                rule_ptr->opt = NULL;
+                free(rule_ptr);
+                rule_ptr = NULL;
+            } else {
+                /* if editting the rule was successful, we have a changed
+                 * ruleset. */
+                ctx->rules_changed = 1;
+                ctx->update_filter = 1;
+            }
+            break;
+
+        /* copy (duplicate) rule */
+        case 'c':
+        case 'C':
+
+            cur_rule_num = cur_bar->rule_num;
+            if (cur_rule_num > 0) {
+                rulebar_copy_rule(rules, cur_rule_num, reg);
+                ctx->rules_changed = 1;
+                ctx->update_filter = 1;
+            }
+
+            break;
+
+        /* move a rule */
+        case 'm':
+        case 'M':
+
+            cur_rule_num = cur_bar->rule_num;
+            if (cur_rule_num > 0) {
+                MoveRuleBarForm(rules, cur_rule_num);
+
+                ctx->rules_changed = 1;
+                ctx->update_filter = 1;
+
+                status_print(status_win, gettext("Ready."));
+            }
+            break;
+
+        /* move a rule one up */
+        case '-':
+
+            cur_rule_num = cur_bar->rule_num;
+            if (cur_rule_num > 1) {
+                move_rule(rules, cur_rule_num, cur_rule_num - 1);
+
+                if (current_bar_num > 1) {
                     form_driver_wrap(form, REQ_PREV_FIELD);
-                else {
+                } else {
                     if (rbform->scroll_offset > 0)
                         rbform->scroll_offset--;
                 }
 
                 form_driver_wrap(form, REQ_BEG_LINE);
-                break;
 
-            /* one down */
-            case KEY_DOWN:
+                ctx->rules_changed = 1;
+                ctx->update_filter = 1;
+
+                status_print(status_win, gettext("Ready."));
+            }
+            break;
+
+        /* move a rule one down */
+        case '+':
+
+            cur_rule_num = cur_bar->rule_num;
+            if (cur_rule_num < rules->list.len) {
+                move_rule(rules, cur_rule_num, cur_rule_num + 1);
                 /* make sure we dont move to the next field if we:
-                    1. scroll
-                    2. are at the end of a list that is shorter than the number
-                   of bars on screen
-                */
+                   1. scroll
+                   2. are at the end of a list that is shorter than the
+                   number of bars on screen
+                 */
                 if (current_bar_num < rbform->max_bars_on_screen &&
                         current_bar_num < rbform->printable_rules) {
-                    vrmr_debug(HIGH,
-                            "KEY_DOWN: current_bar_num < "
-                            "rbform->max_bars_on_screen (%u < %u).",
-                            current_bar_num, rbform->max_bars_on_screen);
-                    vrmr_debug(HIGH,
-                            "KEY_DOWN: current_bar_num < printable_rules (%u < "
-                            "%u).",
-                            current_bar_num, rbform->printable_rules);
-
                     form_driver_wrap(form, REQ_NEXT_FIELD);
                 } else if (current_bar_num == rbform->printable_rules ||
                            cur_bar->rule_num == rbform->printable_rules) {
                     /* do nothing, just sit here */
-                    vrmr_debug(HIGH,
-                            "KEY_DOWN: current_bar_num == printable_rules (%u "
-                            "== %u), OR",
-                            current_bar_num, rbform->printable_rules);
-                    vrmr_debug(HIGH,
-                            "KEY_DOWN: rule_num == printable_rules (%u == %u)",
-                            cur_bar->rule_num, rbform->printable_rules);
                 } else {
-                    vrmr_debug(HIGH,
-                            "KEY_DOWN: current_bar_num >= "
-                            "rbform->max_bars_on_screen (%u >= %u).",
-                            current_bar_num, rbform->max_bars_on_screen);
-                    vrmr_debug(HIGH,
-                            "KEY_DOWN: current_bar_num >= printable_rules (%u "
-                            ">= %u).",
-                            current_bar_num, rbform->printable_rules);
-
                     rbform->scroll_offset++;
                 }
 
                 form_driver_wrap(form, REQ_BEG_LINE);
-                break;
 
-            case 32: /* spacebar */
+                ctx->rules_changed = 1;
+                ctx->update_filter = 1;
 
-                cur_rule_num =
-                        cur_bar->rule_num;
-                if (cur_rule_num > 0) {
-                    Toggle_RuleBar(cur_bar, rules);
-                    rules_changed = 1;
-                }
-                break;
-
-            /* edit the rule */
-            case 10: /* enter key */
-            case KEY_RIGHT:
-            case 'e':
-            case 'E':
-
-                result = Enter_RuleBar(cur_bar, &vctx->conf, rules, zones,
-                        interfaces, services, reg);
-                if (result == 1) {
-                    rules_changed = 1;
-                    update_filter = 1;
-                }
-                /* we have removed the rule from the list, so now we need to
-                   make sure that the screen is updated properly */
-                else if (result == -1) {
-                    /* we removed an existing rule, so the rules are changed */
-                    rules_changed = 1;
-                    update_filter = 1;
-
-                    /*  if we remove the last rule in a none scrolling list make
-                       sure the bar is set to the last rule, otherwise we can
-                       scroll of the screen */
-                    if (current_bar_num > rbform->printable_rules - 1) {
-                        vrmr_debug(HIGH,
-                                "edit: current_bar_num > printable_rules - 1 "
-                                "(%u > %u).",
-                                current_bar_num, rbform->printable_rules - 1);
-
-                        form_driver_wrap(form, REQ_PREV_FIELD);
-                    } else {
-                        vrmr_debug(HIGH,
-                                "edit: current_bar_num <= printable_rules - 1 "
-                                "(%u <= %u).",
-                                current_bar_num, rbform->printable_rules - 1);
-                    }
-                }
-
-                draw_top_menu(top_win, gettext("Rules"), key_choices_n,
-                        key_choices, cmd_choices_n, cmd_choices);
-                break;
-
-            case KEY_DC: /* delete key */
-            case 'd':
-            case 'D':
-
-                /* delete the rule */
-                cur_rule_num =
-                        cur_bar->rule_num;
-                if (cur_rule_num > 0) {
-                    result = delete_rule(rules, cur_rule_num, 1);
-                    if (result == 0) {
-                        status_print(
-                                status_win, gettext("Delete rule cancelled."));
-                    } else {
-                        vrmr_info(VR_INFO, gettext("rule %u removed."),
-                                cur_rule_num);
-
-                        rules_changed = 1;
-                        update_filter = 1;
-
-                        /* decrease the scroll_offset so we don't scroll of the
-                         * list */
-                        if (rbform->scroll_offset > 0) {
-                            vrmr_debug(HIGH,
-                                    "KEY_DC: scroll_offset > 0 (%u) "
-                                    "decreasing.",
-                                    rbform->scroll_offset);
-                            rbform->scroll_offset--;
-                        } else {
-                            vrmr_debug(HIGH,
-                                    "KEY_DC: scroll_offset <= 0 (%u) doing "
-                                    "nothing.",
-                                    rbform->scroll_offset);
-                        }
-
-                        /*  if we remove the last rule in a none scrolling list
-                           make sure the bar is set to the last rule */
-                        if (current_bar_num > rbform->printable_rules - 1) {
-                            vrmr_debug(HIGH,
-                                    "KEY_DC: current_bar_num > printable_rules "
-                                    "- 1 (%u > %u).",
-                                    current_bar_num,
-                                    rbform->printable_rules - 1);
-                            form_driver_wrap(form, REQ_PREV_FIELD);
-                        } else {
-                            vrmr_debug(HIGH,
-                                    "KEY_DC: current_bar_num <= "
-                                    "printable_rules - 1 (%u <= %u).",
-                                    current_bar_num,
-                                    rbform->printable_rules - 1);
-                        }
-                    }
-                }
-
-                break;
-
-            /* insert separator line */
-            case 'l':
-            case 'L':
-
-                /* insert a new rule into the list */
-                insert_rule_num =
-                        cur_bar->rule_num;
-                if (insert_rule_num == 0)
-                    insert_rule_num = 1;
-
-                insert_new_rule(rules, insert_rule_num, "Separator");
-
-                rules_changed = 1;
-                update_filter = 1;
-
-                break;
-
-            /* insert a new rule */
-            case KEY_IC: /* insert key */
-            case 'i':
-            case 'I':
-
-                /* insert a new rule into the list */
-                insert_rule_num =
-                        cur_bar->rule_num;
-                if (insert_rule_num == 0)
-                    insert_rule_num = 1;
-
-                insert_new_rule(rules, insert_rule_num, "Drop");
-
-                /* now edit the rule */
-                if (edit_rule(&vctx->conf, rules, zones, interfaces, services,
-                            insert_rule_num, reg) < 0) {
-                    /* editting failed so remove the rule again */
-                    rule_ptr = vrmr_rules_remove_rule_from_list(
-                            rules, insert_rule_num, 1);
-                    vrmr_fatal_if_null(rule_ptr);
-                    vrmr_rules_free_options(rule_ptr->opt);
-                    rule_ptr->opt = NULL;
-                    free(rule_ptr);
-                    rule_ptr = NULL;
-                } else {
-                    /* if editting the rule was successful, we have a changed
-                     * ruleset. */
-                    rules_changed = 1;
-                    update_filter = 1;
-                }
-
-                draw_top_menu(top_win, gettext("Rules"), key_choices_n,
-                        key_choices, cmd_choices_n, cmd_choices);
-                break;
-
-            /* copy (duplicate) rule */
-            case 'c':
-            case 'C':
-
-                cur_rule_num =
-                        cur_bar->rule_num;
-                if (cur_rule_num > 0) {
-                    rulebar_copy_rule(rules, cur_rule_num, reg);
-                    rules_changed = 1;
-                    update_filter = 1;
-                }
-
-                break;
-
-            /* move a rule */
-            case 'm':
-            case 'M':
-
-                cur_rule_num =
-                        cur_bar->rule_num;
-                if (cur_rule_num > 0) {
-                    MoveRuleBarForm(rules, cur_rule_num);
-
-                    rules_changed = 1;
-                    update_filter = 1;
-
-                    status_print(status_win, gettext("Ready."));
-                }
-                break;
-
-            /* move a rule one up */
-            case '-':
-
-                cur_rule_num =
-                        cur_bar->rule_num;
-                if (cur_rule_num > 1) {
-                    move_rule(rules, cur_rule_num, cur_rule_num - 1);
-
-                    if (current_bar_num > 1) {
-                        form_driver_wrap(form, REQ_PREV_FIELD);
-                    } else {
-                        if (rbform->scroll_offset > 0)
-                            rbform->scroll_offset--;
-                    }
-
-                    form_driver_wrap(form, REQ_BEG_LINE);
-
-                    rules_changed = 1;
-                    update_filter = 1;
-
-                    status_print(status_win, gettext("Ready."));
-                }
-                break;
-
-            /* move a rule one down */
-            case '+':
-
-                cur_rule_num =
-                        cur_bar->rule_num;
-                if (cur_rule_num < rules->list.len) {
-                    move_rule(rules, cur_rule_num, cur_rule_num + 1);
-                    /* make sure we dont move to the next field if we:
-                       1. scroll
-                       2. are at the end of a list that is shorter than the
-                       number of bars on screen
-                     */
-                    if (current_bar_num < rbform->max_bars_on_screen &&
-                            current_bar_num < rbform->printable_rules) {
-                        form_driver_wrap(form, REQ_NEXT_FIELD);
-                    } else if (current_bar_num == rbform->printable_rules ||
-                               cur_bar->rule_num == rbform->printable_rules) {
-                        /* do nothing, just sit here */
-                    } else {
-                        rbform->scroll_offset++;
-                    }
-
-                    form_driver_wrap(form, REQ_BEG_LINE);
-
-                    rules_changed = 1;
-                    update_filter = 1;
-
-                    status_print(status_win, "Ready.");
-                }
-                break;
-
-            /* filter */
-            case 'f':
-            case 'F':
-
-                if ((filter_ptr = input_box(32, gettext("Set the filter"),
-                             gettext("Enter filter (leave empty for no "
-                                     "filter)")))) {
-                    /* first construct the regex string */
-                    size_t filter_len = strlen(filter_ptr) + 5;
-
-                    filter_string_regex = malloc(filter_len);
-                    vrmr_fatal_alloc("malloc", filter_string_regex);
-
-                    snprintf(filter_string_regex, filter_len, ".*%s.*",
-                            filter_ptr);
-
-                    /* compile into a temporary regex so a failure keeps the
-                     * previous working filter in place */
-                    regex_t new_reg;
-                    if (regcomp(&new_reg, filter_string_regex,
-                                REG_EXTENDED) != 0) {
-                        vrmr_error(-1, VR_INTERR,
-                                "Setting up the regular expression with "
-                                "regcomp failed. Keeping previous filter.");
-                    } else {
-                        if (rbform->use_filter == 1)
-                            regfree(&rbform->filter_reg);
-                        rbform->filter_reg = new_reg;
-                        rbform->use_filter = 1;
-                        status_print(status_win,
-                                gettext("Active filter: '%s' (press 'f' and "
-                                        "then just 'enter' to clear)."),
-                                filter_ptr);
-                    }
-
-                    free(filter_ptr);
-                    filter_ptr = NULL;
-                    free(filter_string_regex);
-                    filter_string_regex = NULL;
-                } else if (!input_box_cancelled) {
-                    /* accepted empty input: clear filter */
-                    if (rbform->use_filter == 1) {
-                        regfree(&rbform->filter_reg);
-                    }
-                    rbform->use_filter = 0;
-
-                    status_print(status_win, gettext("Filter removed."));
-                } else {
-                    /* cancelled with ESC/F10: keep current filter */
-                }
-
-                update_filter = 1;
-
-                break;
-
-            /* quit */
-            case 27:
-            case KEY_F(10):
-            case 'q':
-            case 'Q':
-
-                quit = 1;
-                break;
-
-            case 'o':
-            case 'O':
-
-                if (rbform->show_only_forward == 0) {
-                    rbform->show_only_forward = 1;
-                    rbform->show_only_input = 0;
-                    rbform->show_only_output = 0;
-                } else
-                    rbform->show_only_forward = 0;
-
-                update_filter = 1;
-
-                status_print(status_win, "%s",
-                        rbform->show_only_forward
-                                ? gettext("Showing only forward rules.")
-                                : gettext("Showing all rules."));
-                break;
-
-            case 'n':
-            case 'N':
-
-                if (rbform->show_only_input == 0) {
-                    rbform->show_only_forward = 0;
-                    rbform->show_only_input = 1;
-                    rbform->show_only_output = 0;
-                } else
-                    rbform->show_only_input = 0;
-
-                update_filter = 1;
-
-                status_print(status_win, "%s",
-                        rbform->show_only_input
-                                ? gettext("Showing only input rules.")
-                                : gettext("Showing all rules."));
-                break;
-
-            case 'u':
-            case 'U':
-
-                if (rbform->show_only_output == 0) {
-                    rbform->show_only_forward = 0;
-                    rbform->show_only_input = 0;
-                    rbform->show_only_output = 1;
-                } else
-                    rbform->show_only_output = 0;
-
-                update_filter = 1;
-
-                status_print(status_win, "%s",
-                        rbform->show_only_output
-                                ? gettext("Showing only output rules.")
-                                : gettext("Showing all rules."));
-                break;
-
-            case KEY_F(12):
-            case 'h':
-            case 'H':
-            case '?':
-
-                print_help(":[VUURMUUR:RULES]:");
-                break;
-        }
-    }
-
-    /* if the rules are changed, save the changes. */
-    if (rules_changed) {
-        if (vrmr_rules_save_list(vctx, rules, &vctx->conf) < 0) {
-            vrmr_error(-1, VR_ERR, gettext("saving rules failed."));
-            quit = 0;
-            update_filter = 1;
-            status_print(status_win, gettext("Ready."));
-            goto rules_loop;
-        }
-
-        /* audit log */
-        vrmr_audit("%s: %s: %u (%s).", STR_RULES_ARE_CHANGED,
-                STR_NUMBER_OF_RULES, rules->list.len, STR_LISTED_BELOW);
-
-        int i;
-        for (i = 1, d_node = rules->list.top; d_node;
-                d_node = d_node->next, i++) {
-            vrmr_fatal_if_null(d_node->data);
-            rule_ptr = d_node->data;
-
-            if (rule_ptr->action == VRMR_AT_SEPARATOR) {
-                if (rule_ptr->opt != NULL && rule_ptr->opt->comment[0] != '\0')
-                    vrmr_audit("%2d: === %s ===", i, rule_ptr->opt->comment);
-                else
-                    vrmr_audit("%2d: ===", i);
-            } else {
-                str = vrmr_rules_assemble_rule(rule_ptr);
-                if (str[StrMemLen(str) - 1] == '\n')
-                    str[StrMemLen(str) - 1] = '\0';
-                vrmr_audit("%2d: %s", i, str);
-                free(str);
+                status_print(status_win, "Ready.");
             }
-        }
+            break;
+
+        /* filter */
+        case 'f':
+        case 'F':
+
+            if ((filter_ptr = input_box(32, gettext("Set the filter"),
+                         gettext("Enter filter (leave empty for no filter)")))) {
+                /* first construct the regex string */
+                size_t filter_len = strlen(filter_ptr) + 5;
+
+                filter_string_regex = malloc(filter_len);
+                vrmr_fatal_alloc("malloc", filter_string_regex);
+
+                snprintf(filter_string_regex, filter_len, ".*%s.*",
+                        filter_ptr);
+
+                /* compile into a temporary regex so a failure keeps the
+                 * previous working filter in place */
+                regex_t new_reg;
+                if (regcomp(&new_reg, filter_string_regex, REG_EXTENDED) !=
+                        0) {
+                    vrmr_error(-1, VR_INTERR,
+                            "Setting up the regular expression with regcomp "
+                            "failed. Keeping previous filter.");
+                } else {
+                    if (rbform->use_filter == 1)
+                        regfree(&rbform->filter_reg);
+                    rbform->filter_reg = new_reg;
+                    rbform->use_filter = 1;
+                    status_print(status_win,
+                            gettext("Active filter: '%s' (press 'f' and then "
+                                    "just 'enter' to clear)."),
+                            filter_ptr);
+                }
+
+                free(filter_ptr);
+                filter_ptr = NULL;
+                free(filter_string_regex);
+                filter_string_regex = NULL;
+            } else if (!input_box_cancelled) {
+                /* accepted empty input: clear filter */
+                if (rbform->use_filter == 1) {
+                    regfree(&rbform->filter_reg);
+                }
+                rbform->use_filter = 0;
+
+                status_print(status_win, gettext("Filter removed."));
+            } else {
+                /* cancelled with ESC/F10: keep current filter */
+            }
+
+            ctx->update_filter = 1;
+
+            break;
+
+        /* quit */
+        case 27:
+        case KEY_F(10):
+        case 'q':
+        case 'Q':
+
+            if (rules_save_changes(ctx))
+                view->done = true;
+            break;
+
+        case 'o':
+        case 'O':
+
+            if (rbform->show_only_forward == 0) {
+                rbform->show_only_forward = 1;
+                rbform->show_only_input = 0;
+                rbform->show_only_output = 0;
+            } else
+                rbform->show_only_forward = 0;
+
+            ctx->update_filter = 1;
+
+            status_print(status_win, "%s",
+                    rbform->show_only_forward
+                            ? gettext("Showing only forward rules.")
+                            : gettext("Showing all rules."));
+            break;
+
+        case 'n':
+        case 'N':
+
+            if (rbform->show_only_input == 0) {
+                rbform->show_only_forward = 0;
+                rbform->show_only_input = 1;
+                rbform->show_only_output = 0;
+            } else
+                rbform->show_only_input = 0;
+
+            ctx->update_filter = 1;
+
+            status_print(status_win, "%s",
+                    rbform->show_only_input
+                            ? gettext("Showing only input rules.")
+                            : gettext("Showing all rules."));
+            break;
+
+        case 'u':
+        case 'U':
+
+            if (rbform->show_only_output == 0) {
+                rbform->show_only_forward = 0;
+                rbform->show_only_input = 0;
+                rbform->show_only_output = 1;
+            } else
+                rbform->show_only_output = 0;
+
+            ctx->update_filter = 1;
+
+            status_print(status_win, "%s",
+                    rbform->show_only_output
+                            ? gettext("Showing only output rules.")
+                            : gettext("Showing all rules."));
+            break;
+
+        case KEY_F(12):
+        case 'h':
+        case 'H':
+        case '?':
+
+            print_help(":[VUURMUUR:RULES]:");
+            break;
     }
+    return 0;
+}
 
-    del_panel(rbform->more_pan[0]);
-    destroy_win(rbform->more_win);
+static int rules_view_enter(struct ui_view *view, struct ui_app *app)
+{
+    struct rules_view_ctx *ctx = view->ctx;
 
-    vrmr_list_cleanup(&rbform->RuleBar_list);
+    (void)app;
+    ctx->key_choices[0] = "F12";
+    ctx->key_choices[1] = "INS";
+    ctx->key_choices[2] = "DEL";
+    ctx->key_choices[3] = "RET";
+    ctx->key_choices[4] = "m";
+    ctx->key_choices[5] = "f";
+    ctx->key_choices[6] = "F10";
+    ctx->cmd_choices[0] = gettext("help");
+    ctx->cmd_choices[1] = gettext("new");
+    ctx->cmd_choices[2] = gettext("del");
+    ctx->cmd_choices[3] = gettext("edit");
+    ctx->cmd_choices[4] = gettext("move");
+    ctx->cmd_choices[5] = gettext("filter");
+    ctx->cmd_choices[6] = gettext("back");
+    ctx->topbar.title = gettext("Rules");
+    ctx->topbar.keys = (const char **)ctx->key_choices;
+    ctx->topbar.cmds = (const char **)ctx->cmd_choices;
+    ctx->topbar.n = 7;
+    status_print(status_win, gettext("Ready."));
+    return 0;
+}
+
+static const struct ui_view_ops rules_view_ops = {
+    .name = "rules-list",
+    .enter = rules_view_enter,
+    .layout = rules_view_layout,
+    .draw = rules_view_draw,
+    .key = rules_view_key,
+    .topbar = rules_view_topbar,
+    .focus_win = rules_view_focus,
+    .destroy = rules_view_destroy,
+};
+
+int rules_form(struct vrmr_ctx *vctx, struct vrmr_rules *rules,
+        struct vrmr_zones *zones, struct vrmr_interfaces *interfaces,
+        struct vrmr_services *services, struct vrmr_regex *reg)
+{
+    struct ui_app *app = ui_app_current();
+    struct rules_view_ctx ctx;
+    struct rulebar_form *rbform = NULL;
+    struct ui_view *view = NULL;
+    int max_height = 0, max_width = 0;
+    unsigned int bars = 0;
+
+    /* safety */
+    vrmr_fatal_if_null(rules);
+    vrmr_fatal_if_null(reg);
+    if (app == NULL || !app->initialized)
+        return -1;
+
+    getmaxyx(stdscr, max_height, max_width);
+    bars = (max_height > 10) ? (unsigned int)(max_height - 10) : 1;
+
+    rbform = malloc(sizeof(struct rulebar_form));
+    vrmr_fatal_alloc("malloc", rbform);
+    memset(rbform, 0, sizeof(*rbform));
+    SetupRuleBarForm(rbform, bars, rules, (max_width > 4) ? max_width - 4 : 1);
+
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.vctx = vctx;
+    ctx.rules = rules;
+    ctx.zones = zones;
+    ctx.interfaces = interfaces;
+    ctx.services = services;
+    ctx.reg = reg;
+    ctx.rbform = rbform;
+    ctx.update_filter = 1;
+
+    view = ui_view_new(&rules_view_ops, &ctx, UI_LAYER_MODAL);
+    (void)ui_app_modal_run(app, view);
+
+    if (rbform->use_filter == 1)
+        regfree(&rbform->filter_reg);
     free(rbform);
-
-    unpost_form(form);
-    free_form(form);
-
-    for (size_t i = 0; i < n_fields; i++) {
-        free_field(fields[i]);
-    }
-    free(fields);
-
-    del_panel(panels[0]);
-    delwin(rules_win);
     return (0);
 }
 
@@ -2810,85 +3798,121 @@ static int edit_rule_check_action_opts(struct vrmr_rule *rule_ptr)
 
     TODO: split this beast up
 */
-int edit_rule_normal(struct vrmr_config *conf, struct vrmr_zones *zones,
-        struct vrmr_interfaces *interfaces, struct vrmr_services *services,
-        struct vrmr_rule *rule_ptr, struct vrmr_regex *reg)
-{
-    PANEL *my_panels[1];
-    WINDOW *edit_win;
-    FIELD **fields, *cur = NULL, *prev = NULL;
+#define EDIT_RULE_N_FIELDS 48
+
+struct edit_rule_ctx {
+    struct vrmr_config *conf;
+    struct vrmr_zones *zones;
+    struct vrmr_interfaces *interfaces;
+    struct vrmr_services *services;
+    struct vrmr_rule *rule_ptr;
+    struct vrmr_regex *reg;
+
+    FIELD **fields;
+    size_t n_fields;
+    char *values[EDIT_RULE_N_FIELDS];
+    bool statuses[EDIT_RULE_N_FIELDS];
+    bool have_state;
+    bool redraw_under;
+    int cur_index;
+    FIELD *prev;
     FORM *form;
-    int rows, cols, retval = 0, quit = 0;
-    size_t field_num = 0, n_fields = 0, i = 0;
+    WINDOW *win;
+    WINDOW *sub;
+    PANEL *panel;
+    int height, width, startx, starty;
+    int retval;
+    char advanced_mode;
+    const char *key_choices[4];
+    const char *cmd_choices[4];
+    struct ui_topbar topbar;
+};
+
+static void edit_rule_normal_cleanup(struct edit_rule_ctx *ctx)
+{
+    size_t i = 0;
+
+    if (ctx->form != NULL) {
+        (void)unpost_form(ctx->form);
+        (void)free_form(ctx->form);
+        ctx->form = NULL;
+    }
+    if (ctx->fields != NULL) {
+        for (i = 0; i < ctx->n_fields; i++) {
+            if (ctx->fields[i] != NULL)
+                (void)free_field(ctx->fields[i]);
+        }
+        free(ctx->fields);
+        ctx->fields = NULL;
+        ctx->n_fields = 0;
+    }
+    if (ctx->sub != NULL) {
+        (void)ui_delwin(ctx->sub);
+        ctx->sub = NULL;
+    }
+    if (ctx->panel != NULL) {
+        (void)del_panel(ctx->panel);
+        ctx->panel = NULL;
+    }
+    if (ctx->win != NULL) {
+        (void)ui_delwin(ctx->win);
+        ctx->win = NULL;
+    }
+    ctx->prev = NULL;
+}
+
+static void edit_rule_normal_capture(struct edit_rule_ctx *ctx)
+{
+    size_t i = 0;
+
+    if (ctx->form == NULL || ctx->fields == NULL)
+        return;
+    (void)form_driver_wrap(ctx->form, REQ_VALIDATION);
+    for (i = 0; i < ctx->n_fields; i++) {
+        free(ctx->values[i]);
+        ctx->values[i] = strdup(field_buffer(ctx->fields[i], 0));
+        ctx->statuses[i] = field_status(ctx->fields[i]) == TRUE;
+    }
+    FIELD *cur = current_field(ctx->form);
+    if (cur != NULL) {
+        for (i = 0; i < ctx->n_fields; i++) {
+            if (ctx->fields[i] == cur) {
+                ctx->cur_index = (int)i;
+                break;
+            }
+        }
+    }
+    ctx->have_state = true;
+}
+
+static void edit_rule_normal_restore(struct edit_rule_ctx *ctx)
+{
+    size_t i = 0;
+
+    for (i = 0; i < ctx->n_fields; i++) {
+        if (ctx->values[i] != NULL)
+            set_field_buffer_wrap(ctx->fields[i], 0, ctx->values[i]);
+    }
+    for (i = 0; i < ctx->n_fields; i++) {
+        set_field_status(ctx->fields[i], ctx->statuses[i] ? TRUE : FALSE);
+    }
+    if (ctx->cur_index > 0 && (size_t)ctx->cur_index < ctx->n_fields &&
+            ctx->fields[ctx->cur_index] != NULL)
+        (void)set_current_field(ctx->form, ctx->fields[ctx->cur_index]);
+    ctx->prev = NULL;
+}
+
+static void edit_rule_normal_build_fields(struct edit_rule_ctx *ctx)
+{
+    struct vrmr_rule *rule_ptr = ctx->rule_ptr;
+    FIELD **fields = NULL;
+    size_t field_num = 0, n_fields = 0;
     char redirect_port[6] = "", loglimit_string[16] = "",
          nfmark_string[16] = "", nfqueuenum_string[6] = "0",
          nflognum_string[6] = "0";
-    int height, width, startx, starty, max_height;
-    const char *action_choices[] =
-            {
-                    "Accept",
-                    "Drop",
-                    "Reject",
-                    "Log",
-                    "Portfw",
-                    "Redirect",
-                    "Snat",
-                    "Masq",
-                    "Dnat",
-                    "NFQueue",
-                    "NFLog",
-                    "Chain",
-                    "Bounce",
-            },
-               *reject_types[] = {"icmp-net-unreachable",
-                       "icmp-host-unreachable", "icmp-proto-unreachable",
-                       "icmp-port-unreachable", "icmp-net-prohibited",
-                       "icmp-host-prohibited", "tcp-reset"};
-    char select_choice[VRMR_MAX_HOST_NET_ZONE] = "";
-    size_t action_choices_n = 13, reject_types_n = 7;
-    char *choice_ptr;
-    size_t zone_choices_n = 0, service_choices_n = 0, n_choices = 0;
-    struct vrmr_list_node *d_node = NULL;
-    struct vrmr_zone *zone_ptr = NULL, *network_ptr = NULL;
-    struct vrmr_service *service_ptr = NULL;
-    struct vrmr_interface *iface_ptr = NULL;
 
-    int result = 0;
-    char window_title[32] = "";
-
-    const char *key_choices[] = {"F12", "F5", "F6", "F10"};
-    int key_choices_n = 4;
-    const char *cmd_choices[] = {gettext("help"), gettext("advanced"),
-            gettext("shaping"), gettext("back")};
-    int cmd_choices_n = 4;
-
-    /* is this screen in advanced mode or not? */
-    char advanced_mode = vccnf.advanced_mode;
-    char zonename[VRMR_MAX_HOST_NET_ZONE] = "";
-
-    struct vrmr_list *interfaces_list = NULL;
-
-    /* safety */
-    vrmr_fatal_if_null(reg);
     vrmr_fatal_if_null(rule_ptr);
-
     memset(&rule_fields, 0, sizeof(rule_fields));
-
-    /* set to keep first */
-    rule_ptr->status = VRMR_ST_CHANGED;
-
-    /* get the dimentions of the screen */
-    max_height = getmaxy(stdscr);
-
-    /* set windowsize and start position */
-    height = 20;
-    width = 78; /* = minimum screensize - 2 */
-    startx = 1;
-    if (max_height > 24)
-        starty = 4;
-    else
-        starty = 2;
-
     /* set number of fields */
     n_fields = 48;
     fields = (FIELD **)calloc(n_fields + 1, sizeof(FIELD *));
@@ -3485,36 +4509,16 @@ int edit_rule_normal(struct vrmr_config *conf, struct vrmr_zones *zones,
     fields[n_fields] = NULL;
 
     vrmr_fatal_if(n_fields != field_num);
+    ctx->fields = fields;
+    ctx->n_fields = n_fields;
+}
 
-    /* create the window, panel, form */
-    snprintf(window_title, sizeof(window_title), gettext("Edit Rule: %d"),
-            rule_ptr->number);
-    edit_win = create_newwin(
-            height, width, starty, startx, window_title, vccnf.color_win);
-    vrmr_fatal_if_null(edit_win);
-    my_panels[0] = new_panel(edit_win);
-    vrmr_fatal_if_null(my_panels[0]);
-    keypad(edit_win, TRUE);
-    form = new_form(fields);
-    vrmr_fatal_if_null(form);
-    scale_form(form, &rows, &cols);
-    set_form_win(form, edit_win);
-    set_form_sub(form, derwin(edit_win, rows, cols, 1, 2));
-    post_form(form);
+static void edit_rule_normal_apply_field_state(struct edit_rule_ctx *ctx)
+{
+    struct vrmr_rule *rule_ptr = ctx->rule_ptr;
+    char advanced_mode = ctx->advanced_mode;
 
-    draw_top_menu(top_win, gettext("Edit Rule"), key_choices_n, key_choices,
-            cmd_choices_n, cmd_choices);
-
-    /* set cursor position */
-    pos_form_cursor(form);
-
-    update_panels();
-    doupdate();
-
-    /*
-        loop through to get user requests
-    */
-    while (quit == 0) {
+    vrmr_fatal_if_null(rule_ptr);
         /* hide/disable fields we don't need */
         if (rule_ptr->action != VRMR_AT_REJECT) {
             field_opts_off(rule_fields.reject_fld_ptr, O_VISIBLE);
@@ -3718,12 +4722,27 @@ int edit_rule_normal(struct vrmr_config *conf, struct vrmr_zones *zones,
         else
             set_field_fore(
                     rule_fields.tozone_fld_ptr, vccnf.color_win_rev | A_BOLD);
+}
 
-        prev = cur;
-        cur = current_field(form);
+static void edit_rule_normal_draw(struct ui_view *view, struct ui_app *app)
+{
+    struct edit_rule_ctx *ctx = view->ctx;
+    FIELD *cur = NULL;
 
-        draw_field_active_mark(
-                cur, prev, edit_win, form, vccnf.color_win_mark | A_BOLD);
+    if (ctx->form == NULL || ctx->win == NULL)
+        return;
+    if (ui_app_top(app) != view && !ctx->redraw_under)
+        return;
+    ctx->redraw_under = false;
+    edit_rule_normal_apply_field_state(ctx);
+    draw_top_menu_into(top_win, ctx->topbar.title, ctx->topbar.n,
+            (const char **)ctx->key_choices, ctx->topbar.n,
+            (const char **)ctx->cmd_choices);
+
+    cur = current_field(ctx->form);
+    draw_field_active_mark(
+            cur, ctx->prev, ctx->win, ctx->form, vccnf.color_win_mark | A_BOLD);
+    ctx->prev = cur;
 
         /*
             now give some help message in the status win
@@ -3800,585 +4819,775 @@ int edit_rule_normal(struct vrmr_config *conf, struct vrmr_zones *zones,
         else if (cur == rule_fields.random_fld_ptr)
             status_print(status_win, gettext("Randomize the source ports of "
                                              "NAT'd connections."));
+}
 
-        int ch = wgetch(edit_win);
-        int not_defined = 0;
-        if (cur == rule_fields.logprefix_fld_ptr ||
-                cur == rule_fields.redirect_fld_ptr ||
-                cur == rule_fields.listen_fld_ptr ||
-                cur == rule_fields.loglimit_fld_ptr ||
-                cur == rule_fields.remote_fld_ptr ||
-                cur == rule_fields.comment_fld_ptr ||
-                cur == rule_fields.nfmark_fld_ptr ||
-                cur == rule_fields.chain_fld_ptr ||
-                cur == rule_fields.limit_fld_ptr ||
-                cur == rule_fields.nfqueuenum_fld_ptr ||
-                cur == rule_fields.nflognum_fld_ptr ||
-                cur == rule_fields.burst_fld_ptr) {
-            not_defined = !(nav_field_simpletext(form, ch));
-        } else if (cur == rule_fields.random_fld_ptr ||
-                   cur == rule_fields.log_fld_ptr) {
-            not_defined = !(nav_field_toggleX(form, ch));
-        } else {
-            not_defined = 1;
-        }
+static int edit_rule_normal_key(struct ui_view *view, struct ui_app *app, int ch)
+{
+    struct edit_rule_ctx *ctx = view->ctx;
+    struct vrmr_rule *rule_ptr = ctx->rule_ptr;
+    struct vrmr_config *conf = ctx->conf;
+    struct vrmr_zones *zones = ctx->zones;
+    struct vrmr_interfaces *interfaces = ctx->interfaces;
+    struct vrmr_services *services = ctx->services;
+    struct vrmr_regex *reg = ctx->reg;
+    const char *action_choices[] = {
+            "Accept",
+            "Drop",
+            "Reject",
+            "Log",
+            "Portfw",
+            "Redirect",
+            "Snat",
+            "Masq",
+            "Dnat",
+            "NFQueue",
+            "NFLog",
+            "Chain",
+            "Bounce",
+    };
+    const char *reject_types[] = {"icmp-net-unreachable",
+            "icmp-host-unreachable", "icmp-proto-unreachable",
+            "icmp-port-unreachable", "icmp-net-prohibited",
+            "icmp-host-prohibited", "tcp-reset"};
+    char select_choice[VRMR_MAX_HOST_NET_ZONE] = "";
+    size_t action_choices_n = 13, reject_types_n = 7;
+    char *choice_ptr = NULL;
+    size_t zone_choices_n = 0, service_choices_n = 0, n_choices = 0;
+    struct vrmr_list_node *d_node = NULL;
+    struct vrmr_zone *zone_ptr = NULL, *network_ptr = NULL;
+    struct vrmr_service *service_ptr = NULL;
+    struct vrmr_interface *iface_ptr = NULL;
+    int result = 0, not_defined = 0;
+    size_t i = 0;
+    char zonename[VRMR_MAX_HOST_NET_ZONE] = "";
+    struct vrmr_list *interfaces_list = NULL;
+    FIELD *cur = NULL;
 
-        if (not_defined == 1) {
-            switch (ch) {
-                case KEY_F(6):
-                case 'S':
-                case 's':
-                    if (rule_ptr->opt == NULL) {
-                        rule_ptr->opt = vrmr_rule_option_malloc();
-                        vrmr_fatal_alloc(
-                                "vrmr_rule_option_malloc", rule_ptr->opt);
-                    }
-                    VrShapeRule(rule_ptr->opt);
-                    break;
-                case KEY_DOWN:
-                case 10: // enter
-                case 9:  // tab
+    (void)app;
+    if (ch == KEY_RESIZE)
+        return 0;
+    if (ctx->form == NULL)
+        return 0;
+    cur = current_field(ctx->form);
+    if (cur == NULL)
+        return 0;
 
-                    form_driver_wrap(form, REQ_NEXT_FIELD);
-                    form_driver_wrap(form, REQ_END_LINE);
-                    break;
+    if (cur == rule_fields.logprefix_fld_ptr ||
+            cur == rule_fields.redirect_fld_ptr ||
+            cur == rule_fields.listen_fld_ptr ||
+            cur == rule_fields.loglimit_fld_ptr ||
+            cur == rule_fields.remote_fld_ptr ||
+            cur == rule_fields.comment_fld_ptr ||
+            cur == rule_fields.nfmark_fld_ptr ||
+            cur == rule_fields.chain_fld_ptr ||
+            cur == rule_fields.limit_fld_ptr ||
+            cur == rule_fields.nfqueuenum_fld_ptr ||
+            cur == rule_fields.nflognum_fld_ptr ||
+            cur == rule_fields.burst_fld_ptr) {
+        not_defined = !(nav_field_simpletext(ctx->form, ch));
+    } else if (cur == rule_fields.random_fld_ptr ||
+               cur == rule_fields.log_fld_ptr) {
+        not_defined = !(nav_field_toggleX(ctx->form, ch));
+    } else {
+        not_defined = 1;
+    }
 
-                case KEY_UP:
+    if (not_defined == 1) {
+        switch (ch) {
+            case KEY_F(6):
+            case 'S':
+            case 's':
+                if (rule_ptr->opt == NULL) {
+                    rule_ptr->opt = vrmr_rule_option_malloc();
+                    vrmr_fatal_alloc(
+                            "vrmr_rule_option_malloc", rule_ptr->opt);
+                }
+                VrShapeRule(rule_ptr->opt);
+                break;
+            case KEY_DOWN:
+            case 10: // enter
+            case 9:  // tab
 
-                    form_driver_wrap(form, REQ_PREV_FIELD);
-                    form_driver_wrap(form, REQ_END_LINE);
-                    break;
+                form_driver_wrap(ctx->form, REQ_NEXT_FIELD);
+                form_driver_wrap(ctx->form, REQ_END_LINE);
+                break;
 
-                case 32: /* space */
+            case KEY_UP:
 
-                    if (cur == rule_fields.action_fld_ptr) {
-                        copy_field2buf(select_choice, field_buffer(cur, 0),
-                                sizeof(select_choice));
+                form_driver_wrap(ctx->form, REQ_PREV_FIELD);
+                form_driver_wrap(ctx->form, REQ_END_LINE);
+                break;
 
-                        char *action_ptr;
-                        /* ask the user about the new action */
-                        if ((action_ptr = selectbox(gettext("Action"),
-                                     gettext("Select action"), action_choices_n,
-                                     action_choices, 1, select_choice))) {
+            case 32: /* space */
+
+                if (cur == rule_fields.action_fld_ptr) {
+                    copy_field2buf(select_choice, field_buffer(cur, 0),
+                            sizeof(select_choice));
+
+                    char *action_ptr;
+                    /* ask the user about the new action */
+                    if ((action_ptr = selectbox(gettext("Action"),
+                                 gettext("Select action"), action_choices_n,
+                                 action_choices, 1, select_choice))) {
+                        cur = current_field(ctx->form);
+                        if (cur != NULL)
                             set_field_buffer_wrap(cur, 0, action_ptr);
-                            rule_ptr->action = vrmr_rules_actiontoi(action_ptr);
-                            free(action_ptr);
+                        rule_ptr->action = vrmr_rules_actiontoi(action_ptr);
+                        free(action_ptr);
 
-                            /* if action is LOG, disable the log option. */
-                            if (rule_ptr->action == VRMR_AT_LOG) {
-                                set_field_buffer_wrap(
-                                        rule_fields.log_fld_ptr, 0, " ");
-                            }
+                        /* if action is LOG, disable the log option. */
+                        if (rule_ptr->action == VRMR_AT_LOG) {
+                            set_field_buffer_wrap(
+                                    rule_fields.log_fld_ptr, 0, " ");
                         }
-                    } else if (cur == rule_fields.fromzone_fld_ptr ||
-                               cur == rule_fields.tozone_fld_ptr) {
-                        for (zone_choices_n = 0, d_node = zones->list.top;
-                                d_node; d_node = d_node->next) {
-                            vrmr_fatal_if_null(d_node->data);
-                            zone_ptr = d_node->data;
+                    }
+                } else if (cur == rule_fields.fromzone_fld_ptr ||
+                           cur == rule_fields.tozone_fld_ptr) {
+                    for (zone_choices_n = 0, d_node = zones->list.top;
+                            d_node; d_node = d_node->next) {
+                        vrmr_fatal_if_null(d_node->data);
+                        zone_ptr = d_node->data;
 
-                            if (zone_ptr->type != VRMR_TYPE_FIREWALL) {
-                                zone_choices_n++;
-                            }
-                            /* extra one for network(broadcast) */
-                            if (zone_ptr->type == VRMR_TYPE_NETWORK) {
-                                zone_choices_n++;
-                            }
+                        if (zone_ptr->type != VRMR_TYPE_FIREWALL) {
+                            zone_choices_n++;
                         }
-                        zone_choices_n +=
-                                3; /* for firewall, firewall(any) and any */
+                        /* extra one for network(broadcast) */
+                        if (zone_ptr->type == VRMR_TYPE_NETWORK) {
+                            zone_choices_n++;
+                        }
+                    }
+                    zone_choices_n +=
+                            3; /* for firewall, firewall(any) and any */
 
-                        const char **zone_choices = calloc(
-                                zone_choices_n + 1, VRMR_MAX_HOST_NET_ZONE);
-                        vrmr_fatal_alloc("calloc", zone_choices);
+                    const char **zone_choices = calloc(
+                            zone_choices_n + 1, VRMR_MAX_HOST_NET_ZONE);
+                    vrmr_fatal_alloc("calloc", zone_choices);
 
-                        for (i = zone_choices_n - 1, d_node = zones->list.bot;
-                                d_node; d_node = d_node->prev) {
-                            vrmr_fatal_if_null(d_node->data);
-                            zone_ptr = d_node->data;
+                    for (i = zone_choices_n - 1, d_node = zones->list.bot;
+                            d_node; d_node = d_node->prev) {
+                        vrmr_fatal_if_null(d_node->data);
+                        zone_ptr = d_node->data;
 
-                            if (zone_ptr->type == VRMR_TYPE_FIREWALL)
-                                continue;
+                        if (zone_ptr->type == VRMR_TYPE_FIREWALL)
+                            continue;
 
-                            /* extra one for network(broadcast) */
-                            if (zone_ptr->type == VRMR_TYPE_NETWORK) {
-                                snprintf(zone_ptr->broadcast_name,
-                                        sizeof(zone_ptr->broadcast_name),
-                                        "%s.%s(broadcast)",
-                                        zone_ptr->network_name,
-                                        zone_ptr->zone_name);
-                                zone_choices[i] = zone_ptr->broadcast_name;
-                                i--;
-                            }
-                            zone_choices[i] = zone_ptr->name;
+                        /* extra one for network(broadcast) */
+                        if (zone_ptr->type == VRMR_TYPE_NETWORK) {
+                            snprintf(zone_ptr->broadcast_name,
+                                    sizeof(zone_ptr->broadcast_name),
+                                    "%s.%s(broadcast)",
+                                    zone_ptr->network_name,
+                                    zone_ptr->zone_name);
+                            zone_choices[i] = zone_ptr->broadcast_name;
                             i--;
                         }
-                        zone_choices[0] = "firewall";
-                        zone_choices[1] = "firewall(any)";
-                        zone_choices[2] = "any";
-                        zone_choices[zone_choices_n] = NULL;
+                        zone_choices[i] = zone_ptr->name;
+                        i--;
+                    }
+                    zone_choices[0] = "firewall";
+                    zone_choices[1] = "firewall(any)";
+                    zone_choices[2] = "any";
+                    zone_choices[zone_choices_n] = NULL;
 
-                        copy_field2buf(select_choice, field_buffer(cur, 0),
-                                sizeof(select_choice));
+                    copy_field2buf(select_choice, field_buffer(cur, 0),
+                            sizeof(select_choice));
 
-                        /* get the zone */
-                        if ((choice_ptr = selectbox(gettext("Select"),
-                                     gettext("Select a host, group or network"),
-                                     zone_choices_n, zone_choices, 2,
-                                     select_choice))) {
+                    /* get the zone */
+                    if ((choice_ptr = selectbox(gettext("Select"),
+                                 gettext("Select a host, group or network"),
+                                 zone_choices_n, zone_choices, 2,
+                                 select_choice))) {
+                        cur = current_field(ctx->form);
+                        if (cur != NULL)
                             set_field_buffer_wrap(cur, 0, choice_ptr);
-                            free(choice_ptr);
-                            choice_ptr = NULL;
-                        }
+                        free(choice_ptr);
+                        choice_ptr = NULL;
+                    }
 
-                        free(zone_choices);
-                        zone_choices = NULL;
-                    } else if (cur == rule_fields.service_fld_ptr) {
-                        service_choices_n = services->list.len + 1;
+                    free(zone_choices);
+                    zone_choices = NULL;
+                } else if (cur == rule_fields.service_fld_ptr) {
+                    service_choices_n = services->list.len + 1;
 
-                        const char **service_choices =
-                                calloc(service_choices_n + 1, sizeof(char *));
-                        vrmr_fatal_alloc("calloc", service_choices);
+                    const char **service_choices =
+                            calloc(service_choices_n + 1, sizeof(char *));
+                    vrmr_fatal_alloc("calloc", service_choices);
 
-                        for (i = 1, d_node = services->list.top;
-                                d_node && i < service_choices_n;
-                                d_node = d_node->next, i++) {
-                            vrmr_fatal_if_null(d_node->data);
-                            service_ptr = d_node->data;
-                            service_choices[i] = service_ptr->name;
-                        }
-                        service_choices[0] = "any";
-                        service_choices[i] = NULL;
+                    for (i = 1, d_node = services->list.top;
+                            d_node && i < service_choices_n;
+                            d_node = d_node->next, i++) {
+                        vrmr_fatal_if_null(d_node->data);
+                        service_ptr = d_node->data;
+                        service_choices[i] = service_ptr->name;
+                    }
+                    service_choices[0] = "any";
+                    service_choices[i] = NULL;
 
-                        copy_field2buf(select_choice, field_buffer(cur, 0),
-                                sizeof(select_choice));
+                    copy_field2buf(select_choice, field_buffer(cur, 0),
+                            sizeof(select_choice));
 
-                        /* get the service */
-                        if ((choice_ptr = selectbox(gettext("Select"),
-                                     gettext("Select a service"),
-                                     service_choices_n, service_choices, 3,
-                                     select_choice))) {
+                    /* get the service */
+                    if ((choice_ptr = selectbox(gettext("Select"),
+                                 gettext("Select a service"),
+                                 service_choices_n, service_choices, 3,
+                                 select_choice))) {
+                        cur = current_field(ctx->form);
+                        if (cur != NULL)
                             set_field_buffer_wrap(cur, 0, choice_ptr);
-                            free(choice_ptr);
-                            choice_ptr = NULL;
-                        }
+                        free(choice_ptr);
+                        choice_ptr = NULL;
+                    }
 
-                        free(service_choices);
-                        service_choices = NULL;
-                    } else if (cur == rule_fields.reject_fld_ptr) {
-                        copy_field2buf(select_choice, field_buffer(cur, 0),
-                                sizeof(select_choice));
+                    free(service_choices);
+                    service_choices = NULL;
+                } else if (cur == rule_fields.reject_fld_ptr) {
+                    copy_field2buf(select_choice, field_buffer(cur, 0),
+                            sizeof(select_choice));
 
-                        char *reject_ptr;
-                        if ((reject_ptr = selectbox(gettext("Reject type"),
-                                     gettext("Select reject type"),
-                                     reject_types_n, reject_types, 1,
-                                     select_choice))) {
+                    char *reject_ptr;
+                    if ((reject_ptr = selectbox(gettext("Reject type"),
+                                 gettext("Select reject type"),
+                                 reject_types_n, reject_types, 1,
+                                 select_choice))) {
+                        cur = current_field(ctx->form);
+                        if (cur != NULL)
                             set_field_buffer_wrap(cur, 0, reject_ptr);
-                            free(reject_ptr);
-                        }
-                    } else if (cur == rule_fields.in_int_fld_ptr) {
-                        if (field_buffer(rule_fields.fromzone_fld_ptr, 0)[0] ==
-                                        '\0' ||
-                                field_buffer(rule_fields.fromzone_fld_ptr,
-                                        0)[0] == ' ') {
-                            vrmr_warning(
-                                    VR_WARN, gettext("no from zone, please "
-                                                     "select one first."));
+                        free(reject_ptr);
+                    }
+                } else if (cur == rule_fields.in_int_fld_ptr) {
+                    if (field_buffer(rule_fields.fromzone_fld_ptr, 0)[0] ==
+                                    '\0' ||
+                            field_buffer(rule_fields.fromzone_fld_ptr,
+                                    0)[0] == ' ') {
+                        vrmr_warning(
+                                VR_WARN, gettext("no from zone, please "
+                                                 "select one first."));
+                    } else {
+                        /* set to NULL so we can be sure that it is set
+                         * properly later */
+                        interfaces_list = NULL;
+
+                        /* any just use all interfaces */
+                        if (strncasecmp(
+                                    field_buffer(
+                                            rule_fields.fromzone_fld_ptr,
+                                            0),
+                                    "any", 3) == 0) {
+                            interfaces_list = &interfaces->list;
                         } else {
-                            /* set to NULL so we can be sure that it is set
-                             * properly later */
-                            interfaces_list = NULL;
+                            /* copy the from field to the zonename buffer */
+                            copy_field2buf(zonename,
+                                    field_buffer(
+                                            rule_fields.fromzone_fld_ptr,
+                                            0),
+                                    sizeof(zonename));
 
-                            /* any just use all interfaces */
-                            if (strncasecmp(
-                                        field_buffer(
-                                                rule_fields.fromzone_fld_ptr,
-                                                0),
-                                        "any", 3) == 0) {
-                                interfaces_list = &interfaces->list;
+                            /* get the zone */
+                            if (!(zone_ptr = vrmr_search_zonedata(
+                                          zones, zonename))) {
+                                vrmr_error(-1, VR_INTERR,
+                                        "zone '%s' not found", zonename);
                             } else {
-                                /* copy the from field to the zonename buffer */
-                                copy_field2buf(zonename,
-                                        field_buffer(
-                                                rule_fields.fromzone_fld_ptr,
-                                                0),
-                                        sizeof(zonename));
-
-                                /* get the zone */
-                                if (!(zone_ptr = vrmr_search_zonedata(
-                                              zones, zonename))) {
-                                    vrmr_error(-1, VR_INTERR,
-                                            "zone '%s' not found", zonename);
+                                if (zone_ptr->type == VRMR_TYPE_ZONE) {
+                                    vrmr_warning(VR_WARN,
+                                            gettext("\"zone\" not yet "
+                                                    "supported."));
                                 } else {
-                                    if (zone_ptr->type == VRMR_TYPE_ZONE) {
-                                        vrmr_warning(VR_WARN,
-                                                gettext("\"zone\" not yet "
-                                                        "supported."));
+                                    /* the interfaces are attached to the
+                                     * network, so get the network */
+                                    if (zone_ptr->type ==
+                                            VRMR_TYPE_NETWORK) {
+                                        network_ptr = zone_ptr;
+                                    } else if (zone_ptr->type ==
+                                                       VRMR_TYPE_HOST ||
+                                               zone_ptr->type ==
+                                                       VRMR_TYPE_GROUP) {
+                                        network_ptr =
+                                                zone_ptr->network_parent;
                                     } else {
-                                        /* the interfaces are attached to the
-                                         * network, so get the network */
-                                        if (zone_ptr->type ==
-                                                VRMR_TYPE_NETWORK) {
-                                            network_ptr = zone_ptr;
-                                        } else if (zone_ptr->type ==
-                                                           VRMR_TYPE_HOST ||
-                                                   zone_ptr->type ==
-                                                           VRMR_TYPE_GROUP) {
-                                            network_ptr =
-                                                    zone_ptr->network_parent;
-                                        } else {
-                                            vrmr_fatal("wrong zone type '%d'",
-                                                    zone_ptr->type);
-                                        }
-
-                                        interfaces_list =
-                                                &network_ptr->InterfaceList;
+                                        vrmr_fatal("wrong zone type '%d'",
+                                                zone_ptr->type);
                                     }
+
+                                    interfaces_list =
+                                            &network_ptr->InterfaceList;
                                 }
-                            }
-
-                            if (interfaces_list != NULL) {
-                                /* check if there are interfaces defined to
-                                 * choose from */
-                                n_choices = interfaces_list->len + 1;
-
-                                /* get some mem */
-                                const char **choices = calloc(
-                                        n_choices + 1, VRMR_MAX_INTERFACE);
-                                vrmr_fatal_alloc("calloc", choices);
-
-                                /* load the interfaces */
-                                for (i = n_choices - 1,
-                                    d_node = interfaces_list->bot;
-                                        d_node; d_node = d_node->prev) {
-                                    vrmr_fatal_if_null(d_node->data);
-                                    iface_ptr = d_node->data;
-                                    choices[i] = iface_ptr->name;
-                                    i--;
-                                }
-                                choices[i] = gettext("Any");
-
-                                copy_field2buf(select_choice,
-                                        field_buffer(cur, 0),
-                                        sizeof(select_choice));
-
-                                /* ask the user to select an interface */
-                                if (!(choice_ptr = selectbox(
-                                              gettext("Set interface filter"),
-                                              gettext("Select an interface "
-                                                      "('Any' to disable "
-                                                      "filter)"),
-                                              n_choices, choices, 1,
-                                              select_choice))) {
-                                    /* no choice */
-                                } else {
-                                    /* any means empty the field */
-                                    if (strcmp(choice_ptr, gettext("Any")) == 0)
-                                        set_field_buffer_wrap(
-                                                rule_fields.in_int_fld_ptr, 0,
-                                                "");
-                                    else
-                                        set_field_buffer_wrap(
-                                                rule_fields.in_int_fld_ptr, 0,
-                                                choice_ptr);
-
-                                    free(choice_ptr);
-                                }
-
-                                /* cleanup */
-                                free(choices);
                             }
                         }
-                    } else if (cur == rule_fields.out_int_fld_ptr) {
-                        if (field_buffer(rule_fields.tozone_fld_ptr, 0)[0] ==
-                                        '\0' ||
-                                field_buffer(rule_fields.tozone_fld_ptr,
-                                        0)[0] == ' ') {
-                            vrmr_warning(
-                                    VR_WARN, gettext("no 'to' zone, please "
-                                                     "select one first."));
-                        } else {
-                            /* set to NULL so we can be sure that it is set
-                             * properly later */
-                            interfaces_list = NULL;
-
-                            /* any just use all interfaces */
-                            if (strncasecmp(
-                                        field_buffer(
-                                                rule_fields.tozone_fld_ptr, 0),
-                                        "any", 3) == 0) {
-                                interfaces_list = &interfaces->list;
-                            } else {
-                                /* copy the from field to the zonename buffer */
-                                copy_field2buf(zonename,
-                                        field_buffer(
-                                                rule_fields.tozone_fld_ptr, 0),
-                                        sizeof(zonename));
-                                /* get the zone */
-                                if (!(zone_ptr = vrmr_search_zonedata(
-                                              zones, zonename))) {
-                                    vrmr_error(-1, VR_INTERR,
-                                            "zone '%s' not found", zonename);
-                                } else {
-                                    if (zone_ptr->type == VRMR_TYPE_ZONE) {
-                                        vrmr_warning(VR_WARN,
-                                                gettext("\"zone\" not yet "
-                                                        "supported."));
-                                    } else {
-                                        /* the interfaces are attached to the
-                                         * network, so get the network */
-                                        if (zone_ptr->type ==
-                                                VRMR_TYPE_NETWORK) {
-                                            network_ptr = zone_ptr;
-                                        } else if (zone_ptr->type ==
-                                                           VRMR_TYPE_HOST ||
-                                                   zone_ptr->type ==
-                                                           VRMR_TYPE_GROUP) {
-                                            network_ptr =
-                                                    zone_ptr->network_parent;
-                                        } else {
-                                            vrmr_fatal("wrong zone type '%d'",
-                                                    zone_ptr->type);
-                                        }
-
-                                        interfaces_list =
-                                                &network_ptr->InterfaceList;
-                                    }
-                                }
-                            }
-
-                            if (interfaces_list != NULL) {
-                                /* check if there are interfaces defined to
-                                 * choose from */
-                                n_choices = interfaces_list->len + 1;
-
-                                /* get some mem */
-                                const char **choices = calloc(
-                                        n_choices + 1, VRMR_MAX_INTERFACE);
-                                vrmr_fatal_alloc("calloc", choices);
-
-                                /* load the interfaces */
-                                for (i = n_choices - 1,
-                                    d_node = interfaces_list->bot;
-                                        d_node; d_node = d_node->prev) {
-                                    vrmr_fatal_if_null(d_node->data);
-                                    iface_ptr = d_node->data;
-                                    choices[i] = iface_ptr->name;
-                                    i--;
-                                }
-                                choices[i] = gettext("Any");
-
-                                copy_field2buf(select_choice,
-                                        field_buffer(cur, 0),
-                                        sizeof(select_choice));
-
-                                /* ask the user to select an interface */
-                                if (!(choice_ptr = selectbox(
-                                              gettext("Set interface filter"),
-                                              gettext("Select an interface "
-                                                      "('Any' to disable "
-                                                      "filter)"),
-                                              n_choices, choices, 1,
-                                              select_choice))) {
-                                    /* no choice */
-                                } else {
-                                    /* any means empty the field */
-                                    if (strcmp(choice_ptr, gettext("Any")) == 0)
-                                        set_field_buffer_wrap(
-                                                rule_fields.out_int_fld_ptr, 0,
-                                                "");
-                                    else
-                                        set_field_buffer_wrap(
-                                                rule_fields.out_int_fld_ptr, 0,
-                                                choice_ptr);
-
-                                    free(choice_ptr);
-                                }
-
-                                /* cleanup */
-                                free(choices);
-                            }
-                        }
-                    } else if (cur == rule_fields.via_int_fld_ptr) {
-                        interfaces_list = &interfaces->list;
 
                         if (interfaces_list != NULL) {
-                            /* always offer "Any" so an empty interface list
-                             * cannot reach selectbox() with zero choices */
+                            /* check if there are interfaces defined to
+                             * choose from */
                             n_choices = interfaces_list->len + 1;
 
                             /* get some mem */
-                            const char **choices =
-                                    calloc(n_choices + 1, VRMR_MAX_INTERFACE);
+                            const char **choices = calloc(
+                                    n_choices + 1, VRMR_MAX_INTERFACE);
                             vrmr_fatal_alloc("calloc", choices);
 
                             /* load the interfaces */
-                            choices[0] = gettext("Any");
-                            for (i = 1, d_node = interfaces_list->top; d_node;
-                                    d_node = d_node->next, i++) {
+                            for (i = n_choices - 1,
+                                d_node = interfaces_list->bot;
+                                    d_node; d_node = d_node->prev) {
                                 vrmr_fatal_if_null(d_node->data);
                                 iface_ptr = d_node->data;
                                 choices[i] = iface_ptr->name;
+                                i--;
                             }
-                            choices[i] = NULL;
+                            choices[i] = gettext("Any");
 
-                            copy_field2buf(select_choice, field_buffer(cur, 0),
+                            copy_field2buf(select_choice,
+                                    field_buffer(cur, 0),
                                     sizeof(select_choice));
 
                             /* ask the user to select an interface */
                             if (!(choice_ptr = selectbox(
-                                          gettext("Set Via interface"),
+                                          gettext("Set interface filter"),
                                           gettext("Select an interface "
-                                                  "('Any' to disable)"),
+                                                  "('Any' to disable "
+                                                  "filter)"),
                                           n_choices, choices, 1,
                                           select_choice))) {
                                 /* no choice */
                             } else {
+                                /* any means empty the field */
                                 if (strcmp(choice_ptr, gettext("Any")) == 0)
                                     set_field_buffer_wrap(
-                                            rule_fields.via_int_fld_ptr, 0, "");
+                                            rule_fields.in_int_fld_ptr, 0,
+                                            "");
                                 else
                                     set_field_buffer_wrap(
-                                            rule_fields.via_int_fld_ptr, 0,
+                                            rule_fields.in_int_fld_ptr, 0,
                                             choice_ptr);
+
                                 free(choice_ptr);
                             }
 
                             /* cleanup */
                             free(choices);
                         }
-                    } else if (cur == rule_fields.limit_unit_fld_ptr) {
-                        const char *limit_unit_choices[] = {
-                                "Sec",
-                                "Min",
-                                "Hour",
-                                "Day",
-                        };
-                        char *limit_unit_ptr = NULL;
-                        size_t limit_unit_choices_n = 4;
+                    }
+                } else if (cur == rule_fields.out_int_fld_ptr) {
+                    if (field_buffer(rule_fields.tozone_fld_ptr, 0)[0] ==
+                                    '\0' ||
+                            field_buffer(rule_fields.tozone_fld_ptr,
+                                    0)[0] == ' ') {
+                        vrmr_warning(
+                                VR_WARN, gettext("no 'to' zone, please "
+                                                 "select one first."));
+                    } else {
+                        /* set to NULL so we can be sure that it is set
+                         * properly later */
+                        interfaces_list = NULL;
+
+                        /* any just use all interfaces */
+                        if (strncasecmp(
+                                    field_buffer(
+                                            rule_fields.tozone_fld_ptr, 0),
+                                    "any", 3) == 0) {
+                            interfaces_list = &interfaces->list;
+                        } else {
+                            /* copy the from field to the zonename buffer */
+                            copy_field2buf(zonename,
+                                    field_buffer(
+                                            rule_fields.tozone_fld_ptr, 0),
+                                    sizeof(zonename));
+                            /* get the zone */
+                            if (!(zone_ptr = vrmr_search_zonedata(
+                                          zones, zonename))) {
+                                vrmr_error(-1, VR_INTERR,
+                                        "zone '%s' not found", zonename);
+                            } else {
+                                if (zone_ptr->type == VRMR_TYPE_ZONE) {
+                                    vrmr_warning(VR_WARN,
+                                            gettext("\"zone\" not yet "
+                                                    "supported."));
+                                } else {
+                                    /* the interfaces are attached to the
+                                     * network, so get the network */
+                                    if (zone_ptr->type ==
+                                            VRMR_TYPE_NETWORK) {
+                                        network_ptr = zone_ptr;
+                                    } else if (zone_ptr->type ==
+                                                       VRMR_TYPE_HOST ||
+                                               zone_ptr->type ==
+                                                       VRMR_TYPE_GROUP) {
+                                        network_ptr =
+                                                zone_ptr->network_parent;
+                                    } else {
+                                        vrmr_fatal("wrong zone type '%d'",
+                                                zone_ptr->type);
+                                    }
+
+                                    interfaces_list =
+                                            &network_ptr->InterfaceList;
+                                }
+                            }
+                        }
+
+                        if (interfaces_list != NULL) {
+                            /* check if there are interfaces defined to
+                             * choose from */
+                            n_choices = interfaces_list->len + 1;
+
+                            /* get some mem */
+                            const char **choices = calloc(
+                                    n_choices + 1, VRMR_MAX_INTERFACE);
+                            vrmr_fatal_alloc("calloc", choices);
+
+                            /* load the interfaces */
+                            for (i = n_choices - 1,
+                                d_node = interfaces_list->bot;
+                                    d_node; d_node = d_node->prev) {
+                                vrmr_fatal_if_null(d_node->data);
+                                iface_ptr = d_node->data;
+                                choices[i] = iface_ptr->name;
+                                i--;
+                            }
+                            choices[i] = gettext("Any");
+
+                            copy_field2buf(select_choice,
+                                    field_buffer(cur, 0),
+                                    sizeof(select_choice));
+
+                            /* ask the user to select an interface */
+                            if (!(choice_ptr = selectbox(
+                                          gettext("Set interface filter"),
+                                          gettext("Select an interface "
+                                                  "('Any' to disable "
+                                                  "filter)"),
+                                          n_choices, choices, 1,
+                                          select_choice))) {
+                                /* no choice */
+                            } else {
+                                /* any means empty the field */
+                                if (strcmp(choice_ptr, gettext("Any")) == 0)
+                                    set_field_buffer_wrap(
+                                            rule_fields.out_int_fld_ptr, 0,
+                                            "");
+                                else
+                                    set_field_buffer_wrap(
+                                            rule_fields.out_int_fld_ptr, 0,
+                                            choice_ptr);
+
+                                free(choice_ptr);
+                            }
+
+                            /* cleanup */
+                            free(choices);
+                        }
+                    }
+                } else if (cur == rule_fields.via_int_fld_ptr) {
+                    interfaces_list = &interfaces->list;
+
+                    if (interfaces_list != NULL) {
+                        /* always offer "Any" so an empty interface list
+                         * cannot reach selectbox() with zero choices */
+                        n_choices = interfaces_list->len + 1;
+
+                        /* get some mem */
+                        const char **choices =
+                                calloc(n_choices + 1, VRMR_MAX_INTERFACE);
+                        vrmr_fatal_alloc("calloc", choices);
+
+                        /* load the interfaces */
+                        choices[0] = gettext("Any");
+                        for (i = 1, d_node = interfaces_list->top; d_node;
+                                d_node = d_node->next, i++) {
+                            vrmr_fatal_if_null(d_node->data);
+                            iface_ptr = d_node->data;
+                            choices[i] = iface_ptr->name;
+                        }
+                        choices[i] = NULL;
 
                         copy_field2buf(select_choice, field_buffer(cur, 0),
                                 sizeof(select_choice));
 
-                        /* ask the user about the new action */
-                        if ((limit_unit_ptr = selectbox(gettext("Unit"),
-                                     gettext("Select time unit"),
-                                     limit_unit_choices_n, limit_unit_choices,
-                                     1, /* 1 column */
-                                     select_choice))) {
+                        /* ask the user to select an interface */
+                        if (!(choice_ptr = selectbox(
+                                      gettext("Set Via interface"),
+                                      gettext("Select an interface "
+                                              "('Any' to disable)"),
+                                      n_choices, choices, 1,
+                                      select_choice))) {
+                            /* no choice */
+                        } else {
+                            if (strcmp(choice_ptr, gettext("Any")) == 0)
+                                set_field_buffer_wrap(
+                                        rule_fields.via_int_fld_ptr, 0, "");
+                            else
+                                set_field_buffer_wrap(
+                                        rule_fields.via_int_fld_ptr, 0,
+                                        choice_ptr);
+                            free(choice_ptr);
+                        }
+
+                        /* cleanup */
+                        free(choices);
+                    }
+                } else if (cur == rule_fields.limit_unit_fld_ptr) {
+                    const char *limit_unit_choices[] = {
+                            "Sec",
+                            "Min",
+                            "Hour",
+                            "Day",
+                    };
+                    char *limit_unit_ptr = NULL;
+                    size_t limit_unit_choices_n = 4;
+
+                    copy_field2buf(select_choice, field_buffer(cur, 0),
+                            sizeof(select_choice));
+
+                    /* ask the user about the new action */
+                    if ((limit_unit_ptr = selectbox(gettext("Unit"),
+                                 gettext("Select time unit"),
+                                 limit_unit_choices_n, limit_unit_choices,
+                                 1, /* 1 column */
+                                 select_choice))) {
+                        cur = current_field(ctx->form);
+                        if (cur != NULL)
                             set_field_buffer_wrap(cur, 0, limit_unit_ptr);
-                            free(limit_unit_ptr);
+                        free(limit_unit_ptr);
+                    }
+                } else {
+                    form_driver_wrap(ctx->form, ch);
+                }
+                break;
+
+            case 27:
+            case 'q':
+            case 'Q':
+            case KEY_F(10):
+
+                result = edit_rule_fields_to_rule(
+                        ctx->fields, ctx->n_fields, rule_ptr, reg);
+                if (result == 1) {
+                    if (edit_rule_simple_check(rule_ptr) == 0 ||
+                            edit_rule_check_action_opts(rule_ptr) == 0) {
+                        if (!(confirm(gettext("Not all required fields are "
+                                              "filled in"),
+                                    gettext("Do you want to look at the "
+                                            "rule again? (no will delete "
+                                            "the rule)"),
+                                    vccnf.color_win_note,
+                                    vccnf.color_win_note_rev | A_BOLD,
+                                    1))) {
+                            ctx->retval = -1;
+                            view->done = true;
                         }
                     } else {
-                        form_driver_wrap(form, ch);
-                    }
-                    break;
+                        struct vrmr_rule_cache tmp_ruledata;
+                        memset(&tmp_ruledata, 0, sizeof(tmp_ruledata));
 
-                case 27:
-                case 'q':
-                case 'Q':
-                case KEY_F(10):
-
-                    result = edit_rule_fields_to_rule(
-                            fields, n_fields, rule_ptr, reg);
-                    if (result == 1) {
-                        if (edit_rule_simple_check(rule_ptr) == 0 ||
-                                edit_rule_check_action_opts(rule_ptr) == 0) {
-                            if (!(confirm(gettext("Not all required fields are "
-                                                  "filled in"),
-                                        gettext("Do you want to look at the "
-                                                "rule again? (no will delete "
+                        /* check */
+                        if (vrmr_rules_analyze_rule(rule_ptr, &tmp_ruledata,
+                                    services, zones, interfaces,
+                                    conf) < 0) {
+                            /* ask the user if he/she want to look at the
+                             * rule again */
+                            if (!(confirm(gettext("An error was detected "
+                                                  "in the rule"),
+                                        gettext("Do you want to look at it "
+                                                "again? (no will delete "
                                                 "the rule)"),
                                         vccnf.color_win_note,
                                         vccnf.color_win_note_rev | A_BOLD,
                                         1))) {
-                                retval = -1;
-                                quit = 1;
+                                ctx->retval = -1;
+                                view->done = true;
+                            } else {
+                                /* we're not quiting yet! */
+                                view->done = false;
+                                ctx->retval = 0;
                             }
                         } else {
-                            struct vrmr_rule_cache tmp_ruledata;
-                            memset(&tmp_ruledata, 0, sizeof(tmp_ruledata));
-
-                            /* check */
-                            if (vrmr_rules_analyze_rule(rule_ptr, &tmp_ruledata,
-                                        services, zones, interfaces,
-                                        conf) < 0) {
-                                /* ask the user if he/she want to look at the
-                                 * rule again */
-                                if (!(confirm(gettext("An error was detected "
-                                                      "in the rule"),
-                                            gettext("Do you want to look at it "
-                                                    "again? (no will delete "
-                                                    "the rule)"),
-                                            vccnf.color_win_note,
-                                            vccnf.color_win_note_rev | A_BOLD,
-                                            1))) {
-                                    retval = -1;
-                                    quit = 1;
-                                } else {
-                                    /* we're not quiting yet! */
-                                    quit = 0;
-                                    retval = 0;
-                                }
-                            } else {
-                                quit = 1;
-                                retval = 1;
-                            }
-                            if (tmp_ruledata.description) {
-                                free(tmp_ruledata.description);
-                            }
+                            view->done = true;
+                            ctx->retval = 1;
                         }
-                    } else if (result == 0) {
-                        /* no change */
-                        quit = 1;
-                    } else {
-                        /* error */
-                        retval = -1;
+                        if (tmp_ruledata.description) {
+                            free(tmp_ruledata.description);
+                        }
                     }
+                } else if (result == 0) {
+                    /* no change */
+                    view->done = true;
+                } else {
+                    /* error */
+                    ctx->retval = -1;
+                }
 
-                    break;
+                break;
 
-                case KEY_F(12):
-                case 'h':
-                case 'H':
-                case '?':
+            case KEY_F(12):
+            case 'h':
+            case 'H':
+            case '?':
 
-                    print_help(":[VUURMUUR:RULES:EDIT]:");
-                    break;
+                print_help(":[VUURMUUR:RULES:EDIT]:");
+                break;
 
-                /* enable advanced mode */
-                case KEY_F(5):
-                case 'a':
-                case 'A':
+            /* enable advanced mode */
+            case KEY_F(5):
+            case 'a':
+            case 'A':
 
-                    if (!advanced_mode)
-                        advanced_mode = 1;
-                    else
-                        advanced_mode = 0;
-                    break;
-            }
+                if (!ctx->advanced_mode)
+                    ctx->advanced_mode = 1;
+                else
+                    ctx->advanced_mode = 0;
+                break;
         }
     }
-
-    /* Un post form and free the memory */
-    unpost_form(form);
-    free_form(form);
-    for (i = 0; i < n_fields; i++) {
-        free_field(fields[i]);
-    }
-    free(fields);
-    del_panel(my_panels[0]);
-    destroy_win(edit_win);
-    update_panels();
-    doupdate();
-
-    status_print(status_win, gettext("Ready."));
-
-    vrmr_debug(HIGH, "returning retval = %d.", retval);
-    return (retval);
+    return 0;
 }
 
+static void edit_rule_normal_layout(
+        struct ui_view *view, struct ui_app *app, struct ui_rect area)
+{
+    struct edit_rule_ctx *ctx = view->ctx;
+    int rows = 0, cols = 0, max_height = 0;
+    int height = 20, width = 78, startx = 1, starty = 2;
+    char window_title[32] = "";
+
+    (void)app;
+    (void)area;
+    max_height = getmaxy(stdscr);
+    if (max_height > 24)
+        starty = 4;
+
+    if (ctx->win != NULL && ctx->height == height && ctx->width == width &&
+            ctx->startx == startx && ctx->starty == starty) {
+        (void)top_panel(ctx->panel);
+        return;
+    }
+
+    if (ctx->form != NULL)
+        edit_rule_normal_capture(ctx);
+    edit_rule_normal_cleanup(ctx);
+    ctx->height = height;
+    ctx->width = width;
+    ctx->startx = startx;
+    ctx->starty = starty;
+
+    edit_rule_normal_build_fields(ctx);
+
+    snprintf(window_title, sizeof(window_title), gettext("Edit Rule: %d"),
+            ctx->rule_ptr->number);
+    ctx->win = create_newwin(
+            height, width, starty, startx, window_title, vccnf.color_win);
+    vrmr_fatal_if_null(ctx->win);
+    ctx->panel = new_panel(ctx->win);
+    vrmr_fatal_if_null(ctx->panel);
+    (void)keypad(ctx->win, TRUE);
+    ctx->form = new_form(ctx->fields);
+    vrmr_fatal_if_null(ctx->form);
+    (void)scale_form(ctx->form, &rows, &cols);
+    (void)set_form_win(ctx->form, ctx->win);
+    ctx->sub = derwin(ctx->win, rows, cols, 1, 2);
+    vrmr_fatal_if_null(ctx->sub);
+    (void)set_form_sub(ctx->form, ctx->sub);
+    (void)post_form(ctx->form);
+
+    if (ctx->have_state)
+        edit_rule_normal_restore(ctx);
+    (void)top_panel(ctx->panel);
+    ctx->redraw_under = true;
+}
+
+static void edit_rule_normal_cursor(struct ui_view *view, struct ui_app *app)
+{
+    struct edit_rule_ctx *ctx = view->ctx;
+
+    (void)app;
+    if (ctx->form != NULL)
+        (void)pos_form_cursor(ctx->form);
+}
+
+static WINDOW *edit_rule_normal_focus(struct ui_view *view)
+{
+    struct edit_rule_ctx *ctx = view->ctx;
+
+    return ctx->win;
+}
+
+static void edit_rule_normal_destroy(struct ui_view *view)
+{
+    struct edit_rule_ctx *ctx = view->ctx;
+
+    if (ctx == NULL)
+        return;
+    edit_rule_normal_cleanup(ctx);
+    for (size_t i = 0; i < EDIT_RULE_N_FIELDS; i++) {
+        free(ctx->values[i]);
+        ctx->values[i] = NULL;
+    }
+}
+
+static const struct ui_topbar *edit_rule_normal_topbar(struct ui_view *view)
+{
+    struct edit_rule_ctx *ctx = view->ctx;
+
+    return &ctx->topbar;
+}
+
+static const struct ui_view_ops edit_rule_normal_ops = {
+    .name = "edit-rule",
+    .layout = edit_rule_normal_layout,
+    .draw = edit_rule_normal_draw,
+    .key = edit_rule_normal_key,
+    .topbar = edit_rule_normal_topbar,
+    .cursor = edit_rule_normal_cursor,
+    .focus_win = edit_rule_normal_focus,
+    .destroy = edit_rule_normal_destroy,
+};
+
+int edit_rule_normal(struct vrmr_config *conf, struct vrmr_zones *zones,
+        struct vrmr_interfaces *interfaces, struct vrmr_services *services,
+        struct vrmr_rule *rule_ptr, struct vrmr_regex *reg)
+{
+    struct ui_app *app = ui_app_current();
+    struct edit_rule_ctx ctx;
+    struct ui_view *view = NULL;
+
+    /* safety */
+    vrmr_fatal_if_null(reg);
+    vrmr_fatal_if_null(rule_ptr);
+    if (app == NULL || !app->initialized)
+        return -1;
+
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.conf = conf;
+    ctx.zones = zones;
+    ctx.interfaces = interfaces;
+    ctx.services = services;
+    ctx.rule_ptr = rule_ptr;
+    ctx.reg = reg;
+    ctx.advanced_mode = vccnf.advanced_mode;
+    ctx.retval = 0;
+
+    /* set to keep first */
+    rule_ptr->status = VRMR_ST_CHANGED;
+
+    ctx.key_choices[0] = "F12";
+    ctx.key_choices[1] = "F5";
+    ctx.key_choices[2] = "F6";
+    ctx.key_choices[3] = "F10";
+    ctx.cmd_choices[0] = gettext("help");
+    ctx.cmd_choices[1] = gettext("advanced");
+    ctx.cmd_choices[2] = gettext("shaping");
+    ctx.cmd_choices[3] = gettext("back");
+    ctx.topbar.title = gettext("Edit Rule");
+    ctx.topbar.keys = (const char **)ctx.key_choices;
+    ctx.topbar.cmds = (const char **)ctx.cmd_choices;
+    ctx.topbar.n = 4;
+
+    view = ui_view_new(&edit_rule_normal_ops, &ctx, UI_LAYER_MODAL);
+    (void)ui_app_modal_run(app, view);
+
+    status_print(status_win, gettext("Ready."));
+    vrmr_debug(HIGH, "returning retval = %d.", ctx.retval);
+    return (ctx.retval);
+}
 struct {
     FIELD *comment_label_fld_ptr, *comment_fld_ptr;
 } sep_rule_fields;
@@ -4445,6 +5654,239 @@ static int edit_seprule_fields_to_rule(FIELD **fields, size_t n_fields,
     return (retval);
 }
 
+struct sep_rule_ctx {
+    struct vrmr_rule *rule_ptr;
+    struct vrmr_regex *reg;
+    FIELD **fields;
+    FIELD *field;
+    FORM *form;
+    WINDOW *win;
+    WINDOW *sub;
+    PANEL *panel;
+    size_t n_fields;
+    char *value;
+    bool value_status;
+    bool have_state;
+    bool redraw_under;
+    int cur_index;
+    int starty, startx;
+    int retval;
+};
+
+static void sep_rule_cleanup(struct sep_rule_ctx *ctx)
+{
+    size_t i = 0;
+
+    if (ctx->form != NULL) {
+        (void)unpost_form(ctx->form);
+        (void)free_form(ctx->form);
+        ctx->form = NULL;
+    }
+    if (ctx->fields != NULL) {
+        for (i = 0; i < ctx->n_fields; i++) {
+            if (ctx->fields[i] != NULL)
+                (void)free_field(ctx->fields[i]);
+        }
+        free(ctx->fields);
+        ctx->fields = NULL;
+        ctx->field = NULL;
+        ctx->n_fields = 0;
+    }
+    if (ctx->sub != NULL) {
+        (void)ui_delwin(ctx->sub);
+        ctx->sub = NULL;
+    }
+    if (ctx->panel != NULL) {
+        (void)del_panel(ctx->panel);
+        ctx->panel = NULL;
+    }
+    if (ctx->win != NULL) {
+        (void)ui_delwin(ctx->win);
+        ctx->win = NULL;
+    }
+}
+
+static void sep_rule_capture(struct sep_rule_ctx *ctx)
+{
+    if (ctx->form == NULL || ctx->field == NULL)
+        return;
+    (void)form_driver_wrap(ctx->form, REQ_VALIDATION);
+    free(ctx->value);
+    ctx->value = strdup(field_buffer(ctx->field, 0));
+    ctx->value_status = field_status(ctx->field) == TRUE;
+    FIELD *cur = current_field(ctx->form);
+    if (cur != NULL) {
+        for (size_t i = 0; i < ctx->n_fields; i++) {
+            if (ctx->fields[i] == cur) {
+                ctx->cur_index = (int)i;
+                break;
+            }
+        }
+    }
+    ctx->have_state = true;
+}
+
+static void sep_rule_layout(
+        struct ui_view *view, struct ui_app *app, struct ui_rect area)
+{
+    struct sep_rule_ctx *ctx = view->ctx;
+    int rows = 0, cols = 0, max_height = 0, max_width = 0;
+    int height = 5, width = 71, startx = 0, starty = 0;
+
+    (void)app;
+    (void)area;
+    getmaxyx(stdscr, max_height, max_width);
+    startx = (max_width - width) / 2;
+    starty = (max_height - height) / 2;
+
+    if (ctx->win != NULL && ctx->startx == startx && ctx->starty == starty) {
+        (void)top_panel(ctx->panel);
+        return;
+    }
+    if (ctx->form != NULL)
+        sep_rule_capture(ctx);
+    sep_rule_cleanup(ctx);
+    ctx->startx = startx;
+    ctx->starty = starty;
+
+    memset(&sep_rule_fields, 0, sizeof(sep_rule_fields));
+    ctx->n_fields = 1;
+    ctx->fields = (FIELD **)calloc(ctx->n_fields + 1, sizeof(FIELD *));
+    vrmr_fatal_alloc("calloc", ctx->fields);
+    sep_rule_fields.comment_fld_ptr =
+            (ctx->fields[0] = new_field_wrap(1, 63, 1, 2, 0, 0));
+    vrmr_fatal_if_null(sep_rule_fields.comment_fld_ptr);
+    ctx->field = sep_rule_fields.comment_fld_ptr;
+    if (ctx->rule_ptr->opt != NULL && ctx->rule_ptr->opt->rule_comment == 1)
+        set_field_buffer_wrap(sep_rule_fields.comment_fld_ptr, 0,
+                ctx->rule_ptr->opt->comment);
+    set_field_back(sep_rule_fields.comment_fld_ptr, vccnf.color_win_rev);
+    set_field_fore(sep_rule_fields.comment_fld_ptr,
+            vccnf.color_win_rev | A_BOLD);
+    field_opts_off(sep_rule_fields.comment_fld_ptr, O_AUTOSKIP);
+    set_field_status(sep_rule_fields.comment_fld_ptr, FALSE);
+    ctx->fields[1] = NULL;
+
+    ctx->win = create_newwin(height, width, starty, startx,
+            gettext("Enter comment (optional)"), vccnf.color_win);
+    vrmr_fatal_if_null(ctx->win);
+    ctx->panel = new_panel(ctx->win);
+    vrmr_fatal_if_null(ctx->panel);
+    (void)keypad(ctx->win, TRUE);
+    ctx->form = new_form(ctx->fields);
+    vrmr_fatal_if_null(ctx->form);
+    (void)scale_form(ctx->form, &rows, &cols);
+    (void)set_form_win(ctx->form, ctx->win);
+    ctx->sub = derwin(ctx->win, rows, cols, 1, 2);
+    vrmr_fatal_if_null(ctx->sub);
+    (void)set_form_sub(ctx->form, ctx->sub);
+    (void)post_form(ctx->form);
+
+    if (ctx->have_state) {
+        if (ctx->value != NULL)
+            set_field_buffer_wrap(ctx->field, 0, ctx->value);
+        set_field_status(ctx->field, ctx->value_status ? TRUE : FALSE);
+        if (ctx->cur_index >= 0 && (size_t)ctx->cur_index < ctx->n_fields &&
+                ctx->fields[ctx->cur_index] != NULL)
+            (void)set_current_field(ctx->form, ctx->fields[ctx->cur_index]);
+    }
+    (void)top_panel(ctx->panel);
+    ctx->redraw_under = true;
+}
+
+static void sep_rule_draw(struct ui_view *view, struct ui_app *app)
+{
+    struct sep_rule_ctx *ctx = view->ctx;
+    FIELD *cur = NULL;
+
+    if (ctx->form == NULL || ctx->win == NULL)
+        return;
+    if (ui_app_top(app) != view && !ctx->redraw_under)
+        return;
+    ctx->redraw_under = false;
+    cur = current_field(ctx->form);
+    if (cur == sep_rule_fields.comment_fld_ptr)
+        status_print(status_win, gettext("Enter an optional comment."));
+}
+
+static int sep_rule_key(struct ui_view *view, struct ui_app *app, int ch)
+{
+    struct sep_rule_ctx *ctx = view->ctx;
+    int result = 0;
+
+    (void)app;
+    if (ch == KEY_RESIZE)
+        return 0;
+    if (ctx->form == NULL)
+        return 0;
+
+    if (ch == 27 || ch == KEY_F(10) || ch == 'q' || ch == 'Q') {
+        /* cancel without applying the typed comment */
+        ctx->retval = 0;
+        view->done = true;
+        return 0;
+    }
+    if (ch == 10 || ch == KEY_ENTER) {
+        (void)form_driver_wrap(ctx->form, REQ_VALIDATION);
+        result = edit_seprule_fields_to_rule(
+                ctx->fields, ctx->n_fields, ctx->rule_ptr, ctx->reg);
+        if (result == 1)
+            ctx->retval = 1;
+        view->done = true;
+        return 0;
+    }
+
+    int not_defined = !(nav_field_simpletext(ctx->form, ch));
+    if (not_defined == 1) {
+        switch (ch) {
+            case KEY_F(12):
+            case 'h':
+            case 'H':
+            case '?':
+                print_help(":[VUURMUUR:RULES:EDIT]:");
+                break;
+        }
+    }
+    return 0;
+}
+
+static void sep_rule_cursor(struct ui_view *view, struct ui_app *app)
+{
+    struct sep_rule_ctx *ctx = view->ctx;
+
+    (void)app;
+    if (ctx->form != NULL)
+        (void)pos_form_cursor(ctx->form);
+}
+
+static WINDOW *sep_rule_focus(struct ui_view *view)
+{
+    struct sep_rule_ctx *ctx = view->ctx;
+
+    return ctx->win;
+}
+
+static void sep_rule_destroy(struct ui_view *view)
+{
+    struct sep_rule_ctx *ctx = view->ctx;
+
+    if (ctx == NULL)
+        return;
+    sep_rule_cleanup(ctx);
+    free(ctx->value);
+    ctx->value = NULL;
+}
+
+static const struct ui_view_ops sep_rule_ops = {
+    .name = "rule-separator",
+    .layout = sep_rule_layout,
+    .draw = sep_rule_draw,
+    .key = sep_rule_key,
+    .cursor = sep_rule_cursor,
+    .focus_win = sep_rule_focus,
+    .destroy = sep_rule_destroy,
+};
+
 /*  Returncodes:
          0: ok, no changes
          1: ok, changes
@@ -4453,134 +5895,30 @@ static int edit_seprule_fields_to_rule(FIELD **fields, size_t n_fields,
 static int edit_rule_separator(
         struct vrmr_rule *rule_ptr, struct vrmr_regex *reg)
 {
-    PANEL *my_panels[1];
-    WINDOW *edit_win;
-    FIELD **fields, *cur = NULL;
-
-    FORM *form;
-    int rows, cols, retval = 0, quit = 0;
-    size_t n_fields = 0, i = 0, field_num = 0;
-    int height, width, startx, starty, max_height, max_width;
-    int result = 0;
+    struct ui_app *app = ui_app_current();
+    struct sep_rule_ctx ctx;
+    struct ui_view *view = NULL;
 
     /* safety */
     vrmr_fatal_if_null(rule_ptr);
     vrmr_fatal_if_null(reg);
+    if (app == NULL || !app->initialized)
+        return 0;
 
-    memset(&sep_rule_fields, 0, sizeof(sep_rule_fields));
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.rule_ptr = rule_ptr;
+    ctx.reg = reg;
+    ctx.retval = 0;
 
     /* set to keep first */
     rule_ptr->status = VRMR_ST_CHANGED;
 
-    /* get the dimentions of the screen */
-    getmaxyx(stdscr, max_height, max_width);
-
-    /* set windowsize and start position */
-    height = 5;
-    width = 71;
-    startx = (max_width - width) / 2;
-    starty = (max_height - height) / 2;
-
     /* init the action_type */
     vrmr_fatal_if(rule_ptr->action != VRMR_AT_SEPARATOR);
 
-    /* set number of fields */
-    n_fields = 1;
-    fields = (FIELD **)calloc(n_fields + 1, sizeof(FIELD *));
-    vrmr_fatal_alloc("calloc", fields);
-
-    /*
-        create the fields
-    */
-
-    /* comment */
-    sep_rule_fields.comment_fld_ptr =
-            (fields[field_num] = new_field_wrap(1, 63, 1, 2, 0, 0));
-    if (rule_ptr->opt != NULL && rule_ptr->opt->rule_comment == 1)
-        set_field_buffer_wrap(
-                sep_rule_fields.comment_fld_ptr, 0, rule_ptr->opt->comment);
-    set_field_back(sep_rule_fields.comment_fld_ptr, vccnf.color_win_rev);
-    set_field_fore(
-            sep_rule_fields.comment_fld_ptr, vccnf.color_win_rev | A_BOLD);
-    field_opts_off(sep_rule_fields.comment_fld_ptr, O_AUTOSKIP);
-    set_field_status(sep_rule_fields.comment_fld_ptr, FALSE);
-    field_num++;
-
-    /* terminate the fields-array */
-    fields[n_fields] = NULL;
-
-    vrmr_fatal_if(n_fields != field_num);
-
-    /* create the window, panel, form */
-    edit_win = create_newwin(height, width, starty, startx,
-            gettext("Enter comment (optional)"), vccnf.color_win);
-    vrmr_fatal_if_null(edit_win);
-    my_panels[0] = new_panel(edit_win);
-    vrmr_fatal_if_null(my_panels[0]);
-    keypad(edit_win, TRUE);
-    form = new_form(fields);
-    vrmr_fatal_if_null(form);
-    scale_form(form, &rows, &cols);
-    set_form_win(form, edit_win);
-    set_form_sub(form, derwin(edit_win, rows, cols, 1, 2));
-    post_form(form);
-    /* set cursor position */
-    pos_form_cursor(form);
-    update_panels();
-    doupdate();
-
-    /*
-        loop through to get user requests
-    */
-    while (quit == 0) {
-        cur = current_field(form);
-
-        /*
-            now give some help message in the status win
-        */
-        if (cur == sep_rule_fields.comment_fld_ptr)
-            status_print(status_win, gettext("Enter an optional comment."));
-
-        int ch = wgetch(edit_win);
-        if (ch == 27 || ch == KEY_F(10) || ch == 'q' || ch == 'Q') {
-            /* cancel without applying the typed comment */
-            retval = 0;
-            break;
-        }
-        if (ch == 10 || ch == KEY_ENTER) {
-            form_driver_wrap(form, REQ_VALIDATION);
-            result =
-                    edit_seprule_fields_to_rule(fields, n_fields, rule_ptr, reg);
-            if (result == 1)
-                retval = 1;
-            break;
-        }
-
-        int not_defined = !(nav_field_simpletext(form, ch));
-        if (not_defined == 1) {
-            switch (ch) {
-                case KEY_F(12):
-                case 'h':
-                case 'H':
-                case '?':
-                    print_help(":[VUURMUUR:RULES:EDIT]:");
-                    break;
-            }
-        }
-    }
-
-    /* Un post form and free the memory */
-    unpost_form(form);
-    free_form(form);
-    for (i = 0; i < n_fields; i++) {
-        free_field(fields[i]);
-    }
-    free(fields);
-    del_panel(my_panels[0]);
-    destroy_win(edit_win);
-    update_panels();
-    doupdate();
+    view = ui_view_new(&sep_rule_ops, &ctx, UI_LAYER_MODAL);
+    (void)ui_app_modal_run(app, view);
 
     status_print(status_win, gettext("Ready."));
-    return (retval);
+    return (ctx.retval);
 }
