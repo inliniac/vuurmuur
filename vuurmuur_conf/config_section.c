@@ -168,24 +168,6 @@ static void edit_config_destroy(void)
     }
 }
 
-/* Run a converted config view on the central modal runner.  Legacy callers
- * (still main menu and startup) wrap calls in ui_app_legacy_enter(); drop
- * that marker while the view owns the shell so topbar, status and resize
- * rebuilds are handled consistently. */
-static int config_run_modal(struct ui_app *app, struct ui_view *view)
-{
-    int legacy_depth = 0;
-    int result = -1;
-
-    if (app == NULL)
-        return -1;
-    legacy_depth = app->legacy_depth;
-    app->legacy_depth = 0;
-    result = ui_app_modal_run(app, view);
-    app->legacy_depth = legacy_depth;
-    return result;
-}
-
 static int config_write_draft(
         struct vrmr_config *conf, struct vrmr_config *draft)
 {
@@ -618,7 +600,7 @@ int edit_genconfig(struct vrmr_config *conf)
     ctx.conf = conf;
     ctx.draft = *conf;
     view = ui_view_new(&genconfig_view_ops, &ctx, UI_LAYER_MODAL);
-    (void)config_run_modal(app, view);
+    (void)ui_app_modal_run(app, view);
     return (ctx.result);
 }
 
@@ -896,7 +878,7 @@ static int edit_intconfig(struct vrmr_config *conf)
     ctx.conf = conf;
     ctx.draft = *conf;
     view = ui_view_new(&intconfig_view_ops, &ctx, UI_LAYER_MODAL);
-    (void)config_run_modal(app, view);
+    (void)ui_app_modal_run(app, view);
     return (ctx.result);
 }
 
@@ -1189,7 +1171,7 @@ static int edit_modconfig(struct vrmr_config *conf)
     ctx.conf = conf;
     ctx.draft = *conf;
     view = ui_view_new(&modconfig_view_ops, &ctx, UI_LAYER_MODAL);
-    (void)config_run_modal(app, view);
+    (void)ui_app_modal_run(app, view);
     return (ctx.result);
 }
 
@@ -1473,7 +1455,7 @@ static int edit_plugconfig(struct vrmr_config *conf)
     ctx.conf = conf;
     ctx.draft = *conf;
     view = ui_view_new(&plugconfig_view_ops, &ctx, UI_LAYER_MODAL);
-    (void)config_run_modal(app, view);
+    (void)ui_app_modal_run(app, view);
     return (ctx.result);
 }
 
@@ -1852,7 +1834,7 @@ static int edit_conconfig(struct vrmr_config *conf)
     ctx.conf = conf;
     ctx.draft = *conf;
     view = ui_view_new(&conconfig_view_ops, &ctx, UI_LAYER_MODAL);
-    (void)config_run_modal(app, view);
+    (void)ui_app_modal_run(app, view);
     return (ctx.result);
 }
 
@@ -2237,7 +2219,7 @@ int edit_vcconfig(void)
     ctx.topbar.cmds = (const char **)ctx.cmds;
     ctx.topbar.n = 2;
     view = ui_view_new(&vcconfig_view_ops, &ctx, UI_LAYER_MODAL);
-    (void)config_run_modal(app, view);
+    (void)ui_app_modal_run(app, view);
     setup_colors();
     return (ctx.result);
 }
@@ -2716,7 +2698,7 @@ int edit_logconfig(struct vrmr_config *conf)
     ctx.conf = conf;
     ctx.draft = *conf;
     view = ui_view_new(&logconfig_view_ops, &ctx, UI_LAYER_MODAL);
-    (void)config_run_modal(app, view);
+    (void)ui_app_modal_run(app, view);
     return (ctx.result);
 }
 
@@ -3016,7 +2998,7 @@ static int VrEditConntrack(struct vrmr_config *conf)
     ctx.ui_invalid_drop = ctx.config.invalid_drop;
     ctx.ui_accounting = ctx.config.accounting;
     view = ui_view_new(&conntrack_view_ops, &ctx, UI_LAYER_MODAL);
-    (void)config_run_modal(app, view);
+    (void)ui_app_modal_run(app, view);
     return (ctx.retval);
 }
 
@@ -3360,7 +3342,7 @@ static int view_caps(struct vrmr_config *conf)
             ctx.iptcap.match_icmp, ctx.iptcap.match_state);
 
     view = ui_view_new(&caps_view_ops, &ctx, UI_LAYER_MODAL);
-    (void)config_run_modal(app, view);
+    (void)ui_app_modal_run(app, view);
     return (ctx.retval);
 }
 
@@ -3650,6 +3632,6 @@ int config_menu(struct vrmr_config *conf)
     ctx.topbar.cmds = (const char **)ctx.cmds;
     ctx.topbar.n = 2;
     view = ui_view_new(&config_menu_view_ops, &ctx, UI_LAYER_MODAL);
-    (void)config_run_modal(app, view);
+    (void)ui_app_modal_run(app, view);
     return (ctx.menu_ret);
 }

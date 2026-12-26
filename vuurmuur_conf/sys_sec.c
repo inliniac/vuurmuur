@@ -385,20 +385,6 @@ static const struct ui_view_ops sysopt_view_ops = {
     .destroy = sysopt_view_destroy,
 };
 
-static int sysopt_run_modal(struct ui_app *app, struct ui_view *view)
-{
-    int legacy_depth = 0;
-    int result = -1;
-
-    if (app == NULL)
-        return -1;
-    legacy_depth = app->legacy_depth;
-    app->legacy_depth = 0;
-    result = ui_app_modal_run(app, view);
-    app->legacy_depth = legacy_depth;
-    return result;
-}
-
 int edit_sysopt(struct vrmr_config *conf)
 {
     struct ui_app *app = ui_app_current();
@@ -412,7 +398,7 @@ int edit_sysopt(struct vrmr_config *conf)
     ctx.draft = *conf;
     curs_set(0);
     view = ui_view_new(&sysopt_view_ops, &ctx, UI_LAYER_MODAL);
-    (void)sysopt_run_modal(app, view);
+    (void)ui_app_modal_run(app, view);
     curs_set(1);
     return (ctx.result);
 }

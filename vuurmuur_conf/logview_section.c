@@ -1726,7 +1726,6 @@ int logview_section(struct vrmr_ctx *vctx, struct vrmr_config *cnf,
     WINDOW *wait_win = NULL;
     PANEL *wait_panel = NULL;
     struct stat stat_buf;
-    bool left_legacy = false;
 
     /* safety */
     vrmr_fatal_if_null(zones);
@@ -1880,13 +1879,7 @@ int logview_section(struct vrmr_ctx *vctx, struct vrmr_config *cnf,
     ctx.control.print = (ctx.control.queue > 0);
 
     view = ui_view_new(&logview_ops, &ctx, UI_LAYER_MODAL);
-    if (app->legacy_depth > 0) {
-        ui_app_legacy_leave(app);
-        left_legacy = true;
-    }
     (void)ui_app_modal_run(app, view);
-    if (left_legacy)
-        ui_app_legacy_enter(app);
     if (!ctx.cleaned)
         ui_view_free(view);
 

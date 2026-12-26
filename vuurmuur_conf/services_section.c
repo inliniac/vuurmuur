@@ -3545,7 +3545,6 @@ void services_section(struct vrmr_ctx *vctx, struct vrmr_services *services,
     struct ui_app *app = ui_app_current();
     struct services_view_ctx ctx;
     struct ui_view *view = NULL;
-    int saved_legacy_depth = 0;
 
     /* safety */
     vrmr_fatal_if_null(reg);
@@ -3553,11 +3552,6 @@ void services_section(struct vrmr_ctx *vctx, struct vrmr_services *services,
     vrmr_fatal_if_null(rules);
     if (app == NULL || !app->initialized)
         return;
-
-    /* Converted views need the central shell/status redraw path. */
-    saved_legacy_depth = app->legacy_depth;
-    while (app->legacy_depth > 0)
-        ui_app_legacy_leave(app);
 
     memset(&ctx, 0, sizeof(ctx));
     ctx.vctx = vctx;
@@ -3567,7 +3561,4 @@ void services_section(struct vrmr_ctx *vctx, struct vrmr_services *services,
     view = ui_view_new(&services_list_ops, &ctx, UI_LAYER_MODAL);
     (void)ui_app_modal_run(app, view);
     services_list_cleanup(&ctx);
-
-    for (int i = 0; i < saved_legacy_depth; i++)
-        ui_app_legacy_enter(app);
 }

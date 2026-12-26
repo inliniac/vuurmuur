@@ -7044,9 +7044,6 @@ int zones_section(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
     ctx.blocklist = blocklist;
     ctx.reg = reg;
 
-    /* Zones screens are fully view-managed now: let the shell rebuild and
-     * redraw normally when the terminal is resized. */
-    ui_app_legacy_leave(app);
     view = ui_view_new(&zones_list_ops, &ctx, UI_LAYER_MODAL);
     (void)zones_modal_run(app, view);
     zones_section_destroy();
@@ -7495,10 +7492,8 @@ static int zones_blocklist_key(struct ui_view *view, struct ui_app *app, int ch)
             } else {
                 zones_blocklist_destroy();
                 zones_blocklist_init(ctx->blocklist);
-                ui_app_legacy_enter(app);
                 int added = zones_blocklist_add_one(
                         ctx->vctx, ctx->blocklist, ctx->zones);
-                ui_app_legacy_leave(app);
                 if (added == 1) {
                     ctx->force_rebuild = true;
                     ctx->reset_select = true;
@@ -7511,12 +7506,10 @@ static int zones_blocklist_key(struct ui_view *view, struct ui_app *app, int ch)
         case 'd':
         case 'D':
             if (ctx->blocklist->list.len > 0) {
-                ui_app_legacy_enter(app);
                 int confirmed = confirm(gettext("Remove"),
                         gettext("This IP/Host/Group?"),
                         vccnf.color_win_note,
                         vccnf.color_win_note_rev | A_BOLD, 0);
-                ui_app_legacy_leave(app);
                 if (confirmed == 1) {
                     cur = current_item(zonessec_ctx.h_menu);
                     vrmr_fatal_if_null(cur);
@@ -7652,10 +7645,6 @@ int zones_blocklist(struct vrmr_ctx *vctx, struct vrmr_blocklist *blocklist,
     ctx.zones = zones;
     ctx.reg = reg;
 
-    /* The blocklist list is view-managed; dialogs opened from it temporarily
-     * keep the legacy shell behavior so their resize layout matches the
-     * existing snapshots. */
-    ui_app_legacy_leave(app);
     view = ui_view_new(&zones_blocklist_ops, &ctx, UI_LAYER_MODAL);
     (void)zones_modal_run(app, view);
     zones_blocklist_destroy();

@@ -40,6 +40,7 @@ struct mm_logfile_ctx {
     WINDOW *sub;
     PANEL *panel;
     int selected;
+    bool hidden;
     struct ui_topbar topbar;
     const char *keys[1];
     const char *cmds[1];
@@ -128,6 +129,8 @@ static void mm_logfile_layout(struct ui_view *view, struct ui_app *app,
             y, x, starty, startx, gettext("Logview"), vccnf.color_win);
     keypad(ctx->mainmenu_win, TRUE);
     ctx->panel = new_panel(ctx->mainmenu_win);
+    if (ctx->hidden)
+        (void)hide_panel(ctx->panel);
     set_menu_win(ctx->main_menu, ctx->mainmenu_win);
     ctx->sub = derwin(ctx->mainmenu_win, y - 8, x - 12, 6, 6);
     vrmr_fatal_if_null(ctx->sub);
@@ -143,20 +146,12 @@ static void mm_logfile_layout(struct ui_view *view, struct ui_app *app,
     mvwprintw(ctx->mainmenu_win, 3, 6, gettext("Select a log to view."));
 }
 
-static void mm_logfile_draw(struct ui_view *view, struct ui_app *app)
-{
-    struct mm_logfile_ctx *ctx = view->ctx;
-
-    (void)app;
-    if (ctx->panel != NULL)
-        (void)show_panel(ctx->panel);
-}
-
 static int mm_logfile_key(struct ui_view *view, struct ui_app *app, int ch)
 {
     struct mm_logfile_ctx *ctx = view->ctx;
     char *choice_ptr = NULL;
 
+    (void)app;
     if (ch == KEY_RESIZE)
         return 0;
     switch (ch) {
@@ -184,49 +179,37 @@ static int mm_logfile_key(struct ui_view *view, struct ui_app *app, int ch)
     }
     if (choice_ptr == NULL)
         return 0;
+    ctx->hidden = true;
     if (ctx->panel != NULL)
         (void)hide_panel(ctx->panel);
 
     if (strncasecmp(choice_ptr, "traffic.log", 11) == 0) {
-        ui_app_legacy_enter(app);
         logview_section(ctx->vctx, ctx->cnf, ctx->zones, ctx->blocklist,
                 ctx->interfaces, ctx->services, "traffic.log");
-        ui_app_legacy_leave(app);
     } else if (strncasecmp(choice_ptr, "connections.log", 15) == 0) {
-        ui_app_legacy_enter(app);
         logview_section(ctx->vctx, ctx->cnf, ctx->zones, ctx->blocklist,
                 ctx->interfaces, ctx->services, "connections.log");
-        ui_app_legacy_leave(app);
     } else if (strncasecmp(choice_ptr, "connnew.log", 11) == 0) {
-        ui_app_legacy_enter(app);
         logview_section(ctx->vctx, ctx->cnf, ctx->zones, ctx->blocklist,
                 ctx->interfaces, ctx->services, "connnew.log");
-        ui_app_legacy_leave(app);
     } else if (strncasecmp(choice_ptr, "error.log", 9) == 0) {
-        ui_app_legacy_enter(app);
         logview_section(ctx->vctx, ctx->cnf, ctx->zones, ctx->blocklist,
                 ctx->interfaces, ctx->services, "error.log");
-        ui_app_legacy_leave(app);
     } else if (strncasecmp(choice_ptr, "audit.log", 9) == 0) {
-        ui_app_legacy_enter(app);
         logview_section(ctx->vctx, ctx->cnf, ctx->zones, ctx->blocklist,
                 ctx->interfaces, ctx->services, "audit.log");
-        ui_app_legacy_leave(app);
     } else if (strncasecmp(choice_ptr, "vuurmuur.log", 12) == 0) {
-        ui_app_legacy_enter(app);
         logview_section(ctx->vctx, ctx->cnf, ctx->zones, ctx->blocklist,
                 ctx->interfaces, ctx->services, "vuurmuur.log");
-        ui_app_legacy_leave(app);
     } else if (strncasecmp(choice_ptr, "debug.log", 9) == 0) {
-        ui_app_legacy_enter(app);
         logview_section(ctx->vctx, ctx->cnf, ctx->zones, ctx->blocklist,
                 ctx->interfaces, ctx->services, "debug.log");
-        ui_app_legacy_leave(app);
     } else if (strncasecmp(choice_ptr, gettext("Back"),
                        StrLen(gettext("Back"))) == 0) {
         view->done = true;
         view->result = 0;
     }
+    ctx->hidden = false;
     free(choice_ptr);
     return 0;
 }
@@ -266,7 +249,6 @@ static const struct ui_view_ops mm_logfile_ops = {
     .name = "logfile-chooser",
     .enter = mm_logfile_enter,
     .layout = mm_logfile_layout,
-    .draw = mm_logfile_draw,
     .key = mm_logfile_key,
     .topbar = mm_logfile_topbar,
     .focus_win = mm_logfile_focus,
@@ -1803,64 +1785,42 @@ static int mm_view_key(struct ui_view *view, struct ui_app *app, int ch)
             (void)hide_panel(ctx->mm_panel);
 
         if (strcmp(choice_ptr, MM_ITEM_RULES) == 0) {
-            ui_app_legacy_enter(app);
             rules_form(ctx->vctx, ctx->rules, ctx->zones, ctx->interfaces,
                     ctx->services, ctx->reg);
-            ui_app_legacy_leave(app);
             mm_check_status_rules(&ctx->vctx->conf, ctx->rules);
             mm_check_status_interfaces(NULL, ctx->interfaces);
         } else if (strcmp(choice_ptr, MM_ITEM_ZONES) == 0) {
-            ui_app_legacy_enter(app);
             zones_section(ctx->vctx, ctx->zones, ctx->interfaces, ctx->rules,
                     ctx->blocklist, ctx->reg);
-            ui_app_legacy_leave(app);
             mm_check_status_zones(NULL, ctx->zones);
         } else if (strcmp(choice_ptr, MM_ITEM_INTERFACES) == 0) {
-            ui_app_legacy_enter(app);
             interfaces_section(ctx->vctx, ctx->interfaces, ctx->zones,
                     ctx->rules, ctx->reg);
-            ui_app_legacy_leave(app);
             mm_check_status_interfaces(NULL, ctx->interfaces);
         } else if (strcmp(choice_ptr, MM_ITEM_SERVICES) == 0) {
-            ui_app_legacy_enter(app);
             services_section(ctx->vctx, ctx->services, ctx->rules, ctx->reg);
-            ui_app_legacy_leave(app);
             mm_check_status_services(ctx->services);
         } else if (strcmp(choice_ptr, MM_ITEM_VRCONFIG) == 0) {
-            ui_app_legacy_enter(app);
             config_menu(&ctx->vctx->conf);
-            ui_app_legacy_leave(app);
             mm_check_status_config(&ctx->vctx->conf, NULL);
             mm_check_status_rules(&ctx->vctx->conf, ctx->rules);
         } else if (strcmp(choice_ptr, "traffic") == 0) {
-            ui_app_legacy_enter(app);
             logview_section(ctx->vctx, &ctx->vctx->conf, ctx->zones,
                     ctx->blocklist, ctx->interfaces, ctx->services, NULL);
-            ui_app_legacy_leave(app);
         } else if (strcmp(choice_ptr, MM_ITEM_LOGVIEW) == 0) {
             mm_select_logfile(ctx->vctx, &ctx->vctx->conf, ctx->zones,
                     ctx->blocklist, ctx->interfaces, ctx->services);
         } else if (strcmp(choice_ptr, MM_ITEM_STATUS) == 0) {
-            ui_app_legacy_enter(app);
             status_section(&ctx->vctx->conf, ctx->interfaces);
-            ui_app_legacy_leave(app);
         } else if (strcmp(choice_ptr, MM_ITEM_CONNECTIONS) == 0) {
-            ui_app_legacy_enter(app);
             connections_section(ctx->vctx, &ctx->vctx->conf, ctx->zones,
                     ctx->interfaces, ctx->services, ctx->blocklist);
-            ui_app_legacy_leave(app);
         } else if (strcmp(choice_ptr, MM_ITEM_BLOCKLIST) == 0) {
-            ui_app_legacy_enter(app);
             zones_blocklist(ctx->vctx, ctx->blocklist, ctx->zones, ctx->reg);
-            ui_app_legacy_leave(app);
         } else if (strcmp(choice_ptr, MM_ITEM_TRAFVOL) == 0) {
-            ui_app_legacy_enter(app);
             trafvol_section(&ctx->vctx->conf, ctx->interfaces);
-            ui_app_legacy_leave(app);
         } else if (strcmp(choice_ptr, MM_ITEM_SETTINGS) == 0) {
-            ui_app_legacy_enter(app);
             edit_vcconfig();
-            ui_app_legacy_leave(app);
             mm_check_status_settings(NULL);
             ui_app_request_layout(app);
         } else if (strcmp(choice_ptr, MM_ITEM_ABOUT) == 0) {

@@ -2995,7 +2995,6 @@ void interfaces_section(struct vrmr_ctx *vctx,
     struct ui_app *app = ui_app_current();
     struct iface_list_ctx ctx;
     struct ui_view *view = NULL;
-    bool restore_legacy = false;
 
     if (app == NULL || !app->initialized)
         return;
@@ -3007,14 +3006,6 @@ void interfaces_section(struct vrmr_ctx *vctx,
     ctx.rules = rules;
     ctx.reg = reg;
 
-    if (app->legacy_depth > 0) {
-        ui_app_legacy_leave(app);
-        restore_legacy = true;
-    }
-
     view = ui_view_new(&list_ops, &ctx, UI_LAYER_MODAL);
     (void)ui_app_modal_run(app, view);
-
-    if (restore_legacy)
-        ui_app_legacy_enter(app);
 }
