@@ -135,7 +135,7 @@ static void VrTcpmssIface(
 
         /* check OK/Cancel buttons */
         result = VrFormCheckOKCancel(form, ch);
-        if (result == -1 || result == 1) {
+        if (result != 0) {
             break;
         }
 
@@ -202,93 +202,126 @@ static void VrShapeIfaceSetup(
                 c->iface_ptr->bw_out_unit);
 }
 
+static int shape_parse_rate(const char *value, uint32_t *out)
+{
+    char *end = NULL;
+    unsigned long v = 0;
+
+    if (value == NULL || value[0] == '\0')
+        return (-1);
+    errno = 0;
+    v = strtoul(value, &end, 10);
+    if (errno != 0 || end == value || *end != '\0' || v == 0 ||
+            v > UINT32_MAX)
+        return (-1);
+    *out = (uint32_t)v;
+    return (0);
+}
+
 static int VrShapeIfaceSave(void *ctx, char *name, char *value)
 {
     struct shape_iface_cnf *c = (struct shape_iface_cnf *)ctx;
-    uint32_t oldrate = 0;
     int result = 0;
 
     if (strcmp(name, "in") == 0) {
-        oldrate = c->iface_ptr->bw_in;
-        c->iface_ptr->bw_in = atoi(value);
+        uint32_t newrate = 0;
+        char rate_str[16] = "";
 
-        if (oldrate != c->iface_ptr->bw_in) {
+        if (shape_parse_rate(value, &newrate) < 0) {
+            vrmr_warning(VR_WARN,
+                    gettext("bandwidth must be a number between 1 and "
+                            "%u."),
+                    (unsigned int)UINT32_MAX);
+            return (-1);
+        }
+        if (c->iface_ptr->bw_in != newrate) {
+            (void)snprintf(rate_str, sizeof(rate_str), "%u", newrate);
             result = c->vctx->af->tell(c->vctx->ifac_backend,
-                    c->iface_ptr->name, "BW_IN", value, 1, VRMR_TYPE_INTERFACE);
+                    c->iface_ptr->name, "BW_IN", rate_str, 1,
+                    VRMR_TYPE_INTERFACE);
             if (result < 0) {
                 vrmr_error(-1, VR_ERR, "%s", STR_SAVING_TO_BACKEND_FAILED);
                 return (-1);
             }
-
-            /* example: "interface 'lan' has been changed: active is now set to
-             * 'Yes' (was: 'No')." */
             vrmr_audit("%s '%s' %s: %s %s '%u' (%s: '%u').", STR_INTERFACE,
                     c->iface_ptr->name, STR_HAS_BEEN_CHANGED, STR_IN,
-                    STR_IS_NOW_SET_TO, c->iface_ptr->bw_in, STR_WAS, oldrate);
+                    STR_IS_NOW_SET_TO, newrate, STR_WAS, c->iface_ptr->bw_in);
+            c->iface_ptr->bw_in = newrate;
+            c->iface_ptr->status = VRMR_ST_CHANGED;
         }
     } else if (strcmp(name, "out") == 0) {
-        oldrate = c->iface_ptr->bw_out;
-        c->iface_ptr->bw_out = atoi(value);
+        uint32_t newrate = 0;
+        char rate_str[16] = "";
 
-        if (oldrate != c->iface_ptr->bw_out) {
-            result =
-                    c->vctx->af->tell(c->vctx->ifac_backend, c->iface_ptr->name,
-                            "BW_OUT", value, 1, VRMR_TYPE_INTERFACE);
+        if (shape_parse_rate(value, &newrate) < 0) {
+            vrmr_warning(VR_WARN,
+                    gettext("bandwidth must be a number between 1 and "
+                            "%u."),
+                    (unsigned int)UINT32_MAX);
+            return (-1);
+        }
+        if (c->iface_ptr->bw_out != newrate) {
+            (void)snprintf(rate_str, sizeof(rate_str), "%u", newrate);
+            result = c->vctx->af->tell(c->vctx->ifac_backend,
+                    c->iface_ptr->name, "BW_OUT", rate_str, 1,
+                    VRMR_TYPE_INTERFACE);
             if (result < 0) {
                 vrmr_error(-1, VR_ERR, "%s", STR_SAVING_TO_BACKEND_FAILED);
                 return (-1);
             }
-
-            /* example: "interface 'lan' has been changed: active is now set to
-             * 'Yes' (was: 'No')." */
             vrmr_audit("%s '%s' %s: %s %s '%u' (%s: '%u').", STR_INTERFACE,
                     c->iface_ptr->name, STR_HAS_BEEN_CHANGED, STR_OUT,
-                    STR_IS_NOW_SET_TO, c->iface_ptr->bw_out, STR_WAS, oldrate);
+                    STR_IS_NOW_SET_TO, newrate, STR_WAS,
+                    c->iface_ptr->bw_out);
+            c->iface_ptr->bw_out = newrate;
+            c->iface_ptr->status = VRMR_ST_CHANGED;
         }
     } else if (strcmp(name, "unit1") == 0) {
+        if (strcmp(value, "kbit") != 0 && strcmp(value, "mbit") != 0) {
+            vrmr_warning(VR_WARN,
+                    gettext("bandwidth unit must be 'kbit' or 'mbit'."));
+            return (-1);
+        }
         if (strcmp(value, c->iface_ptr->bw_in_unit) != 0) {
-            result =
-                    c->vctx->af->tell(c->vctx->ifac_backend, c->iface_ptr->name,
-                            "BW_IN_UNIT", value, 1, VRMR_TYPE_INTERFACE);
+            result = c->vctx->af->tell(c->vctx->ifac_backend,
+                    c->iface_ptr->name, "BW_IN_UNIT", value, 1,
+                    VRMR_TYPE_INTERFACE);
             if (result < 0) {
                 vrmr_error(-1, VR_ERR, "%s", STR_SAVING_TO_BACKEND_FAILED);
                 return (-1);
             }
-
-            /* example: "interface 'lan' has been changed: active is now set to
-             * 'Yes' (was: 'No')." */
             vrmr_audit("%s '%s' %s: %s %s '%s' (%s: '%s').", STR_INTERFACE,
                     c->iface_ptr->name, STR_HAS_BEEN_CHANGED, STR_IN_UNIT,
                     STR_IS_NOW_SET_TO, value, STR_WAS,
                     c->iface_ptr->bw_in_unit);
+            strlcpy(c->iface_ptr->bw_in_unit, value,
+                    sizeof(c->iface_ptr->bw_in_unit));
+            c->iface_ptr->status = VRMR_ST_CHANGED;
         }
-        strlcpy(c->iface_ptr->bw_in_unit, value,
-                sizeof(c->iface_ptr->bw_in_unit));
     } else if (strcmp(name, "unit2") == 0) {
+        if (strcmp(value, "kbit") != 0 && strcmp(value, "mbit") != 0) {
+            vrmr_warning(VR_WARN,
+                    gettext("bandwidth unit must be 'kbit' or 'mbit'."));
+            return (-1);
+        }
         if (strcmp(value, c->iface_ptr->bw_out_unit) != 0) {
-            result =
-                    c->vctx->af->tell(c->vctx->ifac_backend, c->iface_ptr->name,
-                            "BW_OUT_UNIT", value, 1, VRMR_TYPE_INTERFACE);
+            result = c->vctx->af->tell(c->vctx->ifac_backend,
+                    c->iface_ptr->name, "BW_OUT_UNIT", value, 1,
+                    VRMR_TYPE_INTERFACE);
             if (result < 0) {
                 vrmr_error(-1, VR_ERR, "%s", STR_SAVING_TO_BACKEND_FAILED);
                 return (-1);
             }
-
-            /* example: "interface 'lan' has been changed: active is now set to
-             * 'Yes' (was: 'No')." */
             vrmr_audit("%s '%s' %s: %s %s '%s' (%s: '%s').", STR_INTERFACE,
                     c->iface_ptr->name, STR_HAS_BEEN_CHANGED, STR_OUT_UNIT,
                     STR_IS_NOW_SET_TO, value, STR_WAS,
                     c->iface_ptr->bw_out_unit);
+            strlcpy(c->iface_ptr->bw_out_unit, value,
+                    sizeof(c->iface_ptr->bw_out_unit));
+            c->iface_ptr->status = VRMR_ST_CHANGED;
         }
-        strlcpy(c->iface_ptr->bw_out_unit, value,
-                sizeof(c->iface_ptr->bw_out_unit));
     } else if (strcmp(name, "S") == 0) {
-        char enabled = 0;
-
-        if (strcmp(value, "X") == 0) {
-            enabled = 1;
-        }
+        char enabled = (strcmp(value, "X") == 0);
 
         if (c->enabled != enabled) {
             result = c->vctx->af->tell(c->vctx->ifac_backend,
@@ -298,15 +331,14 @@ static int VrShapeIfaceSave(void *ctx, char *name, char *value)
                 vrmr_error(-1, VR_ERR, "%s", STR_SAVING_TO_BACKEND_FAILED);
                 return (-1);
             }
-
-            /* example: "interface 'lan' has been changed: active is now set to
-             * 'Yes' (was: 'No')." */
             vrmr_audit("%s '%s' %s: %s %s '%s' (%s: '%s').", STR_INTERFACE,
                     c->iface_ptr->name, STR_HAS_BEEN_CHANGED, STR_SHAPE,
                     STR_IS_NOW_SET_TO, enabled ? "Yes" : "No", STR_WAS,
                     c->enabled ? "Yes" : "No");
+            c->enabled = enabled;
+            c->iface_ptr->shape = enabled;
+            c->iface_ptr->status = VRMR_ST_CHANGED;
         }
-        c->iface_ptr->shape = enabled;
     }
 
     return (0);
@@ -360,7 +392,7 @@ void VrShapeIface(struct vrmr_ctx *vctx, struct vrmr_interface *iface_ptr)
 
         /* check OK/Cancel buttons */
         result = VrFormCheckOKCancel(form, ch);
-        if (result == -1 || result == 1) {
+        if (result != 0) {
             break;
         }
 
@@ -531,7 +563,6 @@ static void edit_interface_init(struct vrmr_ctx *vctx, int height, int width,
     IfSec.ipaddressfld = (ifsec_ctx.edit.fields[field_num] =
                                   new_field_wrap(1, 16, 8, 1, 0, 0));
     field_num++;
-    set_field_type(IfSec.ipaddressfld, TYPE_IPV4);
     set_field_buffer_wrap(IfSec.ipaddressfld, 0, iface_ptr->ipv4.ipaddress);
 
     /* if ipaddress is dynamic, we don't want to edit the ipaddress */
@@ -845,6 +876,14 @@ static void edit_interface_destroy(void)
     strlcpy(ifsec_ctx.comment, "", sizeof(ifsec_ctx.comment));
 }
 
+static void edit_interface_temp_free(struct vrmr_interface *iface_ptr)
+{
+    if (iface_ptr == NULL)
+        return;
+    vrmr_list_cleanup(&iface_ptr->ProtectList);
+    free(iface_ptr);
+}
+
 static int edit_interface_save_rules(
         struct vrmr_ctx *vctx, struct vrmr_interface *iface_ptr)
 {
@@ -915,6 +954,7 @@ static int edit_interface_save(
     int retval = 0, result = 0, status = 0;
     struct vrmr_interface *tempiface_ptr = NULL;
     char rules_changed = FALSE;
+    char comment[512] = "";
     struct vrmr_rule *rule_ptr = NULL;
     struct vrmr_list_node *d_node = NULL;
 
@@ -925,8 +965,55 @@ static int edit_interface_save(
     tempiface_ptr = vrmr_interface_malloc();
     vrmr_fatal_alloc("vrmr_interface_malloc", tempiface_ptr);
 
-    /* copy the interface to the temp one */
+    /* copy the interface to the temp one, but own a fresh protect list */
     *tempiface_ptr = *iface_ptr;
+    vrmr_list_setup(&tempiface_ptr->ProtectList, free);
+
+    /* validate all edited fields before writing anything to the backend */
+    for (size_t i = 0; i < ifsec_ctx.edit.n_fields; i++) {
+        if (field_status(ifsec_ctx.edit.fields[i]) == FALSE)
+            continue;
+
+        if (ifsec_ctx.edit.fields[i] == IfSec.ipaddressfld) {
+            char ip[sizeof(tempiface_ptr->ipv4.ipaddress)] = "";
+
+            copy_field2buf(ip, field_buffer(ifsec_ctx.edit.fields[i], 0),
+                    sizeof(ip));
+            if (ip[0] != '\0' &&
+                    vrmr_check_ipv4address(NULL, NULL, ip, 1) != 1) {
+                vrmr_error(-1, VR_ERR,
+                        gettext("'%s' is not a valid ipv4 address."), ip);
+                edit_interface_temp_free(tempiface_ptr);
+                return (-2);
+            }
+        } else if (ifsec_ctx.edit.fields[i] == IfSec.ip6addressfld) {
+#ifdef IPV6_ENABLED
+            char ip6[sizeof(tempiface_ptr->ipv6.ip6)] = "";
+
+            copy_field2buf(ip6, field_buffer(ifsec_ctx.edit.fields[i], 0),
+                    sizeof(ip6));
+            if (ip6[0] != '\0' &&
+                    vrmr_check_ipv6address(NULL, NULL, ip6, 1) != 1) {
+                vrmr_error(-1, VR_ERR,
+                        gettext("'%s' is not a valid ipv6 address."), ip6);
+                edit_interface_temp_free(tempiface_ptr);
+                return (-2);
+            }
+#endif
+        } else if (ifsec_ctx.edit.fields[i] == IfSec.devicefld) {
+            char device[sizeof(tempiface_ptr->device)] = "";
+
+            copy_field2buf(device,
+                    field_buffer(ifsec_ctx.edit.fields[i], 0),
+                    sizeof(device));
+            if (vrmr_validate_devicename(device) < 0) {
+                vrmr_error(-1, VR_ERR,
+                        gettext("'%s' is not a valid device name."), device);
+                edit_interface_temp_free(tempiface_ptr);
+                return (-2);
+            }
+        }
+    }
 
     /* check for changed fields */
     for (size_t i = 0; i < ifsec_ctx.edit.n_fields; i++) {
@@ -955,7 +1042,7 @@ static int edit_interface_save(
                     VRMR_TYPE_INTERFACE);
             if (result < 0) {
                 vrmr_error(-1, VR_ERR, "%s", STR_SAVING_TO_BACKEND_FAILED);
-                free(tempiface_ptr);
+                edit_interface_temp_free(tempiface_ptr);
                 return (-1);
             }
 
@@ -973,12 +1060,22 @@ static int edit_interface_save(
                     field_buffer(ifsec_ctx.edit.fields[i], 0),
                     sizeof(tempiface_ptr->ipv4.ipaddress));
 
+            if (tempiface_ptr->ipv4.ipaddress[0] != '\0' &&
+                    vrmr_check_ipv4address(NULL, NULL,
+                            tempiface_ptr->ipv4.ipaddress, 1) != 1) {
+                vrmr_error(-1, VR_ERR,
+                        gettext("'%s' is not a valid ipv4 address."),
+                        tempiface_ptr->ipv4.ipaddress);
+                edit_interface_temp_free(tempiface_ptr);
+                return (-2);
+            }
+
             result = vctx->af->tell(vctx->ifac_backend, tempiface_ptr->name,
                     "IPADDRESS", tempiface_ptr->ipv4.ipaddress, 1,
                     VRMR_TYPE_INTERFACE);
             if (result < 0) {
                 vrmr_error(-1, VR_ERR, "%s", STR_SAVING_TO_BACKEND_FAILED);
-                free(tempiface_ptr);
+                edit_interface_temp_free(tempiface_ptr);
                 return (-1);
             }
 
@@ -1006,8 +1103,8 @@ static int edit_interface_save(
                         gettext("'%s' is not a valid ipv6 "
                                 "address."),
                         tempiface_ptr->ipv6.ip6);
-                free(tempiface_ptr);
-                return (-1);
+                edit_interface_temp_free(tempiface_ptr);
+                return (-2);
             }
 
             result = vctx->af->tell(vctx->ifac_backend, tempiface_ptr->name,
@@ -1015,7 +1112,7 @@ static int edit_interface_save(
                     VRMR_TYPE_INTERFACE);
             if (result < 0) {
                 vrmr_error(-1, VR_ERR, "%s", STR_SAVING_TO_BACKEND_FAILED);
-                free(tempiface_ptr);
+                edit_interface_temp_free(tempiface_ptr);
                 return (-1);
             }
 
@@ -1038,7 +1135,7 @@ static int edit_interface_save(
                         "IPADDRESS", "dynamic", 1, VRMR_TYPE_INTERFACE);
                 if (result < 0) {
                     vrmr_error(-1, VR_ERR, "%s", STR_SAVING_TO_BACKEND_FAILED);
-                    free(tempiface_ptr);
+                    edit_interface_temp_free(tempiface_ptr);
                     return (-1);
                 }
             } else if (strncasecmp(field_buffer(ifsec_ctx.edit.fields[i], 0),
@@ -1050,7 +1147,7 @@ static int edit_interface_save(
                         VRMR_TYPE_INTERFACE);
                 if (result < 0) {
                     vrmr_error(-1, VR_ERR, "%s", STR_SAVING_TO_BACKEND_FAILED);
-                    free(tempiface_ptr);
+                    edit_interface_temp_free(tempiface_ptr);
                     return (-1);
                 }
             } else {
@@ -1076,15 +1173,15 @@ static int edit_interface_save(
                         gettext("'%s' is not a valid device "
                                 "name."),
                         tempiface_ptr->device);
-                free(tempiface_ptr);
-                return (-1);
+                edit_interface_temp_free(tempiface_ptr);
+                return (-2);
             }
 
             result = vctx->af->tell(vctx->ifac_backend, tempiface_ptr->name,
                     "DEVICE", tempiface_ptr->device, 1, VRMR_TYPE_INTERFACE);
             if (result < 0) {
                 vrmr_error(-1, VR_ERR, "%s", STR_SAVING_TO_BACKEND_FAILED);
-                free(tempiface_ptr);
+                edit_interface_temp_free(tempiface_ptr);
                 return (-1);
             }
 
@@ -1107,7 +1204,7 @@ static int edit_interface_save(
                         1, VRMR_TYPE_INTERFACE);
                 if (result < 0) {
                     vrmr_error(-1, VR_ERR, "%s", STR_SAVING_TO_BACKEND_FAILED);
-                    free(tempiface_ptr);
+                    edit_interface_temp_free(tempiface_ptr);
                     return (-1);
                 }
 
@@ -1120,12 +1217,13 @@ static int edit_interface_save(
                         iface_ptr->device_virtual ? "Yes" : "No");
             }
         } else if (ifsec_ctx.edit.fields[i] == IfSec.commentfld) {
+            (void)field_buffer_trimmed(
+                    ifsec_ctx.edit.fields[i], comment, sizeof(comment));
             result = vctx->af->tell(vctx->ifac_backend, tempiface_ptr->name,
-                    "COMMENT", field_buffer(ifsec_ctx.edit.fields[i], 0), 1,
-                    VRMR_TYPE_INTERFACE);
+                    "COMMENT", comment, 1, VRMR_TYPE_INTERFACE);
             if (result < 0) {
                 vrmr_error(-1, VR_ERR, "%s", STR_SAVING_TO_BACKEND_FAILED);
-                free(tempiface_ptr);
+                edit_interface_temp_free(tempiface_ptr);
                 return (-1);
             }
 
@@ -1148,7 +1246,7 @@ static int edit_interface_save(
                     VRMR_TYPE_INTERFACE);
             if (result < 0) {
                 vrmr_error(-1, VR_ERR, "%s", STR_SAVING_TO_BACKEND_FAILED);
-                free(tempiface_ptr);
+                edit_interface_temp_free(tempiface_ptr);
                 return (-1);
             }
 
@@ -1172,7 +1270,7 @@ static int edit_interface_save(
 
             if (edit_interface_save_rules(vctx, tempiface_ptr) < 0) {
                 vrmr_error(-1, VR_ERR, "%s", STR_SAVING_TO_BACKEND_FAILED);
-                free(tempiface_ptr);
+                edit_interface_temp_free(tempiface_ptr);
                 return (-1);
             }
 
@@ -1181,9 +1279,17 @@ static int edit_interface_save(
     }
 
     if (status == VRMR_ST_CHANGED) {
+        struct vrmr_list live_prot = iface_ptr->ProtectList;
+
+        if (rules_changed == TRUE) {
+            vrmr_list_cleanup(&live_prot);
+            live_prot = tempiface_ptr->ProtectList;
+            vrmr_list_setup(&tempiface_ptr->ProtectList, free);
+        }
         *iface_ptr = *tempiface_ptr;
+        iface_ptr->ProtectList = live_prot;
     }
-    free(tempiface_ptr);
+    edit_interface_temp_free(tempiface_ptr);
 
     /* audit print list */
     if (rules_changed == TRUE) {
@@ -1250,6 +1356,7 @@ static int edit_interface(
             key_choices, cmd_choices_n, cmd_choices);
 
     // Loop through to get user requests
+edit_interface_again:
     while (quit == 0) {
         if (advanced_mode) {
             field_opts_on(IfSec.devicevirtuallabelfld, O_VISIBLE);
@@ -1450,8 +1557,15 @@ static int edit_interface(
     update_panels();
     doupdate();
 
-    /* save changes */
+    /* save changes; validation errors keep the dialog open for correction */
     retval = edit_interface_save(vctx, iface_ptr);
+    if (retval == -2) {
+        quit = 0;
+        prev = NULL;
+        cur = current_field(ifsec_ctx.edit.form);
+        wrefresh(ifsec_ctx.edit.win);
+        goto edit_interface_again;
+    }
 
     /* destroy */
     edit_interface_destroy();
@@ -1641,7 +1755,7 @@ static int rename_interface(struct vrmr_ctx *vctx,
     char save_name[VRMR_MAX_INTERFACE] = "";
     struct vrmr_rule *rule_ptr = NULL;
     struct vrmr_list_node *d_node = NULL;
-    char rules_changed = 0;
+    int rules_changed = 0, networks_changed = 0;
 
     vrmr_fatal_if_null(cur_name_ptr);
     vrmr_fatal_if_null(new_name_ptr);
@@ -1657,6 +1771,19 @@ static int rename_interface(struct vrmr_ctx *vctx,
         return (-1);
     }
 
+    if (strcmp(cur_name_ptr, new_name_ptr) == 0 ||
+            vrmr_search_interface(interfaces, new_name_ptr) != NULL) {
+        vrmr_error(-1, VR_ERR, gettext("interface '%s' already exists."),
+                new_name_ptr);
+        return (-1);
+    }
+    if (strlcpy(iface_ptr->name, new_name_ptr, sizeof(iface_ptr->name)) >=
+            sizeof(iface_ptr->name)) {
+        vrmr_error(-1, VR_INTERR, "buffer overflow");
+        return (-1);
+    }
+    (void)strlcpy(iface_ptr->name, cur_name_ptr, sizeof(iface_ptr->name));
+
     /*  rename in the backend.The backend will report errors if there
         are any. */
     result = vctx->af->rename(vctx->ifac_backend, cur_name_ptr, new_name_ptr,
@@ -1665,19 +1792,14 @@ static int rename_interface(struct vrmr_ctx *vctx,
         return (-1);
     }
 
-    if (strlcpy(iface_ptr->name, new_name_ptr, sizeof(iface_ptr->name)) >=
-            sizeof(iface_ptr->name)) {
-        vrmr_error(-1, VR_INTERR, "buffer overflow");
-        return (-1);
-    }
-    iface_ptr = NULL;
+    (void)strlcpy(iface_ptr->name, new_name_ptr, sizeof(iface_ptr->name));
 
     /* update references in the networks */
     for (zone_d_node = zones->list.top; zone_d_node;
             zone_d_node = zone_d_node->next) {
         if (!(zone_ptr = zone_d_node->data)) {
             vrmr_error(-1, VR_INTERR, "NULL pointer");
-            return (-1);
+            goto rollback;
         }
 
         if (zone_ptr->type == VRMR_TYPE_NETWORK) {
@@ -1685,20 +1807,18 @@ static int rename_interface(struct vrmr_ctx *vctx,
                     iface_d_node = iface_d_node->next) {
                 if (!(iface_ptr = iface_d_node->data)) {
                     vrmr_error(-1, VR_INTERR, "NULL pointer");
-                    return (-1);
+                    goto rollback;
                 }
 
-                /* we compare with new_name because we already changed it */
-                if (strcmp(iface_ptr->name, new_name_ptr) == 0) {
-                    /* save the interface list so the backend knows about the
-                     * changed name in the list */
+                if (iface_ptr == vrmr_search_interface(
+                                        interfaces, new_name_ptr)) {
                     if (vrmr_zones_network_save_interfaces(vctx, zone_ptr) <
                             0) {
                         vrmr_error(-1, VR_ERR,
                                 gettext("saving to backend failed"));
-                        return (-1);
+                        goto rollback;
                     }
-
+                    networks_changed = 1;
                     break;
                 }
             }
@@ -1710,48 +1830,30 @@ static int rename_interface(struct vrmr_ctx *vctx,
         rule_ptr = d_node->data;
         if (rule_ptr == NULL) {
             vrmr_error(-1, VR_INTERR, "NULL pointer");
-            return (-1);
+            goto rollback;
         }
         if (rule_ptr->opt != NULL) {
-            vrmr_debug(HIGH,
-                    "in_int: '%s', "
-                    "in_int: '%s', via_int: '%s'.",
-                    rule_ptr->opt->in_int, rule_ptr->opt->out_int,
-                    rule_ptr->opt->via_int);
-
-            /* check the in_int */
             if (strcmp(rule_ptr->opt->in_int, save_name) == 0) {
-                /* set the new name to the rules */
                 (void)strlcpy(rule_ptr->opt->in_int, new_name_ptr,
                         sizeof(rule_ptr->opt->in_int));
                 rules_changed = 1;
-                vrmr_debug(LOW, "rule changed!");
             }
-            /* do the same thing for out_int */
             if (strcmp(rule_ptr->opt->out_int, save_name) == 0) {
-                /* set the new name to the rules */
                 (void)strlcpy(rule_ptr->opt->out_int, new_name_ptr,
                         sizeof(rule_ptr->opt->out_int));
                 rules_changed = 1;
-                vrmr_debug(LOW, "rule changed!");
             }
-            /* do the same thing for via_int */
             if (strcmp(rule_ptr->opt->via_int, save_name) == 0) {
-                /* set the new name to the rules */
                 (void)strlcpy(rule_ptr->opt->via_int, new_name_ptr,
                         sizeof(rule_ptr->opt->via_int));
                 rules_changed = 1;
-                vrmr_debug(LOW, "rule changed!");
             }
         }
     }
-    /* if we have made changes we write the rulesfile */
     if (rules_changed == 1) {
-        vrmr_debug(LOW, "rules changed");
-
         if (vrmr_rules_save_list(vctx, rules, &vctx->conf) < 0) {
             vrmr_error(-1, VR_ERR, gettext("saving rules failed."));
-            return (-1);
+            goto rollback;
         }
     }
 
@@ -1759,6 +1861,72 @@ static int rename_interface(struct vrmr_ctx *vctx,
     vrmr_audit("%s '%s' %s '%s'.", STR_INTERFACE, save_name,
             STR_HAS_BEEN_RENAMED_TO, new_name_ptr);
     return (0);
+
+rollback:
+    if (rules_changed == 1) {
+        int reverted = 0;
+
+        for (d_node = rules->list.top; d_node; d_node = d_node->next) {
+            rule_ptr = d_node->data;
+            if (rule_ptr == NULL || rule_ptr->opt == NULL)
+                continue;
+            if (strcmp(rule_ptr->opt->in_int, new_name_ptr) == 0) {
+                (void)strlcpy(rule_ptr->opt->in_int, save_name,
+                        sizeof(rule_ptr->opt->in_int));
+                reverted = 1;
+            }
+            if (strcmp(rule_ptr->opt->out_int, new_name_ptr) == 0) {
+                (void)strlcpy(rule_ptr->opt->out_int, save_name,
+                        sizeof(rule_ptr->opt->out_int));
+                reverted = 1;
+            }
+            if (strcmp(rule_ptr->opt->via_int, new_name_ptr) == 0) {
+                (void)strlcpy(rule_ptr->opt->via_int, save_name,
+                        sizeof(rule_ptr->opt->via_int));
+                reverted = 1;
+            }
+        }
+        if (reverted == 1 &&
+                vrmr_rules_save_list(vctx, rules, &vctx->conf) < 0) {
+            vrmr_error(-1, VR_ERR,
+                    gettext("rolling back interface rename in rules "
+                            "failed."));
+        }
+    }
+
+    iface_ptr = vrmr_search_interface(interfaces, new_name_ptr);
+    if (iface_ptr != NULL)
+        (void)strlcpy(iface_ptr->name, save_name, sizeof(iface_ptr->name));
+
+    if (networks_changed == 1) {
+        for (zone_d_node = zones->list.top; zone_d_node;
+                zone_d_node = zone_d_node->next) {
+            zone_ptr = zone_d_node->data;
+            if (zone_ptr == NULL || zone_ptr->type != VRMR_TYPE_NETWORK)
+                continue;
+            for (iface_d_node = zone_ptr->InterfaceList.top; iface_d_node;
+                    iface_d_node = iface_d_node->next) {
+                iface_ptr = iface_d_node->data;
+                if (iface_ptr != NULL &&
+                        strcmp(iface_ptr->name, save_name) == 0) {
+                    if (vrmr_zones_network_save_interfaces(vctx, zone_ptr) <
+                            0) {
+                        vrmr_error(-1, VR_ERR,
+                                gettext("rolling back interface rename in "
+                                        "network failed."));
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
+    if (vctx->af->rename(vctx->ifac_backend, new_name_ptr, save_name,
+                VRMR_TYPE_INTERFACE) != 0) {
+        vrmr_error(-1, VR_ERR,
+                gettext("rolling back interface rename failed."));
+    }
+    return (-1);
 }
 
 static int interfaces_section_vrmr_delete_interface(struct vrmr_ctx *vctx,

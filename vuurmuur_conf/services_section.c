@@ -87,7 +87,12 @@ static int edit_serv_portranges_new_validate(struct vrmr_ctx *vctx,
     vrmr_fatal_if_null(ser_ptr);
 
     /* check the protocol */
-    vrmr_fatal_if(in_port_ptr->protocol == 0 || in_port_ptr->protocol > 255);
+    if (in_port_ptr->protocol < 1 || in_port_ptr->protocol > 255) {
+        vrmr_error(-1, VR_ERR,
+                gettext("invalid protocol. Enter a number in the range "
+                        "1-255."));
+        return (-1);
+    }
 
     port_ptr = calloc(1, sizeof(*port_ptr));
     vrmr_fatal_alloc("calloc", port_ptr);
@@ -231,14 +236,93 @@ struct {
     FIELD *src_lo_fld, *src_hi_fld, *dst_lo_fld, *dst_hi_fld;
 } portrange_tcpudp_ctx;
 
-static void edit_tcpudp(struct vrmr_portdata *port_ptr)
+static int parse_port_field(FIELD *fld, int allow_zero, int *out)
+{
+    char buf[16] = "", *end = NULL;
+    long v = 0;
+    const char *raw = field_buffer(fld, 0);
+
+    if (raw == NULL)
+        return (-1);
+    while (*raw == ' ')
+        raw++;
+    size_t n = 0;
+    while (raw[n] != '\0' && raw[n] != ' ') {
+        if (!isdigit((unsigned char)raw[n]) || n >= sizeof(buf) - 1)
+            return (-1);
+        buf[n] = raw[n];
+        n++;
+    }
+    buf[n] = '\0';
+    if (n == 0) {
+        if (!allow_zero)
+            return (-1);
+        *out = 0;
+        return (0);
+    }
+    v = strtol(buf, &end, 10);
+    if (end == buf || *end != '\0' || v < 0 || v > 65535)
+        return (-1);
+    if (v == 0 && !allow_zero)
+        return (-1);
+    *out = (int)v;
+    return (0);
+}
+
+static int validate_portdata_fields(const struct vrmr_portdata *p)
+{
+    if (p->protocol < 1 || p->protocol > 255) {
+        vrmr_error(-1, VR_ERR,
+                gettext("invalid protocol. Enter a number in the range "
+                        "1-255."));
+        return (-1);
+    }
+    if (p->protocol == 6 || p->protocol == 17) {
+        if (p->src_low > 65535 || p->src_high > 65535 ||
+                p->dst_low > 65535 || p->dst_high > 65535 ||
+                p->dst_low < 1 || p->src_low < 0 || p->src_high < 0 ||
+                p->dst_high < 0) {
+            vrmr_error(-1, VR_ERR,
+                    gettext("one of the ports is too low or too high. Valid "
+                            "port values for tcp and udp are 1-65535."));
+            return (-1);
+        }
+        if (p->src_low > p->src_high && p->src_high > 0) {
+            vrmr_error(-1, VR_ERR,
+                    gettext("please make sure that the 'high'-port is actually "
+                            "higher than the 'low'-port."));
+            return (-1);
+        }
+        if (p->dst_low > p->dst_high && p->dst_high > 0) {
+            vrmr_error(-1, VR_ERR,
+                    gettext("please make sure that the 'high'-port is actually "
+                            "higher than the 'low'-port."));
+            return (-1);
+        }
+    } else if (p->protocol == 1) {
+        if (p->dst_low < 0 || p->dst_low > 255 || p->dst_high < 0 ||
+                p->dst_high > 16) {
+            vrmr_error(-1, VR_ERR,
+                    gettext("one of the values is too high. Valid icmp-types "
+                            "values are 1-255 (note that 41-255 are reserved). "
+                            "Valid icmp-codes are 0-16 (note that not all "
+                            "combinations of types and codes are valid. See "
+                            "http://www.iana.org/assignments/icmp-parameters "
+                            "for details)."));
+            return (-1);
+        }
+    }
+    return (0);
+}
+
+static int edit_tcpudp(struct vrmr_portdata *port_ptr)
 {
     WINDOW *win;
     PANEL *panel;
     FIELD **fields;
     FORM *form;
     int height, width, startx = 0, starty = 0, max_height, max_width, rows,
-                       cols, quit = 0;
+                       cols, quit = 0, accepted = 0, canceled = 0;
     int field_num = 0;
     char port_str[6] = ""; /* 5 (65535) + \0 = 6 */
 
@@ -364,17 +448,27 @@ static void edit_tcpudp(struct vrmr_portdata *port_ptr)
                                         "the high-end of the range."));
 
         int ch = wgetch(win);
+        if (ch == 27 || ch == 'q' || ch == 'Q') {
+            canceled = 1;
+            quit = 1;
+            break;
+        }
+        if (ch == KEY_F(10)) {
+            form_driver_wrap(form, REQ_VALIDATION);
+            accepted = 1;
+            quit = 1;
+            break;
+        }
+        if ((ch == 10 || ch == KEY_ENTER) &&
+                cur == portrange_tcpudp_ctx.dst_hi_fld) {
+            form_driver_wrap(form, REQ_VALIDATION);
+            accepted = 1;
+            quit = 1;
+            break;
+        }
         int not_defined = !(nav_field_simpletext(form, ch));
         if (not_defined) {
             switch (ch) {
-                case 27:
-                case KEY_F(10):
-                case 'q':
-                case 'Q':
-
-                    quit = 1;
-                    break;
-
                 case KEY_DOWN:
                 case 10: // enter
                 case 9:  // tab
@@ -389,16 +483,13 @@ static void edit_tcpudp(struct vrmr_portdata *port_ptr)
                     break;
 
                 case KEY_BACKSPACE:
-                    form_driver_wrap(form, REQ_PREV_CHAR);
-                    form_driver_wrap(form, REQ_DEL_CHAR);
-                    form_driver_wrap(form, REQ_END_LINE);
+                    if (form_driver_wrap(form, REQ_PREV_CHAR) == E_OK)
+                        form_driver_wrap(form, REQ_DEL_CHAR);
                     break;
 
                 case 127:
                 case KEY_DC:
-                    form_driver_wrap(form, REQ_PREV_CHAR);
                     form_driver_wrap(form, REQ_DEL_CHAR);
-                    form_driver_wrap(form, REQ_END_LINE);
                     break;
 
                 case KEY_F(12):
@@ -424,11 +515,29 @@ static void edit_tcpudp(struct vrmr_portdata *port_ptr)
         pos_form_cursor(form);
     }
 
-    /* store input in pointer */
-    port_ptr->src_low = atoi(field_buffer(portrange_tcpudp_ctx.src_lo_fld, 0));
-    port_ptr->src_high = atoi(field_buffer(portrange_tcpudp_ctx.src_hi_fld, 0));
-    port_ptr->dst_low = atoi(field_buffer(portrange_tcpudp_ctx.dst_lo_fld, 0));
-    port_ptr->dst_high = atoi(field_buffer(portrange_tcpudp_ctx.dst_hi_fld, 0));
+    int retval = 0;
+    struct vrmr_portdata tmp = *port_ptr;
+
+    if (accepted && !canceled) {
+        form_driver_wrap(form, REQ_VALIDATION);
+        if (parse_port_field(portrange_tcpudp_ctx.src_lo_fld, 1,
+                    &tmp.src_low) < 0 ||
+                parse_port_field(portrange_tcpudp_ctx.src_hi_fld, 1,
+                        &tmp.src_high) < 0 ||
+                parse_port_field(portrange_tcpudp_ctx.dst_lo_fld, 0,
+                        &tmp.dst_low) < 0 ||
+                parse_port_field(portrange_tcpudp_ctx.dst_hi_fld, 1,
+                        &tmp.dst_high) < 0) {
+            vrmr_error(-1, VR_ERR,
+                    gettext("one of the ports is not a valid number."));
+            retval = -1;
+        } else if (validate_portdata_fields(&tmp) < 0) {
+            retval = -1;
+        } else {
+            *port_ptr = tmp;
+            retval = 1;
+        }
+    }
 
     /* cleanup */
     unpost_form(form);
@@ -442,6 +551,7 @@ static void edit_tcpudp(struct vrmr_portdata *port_ptr)
     status_print(status_win, gettext("Ready."));
     update_panels();
     doupdate();
+    return (retval);
 }
 
 /*  icmp_choose_type
@@ -758,14 +868,14 @@ struct {
     FIELD *typefld, *codefld;
 } ICMPSec;
 
-static void edit_icmp(struct vrmr_portdata *port_ptr)
+static int edit_icmp(struct vrmr_portdata *port_ptr)
 {
     WINDOW *new_portrange_win;
     PANEL *my_panels[1];
     FIELD **fields;
     FORM *my_form;
     int height, width, startx, starty, max_height, max_width, ch, i, rows, cols,
-            result = 0, quit = 0;
+            result = 0, quit = 0, accepted = 0;
     char icmp_type[4] = "", icmp_code[4] = "", port_str[4] = "";
     FIELD *cur_field = NULL, *prev_field = NULL;
 
@@ -862,9 +972,22 @@ static void edit_icmp(struct vrmr_portdata *port_ptr)
                 break;
 
             case KEY_DOWN:
-            case 10: // enter
-            case 9:  // tab
+                form_driver_wrap(my_form, REQ_NEXT_FIELD);
+                form_driver_wrap(my_form, REQ_END_LINE);
+                break;
 
+            case 10: // enter
+                if (cur_field == ICMPSec.codefld) {
+                    form_driver_wrap(my_form, REQ_VALIDATION);
+                    accepted = 1;
+                    quit = 1;
+                } else {
+                    form_driver_wrap(my_form, REQ_NEXT_FIELD);
+                    form_driver_wrap(my_form, REQ_END_LINE);
+                }
+                break;
+
+            case 9: // tab
                 form_driver_wrap(my_form, REQ_NEXT_FIELD);
                 form_driver_wrap(my_form, REQ_END_LINE);
                 break;
@@ -876,20 +999,22 @@ static void edit_icmp(struct vrmr_portdata *port_ptr)
                 break;
 
             case KEY_BACKSPACE:
-                form_driver_wrap(my_form, REQ_PREV_CHAR);
-                form_driver_wrap(my_form, REQ_DEL_CHAR);
-                form_driver_wrap(my_form, REQ_END_LINE);
+                if (form_driver_wrap(my_form, REQ_PREV_CHAR) == E_OK)
+                    form_driver_wrap(my_form, REQ_DEL_CHAR);
                 break;
 
             case 127:
             case KEY_DC:
-                form_driver_wrap(my_form, REQ_PREV_CHAR);
                 form_driver_wrap(my_form, REQ_DEL_CHAR);
-                form_driver_wrap(my_form, REQ_END_LINE);
+                break;
+
+            case KEY_F(10):
+                form_driver_wrap(my_form, REQ_VALIDATION);
+                accepted = 1;
+                quit = 1;
                 break;
 
             case 27:
-            case KEY_F(10):
             case 'q':
             case 'Q':
                 quit = 1;
@@ -919,11 +1044,27 @@ static void edit_icmp(struct vrmr_portdata *port_ptr)
         pos_form_cursor(my_form);
     }
 
-    /* store input in pointer */
-    port_ptr->src_low = 0;
-    port_ptr->src_high = 0;
-    port_ptr->dst_low = atoi(field_buffer(ICMPSec.typefld, 0));
-    port_ptr->dst_high = atoi(field_buffer(ICMPSec.codefld, 0));
+    int retval = 0;
+    struct vrmr_portdata tmp = *port_ptr;
+
+    if (accepted) {
+        form_driver_wrap(my_form, REQ_VALIDATION);
+        if (parse_port_field(ICMPSec.typefld, 1, &tmp.dst_low) < 0 ||
+                parse_port_field(ICMPSec.codefld, 1, &tmp.dst_high) < 0) {
+            vrmr_error(-1, VR_ERR,
+                    gettext("type/code must be valid numbers."));
+            retval = -1;
+        } else {
+            tmp.src_low = 0;
+            tmp.src_high = 0;
+            if (validate_portdata_fields(&tmp) < 0) {
+                retval = -1;
+            } else {
+                *port_ptr = tmp;
+                retval = 1;
+            }
+        }
+    }
 
     // cleanup
     unpost_form(my_form);
@@ -937,6 +1078,7 @@ static void edit_icmp(struct vrmr_portdata *port_ptr)
     status_print(status_win, gettext("Ready."));
     update_panels();
     doupdate();
+    return (retval);
 }
 
 static void create_portrange_string(
@@ -1002,6 +1144,7 @@ static int edit_serv_portranges_new(
 
     struct vrmr_portdata portrange_s = {0, 0, 0, 0, 0};
     struct vrmr_portdata *portrange_ptr = &portrange_s;
+    int dialog_result = 0;
 
     /* safety */
     vrmr_fatal_if_null(ser_ptr);
@@ -1019,7 +1162,11 @@ static int edit_serv_portranges_new(
         portrange_ptr->dst_low = 0;
         portrange_ptr->dst_high = 0;
 
-        edit_tcpudp(portrange_ptr);
+        dialog_result = edit_tcpudp(portrange_ptr);
+        if (dialog_result <= 0) {
+            free(choice_ptr);
+            return (dialog_result < 0 ? -1 : 0);
+        }
     } else if (strncmp(choice_ptr, "UDP", 3) == 0) {
         portrange_ptr->protocol = 17;
         portrange_ptr->src_low = 1024;
@@ -1027,7 +1174,11 @@ static int edit_serv_portranges_new(
         portrange_ptr->dst_low = 0;
         portrange_ptr->dst_high = 0;
 
-        edit_tcpudp(portrange_ptr);
+        dialog_result = edit_tcpudp(portrange_ptr);
+        if (dialog_result <= 0) {
+            free(choice_ptr);
+            return (dialog_result < 0 ? -1 : 0);
+        }
     } else if (strncmp(choice_ptr, "ICMP", 4) == 0) {
         portrange_ptr->protocol = 1;
         portrange_ptr->src_low = 0;
@@ -1035,7 +1186,11 @@ static int edit_serv_portranges_new(
         portrange_ptr->dst_low = 0;
         portrange_ptr->dst_high = 0;
 
-        edit_icmp(portrange_ptr);
+        dialog_result = edit_icmp(portrange_ptr);
+        if (dialog_result <= 0) {
+            free(choice_ptr);
+            return (dialog_result < 0 ? -1 : 0);
+        }
     } else if (strncmp(choice_ptr, "GRE", 3) == 0) {
         /* gre has no ports */
         portrange_ptr->protocol = 47;
@@ -1060,22 +1215,29 @@ static int edit_serv_portranges_new(
     } else if (strncmp(choice_ptr, "Other", 5) == 0) {
         char *protostr = input_box(
                 4, gettext("Protocol"), gettext("Enter protocol number"));
-        if (protostr != NULL) {
-            int proto = atoi(protostr);
-            if (proto >= 0 && proto <= 255) {
-                portrange_ptr->protocol = proto;
-                portrange_ptr->src_low = 0;
-                portrange_ptr->src_high = 0;
-                portrange_ptr->dst_low = 0;
-                portrange_ptr->dst_high = 0;
-            } else {
-                vrmr_error(-1, VR_ERR,
-                        gettext("invalid protocol. Enter a number in the range "
-                                "0-255."));
-                retval = -1;
-            }
-            free(protostr);
+        if (protostr == NULL) {
+            free(choice_ptr);
+            return (0);
         }
+        char *end = NULL;
+        long proto = 0;
+
+        errno = 0;
+        proto = strtol(protostr, &end, 10);
+        if (errno != 0 || end == protostr || *end != '\0' || proto < 1 ||
+                proto > 255) {
+            vrmr_error(-1, VR_ERR,
+                    gettext("invalid protocol. Enter a number in the range "
+                            "1-255."));
+            retval = -1;
+        } else {
+            portrange_ptr->protocol = (int)proto;
+            portrange_ptr->src_low = 0;
+            portrange_ptr->src_high = 0;
+            portrange_ptr->dst_low = 0;
+            portrange_ptr->dst_high = 0;
+        }
+        free(protostr);
     } else {
         vrmr_fatal("undefined protocol");
     }
@@ -1132,11 +1294,27 @@ static int edit_serv_portranges_edit(int place, struct vrmr_service *ser_ptr)
         port_ptr = d_node->data;
 
         if (port_ptr->protocol == 6 || port_ptr->protocol == 17) {
-            edit_tcpudp(port_ptr);
+            struct vrmr_portdata tmp = *port_ptr;
+            int changed = edit_tcpudp(&tmp);
+
+            if (changed <= 0)
+                return (changed < 0 ? -1 : 0);
+            if (validate_portdata_fields(&tmp) < 0)
+                return (-1);
+            *port_ptr = tmp;
+            ser_ptr->status = VRMR_ST_CHANGED;
             /* return 1 so the caller knows we editted it! */
             return (1);
         } else if (port_ptr->protocol == 1) {
-            edit_icmp(port_ptr);
+            struct vrmr_portdata tmp = *port_ptr;
+            int changed = edit_icmp(&tmp);
+
+            if (changed <= 0)
+                return (changed < 0 ? -1 : 0);
+            if (validate_portdata_fields(&tmp) < 0)
+                return (-1);
+            *port_ptr = tmp;
+            ser_ptr->status = VRMR_ST_CHANGED;
             /* return 1 so the caller knows we editted it! */
             return (1);
         } else if (port_ptr->protocol == 41 || port_ptr->protocol == 47 ||
@@ -1582,104 +1760,95 @@ static int edit_service_save(
 {
     int retval = 0, result = 0, active = 0, broadcast = 0;
     char helper[sizeof(ser_ptr->helper)] = "";
+    char comment[512] = "";
     size_t i = 0;
+    struct vrmr_service tmp = *ser_ptr;
 
-    // check for changed fields
+    vrmr_fatal_if_null(ser_ptr);
+    config_audit_clear();
+
     for (i = 0; i < sersec_ctx.edit_service.n_fields; i++) {
         if (field_status(sersec_ctx.edit_service.fields[i]) == FALSE)
             continue;
 
-        /* active */
         if (sersec_ctx.edit_service.fields[i] == ServiceSec.activefld) {
-            active = ser_ptr->active;
-
-            ser_ptr->status = VRMR_ST_CHANGED;
+            active = tmp.active;
             if (strncasecmp(field_buffer(sersec_ctx.edit_service.fields[i], 0),
                         STR_YES, StrLen(STR_YES)) == 0) {
-                ser_ptr->active = 1;
+                tmp.active = 1;
             } else {
-                ser_ptr->active = 0;
+                tmp.active = 0;
             }
 
-            result = vctx->sf->tell(vctx->serv_backend, ser_ptr->name, "ACTIVE",
-                    ser_ptr->active ? "Yes" : "No", 1, VRMR_TYPE_SERVICE);
+            result = vctx->sf->tell(vctx->serv_backend, tmp.name, "ACTIVE",
+                    tmp.active ? "Yes" : "No", 1, VRMR_TYPE_SERVICE);
             if (result < 0) {
                 vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));
                 retval = -1;
+                goto fail;
             }
-
-            /* example: "service 'http' has been changed: active is now set to
-             * 'Yes' (was: 'No')." */
-            vrmr_audit("%s '%s' %s: %s %s '%s' (%s: '%s').", STR_SERVICE,
-                    ser_ptr->name, STR_HAS_BEEN_CHANGED, STR_ACTIVE,
-                    STR_IS_NOW_SET_TO, ser_ptr->active ? "Yes" : "No", STR_WAS,
+            tmp.status = VRMR_ST_CHANGED;
+            config_audit_queue("%s '%s' %s: %s %s '%s' (%s: '%s').",
+                    STR_SERVICE, tmp.name, STR_HAS_BEEN_CHANGED, STR_ACTIVE,
+                    STR_IS_NOW_SET_TO, tmp.active ? "Yes" : "No", STR_WAS,
                     active ? "Yes" : "No");
-        }
-        /* broadcast */
-        else if (sersec_ctx.edit_service.fields[i] == ServiceSec.broadcastfld) {
-            broadcast = ser_ptr->broadcast;
-
-            ser_ptr->status = VRMR_ST_CHANGED;
-
+        } else if (sersec_ctx.edit_service.fields[i] ==
+                   ServiceSec.broadcastfld) {
+            broadcast = tmp.broadcast;
             if (strncasecmp(field_buffer(sersec_ctx.edit_service.fields[i], 0),
                         STR_YES, StrLen(STR_YES)) == 0) {
-                ser_ptr->broadcast = 1;
+                tmp.broadcast = 1;
             } else {
-                ser_ptr->broadcast = 0;
+                tmp.broadcast = 0;
             }
 
-            result = vctx->sf->tell(vctx->serv_backend, ser_ptr->name,
-                    "BROADCAST", ser_ptr->broadcast ? "Yes" : "No", 1,
-                    VRMR_TYPE_SERVICE);
+            result = vctx->sf->tell(vctx->serv_backend, tmp.name, "BROADCAST",
+                    tmp.broadcast ? "Yes" : "No", 1, VRMR_TYPE_SERVICE);
             if (result < 0) {
                 vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));
                 retval = -1;
+                goto fail;
             }
-
-            /* example: service 'samba' has been changed: broadcast is now set
-             * to 'No' (was: 'Yes') */
-            vrmr_audit("%s '%s' %s: %s %s '%s' (%s: '%s').", STR_SERVICE,
-                    ser_ptr->name, STR_HAS_BEEN_CHANGED, STR_BROADCAST,
-                    STR_IS_NOW_SET_TO, ser_ptr->broadcast ? "Yes" : "No",
-                    STR_WAS, broadcast ? "Yes" : "No");
-        }
-        /* helper field */
-        else if (sersec_ctx.edit_service.fields[i] == ServiceSec.helperfld) {
-            (void)strlcpy(helper, ser_ptr->helper, sizeof(helper));
-
-            copy_field2buf(ser_ptr->helper,
+            tmp.status = VRMR_ST_CHANGED;
+            config_audit_queue("%s '%s' %s: %s %s '%s' (%s: '%s').",
+                    STR_SERVICE, tmp.name, STR_HAS_BEEN_CHANGED, STR_BROADCAST,
+                    STR_IS_NOW_SET_TO, tmp.broadcast ? "Yes" : "No", STR_WAS,
+                    broadcast ? "Yes" : "No");
+        } else if (sersec_ctx.edit_service.fields[i] == ServiceSec.helperfld) {
+            (void)strlcpy(helper, tmp.helper, sizeof(helper));
+            copy_field2buf(tmp.helper,
                     field_buffer(sersec_ctx.edit_service.fields[i], 0),
-                    sizeof(ser_ptr->helper));
+                    sizeof(tmp.helper));
 
-            if (vctx->sf->tell(vctx->serv_backend, ser_ptr->name, "HELPER",
-                        ser_ptr->helper, 1, VRMR_TYPE_SERVICE) < 0) {
+            if (vctx->sf->tell(vctx->serv_backend, tmp.name, "HELPER",
+                        tmp.helper, 1, VRMR_TYPE_SERVICE) < 0) {
                 vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));
-                return (-1);
+                retval = -1;
+                goto fail;
             }
-
-            /* example: service 'ftp' has been changed: protocol helper is set
-             * to 'ftp' (was: 'none'). */
-            vrmr_audit("%s '%s' %s: %s %s '%s' (%s: '%s').", STR_SERVICE,
-                    ser_ptr->name, STR_HAS_BEEN_CHANGED, STR_PROTOHELP,
-                    STR_IS_NOW_SET_TO, ser_ptr->helper, STR_WAS, helper);
-        }
-        /* comment */
-        else if (sersec_ctx.edit_service.fields[i] == ServiceSec.commentfld) {
-            result =
-                    vctx->sf->tell(vctx->serv_backend, ser_ptr->name, "COMMENT",
-                            field_buffer(sersec_ctx.edit_service.fields[i], 0),
-                            1, VRMR_TYPE_SERVICE);
+            config_audit_queue("%s '%s' %s: %s %s '%s' (%s: '%s').",
+                    STR_SERVICE, tmp.name, STR_HAS_BEEN_CHANGED, STR_PROTOHELP,
+                    STR_IS_NOW_SET_TO, tmp.helper, STR_WAS, helper);
+        } else if (sersec_ctx.edit_service.fields[i] == ServiceSec.commentfld) {
+            (void)field_buffer_trimmed(
+                    sersec_ctx.edit_service.fields[i], comment,
+                    sizeof(comment));
+            result = vctx->sf->tell(vctx->serv_backend, tmp.name, "COMMENT",
+                    comment, 1, VRMR_TYPE_SERVICE);
             if (result < 0) {
                 vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));
                 retval = -1;
+                goto fail;
             }
-
-            /* example: "service '%s' has been changed: the comment has been
-             * changed." */
-            vrmr_audit("%s '%s' %s: %s.", STR_SERVICE, ser_ptr->name,
+            config_audit_queue("%s '%s' %s: %s.", STR_SERVICE, tmp.name,
                     STR_HAS_BEEN_CHANGED, STR_COMMENT_CHANGED);
         }
     }
+    *ser_ptr = tmp;
+    config_audit_commit();
+    return (retval);
+fail:
+    config_audit_clear();
     return (retval);
 }
 
@@ -1797,13 +1966,15 @@ static void edit_service_init(
      * sizing the window */
     max_height = getmaxy(stdscr);
     height = 24;
-    if (height > max_height - 8)
-        height = max_height - 8;
-    if (height < 20)
-        height = 20;
+    if (height > max_height - 6)
+        height = max_height - 6;
+    if (height < 8)
+        height = 8;
     width = 54;
     if (height >= 24)
         portranges_lines = height - 20;
+    else if (height >= 18)
+        portranges_lines = 1;
     ServiceSec.portranges_lines = portranges_lines;
 
     /* place on the same y as "edit service" */
@@ -1857,8 +2028,8 @@ static void edit_service_init(
     set_field_buffer_wrap(ServiceSec.commentlabelfld, 0, gettext("Comment"));
     field_opts_off(ServiceSec.commentlabelfld, O_ACTIVE);
 
-    /* comment field size */
-    comment_y = 5;
+    /* comment field size: compact on short terminals so portranges fit */
+    comment_y = (height < 20) ? 4 : 5;
     comment_x = 48;
     /* load the comment from the backend */
     if (vctx->sf->ask(vctx->serv_backend, ser_ptr->name, "COMMENT",
@@ -1871,17 +2042,28 @@ static void edit_service_init(
                             new_field_wrap(comment_y, comment_x, 9, 1, 0, 0));
     set_field_buffer_wrap(ServiceSec.commentfld, 0, sersec_ctx.comment);
 
-    ServiceSec.norangewarningfld =
-            (sersec_ctx.edit_service.fields[field_num++] =
-                            new_field_wrap(1, 48, 14, 1, 0, 0));
+    {
+        int compact = (height < 20);
+        int warn_row = compact ? 13 : 14;
+
+        ServiceSec.norangewarningfld =
+                (sersec_ctx.edit_service.fields[field_num++] =
+                                new_field_wrap(1, 48, warn_row, 1, 0, 0));
+    }
     set_field_buffer_wrap(ServiceSec.norangewarningfld, 0,
             gettext("Warning: no port(range)s defined!"));
     field_opts_off(ServiceSec.norangewarningfld, O_VISIBLE | O_ACTIVE);
     set_field_just(ServiceSec.norangewarningfld, JUSTIFY_CENTER);
 
-    ServiceSec.portrangesfld =
-            (sersec_ctx.edit_service.fields[field_num++] =
-                            new_field_wrap(portranges_lines, 48, 17, 1, 0, 0));
+    {
+        int compact = (height < 20);
+        int pport_rows = portranges_lines > 0 ? portranges_lines : 1;
+        int pport_row = compact ? 15 : 17;
+        ServiceSec.portrangesfld =
+                (sersec_ctx.edit_service.fields[field_num++] =
+                                new_field_wrap(pport_rows, 48, pport_row, 1, 0,
+                                        0));
+    }
     field_opts_off(ServiceSec.portrangesfld, O_ACTIVE);
     set_field_just(ServiceSec.portrangesfld, JUSTIFY_CENTER);
 
@@ -1923,8 +2105,14 @@ static void edit_service_init(
     /* print labels */
     mvwprintw(sersec_ctx.edit_service.win, 1, 2, "%s: %s", gettext("Name"),
             ser_ptr->name);
-    mvwprintw(sersec_ctx.edit_service.win, 16, 1,
-            gettext("Press <F6> to manage the portranges of this service."));
+    {
+        int compact = (height < 20);
+        int hint_row = compact ? 14 : 16;
+        if (!compact || ser_ptr->PortrangeList.len > 0)
+            mvwprintw(sersec_ctx.edit_service.win, hint_row, 1,
+                    gettext("Press <F6> to manage the portranges of this "
+                            "service."));
+    }
 
     edit_service_update_portrangesfld(ser_ptr);
 
@@ -2104,10 +2292,9 @@ static int rename_service(struct vrmr_ctx *vctx, struct vrmr_services *services,
     struct vrmr_service *ser_ptr = NULL;
     struct vrmr_rule *rule_ptr = NULL;
     struct vrmr_list_node *d_node = NULL;
-    char changed = 0;
+    int changed = 0;
     char old_ser_name[VRMR_MAX_SERVICE] = "";
 
-    /* safety */
     vrmr_fatal_if_null(cur_name_ptr);
     vrmr_fatal_if_null(new_name_ptr);
     vrmr_fatal_if_null(services);
@@ -2115,52 +2302,71 @@ static int rename_service(struct vrmr_ctx *vctx, struct vrmr_services *services,
 
     (void)strlcpy(old_ser_name, cur_name_ptr, sizeof(old_ser_name));
 
-    vrmr_debug(HIGH,
-            "going to rename service old_ser_name:'%s' to new_name_ptr:'%s'.",
-            old_ser_name, new_name_ptr);
-
-    result = vctx->sf->rename(
-            vctx->serv_backend, old_ser_name, new_name_ptr, VRMR_TYPE_SERVICE);
-    if (result != 0) {
+    if (strcmp(old_ser_name, new_name_ptr) == 0 ||
+            vrmr_search_service(services, new_name_ptr) != NULL) {
+        vrmr_error(-1, VR_ERR, gettext("service '%s' already exists."),
+                new_name_ptr);
         return (-1);
     }
 
     ser_ptr = vrmr_search_service(services, old_ser_name);
-    vrmr_fatal_if_null(ser_ptr);
-    (void)strlcpy(ser_ptr->name, new_name_ptr, sizeof(ser_ptr->name));
-    ser_ptr = NULL;
+    if (ser_ptr == NULL) {
+        vrmr_error(-1, VR_INTERR, "service not found");
+        return (-1);
+    }
+    if (strlen(new_name_ptr) >= sizeof(ser_ptr->name)) {
+        vrmr_error(-1, VR_INTERR, "buffer overflow");
+        return (-1);
+    }
 
-    /* update rules */
+    result = vctx->sf->rename(
+            vctx->serv_backend, old_ser_name, new_name_ptr, VRMR_TYPE_SERVICE);
+    if (result != 0)
+        return (-1);
+
+    (void)strlcpy(ser_ptr->name, new_name_ptr, sizeof(ser_ptr->name));
+
     for (d_node = rules->list.top; d_node; d_node = d_node->next) {
         vrmr_fatal_if_null(d_node->data);
         rule_ptr = d_node->data;
-        vrmr_debug(HIGH, "service: '%s'.", rule_ptr->service);
 
-        /* check the servicename */
         if (strcmp(rule_ptr->service, old_ser_name) == 0) {
-            vrmr_debug(HIGH,
-                    "found in a rule (was looking for old_ser_name:'%s', found "
-                    "rule_ptr->service:'%s').",
-                    old_ser_name, rule_ptr->service);
-
-            /* set the new name to the rules */
             strlcpy(rule_ptr->service, new_name_ptr, sizeof(rule_ptr->service));
             changed = 1;
         }
     }
-
-    /* if we have made changes we write the rulesfile */
     if (changed == 1) {
         if (vrmr_rules_save_list(vctx, rules, &vctx->conf) < 0) {
             vrmr_error(-1, VR_ERR, gettext("saving rules failed."));
-            return (-1);
+            goto rollback;
         }
     }
 
-    /* example: "service 'htpt' has been renamed to 'http'." */
     vrmr_audit("%s '%s' %s '%s'.", STR_SERVICE, old_ser_name,
             STR_HAS_BEEN_RENAMED_TO, new_name_ptr);
     return (0);
+
+rollback:
+    if (changed == 1) {
+        for (d_node = rules->list.top; d_node; d_node = d_node->next) {
+            rule_ptr = d_node->data;
+            if (rule_ptr != NULL &&
+                    strcmp(rule_ptr->service, new_name_ptr) == 0) {
+                strlcpy(rule_ptr->service, old_ser_name,
+                        sizeof(rule_ptr->service));
+            }
+        }
+        if (vrmr_rules_save_list(vctx, rules, &vctx->conf) < 0) {
+            vrmr_error(-1, VR_ERR,
+                    gettext("rolling back service rename in rules failed."));
+        }
+    }
+    (void)strlcpy(ser_ptr->name, old_ser_name, sizeof(ser_ptr->name));
+    if (vctx->sf->rename(vctx->serv_backend, new_name_ptr, old_ser_name,
+                VRMR_TYPE_SERVICE) != 0) {
+        vrmr_error(-1, VR_ERR, gettext("rolling back service rename failed."));
+    }
+    return (-1);
 }
 
 static void vrmr_init_services_section(struct vrmr_services *services,

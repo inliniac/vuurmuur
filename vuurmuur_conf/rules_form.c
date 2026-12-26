@@ -251,7 +251,7 @@ void VrShapeRule(struct vrmr_rule_options *opt)
 
         /* check OK/Cancel buttons */
         result = VrFormCheckOKCancel(form, ch);
-        if (result == -1 || result == 1) {
+        if (result != 0) {
             break;
         }
 
@@ -302,7 +302,7 @@ void VrShapeRule(struct vrmr_rule_options *opt)
 #define FIELDS_PER_BAR 8
 
 #define MIN_ACTIVE 4
-#define MIN_NUMFIELD 4
+#define MIN_NUMFIELD 5
 #define MIN_ACTION 8
 #define MIN_SERVICE 9
 #define MIN_FROM 18
@@ -310,12 +310,42 @@ void VrShapeRule(struct vrmr_rule_options *opt)
 #define MIN_OPTIONS 14
 
 #define MAX_ACTIVE 4
-#define MAX_NUMFIELD 4
+#define MAX_NUMFIELD 5
 #define MAX_ACTION 10
 #define VRMR_MAX_SERVICE 32
 #define MAX_FROM 96     // TODO
 #define MAX_TO 96       // TODO
 #define MAX_OPTIONS 256 // TODO
+
+static int parse_field_ulong(const char *buf, unsigned long max,
+        unsigned long *out)
+{
+    const char *p = buf;
+    unsigned long val = 0;
+    int digits = 0;
+
+    if (buf == NULL || out == NULL)
+        return (-1);
+
+    while (*p == ' ')
+        p++;
+    while (*p >= '0' && *p <= '9') {
+        unsigned long digit = (unsigned long)(*p - '0');
+
+        if (val > max / 10 || (val == max / 10 && digit > max % 10))
+            return (-1);
+        val = val * 10 + digit;
+        digits++;
+        p++;
+    }
+    while (*p == ' ')
+        p++;
+
+    if (digits == 0 || *p != '\0')
+        return (-1);
+    *out = val;
+    return (0);
+}
 
 /*  rulebar
 
@@ -323,6 +353,7 @@ void VrShapeRule(struct vrmr_rule_options *opt)
 */
 struct rulebar {
     unsigned int bar_num;
+    unsigned int rule_num;
 
     /* pointers the the fields */
     FIELD *active;
@@ -547,25 +578,32 @@ static void MoveRuleBarForm(struct vrmr_rules *rules, unsigned int cur_rule)
 
         switch (ch) {
             case 10: // enter
+            {
+                unsigned long new_pos = 0;
+
                 form_driver_wrap(form, REQ_VALIDATION);
+                if (parse_field_ulong(field_buffer(fields[0], 0),
+                            rules->list.len, &new_pos) < 0 ||
+                        new_pos < 1) {
+                    mvwprintw(move_win, 3, 2, "%s",
+                            gettext("Invalid rule number."));
+                    wrefresh(move_win);
+                    break;
+                }
 
-                move_rule(rules, cur_rule,
-                        (unsigned int)atoi(field_buffer(fields[0], 0)));
-
+                move_rule(rules, cur_rule, (unsigned int)new_pos);
                 quit = 1;
                 break;
+            }
 
             case KEY_BACKSPACE:
             case 127:
-                form_driver_wrap(form, REQ_PREV_CHAR);
-                form_driver_wrap(form, REQ_DEL_CHAR);
-                form_driver_wrap(form, REQ_END_LINE);
+                if (form_driver_wrap(form, REQ_PREV_CHAR) == E_OK)
+                    form_driver_wrap(form, REQ_DEL_CHAR);
                 break;
 
             case KEY_DC:
-                form_driver_wrap(form, REQ_PREV_CHAR);
                 form_driver_wrap(form, REQ_DEL_CHAR);
-                form_driver_wrap(form, REQ_END_LINE);
                 break;
 
             case 27:
@@ -729,10 +767,10 @@ static int Enter_RuleBar(struct rulebar *bar, struct vrmr_config *conf,
     vrmr_fatal_if_null(rules);
     vrmr_fatal_if_null(reg);
 
-    vrmr_debug(HIGH, "field_buffer = '%s'.", field_buffer(bar->num_field, 0));
+    vrmr_debug(HIGH, "rule_num = %u.", bar->rule_num);
 
-    rule_num = (unsigned int)atoi(field_buffer(bar->num_field, 0));
-    if (rule_num <= 0) /* empty rule form */
+    rule_num = bar->rule_num;
+    if (rule_num == 0) /* empty rule form */
         return 0;
 
     result = edit_rule(conf, rules, zones, interfaces, services, rule_num, reg);
@@ -816,15 +854,15 @@ static void rulebar_copy_rule(struct vrmr_rules *rules,
  */
 static void Toggle_RuleBar(struct rulebar *bar, struct vrmr_rules *rules)
 {
-    int rule_num = 0;
-    int i = 0;
+    unsigned int rule_num = 0;
+    unsigned int i = 0;
     struct vrmr_list_node *d_node = NULL;
     struct vrmr_rule *rule_ptr = NULL;
 
-    vrmr_debug(HIGH, "'%s'.", field_buffer(bar->num_field, 0));
+    vrmr_debug(HIGH, "rule_num %u.", bar->rule_num);
 
-    rule_num = atoi(field_buffer(bar->num_field, 0));
-    vrmr_fatal_if(rule_num <= 0);
+    rule_num = bar->rule_num;
+    vrmr_fatal_if(rule_num == 0);
 
     vrmr_fatal_if(rules->list.len == 0);
     vrmr_fatal_if_null(rules->list.top);
@@ -916,6 +954,7 @@ static void Insert_RuleBar(struct rulebar_form *rbform, FIELD *active,
 
     rbform->bars++;
     bar->bar_num = rbform->bars;
+    bar->rule_num = 0;
 
     vrmr_debug(HIGH, "success at %p (bars: %u, bar->num: %u).", bar,
             rbform->bars, bar->bar_num);
@@ -978,7 +1017,7 @@ static void draw_rules(struct vrmr_rules *rules, struct rulebar_form *rbform)
 
     unsigned int draw_count = 0, printable_lines = 0, filtered_rules = 0;
 
-    char number[MAX_NUMFIELD] = "", active[MAX_ACTIVE] = "",
+    char number[16] = "", active[MAX_ACTIVE] = "",
          action[MAX_ACTION] = "", service[VRMR_MAX_SERVICE] = "",
          from[MAX_FROM] = "", to[MAX_TO] = "", *option_str = NULL,
          options[MAX_OPTIONS] = "", separator_str[256] = "";
@@ -1077,12 +1116,13 @@ static void draw_rules(struct vrmr_rules *rules, struct rulebar_form *rbform)
                             rule_ptr->opt->comment[0] != '\0') {
                         size_t wcomment_len = 0;
                         wchar_t wstr[256] = L"";
+                        wchar_t wtmp[sizeof(rule_ptr->opt->comment)] = L"";
 
                         wcomment_len = StrLen(rule_ptr->opt->comment);
-                        /* wide-char count of the 128-byte comment: it cannot
-                         * exceed the byte count; bounds the mbstowcs below */
-                        assert(wcomment_len <=
-                               sizeof(rule_ptr->opt->comment) - 1);
+                        if (wcomment_len == (size_t)-1 ||
+                                wcomment_len >
+                                        sizeof(rule_ptr->opt->comment) - 1)
+                            wcomment_len = 0;
 
                         /* the comment sits between "[ " and " ]" */
                         if (sep_size < 8)
@@ -1099,10 +1139,9 @@ static void draw_rules(struct vrmr_rules *rules, struct rulebar_form *rbform)
                             wstr[before_len + 1] = L' ';
 
                             /* convert to wide */
-                            wchar_t wtmp[wcomment_len + 1];
-                            // coverity[overrun buffer_size_error:FALSE] false positive: infeasible path, read bounded by comment size
-                            size_t conv = mbstowcs(
-                                    wtmp, rule_ptr->opt->comment, wcomment_len + 1);
+                            size_t conv = mbstowcs(wtmp,
+                                    rule_ptr->opt->comment,
+                                    sizeof(wtmp) / sizeof(wtmp[0]) - 1);
 
                             if (conv == (size_t)-1)
                                 conv = 0;
@@ -1132,6 +1171,9 @@ static void draw_rules(struct vrmr_rules *rules, struct rulebar_form *rbform)
                     if (rule_ptr->opt != NULL &&
                             rule_ptr->opt->comment[0] != '\0') {
                         size_t comment_len = StrLen(rule_ptr->opt->comment);
+
+                        if (comment_len == (size_t)-1)
+                            comment_len = 0;
 
                         /* the comment sits between "[ " and " ]": too long is
                          * truncated, never an index before the start */
@@ -1165,8 +1207,8 @@ static void draw_rules(struct vrmr_rules *rules, struct rulebar_form *rbform)
                     set_field_buffer_wrap(cur_bar->active, 0, active);
                 }
 
-                snprintf(number, rbform->num_field_size, "%2u",
-                        printable_lines + filtered_rules);
+                cur_bar->rule_num = printable_lines + filtered_rules;
+                snprintf(number, sizeof(number), "%2u", cur_bar->rule_num);
                 set_field_buffer_wrap(cur_bar->num_field, 0, number);
 
                 draw_count++;
@@ -1191,6 +1233,7 @@ static void draw_rules(struct vrmr_rules *rules, struct rulebar_form *rbform)
         vrmr_fatal_if_null(d_node->data);
         cur_bar = d_node->data;
 
+        cur_bar->rule_num = 0;
         set_field_buffer_wrap(cur_bar->active, 0, "");
         set_field_buffer_wrap(cur_bar->num_field, 0, "");
         set_field_buffer_wrap(cur_bar->action, 0, "");
@@ -1484,6 +1527,7 @@ int rules_form(struct vrmr_ctx *vctx, struct vrmr_rules *rules,
 
     status_print(status_win, gettext("Ready."));
 
+rules_loop:
     while (quit == 0) {
         if (update_filter == 1) {
             /* count the number of lines that are filtered */
@@ -1589,12 +1633,10 @@ int rules_form(struct vrmr_ctx *vctx, struct vrmr_rules *rules,
                             "rbform->max_bars_on_screen: %u, "
                             "rbform->printable_rules: %u, "
                             "rbform->scroll_offset: %u, "
-                            "atoi(field_buffer(cur_bar->num_field,0)): %d, "
-                            "pgdn_offset: %u.",
+                            "rule_num: %u, pgdn_offset: %u.",
                             current_bar_num, rbform->max_bars_on_screen,
                             rbform->printable_rules, rbform->scroll_offset,
-                            atoi(field_buffer(cur_bar->num_field, 0)),
-                            pgdn_offset);
+                            cur_bar->rule_num, pgdn_offset);
 
                     /* make sure we dont move to the next field if we:
                         1. scroll
@@ -1602,9 +1644,8 @@ int rules_form(struct vrmr_ctx *vctx, struct vrmr_rules *rules,
                        number of bars on screen
                     */
                     if (current_bar_num < rbform->max_bars_on_screen &&
-                            ((unsigned int)atoi(
-                                     field_buffer(cur_bar->num_field, 0)) +
-                                    pgdn_offset) < rbform->printable_rules) {
+                            (cur_bar->rule_num + pgdn_offset) <
+                                    rbform->printable_rules) {
                         vrmr_debug(HIGH,
                                 "338 (pgdn): current_bar_num < "
                                 "rbform->max_bars_on_screen (%u < %u).",
@@ -1627,12 +1668,10 @@ int rules_form(struct vrmr_ctx *vctx, struct vrmr_rules *rules,
                                 "rbform->printable_rules (%u == %u), OR",
                                 current_bar_num, rbform->printable_rules);
                         vrmr_debug(HIGH,
-                                "338 (pgdn): "
-                                "atoi(field_buffer(cur_bar->num_field,0)) + "
-                                "pgdn_offset == rbform->printable_rules (%d + "
-                                "%u == %u).",
-                                atoi(field_buffer(cur_bar->num_field, 0)),
-                                pgdn_offset, rbform->printable_rules);
+                                "338 (pgdn): rule_num + pgdn_offset == "
+                                "rbform->printable_rules (%u + %u == %u).",
+                                cur_bar->rule_num, pgdn_offset,
+                                rbform->printable_rules);
                     } else {
                         vrmr_debug(HIGH,
                                 "338 (pgdn): rbform->scroll_offset: %u.",
@@ -1676,19 +1715,15 @@ int rules_form(struct vrmr_ctx *vctx, struct vrmr_rules *rules,
 
                     form_driver_wrap(form, REQ_NEXT_FIELD);
                 } else if (current_bar_num == rbform->printable_rules ||
-                           (unsigned int)atoi(field_buffer(cur_bar->num_field,
-                                   0)) == rbform->printable_rules) {
+                           cur_bar->rule_num == rbform->printable_rules) {
                     /* do nothing, just sit here */
                     vrmr_debug(HIGH,
                             "KEY_DOWN: current_bar_num == printable_rules (%u "
                             "== %u), OR",
                             current_bar_num, rbform->printable_rules);
                     vrmr_debug(HIGH,
-                            "KEY_DOWN: "
-                            "atoi(field_buffer(cur_bar->num_field,0)) == "
-                            "rbform->printable_rules (%u == %u)",
-                            atoi(field_buffer(cur_bar->num_field, 0)),
-                            rbform->printable_rules);
+                            "KEY_DOWN: rule_num == printable_rules (%u == %u)",
+                            cur_bar->rule_num, rbform->printable_rules);
                 } else {
                     vrmr_debug(HIGH,
                             "KEY_DOWN: current_bar_num >= "
@@ -1708,7 +1743,7 @@ int rules_form(struct vrmr_ctx *vctx, struct vrmr_rules *rules,
             case 32: /* spacebar */
 
                 cur_rule_num =
-                        (unsigned int)atoi(field_buffer(cur_bar->num_field, 0));
+                        cur_bar->rule_num;
                 if (cur_rule_num > 0) {
                     Toggle_RuleBar(cur_bar, rules);
                     rules_changed = 1;
@@ -1762,15 +1797,15 @@ int rules_form(struct vrmr_ctx *vctx, struct vrmr_rules *rules,
 
                 /* delete the rule */
                 cur_rule_num =
-                        (unsigned int)atoi(field_buffer(cur_bar->num_field, 0));
+                        cur_bar->rule_num;
                 if (cur_rule_num > 0) {
                     result = delete_rule(rules, cur_rule_num, 1);
                     if (result == 0) {
                         status_print(
                                 status_win, gettext("Delete rule cancelled."));
                     } else {
-                        vrmr_info(VR_INFO, gettext("rule %d removed."),
-                                atoi(field_buffer(cur_bar->num_field, 0)));
+                        vrmr_info(VR_INFO, gettext("rule %u removed."),
+                                cur_rule_num);
 
                         rules_changed = 1;
                         update_filter = 1;
@@ -1817,7 +1852,7 @@ int rules_form(struct vrmr_ctx *vctx, struct vrmr_rules *rules,
 
                 /* insert a new rule into the list */
                 insert_rule_num =
-                        (unsigned int)atoi(field_buffer(cur_bar->num_field, 0));
+                        cur_bar->rule_num;
                 if (insert_rule_num == 0)
                     insert_rule_num = 1;
 
@@ -1835,7 +1870,7 @@ int rules_form(struct vrmr_ctx *vctx, struct vrmr_rules *rules,
 
                 /* insert a new rule into the list */
                 insert_rule_num =
-                        (unsigned int)atoi(field_buffer(cur_bar->num_field, 0));
+                        cur_bar->rule_num;
                 if (insert_rule_num == 0)
                     insert_rule_num = 1;
 
@@ -1868,7 +1903,7 @@ int rules_form(struct vrmr_ctx *vctx, struct vrmr_rules *rules,
             case 'C':
 
                 cur_rule_num =
-                        (unsigned int)atoi(field_buffer(cur_bar->num_field, 0));
+                        cur_bar->rule_num;
                 if (cur_rule_num > 0) {
                     rulebar_copy_rule(rules, cur_rule_num, reg);
                     rules_changed = 1;
@@ -1882,7 +1917,7 @@ int rules_form(struct vrmr_ctx *vctx, struct vrmr_rules *rules,
             case 'M':
 
                 cur_rule_num =
-                        (unsigned int)atoi(field_buffer(cur_bar->num_field, 0));
+                        cur_bar->rule_num;
                 if (cur_rule_num > 0) {
                     MoveRuleBarForm(rules, cur_rule_num);
 
@@ -1897,7 +1932,7 @@ int rules_form(struct vrmr_ctx *vctx, struct vrmr_rules *rules,
             case '-':
 
                 cur_rule_num =
-                        (unsigned int)atoi(field_buffer(cur_bar->num_field, 0));
+                        cur_bar->rule_num;
                 if (cur_rule_num > 1) {
                     move_rule(rules, cur_rule_num, cur_rule_num - 1);
 
@@ -1921,7 +1956,7 @@ int rules_form(struct vrmr_ctx *vctx, struct vrmr_rules *rules,
             case '+':
 
                 cur_rule_num =
-                        (unsigned int)atoi(field_buffer(cur_bar->num_field, 0));
+                        cur_bar->rule_num;
                 if (cur_rule_num < rules->list.len) {
                     move_rule(rules, cur_rule_num, cur_rule_num + 1);
                     /* make sure we dont move to the next field if we:
@@ -1933,9 +1968,7 @@ int rules_form(struct vrmr_ctx *vctx, struct vrmr_rules *rules,
                             current_bar_num < rbform->printable_rules) {
                         form_driver_wrap(form, REQ_NEXT_FIELD);
                     } else if (current_bar_num == rbform->printable_rules ||
-                               (unsigned int)(atoi(
-                                       field_buffer(cur_bar->num_field, 0))) ==
-                                       rbform->printable_rules) {
+                               cur_bar->rule_num == rbform->printable_rules) {
                         /* do nothing, just sit here */
                     } else {
                         rbform->scroll_offset++;
@@ -1957,45 +1990,48 @@ int rules_form(struct vrmr_ctx *vctx, struct vrmr_rules *rules,
                 if ((filter_ptr = input_box(32, gettext("Set the filter"),
                              gettext("Enter filter (leave empty for no "
                                      "filter)")))) {
-                    /* first clear the old regex (if we have one) */
-                    if (rbform->use_filter == 1) {
-                        regfree(&rbform->filter_reg);
-                    }
-
                     /* first construct the regex string */
-                    filter_string_regex = malloc(sizeof(filter_ptr) + 1 + 4);
+                    size_t filter_len = strlen(filter_ptr) + 5;
+
+                    filter_string_regex = malloc(filter_len);
                     vrmr_fatal_alloc("malloc", filter_string_regex);
 
-                    snprintf(filter_string_regex, (sizeof(filter_ptr) + 1 + 4),
-                            ".*%s.*", filter_ptr);
-                    rbform->use_filter = 1;
+                    snprintf(filter_string_regex, filter_len, ".*%s.*",
+                            filter_ptr);
 
-                    /* compiling the regex */
-                    if (regcomp(&rbform->filter_reg, filter_string_regex,
+                    /* compile into a temporary regex so a failure keeps the
+                     * previous working filter in place */
+                    regex_t new_reg;
+                    if (regcomp(&new_reg, filter_string_regex,
                                 REG_EXTENDED) != 0) {
                         vrmr_error(-1, VR_INTERR,
                                 "Setting up the regular expression with "
-                                "regcomp failed. Disabling filter.");
-                        rbform->use_filter = 0;
+                                "regcomp failed. Keeping previous filter.");
+                    } else {
+                        if (rbform->use_filter == 1)
+                            regfree(&rbform->filter_reg);
+                        rbform->filter_reg = new_reg;
+                        rbform->use_filter = 1;
+                        status_print(status_win,
+                                gettext("Active filter: '%s' (press 'f' and "
+                                        "then just 'enter' to clear)."),
+                                filter_ptr);
                     }
-
-                    status_print(status_win,
-                            gettext("Active filter: '%s' (press 'f' and then "
-                                    "just 'enter' to clear)."),
-                            filter_ptr);
 
                     free(filter_ptr);
                     filter_ptr = NULL;
                     free(filter_string_regex);
-                } else {
-                    /* if a filter was in place, clear regex */
+                    filter_string_regex = NULL;
+                } else if (!input_box_cancelled) {
+                    /* accepted empty input: clear filter */
                     if (rbform->use_filter == 1) {
-                        /* clear regex */
                         regfree(&rbform->filter_reg);
                     }
                     rbform->use_filter = 0;
 
                     status_print(status_win, gettext("Filter removed."));
+                } else {
+                    /* cancelled with ESC/F10: keep current filter */
                 }
 
                 update_filter = 1;
@@ -2077,7 +2113,13 @@ int rules_form(struct vrmr_ctx *vctx, struct vrmr_rules *rules,
 
     /* if the rules are changed, save the changes. */
     if (rules_changed) {
-        vrmr_fatal_if(vrmr_rules_save_list(vctx, rules, &vctx->conf) < 0);
+        if (vrmr_rules_save_list(vctx, rules, &vctx->conf) < 0) {
+            vrmr_error(-1, VR_ERR, gettext("saving rules failed."));
+            quit = 0;
+            update_filter = 1;
+            status_print(status_win, gettext("Ready."));
+            goto rules_loop;
+        }
 
         /* audit log */
         vrmr_audit("%s: %s: %u (%s).", STR_RULES_ARE_CHANGED,
@@ -2333,10 +2375,10 @@ static int edit_rule_fields_to_rule(FIELD **fields, size_t n_fields,
         struct vrmr_rule *rule_ptr, struct vrmr_regex *reg)
 {
     int z = 0, retval = 0;
-    char port_one[6] = "", nfmarkstr[9] = "";
+    char port_one[16] = "", nfmarkstr[9] = "";
     char limit_str[6] = "";
-    char nfqueuenum_str[6] = "";
-    char nflognum_str[6] = "";
+    char nfqueuenum_str[16] = "";
+    char nflognum_str[16] = "";
     int last_char = 0;
     char action_str[32] = "";
 
@@ -2388,6 +2430,8 @@ static int edit_rule_fields_to_rule(FIELD **fields, size_t n_fields,
                 retval = 1;
             } else if (fields[i] == rule_fields.redirect_fld_ptr) {
                 /* option redirect port */
+                unsigned long port = 0;
+
                 if (rule_ptr->opt == NULL) {
                     rule_ptr->opt = vrmr_rule_option_malloc();
                     vrmr_fatal_alloc("vrmr_rule_option_malloc", rule_ptr->opt);
@@ -2396,13 +2440,15 @@ static int edit_rule_fields_to_rule(FIELD **fields, size_t n_fields,
                 copy_field2buf(
                         port_one, field_buffer(fields[i], 0), sizeof(port_one));
 
-                rule_ptr->opt->redirectport = atoi(port_one);
-                if (rule_ptr->opt->redirectport <= 0 ||
-                        rule_ptr->opt->redirectport > 65535) {
+                if (parse_field_ulong(
+                            field_buffer(fields[i], 0), 65535, &port) < 0 ||
+                        port < 1) {
                     /* TRANSLATORS: don't translate 'redirectport'. */
                     vrmr_warning(
                             VR_WARN, gettext("redirectport must be 1-65535."));
                     rule_ptr->opt->redirectport = 0;
+                } else {
+                    rule_ptr->opt->redirectport = (int)port;
                 }
 
                 retval = 1;
@@ -2424,9 +2470,8 @@ static int edit_rule_fields_to_rule(FIELD **fields, size_t n_fields,
                     vrmr_fatal_alloc("vrmr_rule_option_malloc", rule_ptr->opt);
                 }
 
-                /* first clear the list */
-                if (rule_ptr->opt->listenport == 1 &&
-                        rule_ptr->opt->ListenportList.len > 0)
+                /* first clear the list, regardless of the old flag */
+                if (rule_ptr->opt->ListenportList.len > 0)
                     vrmr_list_cleanup(&rule_ptr->opt->ListenportList);
 
                 /* if the first char is a whitespace, we asume the field is
@@ -2436,9 +2481,10 @@ static int edit_rule_fields_to_rule(FIELD **fields, size_t n_fields,
                 } else {
                     /* add the ports to the list */
                     if (vrmr_portopts_to_list(field_buffer(fields[i], 0),
-                                &rule_ptr->opt->ListenportList) < 0)
+                                &rule_ptr->opt->ListenportList) < 0) {
+                        vrmr_list_cleanup(&rule_ptr->opt->ListenportList);
                         rule_ptr->opt->listenport = 0;
-                    else {
+                    } else {
                         if (rule_ptr->opt->ListenportList.len == 0)
                             rule_ptr->opt->listenport = 0;
                         else
@@ -2453,9 +2499,8 @@ static int edit_rule_fields_to_rule(FIELD **fields, size_t n_fields,
                     vrmr_fatal_alloc("vrmr_rule_option_malloc", rule_ptr->opt);
                 }
 
-                /* first clear the list */
-                if (rule_ptr->opt->remoteport == 1 &&
-                        rule_ptr->opt->RemoteportList.len > 0)
+                /* first clear the list, regardless of the old flag */
+                if (rule_ptr->opt->RemoteportList.len > 0)
                     vrmr_list_cleanup(&rule_ptr->opt->RemoteportList);
 
                 /* if the first char is a whitespace, we asume the field is
@@ -2465,9 +2510,10 @@ static int edit_rule_fields_to_rule(FIELD **fields, size_t n_fields,
                 } else {
                     /* add the ports to the list */
                     if (vrmr_portopts_to_list(field_buffer(fields[i], 0),
-                                &rule_ptr->opt->RemoteportList) < 0)
+                                &rule_ptr->opt->RemoteportList) < 0) {
+                        vrmr_list_cleanup(&rule_ptr->opt->RemoteportList);
                         rule_ptr->opt->remoteport = 0;
-                    else {
+                    } else {
                         if (rule_ptr->opt->RemoteportList.len == 0)
                             rule_ptr->opt->remoteport = 0;
                         else
@@ -2521,7 +2567,7 @@ static int edit_rule_fields_to_rule(FIELD **fields, size_t n_fields,
                     }
 
                     for (last_char = 0, z = 0;
-                            z < (int)sizeof(rule_ptr->opt->comment) &&
+                            z < (int)sizeof(rule_ptr->opt->comment) - 1 &&
                             field_buffer(fields[i], 0)[z] != '\0';
                             z++) /* 12 is max prefix length */
                     {
@@ -2587,7 +2633,14 @@ static int edit_rule_fields_to_rule(FIELD **fields, size_t n_fields,
                 copy_field2buf(nfqueuenum_str, field_buffer(fields[i], 0),
                         sizeof(nfqueuenum_str));
 
-                rule_ptr->opt->nfqueue_num = atoi(nfqueuenum_str);
+                unsigned long nfqueue_num = 0;
+                if (parse_field_ulong(field_buffer(fields[i], 0), 65535,
+                            &nfqueue_num) < 0) {
+                    vrmr_warning(
+                            VR_WARN, gettext("nfqueuenum must be 0-65535."));
+                    nfqueue_num = 0;
+                }
+                rule_ptr->opt->nfqueue_num = (uint16_t)nfqueue_num;
 
                 retval = 1;
             } else if (fields[i] == rule_fields.nflognum_fld_ptr) {
@@ -2602,7 +2655,13 @@ static int edit_rule_fields_to_rule(FIELD **fields, size_t n_fields,
                 copy_field2buf(nflognum_str, field_buffer(fields[i], 0),
                         sizeof(nflognum_str));
 
-                rule_ptr->opt->nflog_num = atoi(nflognum_str);
+                unsigned long nflog_num = 0;
+                if (parse_field_ulong(field_buffer(fields[i], 0), 65535,
+                            &nflog_num) < 0) {
+                    vrmr_warning(VR_WARN, gettext("nflognum must be 0-65535."));
+                    nflog_num = 0;
+                }
+                rule_ptr->opt->nflog_num = (uint16_t)nflog_num;
 
                 retval = 1;
             } else if (fields[i] == rule_fields.random_fld_ptr) {
@@ -4145,9 +4204,9 @@ int edit_rule_normal(struct vrmr_config *conf, struct vrmr_zones *zones,
                         interfaces_list = &interfaces->list;
 
                         if (interfaces_list != NULL) {
-                            /* check if there are interfaces defined to choose
-                             * from */
-                            n_choices = interfaces_list->len;
+                            /* always offer "Any" so an empty interface list
+                             * cannot reach selectbox() with zero choices */
+                            n_choices = interfaces_list->len + 1;
 
                             /* get some mem */
                             const char **choices =
@@ -4155,7 +4214,8 @@ int edit_rule_normal(struct vrmr_config *conf, struct vrmr_zones *zones,
                             vrmr_fatal_alloc("calloc", choices);
 
                             /* load the interfaces */
-                            for (i = 0, d_node = interfaces_list->top; d_node;
+                            choices[0] = gettext("Any");
+                            for (i = 1, d_node = interfaces_list->top; d_node;
                                     d_node = d_node->next, i++) {
                                 vrmr_fatal_if_null(d_node->data);
                                 iface_ptr = d_node->data;
@@ -4169,14 +4229,19 @@ int edit_rule_normal(struct vrmr_config *conf, struct vrmr_zones *zones,
                             /* ask the user to select an interface */
                             if (!(choice_ptr = selectbox(
                                           gettext("Set Via interface"),
-                                          gettext("Select an interface"),
+                                          gettext("Select an interface "
+                                                  "('Any' to disable)"),
                                           n_choices, choices, 1,
                                           select_choice))) {
                                 /* no choice */
                             } else {
-                                set_field_buffer_wrap(
-                                        rule_fields.via_int_fld_ptr, 0,
-                                        choice_ptr);
+                                if (strcmp(choice_ptr, gettext("Any")) == 0)
+                                    set_field_buffer_wrap(
+                                            rule_fields.via_int_fld_ptr, 0, "");
+                                else
+                                    set_field_buffer_wrap(
+                                            rule_fields.via_int_fld_ptr, 0,
+                                            choice_ptr);
                                 free(choice_ptr);
                             }
 
@@ -4356,7 +4421,7 @@ static int edit_seprule_fields_to_rule(FIELD **fields, size_t n_fields,
             const char *buf = field_buffer(fields[i], 0);
             vrmr_fatal_if_null(buf);
 
-            for (z = 0; z < (int)sizeof(rule_ptr->opt->comment) &&
+            for (z = 0; z < (int)sizeof(rule_ptr->opt->comment) - 1 &&
                         buf[z] != '\n' && buf[z] != '\0';
                     z++) /* 12 is max prefix length */
             {
@@ -4477,26 +4542,30 @@ static int edit_rule_separator(
             status_print(status_win, gettext("Enter an optional comment."));
 
         int ch = wgetch(edit_win);
+        if (ch == 27 || ch == KEY_F(10) || ch == 'q' || ch == 'Q') {
+            /* cancel without applying the typed comment */
+            quit = 1;
+            retval = 0;
+            break;
+        }
+        if (ch == 10 || ch == KEY_ENTER) {
+            form_driver_wrap(form, REQ_VALIDATION);
+            result =
+                    edit_seprule_fields_to_rule(fields, n_fields, rule_ptr, reg);
+            if (result == 1)
+                retval = 1;
+            quit = 1;
+            break;
+        }
+
         int not_defined = !(nav_field_simpletext(form, ch));
         if (not_defined == 1) {
             switch (ch) {
-                case 27:
-                case KEY_F(10):
-                case 10: /* enter */
-
-                    form_driver_wrap(
-                            form, REQ_NEXT_FIELD); /* this is to make sure
-                                                 the field is saved */
-
-                    result = edit_seprule_fields_to_rule(
-                            fields, n_fields, rule_ptr, reg);
-                    if (result == 1) {
-                        quit = 1;
-                        retval = 1;
-                    } else {
-                        /* no change */
-                        quit = 1;
-                    }
+                case KEY_F(12):
+                case 'h':
+                case 'H':
+                case '?':
+                    print_help(":[VUURMUUR:RULES:EDIT]:");
                     break;
             }
         }
