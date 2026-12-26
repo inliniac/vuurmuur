@@ -793,8 +793,13 @@ int vrmr_check_ipv4address(const char *network, const char *netmask,
     /* get our ip */
     current = ntohl(ip.s_addr);
 
-    /* finally check if the ipaddress fits in the range */
-    if (current > low && current < high) {
+    /* finally check if the ipaddress fits in the range.
+     * A /32 has only the network address and a /31 (RFC 3021) has two
+     * usable addresses, so for ranges of at most two addresses both
+     * endpoints are hosts; wider networks reserve them as network and
+     * broadcast addresses. */
+    if ((high - low <= 1 && current >= low && current <= high) ||
+            (high - low > 1 && current > low && current < high)) {
         vrmr_debug(HIGH, "ipaddress %s belongs to network %s with netmask %s",
                 ipaddress, network, netmask);
         retval = 1;

@@ -101,6 +101,48 @@ int main(void)
     (void)tap_int_eq("ipv4: an address out of the network",
             vrmr_check_ipv4address("10.1.2.0", "255.255.255.0", "10.1.3.5", 1),
             0);
+    (void)tap_int_eq("ipv4: the network address of a /24",
+            vrmr_check_ipv4address("10.1.2.0", "255.255.255.0", "10.1.2.0", 1),
+            0);
+    (void)tap_int_eq("ipv4: the broadcast address of a /24",
+            vrmr_check_ipv4address("10.1.2.0", "255.255.255.0", "10.1.2.255", 1),
+            0);
+    (void)tap_int_eq("ipv4: the first host of a /30",
+            vrmr_check_ipv4address("192.168.1.0", "255.255.255.252", "192.168.1.1", 1),
+            1);
+    (void)tap_int_eq("ipv4: the last host of a /30",
+            vrmr_check_ipv4address("192.168.1.0", "255.255.255.252", "192.168.1.2", 1),
+            1);
+    (void)tap_int_eq("ipv4: the network address of a /30",
+            vrmr_check_ipv4address("192.168.1.0", "255.255.255.252", "192.168.1.0", 1),
+            0);
+    (void)tap_int_eq("ipv4: the broadcast address of a /30",
+            vrmr_check_ipv4address("192.168.1.0", "255.255.255.252", "192.168.1.3", 1),
+            0);
+    (void)tap_int_eq("ipv4: the network address of a /31",
+            vrmr_check_ipv4address("10.0.0.0", "255.255.255.254", "10.0.0.0", 1),
+            1);
+    (void)tap_int_eq("ipv4: the host address of a /31",
+            vrmr_check_ipv4address("10.0.0.0", "255.255.255.254", "10.0.0.1", 1),
+            1);
+    (void)tap_int_eq("ipv4: an address out of a /31",
+            vrmr_check_ipv4address("10.0.0.0", "255.255.255.254", "10.0.0.2", 1),
+            0);
+    (void)tap_int_eq("ipv4: the single host of a /32",
+            vrmr_check_ipv4address("10.0.0.7", "255.255.255.255", "10.0.0.7", 1),
+            1);
+    (void)tap_int_eq("ipv4: an address out of a /32",
+            vrmr_check_ipv4address("10.0.0.7", "255.255.255.255", "10.0.0.8", 1),
+            0);
+    (void)tap_int_eq("ipv4: a prefix on the address is not an address",
+            vrmr_check_ipv4address("10.1.2.0", "255.255.255.0", "10.1.2.5/24", 1),
+            -1);
+    (void)tap_int_eq("ipv4: a network that is not an address",
+            vrmr_check_ipv4address("nonsense", "255.255.255.0", "10.1.2.5", 1),
+            -1);
+    (void)tap_int_eq("ipv4: a netmask that is not an address",
+            vrmr_check_ipv4address("10.1.2.0", "nonsense", "10.1.2.5", 1),
+            -1);
 
     vrmr_test_teardown();
 
