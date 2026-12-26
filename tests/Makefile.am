@@ -76,14 +76,14 @@ check_PROGRAMS += unit/env
 tui_conf_smoke_SOURCES = tui/conf_smoke.c tui/pty.c tui/pty.h \
 	tui/screen.c tui/screen.h tui/fixture.c tui/fixture.h \
 	lib/tap.c lib/tap.h
-tui_conf_smoke_LDADD = $(LIBINTL)
+tui_conf_smoke_LDADD = $(LIBVUURMUUR_LDADD)
 
 check_PROGRAMS += tui/conf-smoke
 
 tui_conf_windows_SOURCES = tui/conf_windows.c tui/session.c tui/session.h \
 	tui/pty.c tui/pty.h tui/screen.c tui/screen.h tui/fixture.c \
 	tui/fixture.h lib/tap.c lib/tap.h
-tui_conf_windows_LDADD = $(LIBINTL)
+tui_conf_windows_LDADD = $(LIBVUURMUUR_LDADD)
 
 check_PROGRAMS += tui/conf-windows
 
