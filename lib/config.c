@@ -1399,6 +1399,15 @@ static int vrmr_pre_init_config(struct vrmr_config *cnf)
         return (-1);
     }
 
+    /* test-only: conntrack table content can be read from a fixture file */
+    const char *connfix_loc = getenv("VUURMUUR_CONNTRACK_FIXTURE");
+
+    if (connfix_loc != NULL && connfix_loc[0] != '\0') {
+        vrmr_warning("Warning",
+                "conntrack data taken from VUURMUUR_CONNTRACK_FIXTURE ('%s')",
+                connfix_loc);
+    }
+
     /* test-only: pidfile lookups can be redirected away from /var/run; the
      * production binaries all call get_vuurmuur_pid() with /var/run paths */
     const char *rundir_loc = getenv("VUURMUUR_RUNDIR");

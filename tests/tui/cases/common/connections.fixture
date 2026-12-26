@@ -1,0 +1,9 @@
+# proto src_ip sport dst_ip dport state tosrv_pkts tosrv_bytes tocli_pkts tocli_bytes [helper]
+# Three identical https flows group into one row with count 3.
+tcp 10.1.0.10 40000 10.0.0.5 443 established 5 1200 4 900
+tcp 10.1.0.10 40001 10.0.0.5 443 established 3 800 2 500
+tcp 10.1.0.10 40002 10.0.0.5 443 established 1 300 1 200
+# A single udp flow on an unknown service keeps its own row.
+udp 10.1.0.10 5353 10.0.0.1 53 established 2 250 1 150
+# A single flow in the other direction keeps its own row.
+tcp 10.0.0.1 51000 10.1.0.10 22 established 1 60 1 40

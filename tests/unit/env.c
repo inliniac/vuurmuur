@@ -163,6 +163,7 @@ int main(void)
     unsetenv("VUURMUUR_SYSCONFDIR");
     unsetenv("VUURMUUR_RUNDIR");
     unsetenv("VUURMUUR_TEST_USERNAME");
+    unsetenv("VUURMUUR_CONNTRACK_FIXTURE");
 
     /* default: compiled-in datadir, root-owned files only */
     memset(&ctx, 0, sizeof(ctx));
@@ -434,6 +435,84 @@ int main(void)
         (void)tap_int_eq("env: empty VUURMUUR_TEST_USERNAME still warns",
                 warn_has("VUURMUUR_TEST_USERNAME"), 1);
         unsetenv("VUURMUUR_TEST_USERNAME");
+    }
+
+    /* VUURMUUR_CONNTRACK_FIXTURE feeds connection data and warnings */
+    {
+        char fix_path[PATH_MAX] = "";
+        int fd2 = -1;
+        uint32_t tcp = 0, udp = 0, other = 0;
+
+        if (snprintf(fix_path, sizeof(fix_path),
+                    "%s/vuurmuur-tui-conn-XXXXXX", tmp) >=
+                (int)sizeof(fix_path)) {
+            (void)tap_int_eq("env: conntrack fixture path too long", 1, 0);
+        } else {
+            fd2 = mkstemp(fix_path);
+            if (fd2 < 0) {
+                (void)tap_int_eq("env: conntrack fixture setup", 1, 0);
+            } else {
+                const char *fixture =
+                        "# test fixture\n"
+                        "tcp 10.0.0.5 40000 10.1.0.10 443 established "
+                        "2 100 1 50 helper1\n"
+                        "udp 10.0.0.5 5353 10.1.0.10 53 established "
+                        "1 20 1 10\n"
+                        "icmp 10.0.0.5 0 10.1.0.10 8 established "
+                        "1 10 1 10\n";
+                if (write(fd2, fixture, strlen(fixture)) !=
+                        (ssize_t)strlen(fixture)) {
+                    (void)tap_int_eq("env: conntrack fixture write", 1, 0);
+                }
+                (void)close(fd2);
+
+                setenv("VUURMUUR_CONNTRACK_FIXTURE", fix_path, 1);
+                memset(&ctx, 0, sizeof(ctx));
+                r = init_ctx_quiet(&ctx);
+                (void)tap_int_eq("env: conntrack fixture init succeeds", r, 0);
+                (void)tap_int_eq("env: conntrack fixture warns",
+                        warn_has("VUURMUUR_CONNTRACK_FIXTURE") &&
+                                warn_has(fix_path),
+                        1);
+                vrmr_deinit(&ctx);
+
+                r = vrmr_conn_count_connections_api(&tcp, &udp, &other);
+                (void)tap_int_eq("env: conntrack count succeeds", r, 0);
+                (void)tap_int_eq("env: conntrack fixture tcp count", tcp, 1);
+                (void)tap_int_eq("env: conntrack fixture udp count", udp, 1);
+                (void)tap_int_eq("env: conntrack fixture other count", other,
+                        1);
+
+                /* malformed line must fail the count and name the line */
+                fd2 = open(fix_path, O_WRONLY | O_TRUNC);
+                if (fd2 >= 0) {
+                    const char *bad = "tcp not-an-ip 1 10.0.0.1 2 established "
+                                      "1 1 1 1\n";
+                    if (write(fd2, bad, strlen(bad)) !=
+                            (ssize_t)strlen(bad)) {
+                        (void)tap_int_eq("env: conntrack fixture rewrite", 1,
+                                0);
+                    }
+                    (void)close(fd2);
+                }
+                {
+                    FILE *fp = NULL;
+                    int saved = -1;
+                    if (capture_begin(&fp, &saved) == 0) {
+                        r = vrmr_conn_count_connections_api(&tcp, &udp,
+                                &other);
+                        capture_end(fp, saved);
+                    }
+                }
+                (void)tap_int_eq("env: malformed conntrack fixture rejected",
+                        r, -1);
+                (void)tap_int_eq("env: malformed conntrack fixture error",
+                        warn_has("invalid conntrack fixture line 1"), 1);
+
+                unsetenv("VUURMUUR_CONNTRACK_FIXTURE");
+                (void)unlink(fix_path);
+            }
+        }
     }
 
     return tap_finish();

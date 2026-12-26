@@ -690,6 +690,77 @@ struct dump_cb_ctx {
     struct vrmr_hash_table *conn_hash;
 };
 
+static const char *conn_fixture_path(void)
+{
+    const char *path = getenv("VUURMUUR_CONNTRACK_FIXTURE");
+
+    return (path != NULL && path[0] != '\0') ? path : NULL;
+}
+
+static int conn_process_api_entry(struct dump_cb_ctx *ctx,
+        const struct vrmr_conntrack_api_entry *cae)
+{
+    struct vrmr_conntrack_entry *ce = NULL;
+
+    if (!(ce = calloc(1, sizeof(*ce)))) {
+        vrmr_error(-1, "Error", "calloc() failed: %s", strerror(errno));
+        return -1;
+    }
+
+    if (conn_data_to_entry(cae, ce, ctx->serhash, ctx->zonehash,
+                ctx->zonelist, ctx->req) < 0) {
+        vrmr_error(-1, "Error", "conn_data_to_entry() failed");
+        free_conntrack_entry(ce);
+        return -1;
+    }
+
+    /*  we ignore the local loopback connections
+        and connections that are filtered */
+    if ((strncmp(ce->fromname, "127.", 4) == 0 ||
+                strncmp(ce->toname, "127.", 4) == 0 ||
+                (ctx->req->use_filter == TRUE &&
+                        filtered_connection(ce, &ctx->req->filter) == 1))) {
+        free_conntrack_entry(ce);
+        return 0;
+    }
+
+    /* update counters */
+    update_stats(ce, ctx->connstat_ptr);
+
+    /* now check if the cd is already in the list */
+    struct vrmr_conntrack_entry *found = NULL;
+    if (ctx->req->group_conns == TRUE &&
+            (found = vrmr_hash_search(ctx->conn_hash, (void *)ce)) != NULL) {
+        /*  FOUND in the hash. Transfer the acc data */
+        found->to_src_packets += ce->to_src_packets;
+        found->to_src_bytes += ce->to_src_bytes;
+        found->to_dst_packets += ce->to_dst_packets;
+        found->to_dst_bytes += ce->to_dst_bytes;
+        found->cnt++;
+
+        free_conntrack_entry(ce);
+    } else {
+        /*  NOT found in the hash */
+
+        /* append the new cd to the list */
+        if (vrmr_list_append(ctx->conn_dlist, ce) == NULL) {
+            vrmr_error(-1, "Internal Error", "unable to append into list");
+            free_conntrack_entry(ce);
+            return -1;
+        }
+
+        /* and insert it into the hash */
+        if (vrmr_hash_insert(ctx->conn_hash, ce) != 0) {
+            vrmr_error(-1, "Internal Error", "unable to insert into hash");
+            free_conntrack_entry(ce);
+            return -1;
+        }
+
+        ce->cnt = 1;
+    }
+    return 0;
+}
+
 static int dump_cb(
         enum nf_conntrack_msg_type type, struct nf_conntrack *ct, void *data)
 {
@@ -701,66 +772,111 @@ static int dump_cb(
 
     struct dump_cb_ctx *ctx = data;
     if (vrmr_conntrack_ct2ae(type, ct, &cae)) {
-        struct vrmr_conntrack_entry *ce = NULL;
-        if (!(ce = calloc(1, sizeof(*ce)))) {
-            vrmr_error(-1, "Error", "calloc() failed: %s", strerror(errno));
+        if (conn_process_api_entry(ctx, &cae) < 0)
             return NFCT_CB_STOP;
-        }
-
-        if (conn_data_to_entry(&cae, ce, ctx->serhash, ctx->zonehash,
-                    ctx->zonelist, ctx->req) < 0) {
-            vrmr_error(-1, "Error", "conn_data_to_entry() failed");
-            free_conntrack_entry(ce);
-            return NFCT_CB_STOP;
-        }
-
-        /*  we ignore the local loopback connections
-            and connections that are filtered */
-        if ((strncmp(ce->fromname, "127.", 4) == 0 ||
-                    strncmp(ce->toname, "127.", 4) == 0 ||
-                    (ctx->req->use_filter == TRUE &&
-                            filtered_connection(ce, &ctx->req->filter) == 1))) {
-            free_conntrack_entry(ce);
-            return NFCT_CB_CONTINUE;
-        }
-
-        /* update counters */
-        update_stats(ce, ctx->connstat_ptr);
-
-        /* now check if the cd is already in the list */
-        struct vrmr_conntrack_entry *found = NULL;
-        if (ctx->req->group_conns == TRUE &&
-                (found = vrmr_hash_search(ctx->conn_hash, (void *)ce)) !=
-                        NULL) {
-            /*  FOUND in the hash. Transfer the acc data */
-            found->to_src_packets += ce->to_src_packets;
-            found->to_src_bytes += ce->to_src_bytes;
-            found->to_dst_packets += ce->to_dst_packets;
-            found->to_dst_bytes += ce->to_dst_bytes;
-            found->cnt++;
-
-            free_conntrack_entry(ce);
-        } else {
-            /*  NOT found in the hash */
-
-            /* append the new cd to the list */
-            if (vrmr_list_append(ctx->conn_dlist, ce) == NULL) {
-                vrmr_error(-1, "Internal Error", "unable to append into list");
-                free_conntrack_entry(ce);
-                return NFCT_CB_STOP;
-            }
-
-            /* and insert it into the hash */
-            if (vrmr_hash_insert(ctx->conn_hash, ce) != 0) {
-                vrmr_error(-1, "Internal Error", "unable to insert into hash");
-                free_conntrack_entry(ce);
-                return NFCT_CB_STOP;
-            }
-
-            ce->cnt = 1;
-        }
     }
     return NFCT_CB_CONTINUE;
+}
+
+/* One connection per line:
+ * proto src_ip sp dst_ip dp state ts_packets ts_bytes tc_packets tc_bytes [helper]
+ * state is connecting, established or closing. */
+static int conn_parse_fixture_line(
+        char *line, struct vrmr_conntrack_api_entry *cae)
+{
+    char proto[16] = "", src[46] = "", dst[46] = "", state[16] = "";
+    char helper[30] = "";
+    unsigned int sp = 0, dp = 0;
+    unsigned long long ts_packets = 0, ts_bytes = 0;
+    unsigned long long tc_packets = 0, tc_bytes = 0;
+    struct in_addr addr;
+
+    int n = sscanf(line,
+            "%15s %45s %u %45s %u %15s %llu %llu %llu %llu %29s", proto, src,
+            &sp, dst, &dp, state, &ts_packets, &ts_bytes, &tc_packets,
+            &tc_bytes, helper);
+    if (n != 10 && n != 11)
+        return -1;
+    if (inet_pton(AF_INET, src, &addr) != 1 ||
+            inet_pton(AF_INET, dst, &addr) != 1 || sp > 65535 || dp > 65535)
+        return -1;
+
+    memset(cae, 0, sizeof(*cae));
+    if (strcmp(proto, "tcp") == 0)
+        cae->protocol = IPPROTO_TCP;
+    else if (strcmp(proto, "udp") == 0)
+        cae->protocol = IPPROTO_UDP;
+    else if (strcmp(proto, "icmp") == 0)
+        cae->protocol = IPPROTO_ICMP;
+    else
+        return -1;
+
+    if (strcmp(state, "connecting") == 0) {
+        cae->status = 0;
+        cae->tcp_state = TCP_CONNTRACK_SYN_SENT;
+    } else if (strcmp(state, "established") == 0) {
+        cae->status = IPS_SEEN_REPLY;
+        cae->tcp_state = TCP_CONNTRACK_ESTABLISHED;
+    } else if (strcmp(state, "closing") == 0) {
+        cae->status = IPS_SEEN_REPLY;
+        cae->tcp_state = TCP_CONNTRACK_FIN_WAIT;
+    } else {
+        return -1;
+    }
+
+    cae->family = AF_INET;
+    cae->sp = (uint16_t)sp;
+    cae->dp = (uint16_t)dp;
+    cae->alt_sp = (uint16_t)dp;
+    cae->alt_dp = (uint16_t)sp;
+    (void)strlcpy(cae->src_ip, src, sizeof(cae->src_ip));
+    (void)strlcpy(cae->dst_ip, dst, sizeof(cae->dst_ip));
+    (void)strlcpy(cae->orig_dst_ip, dst, sizeof(cae->orig_dst_ip));
+    cae->toserver_packets = ts_packets;
+    cae->toserver_bytes = ts_bytes;
+    cae->toclient_packets = tc_packets;
+    cae->toclient_bytes = tc_bytes;
+    if (n == 11)
+        (void)strlcpy(cae->helper, helper, sizeof(cae->helper));
+    return 0;
+}
+
+static int conn_fixture_load(const char *path, struct dump_cb_ctx *ctx)
+{
+    FILE *fp = fopen(path, "r");
+    char line[512] = "";
+    int line_no = 0;
+    int retval = 0;
+
+    if (fp == NULL) {
+        vrmr_error(-1, "Error", "opening conntrack fixture '%s' failed: %s",
+                path, strerror(errno));
+        return -1;
+    }
+
+    while (fgets(line, sizeof(line), fp) != NULL) {
+        char *p = line;
+        struct vrmr_conntrack_api_entry cae;
+
+        line_no++;
+        while (*p == ' ' || *p == '\t')
+            p++;
+        if (*p == '\0' || *p == '\n' || *p == '#')
+            continue;
+        if (conn_parse_fixture_line(p, &cae) < 0) {
+            vrmr_error(-1, "Error",
+                    "invalid conntrack fixture line %d in '%s'", line_no,
+                    path);
+            retval = -1;
+            break;
+        }
+        if (conn_process_api_entry(ctx, &cae) < 0) {
+            retval = -1;
+            break;
+        }
+    }
+    (void)fclose(fp);
+    return retval;
 }
 
 static int vrmr_conn_get_connections_api(struct vrmr_config *cnf,
@@ -776,6 +892,21 @@ static int vrmr_conn_get_connections_api(struct vrmr_config *cnf,
 
     int retval = 0;
 
+    struct dump_cb_ctx ctx = {
+            .cnf = cnf,
+            .serhash = serv_hash,
+            .zonehash = zone_hash,
+            .conn_dlist = conn_dlist,
+            .zonelist = zone_list,
+            .req = req,
+            .connstat_ptr = connstat_ptr,
+            .conn_hash = conn_hash,
+    };
+
+    const char *fixture = conn_fixture_path();
+    if (fixture != NULL)
+        return conn_fixture_load(fixture, &ctx);
+
     struct nf_conntrack *ct = nfct_new();
     if (ct == NULL) {
         vrmr_error(-1, "Error", "nfct_new failed");
@@ -788,17 +919,6 @@ static int vrmr_conn_get_connections_api(struct vrmr_config *cnf,
         nfct_destroy(ct);
         return -1;
     }
-
-    struct dump_cb_ctx ctx = {
-            .cnf = cnf,
-            .serhash = serv_hash,
-            .zonehash = zone_hash,
-            .conn_dlist = conn_dlist,
-            .zonelist = zone_list,
-            .req = req,
-            .connstat_ptr = connstat_ptr,
-            .conn_hash = conn_hash,
-    };
 
     nfct_callback_register(h, NFCT_T_ALL, dump_cb, &ctx);
     int ret = nfct_query(h, NFCT_Q_DUMP, ct);
@@ -963,6 +1083,56 @@ int vrmr_conn_count_connections_api(
     *tcp = 0;
     *udp = 0;
     *other = 0;
+
+    const char *fixture = conn_fixture_path();
+    if (fixture != NULL) {
+        FILE *fp = fopen(fixture, "r");
+        char line[512] = "";
+        int line_no = 0;
+        struct vrmr_conntrack_api_entry cae;
+        int fixture_err = 0;
+
+        if (fp == NULL) {
+            vrmr_error(-1, "Error",
+                    "opening conntrack fixture '%s' failed: %s", fixture,
+                    strerror(errno));
+            return -1;
+        }
+        while (fgets(line, sizeof(line), fp) != NULL) {
+            char *p = line;
+
+            line_no++;
+            while (*p == ' ' || *p == '\t')
+                p++;
+            if (*p == '\0' || *p == '\n' || *p == '#')
+                continue;
+            if (conn_parse_fixture_line(p, &cae) < 0) {
+                vrmr_error(-1, "Error",
+                        "invalid conntrack fixture line %d in '%s'", line_no,
+                        fixture);
+                fixture_err = 1;
+                break;
+            }
+            switch (cae.protocol) {
+                case IPPROTO_TCP:
+                    ctx.tcp++;
+                    break;
+                case IPPROTO_UDP:
+                    ctx.udp++;
+                    break;
+                default:
+                    ctx.other++;
+                    break;
+            }
+        }
+        (void)fclose(fp);
+        if (fixture_err)
+            return -1;
+        *tcp = ctx.tcp;
+        *udp = ctx.udp;
+        *other = ctx.other;
+        return 0;
+    }
 
     struct nf_conntrack *ct = nfct_new();
     if (ct == NULL) {
