@@ -1,11 +1,11 @@
 TUI tests
 
 conf-smoke starts the real vuurmuur_conf binary on a fixture tree inside a pty
-and checks the main menu at 80x24 and 175x50: the expected items are present,
+and checks the main menu at 80x24 and 120x45: the expected items are present,
 a canonical screen-grid snapshot matches, and q exits cleanly.
 
 conf-windows drives the real binary through each unique window/panel at both
-80x24 and 175x50, using a fresh fixture per case. Each screen or dialog gets a
+80x24 and 120x45, using a fresh fixture per case. Each screen or dialog gets a
 snapshot plus TAP assertions for the action it exercises:
 
   viewers       help, status list, about

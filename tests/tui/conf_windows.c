@@ -19,7 +19,7 @@
  ***************************************************************************/
 
 /* Per-window TUI tests: every unique window/panel and the confirm, input,
- * select and filter dialogs, at 80x24 and 175x50. Fresh fixture per case. */
+ * select and filter dialogs, at 80x24 and 120x45. Fresh fixture per case. */
 
 #include "config.h"
 
@@ -748,7 +748,7 @@ int main(void)
     static const struct {
         int cols;
         int rows;
-    } sizes[] = {{80, 24}, {175, 50}};
+    } sizes[] = {{80, 24}, {120, 45}};
     const char *tests_dir = getenv("abs_srcdir");
     const char *bin = getenv("VUURMUUR_CONF_BIN");
     const char *update_env = getenv("UPDATE");
