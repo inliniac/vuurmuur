@@ -29,6 +29,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "pty.h"
@@ -202,12 +203,53 @@ int tui_pty_exit_code(const struct tui_pty *pty)
     return -1;
 }
 
+static long pty_now_ms(void)
+{
+    struct timespec ts;
+
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+        return 0;
+    return (long)ts.tv_sec * 1000L + (long)(ts.tv_nsec / 1000000L);
+}
+
+/* Try to back out of the current screen with F10 until the application
+ * exits on its own. A clean exit matters for coverage builds: the profile
+ * runtime only flushes its counters during normal exit, while SIGTERM kills
+ * the process without writing them. */
+static void pty_graceful_quit(struct tui_pty *pty)
+{
+    static const char quit_key[] = "\x1b[21~";
+
+    for (int attempt = 0; attempt < 20 && !pty->reaped; attempt++) {
+        long deadline = pty_now_ms() + 250;
+        char drain[4096];
+
+        if (tui_pty_send(pty, quit_key, sizeof(quit_key) - 1) < 0)
+            break;
+        while (!pty->reaped && pty_now_ms() < deadline) {
+            ssize_t n = tui_pty_read(pty, drain, sizeof(drain), 10);
+
+            if (n < 0) {
+                (void)tui_pty_reap(pty);
+                break;
+            }
+            (void)tui_pty_reap(pty);
+        }
+    }
+}
+
 void tui_pty_close(struct tui_pty *pty)
 {
     int waited = 0;
 
     if (pty == NULL)
         return;
+
+    if (pty->pid > 0 && !pty->reaped) {
+        (void)tui_pty_reap(pty);
+        if (!pty->reaped)
+            pty_graceful_quit(pty);
+    }
 
     if (pty->pid > 0 && !pty->reaped) {
         (void)kill(pty->pid, SIGTERM);
