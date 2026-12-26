@@ -63,6 +63,7 @@ struct {
 
     /* hosts and groups */
     WINDOW *h_win;
+    WINDOW *h_sub;
     PANEL *h_panel[1];
     MENU *h_menu;
     ITEM **hostitems;
@@ -5930,8 +5931,10 @@ static void zones_blocklist_init(struct vrmr_blocklist *blocklist)
     vrmr_fatal_if_null(zonessec_ctx.h_panel[0]);
 
     set_menu_win(zonessec_ctx.h_menu, zonessec_ctx.h_win);
-    set_menu_sub(zonessec_ctx.h_menu,
-            derwin(zonessec_ctx.h_win, height - 6, width - 2, 3, 1));
+    zonessec_ctx.h_sub =
+            derwin(zonessec_ctx.h_win, height - 6, width - 2, 3, 1);
+    vrmr_fatal_if_null(zonessec_ctx.h_sub);
+    set_menu_sub(zonessec_ctx.h_menu, zonessec_ctx.h_sub);
     set_menu_format(zonessec_ctx.h_menu, height - 7, 1);
 
     mvwaddch(zonessec_ctx.h_win, 2, 0, ACS_LTEE);
@@ -5978,6 +5981,10 @@ static void zones_blocklist_destroy(void)
 
     unpost_menu(zonessec_ctx.h_menu);
     free_menu(zonessec_ctx.h_menu);
+    if (zonessec_ctx.h_sub != NULL) {
+        (void)ui_delwin(zonessec_ctx.h_sub);
+        zonessec_ctx.h_sub = NULL;
+    }
     for (i = 0; i < zonessec_ctx.host_n; ++i)
         free_item(zonessec_ctx.hostitems[i]);
     free(zonessec_ctx.hostitems);
