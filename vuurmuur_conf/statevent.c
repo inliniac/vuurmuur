@@ -601,8 +601,11 @@ static void se_conn_menu_layout(struct ui_view *view, struct ui_app *app,
     (void)area;
     getmaxyx(stdscr, maxy, maxx);
     if (ctx->have_geometry && ctx->last_maxy == maxy &&
-            ctx->last_maxx == maxx && ctx->win != NULL && ctx->menu != NULL)
+            ctx->last_maxx == maxx && ctx->win != NULL && ctx->menu != NULL) {
+        if (ctx->win->p != NULL)
+            (void)top_panel(ctx->win->p);
         return;
+    }
 
     se_menu_capture(ctx->menu, &ctx->sel_index, &ctx->has_sel);
     se_widgets_cleanup(&ctx->win, &ctx->menu);
@@ -1001,8 +1004,11 @@ static void se_log_menu_layout(struct ui_view *view, struct ui_app *app,
     (void)area;
     getmaxyx(stdscr, maxy, maxx);
     if (ctx->have_geometry && ctx->last_maxy == maxy &&
-            ctx->last_maxx == maxx && ctx->win != NULL && ctx->menu != NULL)
+            ctx->last_maxx == maxx && ctx->win != NULL && ctx->menu != NULL) {
+        if (ctx->win->p != NULL)
+            (void)top_panel(ctx->win->p);
         return;
+    }
 
     se_menu_capture(ctx->menu, &ctx->sel_index, &ctx->has_sel);
     se_widgets_cleanup(&ctx->win, &ctx->menu);
@@ -1377,8 +1383,11 @@ static void se_list_layout(struct ui_view *view, struct ui_app *app,
     (void)area;
     getmaxyx(stdscr, maxy, maxx);
     if (ctx->have_geometry && ctx->last_maxy == maxy &&
-            ctx->last_maxx == maxx && ctx->win != NULL && ctx->menu != NULL)
+            ctx->last_maxx == maxx && ctx->win != NULL && ctx->menu != NULL) {
+        if (ctx->win->p != NULL)
+            (void)top_panel(ctx->win->p);
         return;
+    }
 
     se_menu_capture(ctx->menu, &ctx->sel_index, &ctx->has_sel);
     se_widgets_cleanup(&ctx->win, &ctx->menu);

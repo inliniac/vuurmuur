@@ -1058,11 +1058,13 @@ static void logview_draw(struct ui_view *view, struct ui_app *app)
     unsigned int i = 0;
     int drawn_lines = 0;
 
-    (void)app;
     if (ctx == NULL)
         return;
 
-    logview_sync_bars(ctx);
+    /* While a dialog or menu is on top, leave the info bars hidden so their
+     * panels cannot be raised above the child modal's window. */
+    if (ui_app_top(app) == view)
+        logview_sync_bars(ctx);
 
     if (!ctx->control.print)
         return;
