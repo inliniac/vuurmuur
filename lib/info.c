@@ -336,13 +336,26 @@ char *vrmr_list_to_portopts(
     return (return_ptr);
 }
 
+static void portopts_rollback(struct vrmr_list *dlist, unsigned int orig_len)
+{
+    while (dlist->len > orig_len) {
+        if (vrmr_list_remove_bot(dlist) < 0)
+            break;
+    }
+}
+
 int vrmr_portopts_to_list(const char *opt, struct vrmr_list *dlist)
 {
     int done = 0, range = 0, o = 0, p = 0;
     char option_string[VRMR_MAX_OPTIONS_LENGTH] = "";
     struct vrmr_portdata *portrange_ptr = NULL;
+    unsigned int orig_len = 0;
 
     vrmr_debug(MEDIUM, "opt: '%s'", opt);
+
+    if (dlist == NULL)
+        return (-1);
+    orig_len = dlist->len;
 
     /* if the first char is a whitespace, bail out */
     if (opt[0] == ' ') {
@@ -364,6 +377,10 @@ int vrmr_portopts_to_list(const char *opt, struct vrmr_list *dlist)
                 option_string[p] = '\0';
                 done = 1;
             } else {
+                if (p >= (int)sizeof(option_string) - 1) {
+                    portopts_rollback(dlist, orig_len);
+                    return (-1);
+                }
                 option_string[p] = opt[o];
                 p++;
             }
@@ -374,6 +391,7 @@ int vrmr_portopts_to_list(const char *opt, struct vrmr_list *dlist)
                 if (!(portrange_ptr = malloc(sizeof(struct vrmr_portdata)))) {
                     vrmr_error(
                             -1, "Error", "malloc failed: %s", strerror(errno));
+                    portopts_rollback(dlist, orig_len);
                     return (-1);
                 }
                 portrange_ptr->protocol = -1;
@@ -392,6 +410,7 @@ int vrmr_portopts_to_list(const char *opt, struct vrmr_list *dlist)
                         vrmr_error(-1, "Error", "listenport must be 1-65535.");
 
                         free(portrange_ptr);
+                        portopts_rollback(dlist, orig_len);
                         return (-1);
                     }
                 } else {
@@ -400,6 +419,7 @@ int vrmr_portopts_to_list(const char *opt, struct vrmr_list *dlist)
                                 &portrange_ptr->dst_low,
                                 &portrange_ptr->dst_high) < 0) {
                         free(portrange_ptr);
+                        portopts_rollback(dlist, orig_len);
                         return (-1);
                     }
 
@@ -416,6 +436,7 @@ int vrmr_portopts_to_list(const char *opt, struct vrmr_list *dlist)
                     vrmr_error(
                             -1, "Internal Error", "appending to list failed");
                     free(portrange_ptr);
+                    portopts_rollback(dlist, orig_len);
                     return (-1);
                 }
                 done = 0;

@@ -328,6 +328,7 @@ int vrmr_blocklist_init_list(struct vrmr_ctx *vctx,
         if (vctx->rf->add(vctx->rule_backend, "blocklist", VRMR_TYPE_RULE) <
                 0) {
             vrmr_error(-1, "Internal Error", "rf->add() failed");
+            blocklist->load_failed = TRUE;
             return (-1);
         }
     }
@@ -370,6 +371,7 @@ int vrmr_blocklist_init_list(struct vrmr_ctx *vctx,
         if (vrmr_blocklist_add_one(zones, blocklist, load_ips, no_refcnt,
                     value) < 0) {
             vrmr_error(-1, "Error", "adding to the blocklist failed");
+            blocklist->load_failed = TRUE;
             return (-1);
         }
     }
@@ -378,6 +380,7 @@ int vrmr_blocklist_init_list(struct vrmr_ctx *vctx,
      * never read would simply stop being blocked */
     if (r < 0) {
         vrmr_error(-1, "Error", "reading the blocklist failed");
+        blocklist->load_failed = TRUE;
         return (-1);
     }
 
@@ -394,6 +397,12 @@ int vrmr_blocklist_save_list(struct vrmr_ctx *vctx,
     size_t len = 0;
 
     assert(blocklist);
+
+    if (blocklist->load_failed) {
+        vrmr_error(-1, "Error",
+                "refusing to overwrite a partially loaded blocklist");
+        return (-1);
+    }
 
     /* empty list, so clear all */
     if (blocklist->list.len == 0) {

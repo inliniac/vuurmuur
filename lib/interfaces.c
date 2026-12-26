@@ -155,7 +155,9 @@ void *vrmr_search_interface_by_ip(
         if (iface_ptr == NULL)
             continue;
 
-        if (strcmp(iface_ptr->ipv4.ipaddress, ip) == 0) {
+        if (strcmp(iface_ptr->ipv4.ipaddress, ip) == 0 ||
+                (iface_ptr->ipv6.ip6[0] != '\0' &&
+                        strcmp(iface_ptr->ipv6.ip6, ip) == 0)) {
             /* Found! */
             vrmr_debug(HIGH, "Interface with ip '%s' found!", ip);
 
@@ -719,6 +721,12 @@ int vrmr_new_interface(struct vrmr_ctx *vctx,
 
     assert(iface_name && interfaces);
 
+    if (vrmr_search_interface(interfaces, iface_name) != NULL) {
+        vrmr_error(-1, "Internal Error", "interface '%s' already exists",
+                iface_name);
+        return (-1);
+    }
+
     struct vrmr_interface *iface_ptr = vrmr_interface_malloc();
     if (iface_ptr == NULL) {
         vrmr_error(
@@ -730,16 +738,21 @@ int vrmr_new_interface(struct vrmr_ctx *vctx,
     (void)strlcpy(iface_ptr->name, iface_name, sizeof(iface_ptr->name));
 
     /* insert into the list (sorted) */
-    if (vrmr_insert_interface_list(interfaces, iface_ptr) < 0)
+    if (vrmr_insert_interface_list(interfaces, iface_ptr) < 0) {
+        vrmr_list_cleanup(&iface_ptr->ProtectList);
+        free(iface_ptr);
         return (-1);
+    }
 
+    int backend_added = 0;
     /* add to the backend */
     vrmr_debug(HIGH, "calling vctx->af->add for '%s'.", iface_name);
     result = vctx->af->add(vctx->ifac_backend, iface_name, VRMR_TYPE_INTERFACE);
     if (result < 0) {
         vrmr_error(-1, "Internal Error", "vctx->af->add() failed");
-        return (-1);
+        goto fail;
     }
+    backend_added = 1;
     vrmr_debug(HIGH, "calling vctx->af->add for '%s' success.", iface_name);
 
     /* set active */
@@ -747,7 +760,7 @@ int vrmr_new_interface(struct vrmr_ctx *vctx,
             iface_ptr->active ? "Yes" : "No", 1, VRMR_TYPE_INTERFACE);
     if (result < 0) {
         vrmr_error(-1, "Internal Error", "vctx->af->tell() failed");
-        return (-1);
+        goto fail;
     }
 
     /* set virtual */
@@ -755,68 +768,81 @@ int vrmr_new_interface(struct vrmr_ctx *vctx,
             iface_ptr->device_virtual ? "Yes" : "No", 1, VRMR_TYPE_INTERFACE);
     if (result < 0) {
         vrmr_error(-1, "Internal Error", "vctx->af->tell() failed");
-        return (-1);
+        goto fail;
     }
 
     /* interface protection options are 'on' by default */
     if (!(rule_ptr = rules_create_protect_rule(
                   "protect", iface_ptr->name, "source-routed-packets", NULL))) {
         vrmr_error(-1, "Internal Error", "rules_create_protect_rule() failed");
-        return (-1);
+        goto fail;
     }
     if (vrmr_list_append(&iface_ptr->ProtectList, rule_ptr) == NULL) {
         vrmr_error(-1, "Internal Error", "vrmr_list_append() failed");
-        return (-1);
+        goto fail;
     }
 
     if (!(rule_ptr = rules_create_protect_rule(
                   "protect", iface_ptr->name, "icmp-redirect", NULL))) {
         vrmr_error(-1, "Internal Error", "rules_create_protect_rule() failed");
-        return (-1);
+        goto fail;
     }
     if (vrmr_list_append(&iface_ptr->ProtectList, rule_ptr) == NULL) {
         vrmr_error(-1, "Internal Error", "vrmr_list_append() failed");
-        return (-1);
+        goto fail;
     }
 
     if (!(rule_ptr = rules_create_protect_rule(
                   "protect", iface_ptr->name, "send-redirect", NULL))) {
         vrmr_error(-1, "Internal Error", "rules_create_protect_rule() failed");
-        return (-1);
+        goto fail;
     }
     if (vrmr_list_append(&iface_ptr->ProtectList, rule_ptr) == NULL) {
         vrmr_error(-1, "Internal Error", "vrmr_list_append() failed");
-        return (-1);
+        goto fail;
     }
 
     if (!(rule_ptr = rules_create_protect_rule(
                   "protect", iface_ptr->name, "rp-filter", NULL))) {
         vrmr_error(-1, "Internal Error", "rules_create_protect_rule() failed");
-        return (-1);
+        goto fail;
     }
     if (vrmr_list_append(&iface_ptr->ProtectList, rule_ptr) == NULL) {
         vrmr_error(-1, "Internal Error", "vrmr_list_append() failed");
-        return (-1);
+        goto fail;
     }
 
     if (!(rule_ptr = rules_create_protect_rule(
                   "protect", iface_ptr->name, "log-martians", NULL))) {
         vrmr_error(-1, "Internal Error", "rules_create_protect_rule() failed");
-        return (-1);
+        goto fail;
     }
     if (vrmr_list_append(&iface_ptr->ProtectList, rule_ptr) == NULL) {
         vrmr_error(-1, "Internal Error", "vrmr_list_append() failed");
-        return (-1);
+        goto fail;
     }
 
     /* now let try to write this to the backend */
     if (vrmr_interfaces_save_rules(vctx, iface_ptr) < 0) {
         vrmr_error(
                 -1, "Internal Error", "interfaces_save_protectrules() failed");
-        return (-1);
+        goto fail;
     }
 
     return (0);
+fail:
+    if (backend_added)
+        (void)vctx->af->del(vctx->ifac_backend, iface_name, VRMR_TYPE_INTERFACE, 1);
+    for (struct vrmr_list_node *n = interfaces->list.top; n; n = n->next) {
+        if (n->data == iface_ptr) {
+            (void)vrmr_list_remove_node(&interfaces->list, n);
+            break;
+        }
+    }
+    vrmr_list_cleanup(&iface_ptr->ProtectList);
+    free(iface_ptr);
+    return (-1);
+
 }
 
 /*  vrmr_delete_interface

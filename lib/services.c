@@ -742,15 +742,29 @@ int vrmr_new_service(struct vrmr_ctx *vctx, struct vrmr_services *services,
     vrmr_debug(MEDIUM, "calling sf->add for '%s'.", name);
 
     /* add to the backend */
+    int backend_added = 0;
     int result = vctx->sf->add(vctx->serv_backend, name, sertype);
-    /* set active and broadcast */
-    result |= vctx->sf->tell(vctx->serv_backend, ser_ptr->name, "ACTIVE",
-            ser_ptr->active ? "Yes" : "No", 1, VRMR_TYPE_SERVICE);
-    result |= vctx->sf->tell(vctx->serv_backend, ser_ptr->name, "BROADCAST",
-            ser_ptr->broadcast ? "Yes" : "No", 1, VRMR_TYPE_SERVICE);
+    if (result == 0) {
+        backend_added = 1;
+        /* set active and broadcast */
+        result |= vctx->sf->tell(vctx->serv_backend, ser_ptr->name, "ACTIVE",
+                ser_ptr->active ? "Yes" : "No", 1, VRMR_TYPE_SERVICE);
+        result |= vctx->sf->tell(vctx->serv_backend, ser_ptr->name, "BROADCAST",
+                ser_ptr->broadcast ? "Yes" : "No", 1, VRMR_TYPE_SERVICE);
+    }
 
     if (result != 0) {
-        vrmr_error(-1, "Internal Error", "sf->tell() failed");
+        vrmr_error(-1, "Internal Error", "sf->add()/tell() failed");
+        if (backend_added)
+            (void)vctx->sf->del(vctx->serv_backend, name, sertype, 1);
+        for (struct vrmr_list_node *n = services->list.top; n;
+                n = n->next) {
+            if (n->data == ser_ptr) {
+                (void)vrmr_list_remove_node(&services->list, n);
+                break;
+            }
+        }
+        vrmr_service_free(ser_ptr);
         return (-1);
     }
 

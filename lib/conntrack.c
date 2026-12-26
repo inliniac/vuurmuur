@@ -356,6 +356,7 @@ static int conn_data_to_entry(const struct vrmr_conntrack_api_entry *cae,
         ce->dst_port = cae->dp;
     else
         ce->dst_port = cae->alt_sp;
+    ce->orig_dst_port = cae->dp;
 
     ce->protocol = cae->protocol;
     ce->src_port = cae->sp;

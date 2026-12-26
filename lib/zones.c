@@ -566,6 +566,14 @@ int vrmr_delete_zone(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
         return (-1);
     }
 
+    /* delete the zone from the backend first: refcounts must stay intact
+     * if the backend refuses the deletion */
+    if (vctx->zf->del(vctx->zone_backend, zonename, type, 1) < 0) {
+        vrmr_error(-1, "Internal Error", "zone '%s' could not be deleted",
+                zonename);
+        return (-1);
+    }
+
     /* if the zone to delete is a group, decrease the refcnt_group of all
      * members */
     if (zone_ptr->type == VRMR_TYPE_GROUP) {
@@ -589,13 +597,6 @@ int vrmr_delete_zone(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
 
             iface_ptr->refcnt_network--;
         }
-    }
-
-    /* delete the zone from the backend */
-    if (vctx->zf->del(vctx->zone_backend, zonename, type, 1) < 0) {
-        vrmr_error(-1, "Internal Error", "zone '%s' could not be deleted",
-                zonename);
-        return (-1);
     }
 
     /* find its position in the list */
@@ -632,6 +633,7 @@ int vrmr_new_zone(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
 {
     struct vrmr_zone *zone_ptr = NULL;
     size_t dotcount = 0, i = 0, x = 0;
+    struct vrmr_list_node *d_node = NULL;
     char parent_str[VRMR_MAX_NET_ZONE] = "";
 
     assert(zonename && zones);
@@ -740,21 +742,35 @@ int vrmr_new_zone(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
     }
 
     /* add the zone to the backend */
+    int backend_added = 0;
     if (vctx->zf->add(vctx->zone_backend, zonename, zonetype) < 0) {
         vrmr_error(-1, "Error", "Add to backend failed");
-        return (-1);
+        goto fail;
     }
+    backend_added = 1;
 
     /* set active */
     if (vctx->zf->tell(vctx->zone_backend, zonename, "ACTIVE",
                 zone_ptr->active ? "Yes" : "No", 1, zonetype) < 0) {
         vrmr_error(-1, "Error", "Tell backend failed");
-        return (-1);
+        goto fail;
     }
 
     vrmr_info("Info", "new zone '%s' succesfully added to the backend.",
             zonename);
     return (0);
+
+fail:
+    if (backend_added)
+        (void)vctx->zf->del(vctx->zone_backend, zonename, zonetype, 1);
+    for (d_node = zones->list.top; d_node; d_node = d_node->next) {
+        if (d_node->data == zone_ptr) {
+            (void)vrmr_list_remove_node(&zones->list, d_node);
+            break;
+        }
+    }
+    vrmr_zone_free(zone_ptr);
+    return (-1);
 }
 
 /*

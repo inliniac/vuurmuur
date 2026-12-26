@@ -633,6 +633,8 @@ struct vrmr_blocklist {
     struct vrmr_list list;
 
     char old_blocklistfile_used;
+    /* set when the last load failed and the in-memory list is partial */
+    char load_failed;
 };
 
 struct vrmr_ipv4_data {
@@ -1056,6 +1058,7 @@ struct vrmr_conntrack_entry {
     struct vrmr_zone *to;
     char dst_ip[46];
     char orig_dst_ip[46]; /* ip before nat correction */
+    int orig_dst_port;    /* original dst port before nat correction */
 
     /* counter */
     int cnt;

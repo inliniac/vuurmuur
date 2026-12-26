@@ -21,6 +21,29 @@
 #include "textdir.h"
 #include "textdir_plugin.h"
 
+#include <fcntl.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+
+#ifndef RENAME_NOREPLACE
+#define RENAME_NOREPLACE (1 << 0)
+#endif
+
+static int rename_textdir_noreplace(const char *oldpath, const char *newpath)
+{
+#ifdef SYS_renameat2
+    int r = (int)syscall(SYS_renameat2, AT_FDCWD, oldpath, AT_FDCWD, newpath,
+            RENAME_NOREPLACE);
+    if (r == 0 || (errno != ENOSYS && errno != EINVAL))
+        return r;
+#endif
+    if (access(newpath, F_OK) == 0) {
+        errno = EEXIST;
+        return (-1);
+    }
+    return rename(oldpath, newpath);
+}
+
 /*  get_filelocation
 
     get the file location of the 'name' with type 'type'.
@@ -989,7 +1012,7 @@ int rename_textdir(void *backend, const char *name, const char *newname,
             return (-1);
         }
 
-        result = rename(old_file_location, new_file_location);
+        result = rename_textdir_noreplace(old_file_location, new_file_location);
         if (result != 0) {
             vrmr_error(-1, "Error", "renaming '%s' to '%s' failed: %s", name,
                     newname, strerror(errno));
@@ -1018,7 +1041,7 @@ int rename_textdir(void *backend, const char *name, const char *newname,
             return (-1);
         }
 
-        result = rename(old_file_location, new_file_location);
+        result = rename_textdir_noreplace(old_file_location, new_file_location);
         if (result != 0) {
             vrmr_error(-1, "Error", "renaming '%s' to '%s' failed: %s", name,
                     newname, strerror(errno));
@@ -1040,7 +1063,7 @@ int rename_textdir(void *backend, const char *name, const char *newname,
         }
         vrmr_debug(HIGH, "newpath: '%s'.", newpath);
 
-        result = rename(oldpath, newpath);
+        result = rename_textdir_noreplace(oldpath, newpath);
         /* first free the mem */
         free(oldpath);
         free(newpath);
@@ -1064,7 +1087,7 @@ int rename_textdir(void *backend, const char *name, const char *newname,
             return (-1);
         }
 
-        result = rename(oldpath, newpath);
+        result = rename_textdir_noreplace(oldpath, newpath);
         /* first free the mem */
         free(oldpath);
         free(newpath);
