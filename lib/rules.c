@@ -1975,6 +1975,41 @@ void *vrmr_search_rule(
     return (NULL);
 }
 
+/*
+ * Copy the value of a string option into dst. Both `name=value` and
+ * `name="value"` are accepted; the surrounding quotes are optional, matching
+ * the numeric options. Quotes inside the value are kept as they are.
+ */
+static void copy_option_string_value(const char *curopt, size_t name_len,
+        char *dst, size_t dst_size, size_t max_len)
+{
+    const size_t curopt_len = strlen(curopt);
+    size_t start = name_len + 1; /* skip the keyword and '=' */
+    size_t end = curopt_len;
+    size_t len = 0;
+
+    if (start > curopt_len)
+        start = curopt_len;
+
+    if (start < end && curopt[start] == '\"') {
+        start++;
+        if (end > start && curopt[end - 1] == '\"')
+            end--;
+    }
+
+    if (end > start)
+        len = end - start;
+
+    if (len > dst_size - 1)
+        len = dst_size - 1;
+    if (len > max_len)
+        len = max_len;
+
+    if (len > 0)
+        memcpy(dst, curopt + start, len);
+    dst[len] = '\0';
+}
+
 static int parse_option(const char *curopt, struct vrmr_rule_options *op)
 {
     const size_t curopt_len = strlen(curopt);
@@ -2078,11 +2113,8 @@ static int parse_option(const char *curopt, struct vrmr_rule_options *op)
     else if (strncmp(curopt, "int", 3) == 0) {
         vrmr_debug(MEDIUM, "int (old for in_int) option.");
 
-        for (p = 0, o = strlen("int") + 2;
-                p < sizeof(op->in_int) - 1 && o < curopt_len - 1; o++, p++) {
-            op->in_int[p] = curopt[o];
-        }
-        op->in_int[p] = '\0';
+        copy_option_string_value(curopt, strlen("int"), op->in_int,
+                sizeof(op->in_int), sizeof(op->in_int) - 1);
 
         vrmr_debug(MEDIUM, "in_int: '%s'.", op->in_int);
     }
@@ -2090,11 +2122,8 @@ static int parse_option(const char *curopt, struct vrmr_rule_options *op)
     else if (strncmp(curopt, "in_int", 6) == 0) {
         vrmr_debug(MEDIUM, "in_int option.");
 
-        for (p = 0, o = strlen("in_int") + 2;
-                p < sizeof(op->in_int) - 1 && o < curopt_len - 1; o++, p++) {
-            op->in_int[p] = curopt[o];
-        }
-        op->in_int[p] = '\0';
+        copy_option_string_value(curopt, strlen("in_int"), op->in_int,
+                sizeof(op->in_int), sizeof(op->in_int) - 1);
 
         vrmr_debug(MEDIUM, "in_int: '%s'.", op->in_int);
     }
@@ -2102,11 +2131,8 @@ static int parse_option(const char *curopt, struct vrmr_rule_options *op)
     else if (strncmp(curopt, "out_int", 7) == 0) {
         vrmr_debug(MEDIUM, "out_int option.");
 
-        for (p = 0, o = strlen("out_int") + 2;
-                p < sizeof(op->out_int) - 1 && o < curopt_len - 1; o++, p++) {
-            op->out_int[p] = curopt[o];
-        }
-        op->out_int[p] = '\0';
+        copy_option_string_value(curopt, strlen("out_int"), op->out_int,
+                sizeof(op->out_int), sizeof(op->out_int) - 1);
 
         vrmr_debug(MEDIUM, "out_int: '%s'.", op->out_int);
     }
@@ -2114,11 +2140,8 @@ static int parse_option(const char *curopt, struct vrmr_rule_options *op)
     else if (strncmp(curopt, "via_int", 7) == 0) {
         vrmr_debug(MEDIUM, "via_int option.");
 
-        for (p = 0, o = strlen("via_int") + 2;
-                p < sizeof(op->via_int) - 1 && o < curopt_len - 1; o++, p++) {
-            op->via_int[p] = curopt[o];
-        }
-        op->via_int[p] = '\0';
+        copy_option_string_value(curopt, strlen("via_int"), op->via_int,
+                sizeof(op->via_int), sizeof(op->via_int) - 1);
 
         vrmr_debug(MEDIUM, "via_int: '%s'.", op->via_int);
     }
@@ -2184,23 +2207,16 @@ static int parse_option(const char *curopt, struct vrmr_rule_options *op)
     else if (strncmp(curopt, "comment", strlen("comment")) == 0) {
         vrmr_debug(MEDIUM, "comment.");
 
-        for (p = 0, o = strlen("comment") + 2;
-                o < curopt_len - 1 && p < sizeof(op->comment) - 1; o++, p++) {
-            op->comment[p] = curopt[o];
-        }
-        op->comment[p] = '\0';
+        copy_option_string_value(curopt, strlen("comment"), op->comment,
+                sizeof(op->comment), sizeof(op->comment) - 1);
         op->rule_comment = 1;
     }
     /* logprefix, max 29 characters long. */
     else if (strncmp(curopt, "logprefix", strlen("logprefix")) == 0) {
         vrmr_debug(MEDIUM, "logprefix.");
 
-        for (p = 0, o = strlen("logprefix") + 2;
-                p < 12 && o < curopt_len - 1 && p < sizeof(op->logprefix) - 1;
-                o++, p++) {
-            op->logprefix[p] = curopt[o];
-        }
-        op->logprefix[p] = '\0';
+        copy_option_string_value(curopt, strlen("logprefix"), op->logprefix,
+                sizeof(op->logprefix), 12);
 
         if (strlen(op->logprefix) > 14) {
             // TODO: not disable, but truncate */
@@ -2286,11 +2302,8 @@ static int parse_option(const char *curopt, struct vrmr_rule_options *op)
     else if (strncmp(curopt, "chain", strlen("chain")) == 0) {
         vrmr_debug(HIGH, "chain.");
 
-        for (p = 0, o = strlen("chain") + 2;
-                o < curopt_len - 1 && p < sizeof(op->chain) - 1; o++, p++) {
-            op->chain[p] = curopt[o];
-        }
-        op->chain[p] = '\0';
+        copy_option_string_value(curopt, strlen("chain"), op->chain,
+                sizeof(op->chain), sizeof(op->chain) - 1);
     }
     /* nfqueuenum */
     else if (strncmp(curopt, "nfqueuenum", strlen("nfqueuenum")) == 0) {

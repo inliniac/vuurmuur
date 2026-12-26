@@ -105,17 +105,7 @@ static void check_burst(struct vrmr_rule_options *opt, const char *what)
 static void check_in_int(struct vrmr_rule_options *opt, const char *what)
 {
     (void)what;
-    (void)tap_str_eq("options: in_int needs quoting", opt->in_int, "eth0");
-}
-
-static void check_in_int_broken(struct vrmr_rule_options *opt, const char *what)
-{
-    (void)what;
-    /* the value is read from two characters past the key, so an unquoted eth0
-     * arrives as th: exact, because a loose predicate here also passes on "",
-     * "t" and "th0" */
-    (void)tap_str_eq("options: unquoted in_int loses two characters",
-            opt->in_int, "th");
+    (void)tap_str_eq("options: in_int value", opt->in_int, "eth0");
 }
 
 /* read_options splits on commas outside quotes, so an unquoted list value is
@@ -320,6 +310,196 @@ static void check_multiple(struct vrmr_rule_options *opt, const char *what)
     (void)tap_str_eq("options: combined in_int", opt->in_int, "eth0");
 }
 
+enum string_option_field {
+    STRING_OPT_IN_INT,
+    STRING_OPT_OUT_INT,
+    STRING_OPT_VIA_INT,
+    STRING_OPT_COMMENT,
+    STRING_OPT_LOGPREFIX,
+    STRING_OPT_CHAIN,
+};
+
+static const char *string_option_value(
+        struct vrmr_rule_options *opt, enum string_option_field field)
+{
+    switch (field) {
+        case STRING_OPT_IN_INT:
+            return opt->in_int;
+        case STRING_OPT_OUT_INT:
+            return opt->out_int;
+        case STRING_OPT_VIA_INT:
+            return opt->via_int;
+        case STRING_OPT_COMMENT:
+            return opt->comment;
+        case STRING_OPT_LOGPREFIX:
+            return opt->logprefix;
+        case STRING_OPT_CHAIN:
+            return opt->chain;
+    }
+    return "";
+}
+
+static const struct {
+    const char *optstr;
+    const char *action;
+    enum string_option_field field;
+    const char *value;
+    const char *assembled;
+} string_option_cases[] = {
+        {"int=eth0", "accept", STRING_OPT_IN_INT, "eth0",
+                "options in_int=\"eth0\""},
+        {"int=\"eth0\"", "accept", STRING_OPT_IN_INT, "eth0",
+                "options in_int=\"eth0\""},
+        {"in_int=eth0", "accept", STRING_OPT_IN_INT, "eth0",
+                "options in_int=\"eth0\""},
+        {"in_int=\"eth0\"", "accept", STRING_OPT_IN_INT, "eth0",
+                "options in_int=\"eth0\""},
+        {"in_int=e1", "accept", STRING_OPT_IN_INT, "e1",
+                "options in_int=\"e1\""},
+        {"in_int=\"e1\"", "accept", STRING_OPT_IN_INT, "e1",
+                "options in_int=\"e1\""},
+        {"out_int=eth1", "snat", STRING_OPT_OUT_INT, "eth1",
+                "options out_int=\"eth1\""},
+        {"out_int=\"eth1\"", "snat", STRING_OPT_OUT_INT, "eth1",
+                "options out_int=\"eth1\""},
+        {"via_int=eth0", "bounce", STRING_OPT_VIA_INT, "eth0",
+                "options via_int=\"eth0\""},
+        {"via_int=\"eth0\"", "bounce", STRING_OPT_VIA_INT, "eth0",
+                "options via_int=\"eth0\""},
+        {"comment=hello world", "accept", STRING_OPT_COMMENT,
+                "hello world", "options comment=\"hello world\""},
+        {"comment=\"hello world\"", "accept", STRING_OPT_COMMENT,
+                "hello world", "options comment=\"hello world\""},
+        {"logprefix=test", "log", STRING_OPT_LOGPREFIX, "test",
+                "options logprefix=\"test\""},
+        {"logprefix=\"test\"", "log", STRING_OPT_LOGPREFIX, "test",
+                "options logprefix=\"test\""},
+        {"chain=custom1", "chain", STRING_OPT_CHAIN, "custom1",
+                "options chain=\"custom1\""},
+        {"chain=\"custom1\"", "chain", STRING_OPT_CHAIN, "custom1",
+                "options chain=\"custom1\""},
+};
+
+static void test_string_option_roundtrip(void)
+{
+    size_t i = 0;
+
+    for (i = 0; i < sizeof(string_option_cases) /
+                    sizeof(string_option_cases[0]);
+            i++) {
+        const char *optstr = string_option_cases[i].optstr;
+        char desc[160] = "";
+        struct vrmr_rule_options *opt = vrmr_test_opt_new();
+        struct vrmr_rule_options *again = NULL;
+        char *assembled = NULL;
+
+        if (opt == NULL)
+            continue;
+
+        (void)snprintf(desc, sizeof(desc), "string option parse: %s",
+                optstr);
+        (void)tap_int_eq(desc, vrmr_test_opt_read(opt, optstr), 0);
+
+        (void)snprintf(desc, sizeof(desc), "string option value: %s",
+                optstr);
+        (void)tap_str_eq(desc,
+                string_option_value(opt, string_option_cases[i].field),
+                string_option_cases[i].value);
+
+        assembled = vrmr_rules_assemble_options_string(
+                opt, string_option_cases[i].action);
+        (void)snprintf(desc, sizeof(desc), "string option assemble: %s",
+                optstr);
+        tap_non_null(desc, assembled);
+        if (assembled != NULL) {
+            const char *valuestr = assembled;
+
+            (void)snprintf(desc, sizeof(desc),
+                    "string option assembled: %s", optstr);
+            (void)tap_str_eq(desc, assembled,
+                    string_option_cases[i].assembled);
+
+            if (strncmp(valuestr, "options ", 8) == 0)
+                valuestr += 8;
+
+            again = vrmr_test_opt_new();
+            if (again != NULL) {
+                (void)snprintf(desc, sizeof(desc),
+                        "string option reparse: %s", optstr);
+                (void)tap_int_eq(
+                        desc, vrmr_test_opt_read(again, valuestr), 0);
+                (void)snprintf(desc, sizeof(desc),
+                        "string option reparsed: %s", optstr);
+                (void)tap_str_eq(desc, string_option_value(again,
+                        string_option_cases[i].field),
+                        string_option_cases[i].value);
+                vrmr_rules_free_options(again);
+            }
+            free(assembled);
+        }
+
+        vrmr_rules_free_options(opt);
+    }
+}
+
+static void test_string_option_rule_roundtrip(void)
+{
+    size_t i = 0;
+
+    for (i = 0; i < sizeof(string_option_cases) /
+                    sizeof(string_option_cases[0]);
+            i++) {
+        const char *optstr = string_option_cases[i].optstr;
+        char desc[160] = "";
+        char line[256] = "";
+        char *assembled = NULL;
+        struct vrmr_rule *rule = NULL;
+        struct vrmr_rule *again = NULL;
+
+        (void)snprintf(line, sizeof(line),
+                "%s service http from lan to dmz options %s",
+                string_option_cases[i].action, optstr);
+
+        (void)snprintf(desc, sizeof(desc), "rule option parse: %s", optstr);
+        rule = vrmr_test_rule_parse(line);
+        tap_non_null(desc, rule);
+        if (rule == NULL)
+            continue;
+
+        (void)snprintf(desc, sizeof(desc), "rule option value: %s", optstr);
+        tap_non_null(desc, rule->opt);
+        if (rule->opt != NULL)
+            (void)tap_str_eq(desc,
+                    string_option_value(
+                            rule->opt, string_option_cases[i].field),
+                    string_option_cases[i].value);
+
+        assembled = vrmr_rules_assemble_rule(rule);
+        (void)snprintf(desc, sizeof(desc), "rule option assemble: %s", optstr);
+        tap_non_null(desc, assembled);
+        if (assembled != NULL) {
+            (void)snprintf(desc, sizeof(desc),
+                    "rule option reparse: %s", optstr);
+            again = vrmr_test_rule_parse(assembled);
+            tap_non_null(desc, again);
+            if (again != NULL) {
+                (void)snprintf(desc, sizeof(desc),
+                        "rule option reparsed: %s", optstr);
+                tap_non_null(desc, again->opt);
+                if (again->opt != NULL)
+                    (void)tap_str_eq(desc,
+                            string_option_value(again->opt,
+                                    string_option_cases[i].field),
+                            string_option_cases[i].value);
+                vrmr_test_rule_free(again);
+            }
+            free(assembled);
+        }
+
+        vrmr_test_rule_free(rule);
+    }
+}
+
 static void test_options(void)
 {
     with_options("", 0, check_empty, "options: empty string parses");
@@ -333,7 +513,7 @@ static void test_options(void)
             "options: unknown limit unit is refused");
     with_options("burst=30", 0, check_burst, "options: burst parses");
     with_options("in_int=\"eth0\"", 0, check_in_int, "options: in_int parses");
-    with_options("in_int=eth0", 0, check_in_int_broken,
+    with_options("in_int=eth0", 0, check_in_int,
             "options: unquoted in_int parses");
     with_options("out_int=\"eth1\",via_int=\"ppp0\"", 0, check_out_via_int,
             "options: interface pair parses");
@@ -424,6 +604,8 @@ int main(void)
 
     test_options();
     test_partial_failure();
+    test_string_option_roundtrip();
+    test_string_option_rule_roundtrip();
 
     vrmr_test_teardown();
 
