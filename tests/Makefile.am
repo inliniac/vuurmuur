@@ -124,6 +124,12 @@ unit_ipaddr_LDADD = $(LIBVUURMUUR_LDADD)
 
 check_PROGRAMS += unit/ipaddr
 
+unit_range_strcpy_SOURCES = unit/range_strcpy.c lib/tap.c lib/tap.h \
+	lib/vrmr_test.c lib/vrmr_test.h
+unit_range_strcpy_LDADD = $(LIBVUURMUUR_LDADD)
+
+check_PROGRAMS += unit/range-strcpy
+
 # a backend that stops answering, so the short read cannot pass as end of file
 unit_blocklist_read_SOURCES = unit/blocklist_read.c lib/tap.c lib/tap.h \
 	lib/vrmr_test.c lib/vrmr_test.h
@@ -146,9 +152,9 @@ AM_TESTS_ENVIRONMENT = abs_srcdir="$(abs_srcdir)"; export abs_srcdir; \
 
 TESTS = unit/rules-parse unit/rules-options unit/lineread unit/ifstats \
 	unit/markers unit/exec-status unit/configfile unit/env unit/port-range \
-	unit/devicename unit/ipaddr unit/blocklist-read unit/proc unit/logrecord \
-	unit/lognames unit/linkedlist unit/conntrack tui/conf-smoke \
-	tui/conf-windows script/script-cli \
+	unit/devicename unit/ipaddr unit/range-strcpy unit/blocklist-read \
+	unit/proc unit/logrecord unit/lognames unit/linkedlist unit/conntrack \
+	tui/conf-smoke tui/conf-windows script/script-cli \
 	gen/ruleset.sh gen/help-coverage.sh
 
 EXTRA_DIST = DESIGN.md unit/README tui/README script/README gen/ruleset.sh gen/help-coverage.sh \
