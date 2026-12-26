@@ -6,7 +6,7 @@
 ||            Services   | Active          Protocol helper                    ||
 |+-----------------------|  Yes                                               ||
 ||-http                  |                                                    ||
-||                       | Broadcast                                          ||
+|| https                 | Broadcast                                          ||
 ||                       |  No                                                ||
 ||                       |                                                    ||
 ||                       | Comment                                            ||

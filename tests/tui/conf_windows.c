@@ -66,6 +66,8 @@ static void case_viewers(struct tui_session *s, const char *tests_dir,
             "startup warns about username override");
     (void)tui_session_raw_contains(s, "VUURMUUR_HOSTNAME",
             "startup warns about hostname override");
+    (void)tui_session_raw_contains(s, "VUURMUUR_CONNTRACK_FIXTURE",
+            "startup warns about conntrack fixture override");
 
     tui_session_send(s, TUI_F12);
     (void)tui_session_expect(s, "Help", "help window opens");
@@ -99,8 +101,10 @@ static void case_logview(struct tui_session *s, const char *tests_dir,
 
     tui_session_send(s, "f");
     (void)tui_session_expect(s, "Enter filter", "log filter dialog opens");
+    tui_session_send(s, "DROP");
+    tui_session_quiet(s);
     SNAP("log-filter");
-    tui_session_send(s, "DROP\r\r");
+    tui_session_send(s, "\r\r");
     (void)tui_session_expect(s, "Active filter", "log filter applies");
     (void)tui_session_wait_absent(s, "ACCEPT", 3000);
     (void)tui_session_absolutely_not_contains(
@@ -651,16 +655,6 @@ static void case_rules(struct tui_session *s, const char *tests_dir, int update)
             "service  from", "incomplete rule was not saved");
 }
 
-static void dismiss_popups(struct tui_session *s)
-{
-    for (int i = 0; i < 8; i++) {
-        if (!tui_session_contains(s, "Press any key to continue..."))
-            break;
-        tui_session_send(s, TUI_ENTER);
-        tui_session_quiet(s);
-    }
-}
-
 static void case_status(struct tui_session *s, const char *tests_dir,
         int update)
 {
@@ -668,10 +662,6 @@ static void case_status(struct tui_session *s, const char *tests_dir,
     (void)tests_dir;
     tui_session_send(s, "s");
     (void)tui_session_expect(s, "Status Section", "status section opens");
-    /* The first status update queries conntrack; without kernel conntrack
-     * access an error popup covers the lower half of the status panel. */
-    (void)tui_session_wait(s, "Press any key to continue...", 1500);
-    dismiss_popups(s);
     (void)tui_session_expect(s, "Hostname", "status hostname label visible");
     (void)tui_session_expect(s, "Uptime", "status uptime label visible");
     (void)tui_session_expect(s, "Load", "status load label visible");
@@ -697,17 +687,12 @@ static void case_connections(struct tui_session *s, const char *tests_dir,
     (void)tests_dir;
     tui_session_send(s, "c");
     (void)tui_session_expect(s, "Connections", "connections section opens");
-    /* Conntrack access is environment-dependent: some hosts show an error
-     * popup before the panel, others render the empty panel directly. */
-    for (int k = 0; k < 3; k++) {
-        if (!tui_session_wait(s, "Press any key to continue...", 500))
-            break;
-        tui_session_send(s, TUI_ENTER);
-        (void)tui_session_wait_absent(
-                s, "Press any key to continue...", 2000);
-        tui_session_quiet(s);
-    }
-    (void)tui_session_expect(s, "Connections", "connections panel visible");
+    (void)tui_session_expect(s, "3: https", "connections panel groups flows");
+    (void)tui_session_expect(s, "home.lan", "connections panel shows zone name");
+    (void)tui_session_expect(s, "pc1.dmznet.dmz",
+            "connections panel shows host name");
+    (void)tui_session_absolutely_not_contains(
+            s, "Press any key to continue...", "connections has no error popup");
     SNAP("connections-panel");
 }
 

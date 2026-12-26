@@ -168,6 +168,8 @@ EXTRA_DIST = DESIGN.md unit/README tui/README gen/ruleset.sh gen/help-coverage.s
 	tui/cases/common/etc/vuurmuur/plugins/textdir.conf \
 	tui/cases/common/etc/state/interfaces/lan.conf \
 	tui/cases/common/etc/state/interfaces/dmz.conf \
+	tui/cases/common/etc/state/services/https \
+	tui/cases/common/connections.fixture \
 	$(wildcard tui/cases/common/etc/state/rules/*) \
 	$(wildcard tui/cases/common/etc/state/zones/*/*.config) \
 	$(wildcard tui/cases/common/etc/state/zones/*/networks/*/*.config) \

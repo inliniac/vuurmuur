@@ -46,9 +46,14 @@ zone/network for delete dialogs) with sandbox log files copied from
 tests/tui/cases/common/log, a sandbox datadir (help/vuurmuur.hlp and an empty
 scripts dir) and an empty run dir. Test-only seams keep it deterministic:
 VUURMUUR_SYSCONFDIR, VUURMUUR_DATADIR, VUURMUUR_TRUSTED_UID=auto,
-VUURMUUR_RUNDIR, VUURMUUR_HOSTNAME and VUURMUUR_TEST_USERNAME. The terminal
-uses TERM=xterm and LC_ALL=C. Every active test-only override emits a warning
-at startup. No root, firewall, or daemons are needed.
+VUURMUUR_RUNDIR, VUURMUUR_HOSTNAME, VUURMUUR_TEST_USERNAME and
+VUURMUUR_CONNTRACK_FIXTURE. The conntrack fixture is a line-oriented table
+(proto src_ip sport dst_ip dport state ts_pkts ts_bytes tc_pkts tc_bytes
+[helper], with state connecting/established/closing) so the connections panel
+renders deterministic rows instead of an empty panel; it is copied to
+$SB/connections.fixture. The terminal uses TERM=xterm and LC_ALL=C. Every
+active test-only override emits a warning at startup. No root, firewall, or
+daemons are needed.
 
 Snapshots live in tests/tui/screens/<name>-<cols>x<rows>.screen as the rendered
 text grid: ACS line-drawing is mapped to +-|, colours/attributes are dropped,

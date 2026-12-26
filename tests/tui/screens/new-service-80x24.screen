@@ -6,7 +6,7 @@
 ||            Services            |                                            |
 |+--------------------------------+                                            |
 ||-http                           |                                            |
-||              +----------------- New Service ----------------+               |
+|| https        +----------------- New Service ----------------+               |
 ||              |                                              |               |
 ||              |   Please enter the name of the new service   |               |
 ||              |                                              |               |

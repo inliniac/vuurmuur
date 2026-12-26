@@ -17,7 +17,7 @@
 |                                          |                                              |                                           |
 |                                          |   Enter filter (leave empty for no filter)   |                                           |
 |                                          |                                              |                                           |
-|                                          |   >                                 <        |                                           |
+|                                          |   > DROP                            <        |                                           |
 |                                          |                                              |                                           |
 |                                          |     [ ]  show lines that don't match         |                                           |
 |                                          |                                              |                                           |

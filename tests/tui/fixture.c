@@ -265,6 +265,8 @@ int tui_fixture_create(struct tui_fixture *fx, const char *tests_dir)
     char path[PATH_MAX];
     char help_src[PATH_MAX];
     char log_src[PATH_MAX];
+    char conn_src[PATH_MAX];
+    char conn_dst[PATH_MAX];
     char help_dir[PATH_MAX];
     char scripts_dir[PATH_MAX];
     char log_dir[PATH_MAX];
@@ -316,7 +318,15 @@ int tui_fixture_create(struct tui_fixture *fx, const char *tests_dir)
             copy_tree(log_src, log_dir, fx->root) < 0)
         goto err;
 
+    if (path_join(conn_src, sizeof(conn_src), tests_dir,
+                "tui/cases/common/connections.fixture") < 0 ||
+            path_join(conn_dst, sizeof(conn_dst), fx->root,
+                    "connections.fixture") < 0 ||
+            copy_file(conn_src, conn_dst, fx->root) < 0)
+        goto err;
+
     if (setenv("VUURMUUR_SYSCONFDIR", fx->root, 1) != 0 ||
+            setenv("VUURMUUR_CONNTRACK_FIXTURE", conn_dst, 1) != 0 ||
             setenv("VUURMUUR_DATADIR", datadir, 1) != 0 ||
             setenv("VUURMUUR_TRUSTED_UID", "auto", 1) != 0 ||
             setenv("VUURMUUR_RUNDIR", run_dir, 1) != 0 ||
@@ -341,6 +351,7 @@ void tui_fixture_destroy(struct tui_fixture *fx)
         return;
 
     unsetenv("VUURMUUR_SYSCONFDIR");
+    unsetenv("VUURMUUR_CONNTRACK_FIXTURE");
     unsetenv("VUURMUUR_DATADIR");
     unsetenv("VUURMUUR_TRUSTED_UID");
     unsetenv("VUURMUUR_RUNDIR");
