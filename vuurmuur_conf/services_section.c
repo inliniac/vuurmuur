@@ -20,50 +20,19 @@
 
 #include "main.h"
 
-struct {
-    PANEL *panel[1];
-    WINDOW *win;
-    MENU *menu;
-    ITEM **items;
-    ITEM *top, *bot;
-    PANEL *panel_top[1];
-    PANEL *panel_bot[1];
-    WINDOW *win_top;
-    WINDOW *win_bot;
+static void field_capture_text(FIELD *field, char *dst, size_t dstlen)
+{
+    const char *buf = NULL;
 
-    int sl_xre; /**< x right edge */
-    int sl_yle; /**< y lower edge */
-    unsigned int list_items;
-
-    struct edit {
-        WINDOW *win;
-        PANEL *panel[1];
-
-        FIELD **fields;
-        size_t n_fields;
-        FORM *form;
-
-        /* portrange list */
-        MENU *menu;
-        ITEM **items;
-        size_t n_items;
-        ITEM *top, *bot;
-        PANEL *panel_top[1];
-        PANEL *panel_bot[1];
-        WINDOW *win_top;
-        WINDOW *win_bot;
-
-        struct vrmr_list item_list;
-        struct vrmr_list item_number_list;
-
-        int se_xre; /**< x right edge */
-        int se_yle; /**< y lower edge */
-    } edit_service;
-
-    struct edit edit_service_port;
-
-    char comment[512];
-} sersec_ctx;
+    if (dst == NULL || dstlen == 0)
+        return;
+    dst[0] = '\0';
+    if (field == NULL)
+        return;
+    buf = field_buffer(field, 0);
+    if (buf != NULL)
+        (void)strlcpy(dst, buf, dstlen);
+}
 
 /*  edit_serv_portranges_new_validate
 
@@ -232,9 +201,24 @@ static int edit_serv_portranges_new_validate(struct vrmr_ctx *vctx,
     return (0);
 }
 
-struct {
+struct tcpudp_ctx {
+    struct vrmr_portdata *port_ptr;
     FIELD *src_lo_fld, *src_hi_fld, *dst_lo_fld, *dst_hi_fld;
-} portrange_tcpudp_ctx;
+    FIELD *prev;
+    FIELD **fields;
+    FORM *form;
+    WINDOW *win;
+    WINDOW *sub;
+    PANEL *panel;
+    int starty, startx;
+    int sub_y, sub_x;
+    int retval;
+    char field_buf[4][8];
+    int cur_idx;
+    int cur_off;
+    int built_rows;
+    int built_cols;
+};
 
 static int parse_port_field(FIELD *fld, int allow_zero, int *out)
 {
@@ -315,241 +299,641 @@ static int validate_portdata_fields(const struct vrmr_portdata *p)
     return (0);
 }
 
-static int edit_tcpudp(struct vrmr_portdata *port_ptr)
+static void tcpudp_cleanup(struct tcpudp_ctx *ctx)
 {
-    WINDOW *win;
-    PANEL *panel;
-    FIELD **fields;
-    FORM *form;
-    int height, width, startx = 0, starty = 0, max_height, max_width, rows,
-                       cols, quit = 0, accepted = 0, canceled = 0;
-    int field_num = 0;
+    int i = 0;
+
+    if (ctx->form != NULL) {
+        (void)unpost_form(ctx->form);
+        (void)free_form(ctx->form);
+        ctx->form = NULL;
+    }
+    if (ctx->fields != NULL) {
+        for (i = 0; i < 4; i++) {
+            if (ctx->fields[i] != NULL)
+                (void)free_field(ctx->fields[i]);
+        }
+        free(ctx->fields);
+        ctx->fields = NULL;
+        ctx->src_lo_fld = NULL;
+        ctx->src_hi_fld = NULL;
+        ctx->dst_lo_fld = NULL;
+        ctx->dst_hi_fld = NULL;
+    }
+    if (ctx->sub != NULL) {
+        (void)ui_delwin(ctx->sub);
+        ctx->sub = NULL;
+    }
+    if (ctx->panel != NULL) {
+        (void)del_panel(ctx->panel);
+        ctx->panel = NULL;
+    }
+    if (ctx->win != NULL) {
+        (void)ui_delwin(ctx->win);
+        ctx->win = NULL;
+    }
+}
+
+static void tcpudp_capture(struct tcpudp_ctx *ctx)
+{
+    int i = 0;
+    FIELD *cur = NULL;
+
+    if (ctx->form != NULL)
+        form_driver_wrap(ctx->form, REQ_VALIDATION);
+    for (i = 0; i < 4; i++)
+        field_capture_text(
+                ctx->fields[i], ctx->field_buf[i], sizeof(ctx->field_buf[i]));
+    ctx->cur_idx = -1;
+    ctx->cur_off = -1;
+    if (ctx->form == NULL)
+        return;
+    pos_form_cursor(ctx->form);
+    cur = current_field(ctx->form);
+    if (cur == NULL)
+        return;
+    for (i = 0; i < 4; i++) {
+        if (ctx->fields[i] == cur) {
+            ctx->cur_idx = i;
+            break;
+        }
+    }
+    if (ctx->cur_idx >= 0 && ctx->sub != NULL) {
+        int frows = 0, fcols = 0, frow = 0, fcol = 0, off = 0, nbuf = 0;
+        if (field_info(cur, &frows, &fcols, &frow, &fcol, &off, &nbuf) ==
+                E_OK) {
+            int wx = getcurx(ctx->sub);
+            ctx->cur_off = wx - fcol;
+            if (ctx->cur_off < 0)
+                ctx->cur_off = 0;
+            if (ctx->cur_off > fcols)
+                ctx->cur_off = fcols;
+        }
+    }
+}
+
+static void tcpudp_build(struct tcpudp_ctx *ctx, int height, int width,
+        int starty, int startx, bool rebuild)
+{
+    struct vrmr_portdata *port_ptr = ctx->port_ptr;
     char port_str[6] = ""; /* 5 (65535) + \0 = 6 */
-
-    /* safety */
-    vrmr_fatal_if_null(port_ptr);
-
-    /* clear */
-    memset(&portrange_tcpudp_ctx, 0, sizeof(portrange_tcpudp_ctx));
-
-    /* set window dimentions */
-    height = 8;
-    width = 44;
-    getmaxyx(stdscr, max_height, max_width);
-    /* place in the center of the screen */
-    starty = (max_height - height) / 2;
-    startx = (max_width - width) / 2;
+    int field_num = 0;
+    int rows = 0, cols = 0;
+    int x = 0;
 
     vrmr_debug(LOW,
             "max_height %d height %d, max_width %d width %d starty %d startx "
             "%d",
-            max_height, height, max_width, width, starty, startx);
+            getmaxy(stdscr), height, getmaxx(stdscr), width, starty, startx);
 
-    /* create window and panel */
     if (port_ptr->protocol == 6)
-        win = create_newwin(height, width, starty, startx,
+        ctx->win = create_newwin(height, width, starty, startx,
                 gettext("TCP Portrange"), vccnf.color_win);
     else
-        win = create_newwin(height, width, starty, startx,
+        ctx->win = create_newwin(height, width, starty, startx,
                 gettext("UDP Portrange"), vccnf.color_win);
-    vrmr_fatal_if_null(win);
-    panel = new_panel(win);
-    vrmr_fatal_if_null(panel);
-    keypad(win, TRUE);
+    vrmr_fatal_if_null(ctx->win);
+    ctx->panel = new_panel(ctx->win);
+    vrmr_fatal_if_null(ctx->panel);
+    keypad(ctx->win, TRUE);
 
-    fields = (FIELD **)calloc(4 + 1, sizeof(FIELD *));
-    vrmr_fatal_alloc("calloc", fields);
+    ctx->fields = (FIELD **)calloc(4 + 1, sizeof(FIELD *));
+    vrmr_fatal_alloc("calloc", ctx->fields);
 
-    portrange_tcpudp_ctx.src_lo_fld =
-            (fields[field_num++] = new_field_wrap(1, 5, 3, 3, 0, 0));
-    if (port_ptr->src_low > 0 && port_ptr->src_low <= 65535) {
+    ctx->src_lo_fld = (ctx->fields[field_num++] =
+                               new_field_wrap(1, 5, 3, 3, 0, 0));
+    if (rebuild) {
+        set_field_buffer_wrap(ctx->src_lo_fld, 0, ctx->field_buf[0]);
+    } else if (port_ptr->src_low > 0 && port_ptr->src_low <= 65535) {
         snprintf(port_str, sizeof(port_str), "%d", port_ptr->src_low);
-        set_field_buffer_wrap(portrange_tcpudp_ctx.src_lo_fld, 0, port_str);
+        set_field_buffer_wrap(ctx->src_lo_fld, 0, port_str);
     }
 
-    portrange_tcpudp_ctx.src_hi_fld =
-            (fields[field_num++] = new_field_wrap(1, 5, 3, 11, 0, 0));
-    if (port_ptr->src_high > 0 && port_ptr->src_high <= 65535) {
+    ctx->src_hi_fld = (ctx->fields[field_num++] =
+                               new_field_wrap(1, 5, 3, 11, 0, 0));
+    if (rebuild) {
+        set_field_buffer_wrap(ctx->src_hi_fld, 0, ctx->field_buf[1]);
+    } else if (port_ptr->src_high > 0 && port_ptr->src_high <= 65535) {
         snprintf(port_str, sizeof(port_str), "%d", port_ptr->src_high);
-        set_field_buffer_wrap(portrange_tcpudp_ctx.src_hi_fld, 0, port_str);
+        set_field_buffer_wrap(ctx->src_hi_fld, 0, port_str);
     }
 
-    portrange_tcpudp_ctx.dst_lo_fld =
-            (fields[field_num++] = new_field_wrap(1, 5, 3, 24, 0, 0));
-    if (port_ptr->dst_low > 0 && port_ptr->dst_low <= 65535) {
+    ctx->dst_lo_fld = (ctx->fields[field_num++] =
+                               new_field_wrap(1, 5, 3, 24, 0, 0));
+    if (rebuild) {
+        set_field_buffer_wrap(ctx->dst_lo_fld, 0, ctx->field_buf[2]);
+    } else if (port_ptr->dst_low > 0 && port_ptr->dst_low <= 65535) {
         snprintf(port_str, sizeof(port_str), "%d", port_ptr->dst_low);
-        set_field_buffer_wrap(portrange_tcpudp_ctx.dst_lo_fld, 0, port_str);
+        set_field_buffer_wrap(ctx->dst_lo_fld, 0, port_str);
     }
 
-    portrange_tcpudp_ctx.dst_hi_fld =
-            (fields[field_num++] = new_field_wrap(1, 5, 3, 32, 0, 0));
-    if (port_ptr->dst_high > 0 && port_ptr->dst_high <= 65535) {
+    ctx->dst_hi_fld = (ctx->fields[field_num++] =
+                               new_field_wrap(1, 5, 3, 32, 0, 0));
+    if (rebuild) {
+        set_field_buffer_wrap(ctx->dst_hi_fld, 0, ctx->field_buf[3]);
+    } else if (port_ptr->dst_high > 0 && port_ptr->dst_high <= 65535) {
         snprintf(port_str, sizeof(port_str), "%d", port_ptr->dst_high);
-        set_field_buffer_wrap(portrange_tcpudp_ctx.dst_hi_fld, 0, port_str);
+        set_field_buffer_wrap(ctx->dst_hi_fld, 0, port_str);
     }
     vrmr_fatal_if(field_num != 4);
 
     for (int i = 0; i < 4; i++) {
-        set_field_back(fields[i], vccnf.color_win_rev);
-        field_opts_off(fields[i], O_AUTOSKIP);
-        set_field_status(fields[i], FALSE);
+        set_field_back(ctx->fields[i], vccnf.color_win_rev);
+        field_opts_off(ctx->fields[i], O_AUTOSKIP);
+        set_field_status(ctx->fields[i], FALSE);
     }
 
     /* create form */
-    form = new_form(fields);
-    vrmr_fatal_if_null(form);
-    int x = scale_form(form, &rows, &cols);
+    ctx->form = new_form(ctx->fields);
+    vrmr_fatal_if_null(ctx->form);
+    x = scale_form(ctx->form, &rows, &cols);
     vrmr_fatal_if(x != E_OK);
     vrmr_debug(NONE, "rows %d cols %d", rows, cols);
-    x = set_form_win(form, win);
+    x = set_form_win(ctx->form, ctx->win);
     vrmr_fatal_if(x != E_OK);
-    WINDOW *der_win = derwin(win, rows, cols, 1, 2);
-    vrmr_fatal_if_null(der_win);
-    x = set_form_sub(form, der_win);
+    ctx->sub = derwin(ctx->win, rows, cols, ctx->sub_y, ctx->sub_x);
+    vrmr_fatal_if_null(ctx->sub);
+    x = set_form_sub(ctx->form, ctx->sub);
     vrmr_fatal_if(x != E_OK);
-    x = post_form(form);
+    x = post_form(ctx->form);
     vrmr_fatal_if(x != E_OK);
 
-    mvwprintw(win, 2, 5, gettext("Source"));
-    mvwprintw(win, 3, 5, gettext("Low"));
-    mvwprintw(win, 3, 13, gettext("High"));
-    mvwprintw(win, 4, 21, "->");
-    mvwprintw(win, 2, 26, gettext("Destination"));
-    mvwprintw(win, 3, 26, gettext("Low"));
-    mvwprintw(win, 3, 34, gettext("High"));
+    mvwprintw(ctx->win, 2, 5, gettext("Source"));
+    mvwprintw(ctx->win, 3, 5, gettext("Low"));
+    mvwprintw(ctx->win, 3, 13, gettext("High"));
+    mvwprintw(ctx->win, 4, 21, "->");
+    mvwprintw(ctx->win, 2, 26, gettext("Destination"));
+    mvwprintw(ctx->win, 3, 26, gettext("Low"));
+    mvwprintw(ctx->win, 3, 34, gettext("High"));
 
-    pos_form_cursor(form);
-
-    /* go to the 3rd field, so we focus on dst_low */
-    form_driver_wrap(form, REQ_NEXT_FIELD);
-    form_driver_wrap(form, REQ_NEXT_FIELD);
-
-    FIELD *cur = current_field(form);
-    FIELD *prev = NULL;
-
-    update_panels();
-    doupdate();
-
-    while (quit == 0) {
-        draw_field_active_mark(
-                cur, prev, win, form, vccnf.color_win_mark | A_BOLD);
-
-        if (cur == portrange_tcpudp_ctx.src_lo_fld)
-            status_print(status_win, gettext("Enter a portnumber (1-65535)."));
-        else if (cur == portrange_tcpudp_ctx.src_hi_fld)
-            status_print(
-                    status_win, gettext("Enter a portnumber (1-65535). This is "
-                                        "the high-end of the range."));
-        else if (cur == portrange_tcpudp_ctx.dst_lo_fld)
-            status_print(status_win, gettext("Enter a portnumber (1-65535)."));
-        else if (cur == portrange_tcpudp_ctx.dst_hi_fld)
-            status_print(
-                    status_win, gettext("Enter a portnumber (1-65535). This is "
-                                        "the high-end of the range."));
-
-        int ch = wgetch(win);
-        if (ch == 27 || ch == 'q' || ch == 'Q') {
-            canceled = 1;
-            break;
-        }
-        if (ch == KEY_F(10)) {
-            form_driver_wrap(form, REQ_VALIDATION);
-            accepted = 1;
-            break;
-        }
-        if ((ch == 10 || ch == KEY_ENTER) &&
-                cur == portrange_tcpudp_ctx.dst_hi_fld) {
-            form_driver_wrap(form, REQ_VALIDATION);
-            accepted = 1;
-            break;
-        }
-        int not_defined = !(nav_field_simpletext(form, ch));
-        if (not_defined) {
-            switch (ch) {
-                case KEY_DOWN:
-                case 10: // enter
-                case 9:  // tab
-
-                    form_driver_wrap(form, REQ_NEXT_FIELD);
-                    form_driver_wrap(form, REQ_END_LINE);
-                    break;
-                case KEY_UP:
-                    // Go to previous field
-                    form_driver_wrap(form, REQ_PREV_FIELD);
-                    form_driver_wrap(form, REQ_END_LINE);
-                    break;
-
-                case KEY_BACKSPACE:
-                    if (form_driver_wrap(form, REQ_PREV_CHAR) == E_OK)
-                        form_driver_wrap(form, REQ_DEL_CHAR);
-                    break;
-
-                case 127:
-                case KEY_DC:
-                    form_driver_wrap(form, REQ_DEL_CHAR);
-                    break;
-
-                case KEY_F(12):
-                case 'h':
-                case 'H':
-                case '?':
-                    print_help(":[VUURMUUR:SERVICE:EDIT:PORTRANGE:TCPUDP]:");
-                    break;
-
-                default:
-                    // If this is a normal character, it gets printed
-                    form_driver_wrap(form, ch);
-                    break;
+    if (rebuild) {
+        if (ctx->cur_idx >= 0 && ctx->cur_idx < 4) {
+            (void)set_current_field(ctx->form, ctx->fields[ctx->cur_idx]);
+            if (ctx->cur_off > 0) {
+                int k = 0;
+                form_driver_wrap(ctx->form, REQ_BEG_LINE);
+                for (k = 0; k < ctx->cur_off; k++)
+                    form_driver_wrap(ctx->form, REQ_NEXT_CHAR);
             }
         }
+    } else {
+        pos_form_cursor(ctx->form);
 
-        /* set current field to prev */
-        prev = cur;
-        cur = current_field(form);
-
-        /* draw and set cursor */
-        wrefresh(win);
-        pos_form_cursor(form);
+        /* go to the 3rd field, so we focus on dst_low */
+        form_driver_wrap(ctx->form, REQ_NEXT_FIELD);
+        form_driver_wrap(ctx->form, REQ_NEXT_FIELD);
     }
 
-    int retval = 0;
-    struct vrmr_portdata tmp = *port_ptr;
+    ctx->prev = NULL;
+    ctx->starty = starty;
+    ctx->startx = startx;
+}
 
-    if (accepted && !canceled) {
-        form_driver_wrap(form, REQ_VALIDATION);
-        if (parse_port_field(portrange_tcpudp_ctx.src_lo_fld, 1,
-                    &tmp.src_low) < 0 ||
-                parse_port_field(portrange_tcpudp_ctx.src_hi_fld, 1,
-                        &tmp.src_high) < 0 ||
-                parse_port_field(portrange_tcpudp_ctx.dst_lo_fld, 0,
-                        &tmp.dst_low) < 0 ||
-                parse_port_field(portrange_tcpudp_ctx.dst_hi_fld, 1,
-                        &tmp.dst_high) < 0) {
-            vrmr_error(-1, VR_ERR,
-                    gettext("one of the ports is not a valid number."));
-            retval = -1;
-        } else if (validate_portdata_fields(&tmp) < 0) {
-            retval = -1;
-        } else {
-            *port_ptr = tmp;
-            retval = 1;
+static void tcpudp_layout(struct ui_view *view, struct ui_app *app,
+        struct ui_rect area)
+{
+    struct tcpudp_ctx *ctx = view->ctx;
+    int height = 8, width = 44;
+    int max_height = 0, max_width = 0;
+    int starty = 0, startx = 0;
+
+    (void)app;
+    (void)area;
+    getmaxyx(stdscr, max_height, max_width);
+    starty = (max_height - height) / 2;
+    startx = (max_width - width) / 2;
+    if (starty < 0)
+        starty = 0;
+    if (startx < 0)
+        startx = 0;
+
+    if (ctx->win == NULL) {
+        ctx->sub_y = 1;
+        ctx->sub_x = 2;
+        tcpudp_build(ctx, height, width, starty, startx, false);
+    } else if (max_height != ctx->built_rows ||
+               max_width != ctx->built_cols || starty != ctx->starty ||
+               startx != ctx->startx) {
+        tcpudp_capture(ctx);
+        tcpudp_cleanup(ctx);
+        ctx->sub_y = 1;
+        ctx->sub_x = 2;
+        tcpudp_build(ctx, height, width, starty, startx, true);
+    }
+    ctx->built_rows = max_height;
+    ctx->built_cols = max_width;
+}
+
+static void tcpudp_draw(struct ui_view *view, struct ui_app *app)
+{
+    struct tcpudp_ctx *ctx = view->ctx;
+    FIELD *cur = NULL;
+
+    if (ctx->form == NULL || ctx->win == NULL)
+        return;
+    cur = current_field(ctx->form);
+    if (cur == NULL)
+        return;
+    draw_field_active_mark(
+            cur, ctx->prev, ctx->win, ctx->form, vccnf.color_win_mark | A_BOLD);
+    ctx->prev = cur;
+
+    if (cur == ctx->src_lo_fld)
+        ui_shell_set_status(app, "%s",
+                gettext("Enter a portnumber (1-65535)."));
+    else if (cur == ctx->src_hi_fld)
+        ui_shell_set_status(app, "%s",
+                gettext("Enter a portnumber (1-65535). This is the high-end "
+                        "of the range."));
+    else if (cur == ctx->dst_lo_fld)
+        ui_shell_set_status(app, "%s",
+                gettext("Enter a portnumber (1-65535)."));
+    else if (cur == ctx->dst_hi_fld)
+        ui_shell_set_status(app, "%s",
+                gettext("Enter a portnumber (1-65535). This is the high-end "
+                        "of the range."));
+}
+
+static void tcpudp_accept(struct tcpudp_ctx *ctx)
+{
+    struct vrmr_portdata tmp = *ctx->port_ptr;
+
+    form_driver_wrap(ctx->form, REQ_VALIDATION);
+    if (parse_port_field(ctx->src_lo_fld, 1, &tmp.src_low) < 0 ||
+            parse_port_field(ctx->src_hi_fld, 1, &tmp.src_high) < 0 ||
+            parse_port_field(ctx->dst_lo_fld, 0, &tmp.dst_low) < 0 ||
+            parse_port_field(ctx->dst_hi_fld, 1, &tmp.dst_high) < 0) {
+        vrmr_error(-1, VR_ERR,
+                gettext("one of the ports is not a valid number."));
+        ctx->retval = -1;
+    } else if (validate_portdata_fields(&tmp) < 0) {
+        ctx->retval = -1;
+    } else {
+        *ctx->port_ptr = tmp;
+        ctx->retval = 1;
+    }
+}
+
+static int tcpudp_key(struct ui_view *view, struct ui_app *app, int ch)
+{
+    struct tcpudp_ctx *ctx = view->ctx;
+    FIELD *cur = NULL;
+    int not_defined = 0;
+
+    (void)app;
+    if (ctx->form == NULL)
+        return 0;
+    if (ch == KEY_RESIZE)
+        return 0;
+    cur = current_field(ctx->form);
+    if (cur == NULL)
+        return 0;
+
+    if (ch == 27 || ch == 'q' || ch == 'Q') {
+        ctx->retval = 0;
+        view->result = 0;
+        view->done = true;
+        return 0;
+    }
+    if (ch == KEY_F(10)) {
+        tcpudp_accept(ctx);
+        view->result = ctx->retval;
+        view->done = true;
+        return 0;
+    }
+    if ((ch == 10 || ch == KEY_ENTER) && cur == ctx->dst_hi_fld) {
+        tcpudp_accept(ctx);
+        view->result = ctx->retval;
+        view->done = true;
+        return 0;
+    }
+
+    not_defined = !(nav_field_simpletext(ctx->form, ch));
+    if (not_defined) {
+        switch (ch) {
+            case KEY_DOWN:
+            case 10: // enter
+            case 9:  // tab
+                form_driver_wrap(ctx->form, REQ_NEXT_FIELD);
+                form_driver_wrap(ctx->form, REQ_END_LINE);
+                break;
+            case KEY_UP:
+                // Go to previous field
+                form_driver_wrap(ctx->form, REQ_PREV_FIELD);
+                form_driver_wrap(ctx->form, REQ_END_LINE);
+                break;
+
+            case KEY_BACKSPACE:
+                if (form_driver_wrap(ctx->form, REQ_PREV_CHAR) == E_OK)
+                    form_driver_wrap(ctx->form, REQ_DEL_CHAR);
+                break;
+
+            case 127:
+            case KEY_DC:
+                form_driver_wrap(ctx->form, REQ_DEL_CHAR);
+                break;
+
+            case KEY_F(12):
+            case 'h':
+            case 'H':
+            case '?':
+                print_help(":[VUURMUUR:SERVICE:EDIT:PORTRANGE:TCPUDP]:");
+                break;
+
+            default:
+                // If this is a normal character, it gets printed
+                form_driver_wrap(ctx->form, ch);
+                break;
         }
     }
-
-    /* cleanup */
-    unpost_form(form);
-    free_form(form);
-    for (int i = 0; i < 4; i++) {
-        free_field(fields[i]);
-    }
-    free(fields);
-    del_panel(panel);
-    destroy_win(win);
-    status_print(status_win, gettext("Ready."));
-    update_panels();
-    doupdate();
-    return (retval);
+    return 0;
 }
+
+static void tcpudp_cursor(struct ui_view *view, struct ui_app *app)
+{
+    struct tcpudp_ctx *ctx = view->ctx;
+
+    (void)app;
+    if (ctx->form != NULL)
+        pos_form_cursor(ctx->form);
+}
+
+static WINDOW *tcpudp_focus(struct ui_view *view)
+{
+    struct tcpudp_ctx *ctx = view->ctx;
+
+    return ctx->win;
+}
+
+static void tcpudp_destroy(struct ui_view *view)
+{
+    struct tcpudp_ctx *ctx = view->ctx;
+
+    if (ctx != NULL)
+        tcpudp_cleanup(ctx);
+}
+
+static const struct ui_view_ops tcpudp_ops = {
+    .name = "tcpudp-portrange",
+    .layout = tcpudp_layout,
+    .draw = tcpudp_draw,
+    .key = tcpudp_key,
+    .cursor = tcpudp_cursor,
+    .focus_win = tcpudp_focus,
+    .destroy = tcpudp_destroy,
+};
+
+static int edit_tcpudp(struct vrmr_portdata *port_ptr)
+{
+    struct ui_app *app = ui_app_current();
+    struct tcpudp_ctx ctx;
+    struct ui_view *view = NULL;
+
+    /* safety */
+    vrmr_fatal_if_null(port_ptr);
+    if (app == NULL || !app->initialized)
+        return 0;
+
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.port_ptr = port_ptr;
+    view = ui_view_new(&tcpudp_ops, &ctx, UI_LAYER_MODAL);
+    (void)ui_app_modal_run(app, view);
+    tcpudp_cleanup(&ctx);
+    ui_shell_set_status(app, "%s", gettext("Ready."));
+    return (ctx.retval);
+}
+
+struct icmp_choose_ctx {
+    bool is_code;
+    int icmp_type;
+    char **names;
+    char **descs;
+    size_t n_items;
+    ITEM **items;
+    MENU *menu;
+    WINDOW *win;
+    WINDOW *sub;
+    PANEL *panel;
+    int selected;
+    int retval;
+    int built_rows;
+    int built_cols;
+};
+
+static void icmp_choose_cleanup_widgets(struct icmp_choose_ctx *ctx)
+{
+    size_t i = 0;
+
+    if (ctx->menu != NULL) {
+        (void)unpost_menu(ctx->menu);
+        (void)free_menu(ctx->menu);
+        ctx->menu = NULL;
+    }
+    if (ctx->items != NULL) {
+        for (i = 0; i < ctx->n_items; ++i) {
+            if (ctx->items[i] != NULL)
+                (void)free_item(ctx->items[i]);
+        }
+        free(ctx->items);
+        ctx->items = NULL;
+    }
+    if (ctx->sub != NULL) {
+        (void)ui_delwin(ctx->sub);
+        ctx->sub = NULL;
+    }
+    if (ctx->panel != NULL) {
+        (void)del_panel(ctx->panel);
+        ctx->panel = NULL;
+    }
+    if (ctx->win != NULL) {
+        (void)ui_delwin(ctx->win);
+        ctx->win = NULL;
+    }
+}
+
+static void icmp_choose_free_data(struct icmp_choose_ctx *ctx)
+{
+    size_t i = 0;
+
+    if (ctx->names != NULL) {
+        for (i = 0; i < ctx->n_items; ++i)
+            free(ctx->names[i]);
+        free(ctx->names);
+        ctx->names = NULL;
+    }
+    if (ctx->descs != NULL) {
+        for (i = 0; i < ctx->n_items; ++i)
+            free(ctx->descs[i]);
+        free(ctx->descs);
+        ctx->descs = NULL;
+    }
+}
+
+static void icmp_choose_layout(struct ui_view *view, struct ui_app *app,
+        struct ui_rect area)
+{
+    struct icmp_choose_ctx *ctx = view->ctx;
+    int height = 0, width = 0, max_height = 0, max_width = 0;
+    int startx = 0, starty = 0, sub_h = 0;
+    const char *title = NULL;
+    chtype bg = 0;
+    size_t i = 0;
+
+    (void)app;
+    (void)area;
+    getmaxyx(stdscr, max_height, max_width);
+    if (ctx->win != NULL && max_height == ctx->built_rows &&
+            max_width == ctx->built_cols)
+        return;
+
+    if (ctx->menu != NULL) {
+        ITEM *cur = current_item(ctx->menu);
+        if (cur != NULL) {
+            int idx = item_index(cur);
+            if (idx >= 0 && (size_t)idx < ctx->n_items)
+                ctx->selected = idx;
+        }
+    }
+    icmp_choose_cleanup_widgets(ctx);
+
+    getmaxyx(stdscr, max_height, max_width);
+    height = (int)ctx->n_items + 4;
+    if (height > (max_height - 6))
+        height = max_height - 6;
+    if (height < 2)
+        height = 2;
+    width = 32 + 8 + 2;
+    startx = (max_width - width) / 2;
+    starty = (max_height - height) / 2;
+    if (startx < 0)
+        startx = 0;
+    if (starty < 0)
+        starty = 0;
+
+    ctx->items = (ITEM **)calloc(ctx->n_items + 1, sizeof(ITEM *));
+    vrmr_fatal_alloc("calloc", ctx->items);
+    for (i = 0; i < ctx->n_items; i++) {
+        ctx->items[i] = new_item(ctx->names[i], ctx->descs[i]);
+        vrmr_fatal_if_null(ctx->items[i]);
+    }
+    ctx->items[ctx->n_items] = (ITEM *)NULL;
+
+    ctx->menu = new_menu((ITEM **)ctx->items);
+    vrmr_fatal_if_null(ctx->menu);
+
+    ctx->win = newwin(height, width, starty, startx);
+    vrmr_fatal_if_null(ctx->win);
+    bg = ctx->is_code ? vccnf.color_win_rev : vccnf.color_win;
+    (void)wbkgd(ctx->win, bg);
+    keypad(ctx->win, TRUE);
+    (void)box(ctx->win, 0, 0);
+    title = ctx->is_code ? gettext("ICMP Codes") : gettext("ICMP Types");
+    print_in_middle(ctx->win, 1, 0, width, title, bg);
+    ctx->panel = new_panel(ctx->win);
+    vrmr_fatal_if_null(ctx->panel);
+
+    set_menu_win(ctx->menu, ctx->win);
+    sub_h = height - 4;
+    if (sub_h < 1)
+        sub_h = 1;
+    ctx->sub = derwin(ctx->win, sub_h, width - 2, 3, 1);
+    vrmr_fatal_if_null(ctx->sub);
+    set_menu_sub(ctx->menu, ctx->sub);
+    set_menu_format(ctx->menu, sub_h, 1);
+
+    mvwaddch(ctx->win, 2, 0, ACS_LTEE);
+    mvwhline(ctx->win, 2, 1, ACS_HLINE, width - 2);
+    mvwaddch(ctx->win, 2, width - 1, ACS_RTEE);
+
+    set_menu_back(ctx->menu,
+            ctx->is_code ? vccnf.color_win_rev : vccnf.color_win);
+    set_menu_fore(ctx->menu,
+            ctx->is_code ? vccnf.color_win : vccnf.color_win_rev);
+    post_menu(ctx->menu);
+    if (ctx->n_items > 0) {
+        if (ctx->selected < 0 || (size_t)ctx->selected >= ctx->n_items)
+            ctx->selected = 0;
+        (void)set_current_item(ctx->menu, ctx->items[ctx->selected]);
+    }
+    ctx->built_rows = max_height;
+    ctx->built_cols = max_width;
+}
+
+static int icmp_choose_key(struct ui_view *view, struct ui_app *app, int ch)
+{
+    struct icmp_choose_ctx *ctx = view->ctx;
+    ITEM *cur = NULL;
+
+    (void)app;
+    if (ctx->menu == NULL)
+        return 0;
+    if (ch == KEY_RESIZE)
+        return 0;
+    switch (ch) {
+        case KEY_DOWN:
+            menu_driver(ctx->menu, REQ_DOWN_ITEM);
+            break;
+
+        case KEY_UP:
+            menu_driver(ctx->menu, REQ_UP_ITEM);
+            break;
+
+        case KEY_RIGHT:
+        case 32: /* space */
+        case 10: /* enter */
+            cur = current_item(ctx->menu);
+            vrmr_fatal_if_null(cur);
+            ctx->retval = atoi((char *)item_name(cur));
+            view->result = ctx->retval;
+            view->done = true;
+            break;
+
+        case 27:
+        case KEY_F(10):
+        case 'q':
+        case 'Q':
+            ctx->retval = -1;
+            view->result = -1;
+            view->done = true;
+            break;
+    }
+    return 0;
+}
+
+static void icmp_choose_cursor(struct ui_view *view, struct ui_app *app)
+{
+    struct icmp_choose_ctx *ctx = view->ctx;
+
+    (void)app;
+    if (ctx->menu != NULL)
+        pos_menu_cursor(ctx->menu);
+}
+
+static WINDOW *icmp_choose_focus(struct ui_view *view)
+{
+    struct icmp_choose_ctx *ctx = view->ctx;
+
+    return ctx->win;
+}
+
+static void icmp_choose_destroy(struct ui_view *view)
+{
+    struct icmp_choose_ctx *ctx = view->ctx;
+
+    if (ctx == NULL)
+        return;
+    icmp_choose_cleanup_widgets(ctx);
+    icmp_choose_free_data(ctx);
+}
+
+static const struct ui_view_ops icmp_choose_ops = {
+    .name = "icmp-chooser",
+    .layout = icmp_choose_layout,
+    .key = icmp_choose_key,
+    .cursor = icmp_choose_cursor,
+    .focus_win = icmp_choose_focus,
+    .destroy = icmp_choose_destroy,
+};
 
 /*  icmp_choose_type
 
@@ -558,38 +942,29 @@ static int edit_tcpudp(struct vrmr_portdata *port_ptr)
 */
 static int icmp_choose_type(void)
 {
-    WINDOW *win = NULL;
-    PANEL *panel[1];
-    MENU *menu = NULL;
-    ITEM **items;
-    ITEM *cur = NULL;
-    size_t n_items = 0, i = 0;
-    int retval = 0, height = 0, width = 0, max_height = 0, max_width = 0,
-        startx = 0, starty = 0, quit = 0, ch = 0;
-    char **itemnames;
-    char **itemnumbers;
+    struct ui_app *app = ui_app_current();
+    struct icmp_choose_ctx ctx;
+    struct ui_view *view = NULL;
     char *name = NULL;
     size_t name_size = 32; /* max size of icmp name */
     size_t type_size = 4;  /* max size of icmp type string */
-
     int icmp_type = 0, icmp_type_has_code = 0, icmp_type_num = 0;
     size_t type_cnt = 0;
 
-    /* get screensize */
-    getmaxyx(stdscr, max_height, max_width);
+    if (app == NULL || !app->initialized)
+        return -1;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.is_code = false;
 
     /* count the number of icmp types (maybe this could be a fixed number?) */
     while (vrmr_list_icmp_types(1, &icmp_type, &icmp_type_has_code,
                    &icmp_type_num) == 1)
-        n_items++;
+        ctx.n_items++;
 
-    /* get memory */
-    items = (ITEM **)calloc(n_items + 1, sizeof(ITEM *));
-    vrmr_fatal_alloc("calloc", items);
-    itemnames = calloc(n_items + 1, 32);
-    vrmr_fatal_alloc("calloc", itemnames);
-    itemnumbers = calloc(n_items + 1, 32);
-    vrmr_fatal_alloc("calloc", itemnumbers);
+    ctx.names = calloc(ctx.n_items + 1, sizeof(char *));
+    vrmr_fatal_alloc("calloc", ctx.names);
+    ctx.descs = calloc(ctx.n_items + 1, sizeof(char *));
+    vrmr_fatal_alloc("calloc", ctx.descs);
 
     /* init */
     icmp_type_num = 0;
@@ -600,153 +975,60 @@ static int icmp_choose_type(void)
         vrmr_fatal_alloc("malloc", name);
         vrmr_fatal_if(vrmr_get_icmp_name_short(
                               1, icmp_type, -1, name, name_size, 0) < 0);
-        itemnames[type_cnt] = name;
+        ctx.descs[type_cnt] = name;
 
         /* now the typenumber string */
         name = malloc(type_size);
         vrmr_fatal_alloc("malloc", name);
         snprintf(name, type_size, "%d", icmp_type);
-        itemnumbers[type_cnt] = name;
-
-        items[type_cnt] = new_item(itemnumbers[type_cnt], itemnames[type_cnt]);
-        vrmr_fatal_if_null(items[type_cnt]);
+        ctx.names[type_cnt] = name;
 
         /* update cnt */
         type_cnt++;
     }
-    vrmr_fatal_if(type_cnt != n_items);
-    /* terminate */
-    items[type_cnt] = (ITEM *)NULL;
+    vrmr_fatal_if(type_cnt != ctx.n_items);
+    ctx.selected = 0;
+    ctx.retval = 0;
 
-    menu = new_menu((ITEM **)items);
-    vrmr_fatal_if_null(menu);
-
-    /* set window dimentions */
-    height = (int)n_items + 4;
-    if (height > (max_height - 6))
-        height = max_height - 6;
-    width = 32 + 8 + 2;
-
-    /* center of the screen */
-    startx = (max_width - width) / 2;
-    starty = (max_height - height) / 2;
-
-    win = newwin(height, width, starty, startx);
-    vrmr_fatal_if_null(win);
-    wbkgd(win, vccnf.color_win);
-    keypad(win, TRUE);
-    box(win, 0, 0);
-    print_in_middle(win, 1, 0, width, gettext("ICMP Types"), vccnf.color_win);
-    wrefresh(win);
-    panel[0] = new_panel(win);
-    vrmr_fatal_if_null(panel[0]);
-    update_panels();
-
-    set_menu_win(menu, win);
-    set_menu_sub(menu, derwin(win, height - 4, width - 2, 3, 1));
-    set_menu_format(menu, height - 4, 1);
-
-    mvwaddch(win, 2, 0, ACS_LTEE);
-    mvwhline(win, 2, 1, ACS_HLINE, width - 2);
-    mvwaddch(win, 2, width - 1, ACS_RTEE);
-
-    set_menu_back(menu, vccnf.color_win);
-    set_menu_fore(menu, vccnf.color_win_rev);
-    post_menu(menu);
-    doupdate();
-
-    while (quit == 0) {
-        ch = wgetch(win);
-        switch (ch) {
-            case KEY_DOWN:
-                menu_driver(menu, REQ_DOWN_ITEM);
-                break;
-
-            case KEY_UP:
-                menu_driver(menu, REQ_UP_ITEM);
-                break;
-
-            case KEY_RIGHT:
-            case 32: /* space */
-            case 10: /* enter */
-            {
-                cur = current_item(menu);
-                vrmr_fatal_if_null(cur);
-                retval = atoi((char *)item_name(cur));
-
-                /* quit */
-                quit = 1;
-                break;
-            }
-
-            case 27:
-            case KEY_F(10):
-            case 'q':
-            case 'Q':
-
-                quit = 1;
-                retval = -1;
-                break;
-        }
-    }
-
-    /* cleanup */
-    unpost_menu(menu);
-    free_menu(menu);
-    for (i = 0; i < n_items; ++i)
-        free_item(items[i]);
-    free(items);
-    free(itemnumbers);
-    free(itemnames);
-    del_panel(panel[0]);
-    destroy_win(win);
-    update_panels();
-    doupdate();
-    return (retval);
+    view = ui_view_new(&icmp_choose_ops, &ctx, UI_LAYER_MODAL);
+    (void)ui_app_modal_run(app, view);
+    icmp_choose_cleanup_widgets(&ctx);
+    icmp_choose_free_data(&ctx);
+    return (ctx.retval);
 }
 
 static int icmp_choose_code(const int icmp_type)
 {
-    WINDOW *win = NULL;
-    PANEL *panel[1];
-    MENU *menu = NULL;
-    ITEM **items;
-    ITEM *cur = NULL;
-    size_t n_items = 0, i = 0;
-
-    int retval = 0, height = 0, width = 0, max_height = 0, max_width = 0,
-        startx = 0, starty = 0, quit = 0, ch = 0;
-
-    char **itemnames;
-    char **itemnumbers;
+    struct ui_app *app = ui_app_current();
+    struct icmp_choose_ctx ctx;
+    struct ui_view *view = NULL;
     char *name = NULL;
     size_t name_size = 32;
     size_t code_size = 4; /* max size of icmp-number code string */
-
     int icmp_code = 0, icmp_code_num = 0;
     size_t code_cnt = 0;
 
-    /* get screensize */
-    getmaxyx(stdscr, max_height, max_width);
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.is_code = true;
+    ctx.icmp_type = icmp_type;
 
     /* count the number of icmp types (maybe this could be a fixed number?) */
     while (vrmr_list_icmp_codes(1, icmp_type, &icmp_code, &icmp_code_num) == 1)
-        n_items++;
+        ctx.n_items++;
 
-    if (n_items == 0) {
+    if (ctx.n_items == 0) {
         vrmr_warning(VR_WARN,
                 gettext("no ICMP-codes with selected ICMP-type (%d)."),
                 icmp_type);
         return (0);
     }
+    if (app == NULL || !app->initialized)
+        return 0;
 
-    /* get memory */
-    items = (ITEM **)calloc(n_items + 1, sizeof(ITEM *));
-    vrmr_fatal_alloc("calloc", items);
-    itemnames = calloc(n_items + 1, 32);
-    vrmr_fatal_alloc("calloc", itemnames);
-    itemnumbers = calloc(n_items + 1, 32);
-    vrmr_fatal_alloc("calloc", itemnumbers);
+    ctx.names = calloc(ctx.n_items + 1, sizeof(char *));
+    vrmr_fatal_alloc("calloc", ctx.names);
+    ctx.descs = calloc(ctx.n_items + 1, sizeof(char *));
+    vrmr_fatal_alloc("calloc", ctx.descs);
 
     /* init */
     icmp_code_num = 0;
@@ -759,323 +1041,426 @@ static int icmp_choose_code(const int icmp_type)
         vrmr_fatal_if(vrmr_get_icmp_name_short(
                               1, icmp_type, icmp_code, name, name_size, 1) <
                 0);
-        itemnames[code_cnt] = name;
+        ctx.descs[code_cnt] = name;
 
         name = malloc(code_size);
         vrmr_fatal_alloc("malloc", name);
         snprintf(name, code_size, "%d", icmp_code);
-        itemnumbers[code_cnt] = name;
-
-        items[code_cnt] = new_item(itemnumbers[code_cnt], itemnames[code_cnt]);
-        vrmr_fatal_if_null(items[code_cnt]);
+        ctx.names[code_cnt] = name;
 
         /* update cnt */
         code_cnt++;
     }
-    vrmr_fatal_if(code_cnt != n_items);
-    /* terminate */
-    items[n_items] = (ITEM *)NULL;
+    vrmr_fatal_if(code_cnt != ctx.n_items);
+    ctx.selected = 0;
+    ctx.retval = 0;
 
-    menu = new_menu((ITEM **)items);
-    vrmr_fatal_alloc("calloc", items);
-
-    /* set window dimentions */
-    height = (int)n_items + 4;
-    if (height > (max_height - 6))
-        height = max_height - 6;
-    width = 32 + 8 + 2;
-    startx = (max_width - width) / 2;
-    starty = (max_height - height) / 2;
-
-    /* create win & panel & set attribs */
-    win = newwin(height, width, starty, startx);
-    vrmr_fatal_if_null(win);
-    panel[0] = new_panel(win);
-    vrmr_fatal_if_null(panel[0]);
-    box(win, 0, 0);
-    wbkgd(win, vccnf.color_win_rev);
-    keypad(win, TRUE);
-    print_in_middle(
-            win, 1, 0, width, gettext("ICMP Codes"), vccnf.color_win_rev);
-    wrefresh(win);
-    update_panels();
-
-    set_menu_win(menu, win);
-    set_menu_sub(menu, derwin(win, height - 4, width - 2, 3, 1));
-    set_menu_format(menu, height - 4, 1);
-
-    mvwaddch(win, 2, 0, ACS_LTEE);
-    mvwhline(win, 2, 1, ACS_HLINE, width - 2);
-    mvwaddch(win, 2, width - 1, ACS_RTEE);
-
-    set_menu_back(menu, vccnf.color_win_rev);
-    set_menu_fore(menu, vccnf.color_win);
-    post_menu(menu);
-    doupdate();
-
-    while (quit == 0) {
-        ch = wgetch(win);
-        switch (ch) {
-            case KEY_DOWN:
-                menu_driver(menu, REQ_DOWN_ITEM);
-                break;
-            case KEY_UP:
-                menu_driver(menu, REQ_UP_ITEM);
-                break;
-
-            case KEY_RIGHT:
-            case 32: // space
-            case 10: // enter
-            {
-                cur = current_item(menu);
-                vrmr_fatal_if_null(cur);
-                retval = atoi((char *)item_name(cur));
-
-                /* quit */
-                quit = 1;
-                break;
-            }
-
-            case 27:
-            case KEY_F(10):
-            case 'q':
-            case 'Q':
-                quit = 1;
-                retval = -1;
-                break;
-        }
-    }
-
-    // cleanup
-    unpost_menu(menu);
-    free_menu(menu);
-    for (i = 0; i < n_items; ++i)
-        free_item(items[i]);
-    free(items);
-    free(itemnumbers);
-    free(itemnames);
-    del_panel(panel[0]);
-    destroy_win(win);
-    update_panels();
-    doupdate();
-    return (retval);
+    view = ui_view_new(&icmp_choose_ops, &ctx, UI_LAYER_MODAL);
+    (void)ui_app_modal_run(app, view);
+    icmp_choose_cleanup_widgets(&ctx);
+    icmp_choose_free_data(&ctx);
+    return (ctx.retval);
 }
 
-struct {
+struct icmp_edit_ctx {
+    struct vrmr_portdata *port_ptr;
     FIELD *typefld, *codefld;
-} ICMPSec;
-
-static int edit_icmp(struct vrmr_portdata *port_ptr)
-{
-    WINDOW *new_portrange_win;
-    PANEL *my_panels[1];
+    FIELD *prev;
     FIELD **fields;
-    FORM *my_form;
-    int height, width, startx, starty, max_height, max_width, ch, i, rows, cols,
-            result = 0, quit = 0, accepted = 0;
-    char icmp_type[4] = "", icmp_code[4] = "", port_str[4] = "";
-    FIELD *cur_field = NULL, *prev_field = NULL;
+    FORM *form;
+    WINDOW *win;
+    WINDOW *sub;
+    PANEL *panel;
+    int starty, startx;
+    int sub_y, sub_x;
+    int retval;
+    char field_buf[2][8];
+    int cur_idx;
+    int cur_off;
+    int built_rows;
+    int built_cols;
+};
 
-    /* safety */
-    vrmr_fatal_if_null(port_ptr);
+static void icmp_edit_cleanup(struct icmp_edit_ctx *ctx)
+{
+    int i = 0;
 
-    /* set window dimentions */
-    height = 7;
-    width = 24;
-    getmaxyx(stdscr, max_height, max_width);
-    /* place in the center of the screen */
-    starty = (max_height - height) / 2;
-    startx = (max_width - width) / 2;
+    if (ctx->form != NULL) {
+        (void)unpost_form(ctx->form);
+        (void)free_form(ctx->form);
+        ctx->form = NULL;
+    }
+    if (ctx->fields != NULL) {
+        for (i = 0; i < 2; i++) {
+            if (ctx->fields[i] != NULL)
+                (void)free_field(ctx->fields[i]);
+        }
+        free(ctx->fields);
+        ctx->fields = NULL;
+        ctx->typefld = NULL;
+        ctx->codefld = NULL;
+    }
+    if (ctx->sub != NULL) {
+        (void)ui_delwin(ctx->sub);
+        ctx->sub = NULL;
+    }
+    if (ctx->panel != NULL) {
+        (void)del_panel(ctx->panel);
+        ctx->panel = NULL;
+    }
+    if (ctx->win != NULL) {
+        (void)ui_delwin(ctx->win);
+        ctx->win = NULL;
+    }
+}
 
-    /* create window and panel */
-    new_portrange_win = create_newwin(
+static void icmp_edit_capture(struct icmp_edit_ctx *ctx)
+{
+    int i = 0;
+    FIELD *cur = NULL;
+
+    if (ctx->form != NULL)
+        form_driver_wrap(ctx->form, REQ_VALIDATION);
+    for (i = 0; i < 2; i++)
+        field_capture_text(
+                ctx->fields[i], ctx->field_buf[i], sizeof(ctx->field_buf[i]));
+    ctx->cur_idx = -1;
+    ctx->cur_off = -1;
+    if (ctx->form == NULL)
+        return;
+    pos_form_cursor(ctx->form);
+    cur = current_field(ctx->form);
+    if (cur == NULL)
+        return;
+    for (i = 0; i < 2; i++) {
+        if (ctx->fields[i] == cur) {
+            ctx->cur_idx = i;
+            break;
+        }
+    }
+    if (ctx->cur_idx >= 0 && ctx->sub != NULL) {
+        int frows = 0, fcols = 0, frow = 0, fcol = 0, off = 0, nbuf = 0;
+        if (field_info(cur, &frows, &fcols, &frow, &fcol, &off, &nbuf) ==
+                E_OK) {
+            int wx = getcurx(ctx->sub);
+            ctx->cur_off = wx - fcol;
+            if (ctx->cur_off < 0)
+                ctx->cur_off = 0;
+            if (ctx->cur_off > fcols)
+                ctx->cur_off = fcols;
+        }
+    }
+}
+
+static void icmp_edit_build(struct icmp_edit_ctx *ctx, int height, int width,
+        int starty, int startx, bool rebuild)
+{
+    struct vrmr_portdata *port_ptr = ctx->port_ptr;
+    char port_str[4] = "";
+    int i = 0, rows = 0, cols = 0;
+
+    ctx->win = create_newwin(
             height, width, starty, startx, "ICMP", vccnf.color_win);
-    vrmr_fatal_if_null(new_portrange_win);
-    my_panels[0] = new_panel(new_portrange_win);
-    vrmr_fatal_if_null(my_panels[0]);
-    keypad(new_portrange_win, TRUE);
+    vrmr_fatal_if_null(ctx->win);
+    ctx->panel = new_panel(ctx->win);
+    vrmr_fatal_if_null(ctx->panel);
+    keypad(ctx->win, TRUE);
 
-    fields = (FIELD **)calloc(2 + 1, sizeof(FIELD *));
-    vrmr_fatal_alloc("calloc", fields);
+    ctx->fields = (FIELD **)calloc(2 + 1, sizeof(FIELD *));
+    vrmr_fatal_alloc("calloc", ctx->fields);
 
-    ICMPSec.typefld = (fields[0] = new_field_wrap(1, 3, 2, 5, 0, 0));
-    if (port_ptr->dst_low >= 0 && port_ptr->dst_low <= 255) {
+    ctx->typefld = (ctx->fields[0] = new_field_wrap(1, 3, 2, 5, 0, 0));
+    if (rebuild) {
+        set_field_buffer_wrap(ctx->typefld, 0, ctx->field_buf[0]);
+    } else if (port_ptr->dst_low >= 0 && port_ptr->dst_low <= 255) {
         snprintf(port_str, sizeof(port_str), "%d", port_ptr->dst_low);
-        set_field_buffer_wrap(ICMPSec.typefld, 0, port_str);
+        set_field_buffer_wrap(ctx->typefld, 0, port_str);
     }
 
-    ICMPSec.codefld = (fields[1] = new_field_wrap(1, 3, 2, 12, 0, 0));
-    if (port_ptr->dst_high >= 0 && port_ptr->dst_high <= 16) {
+    ctx->codefld = (ctx->fields[1] = new_field_wrap(1, 3, 2, 12, 0, 0));
+    if (rebuild) {
+        set_field_buffer_wrap(ctx->codefld, 0, ctx->field_buf[1]);
+    } else if (port_ptr->dst_high >= 0 && port_ptr->dst_high <= 16) {
         snprintf(port_str, sizeof(port_str), "%d", port_ptr->dst_high);
-        set_field_buffer_wrap(ICMPSec.codefld, 0, port_str);
+        set_field_buffer_wrap(ctx->codefld, 0, port_str);
     }
 
     for (i = 0; i < 2; i++) {
-        set_field_back(fields[i], vccnf.color_win_rev);
-        field_opts_off(fields[i], O_AUTOSKIP);
-        set_field_status(fields[i], FALSE);
+        set_field_back(ctx->fields[i], vccnf.color_win_rev);
+        field_opts_off(ctx->fields[i], O_AUTOSKIP);
+        set_field_status(ctx->fields[i], FALSE);
     }
 
     // create form
-    my_form = new_form(fields);
-    scale_form(my_form, &rows, &cols);
-    set_form_win(my_form, new_portrange_win);
-    set_form_sub(my_form, derwin(new_portrange_win, rows, cols, 1, 2));
-    post_form(my_form);
+    ctx->form = new_form(ctx->fields);
+    vrmr_fatal_if_null(ctx->form);
+    (void)scale_form(ctx->form, &rows, &cols);
+    (void)set_form_win(ctx->form, ctx->win);
+    ctx->sub = derwin(ctx->win, rows, cols, ctx->sub_y, ctx->sub_x);
+    vrmr_fatal_if_null(ctx->sub);
+    (void)set_form_sub(ctx->form, ctx->sub);
+    (void)post_form(ctx->form);
 
-    mvwprintw(new_portrange_win, 2, 6, gettext("Type"));
-    mvwprintw(new_portrange_win, 2, 13, gettext("Code"));
+    mvwprintw(ctx->win, 2, 6, gettext("Type"));
+    mvwprintw(ctx->win, 2, 13, gettext("Code"));
 
-    pos_form_cursor(my_form);
-    cur_field = current_field(my_form);
-
-    update_panels();
-    doupdate();
-
-    while (quit == 0) // F10 exits
-    {
-        draw_field_active_mark(cur_field, prev_field, new_portrange_win,
-                my_form, vccnf.color_win_mark | A_BOLD);
-
-        if (cur_field == ICMPSec.typefld)
-            status_print(
-                    status_win, gettext("Press SPACE to select an ICMP-type."));
-        else if (cur_field == ICMPSec.codefld)
-            status_print(
-                    status_win, gettext("Press SPACE to select an ICMP-code."));
-
-        ch = wgetch(new_portrange_win);
-        switch (ch) {
-            case 32: // space
-
-                if (cur_field == ICMPSec.typefld) {
-                    result = icmp_choose_type();
-                    if (result >= 0) {
-                        (void)snprintf(icmp_type, sizeof(icmp_type), "%u",
-                                (uint8_t)result);
-                        set_field_buffer_wrap(cur_field, 0, icmp_type);
-                    }
-                } else {
-                    (void)strlcpy(icmp_type, field_buffer(ICMPSec.typefld, 0),
-                            sizeof(icmp_type));
-
-                    result = icmp_choose_code(atoi(icmp_type));
-                    if (result >= 0) {
-                        (void)snprintf(icmp_code, sizeof(icmp_code), "%u",
-                                (uint8_t)result);
-                        set_field_buffer_wrap(cur_field, 0, icmp_code);
-                    }
-                }
-                break;
-
-            case KEY_DOWN:
-                form_driver_wrap(my_form, REQ_NEXT_FIELD);
-                form_driver_wrap(my_form, REQ_END_LINE);
-                break;
-
-            case 10: // enter
-                if (cur_field == ICMPSec.codefld) {
-                    form_driver_wrap(my_form, REQ_VALIDATION);
-                    accepted = 1;
-                    quit = 1;
-                } else {
-                    form_driver_wrap(my_form, REQ_NEXT_FIELD);
-                    form_driver_wrap(my_form, REQ_END_LINE);
-                }
-                break;
-
-            case 9: // tab
-                form_driver_wrap(my_form, REQ_NEXT_FIELD);
-                form_driver_wrap(my_form, REQ_END_LINE);
-                break;
-
-            case KEY_UP:
-
-                form_driver_wrap(my_form, REQ_PREV_FIELD);
-                form_driver_wrap(my_form, REQ_END_LINE);
-                break;
-
-            case KEY_BACKSPACE:
-                if (form_driver_wrap(my_form, REQ_PREV_CHAR) == E_OK)
-                    form_driver_wrap(my_form, REQ_DEL_CHAR);
-                break;
-
-            case 127:
-            case KEY_DC:
-                form_driver_wrap(my_form, REQ_DEL_CHAR);
-                break;
-
-            case KEY_F(10):
-                form_driver_wrap(my_form, REQ_VALIDATION);
-                accepted = 1;
-                quit = 1;
-                break;
-
-            case 27:
-            case 'q':
-            case 'Q':
-                quit = 1;
-                break;
-
-            case KEY_F(12):
-            case 'h':
-            case 'H':
-            case '?':
-                print_help(":[VUURMUUR:SERVICE:EDIT:PORTRANGE:ICMP]:");
-                break;
-
-            default:
-                /* If this is a normal character, it gets printed */
-                if (isdigit(ch)) {
-                    form_driver_wrap(my_form, ch);
-                }
-                break;
-        }
-
-        /* set current field to prev */
-        prev_field = cur_field;
-        cur_field = current_field(my_form);
-
-        /* draw and set cursor */
-        wrefresh(new_portrange_win);
-        pos_form_cursor(my_form);
-    }
-
-    int retval = 0;
-    struct vrmr_portdata tmp = *port_ptr;
-
-    if (accepted) {
-        form_driver_wrap(my_form, REQ_VALIDATION);
-        if (parse_port_field(ICMPSec.typefld, 1, &tmp.dst_low) < 0 ||
-                parse_port_field(ICMPSec.codefld, 1, &tmp.dst_high) < 0) {
-            vrmr_error(-1, VR_ERR,
-                    gettext("type/code must be valid numbers."));
-            retval = -1;
-        } else {
-            tmp.src_low = 0;
-            tmp.src_high = 0;
-            if (validate_portdata_fields(&tmp) < 0) {
-                retval = -1;
-            } else {
-                *port_ptr = tmp;
-                retval = 1;
+    if (rebuild) {
+        if (ctx->cur_idx >= 0 && ctx->cur_idx < 2) {
+            (void)set_current_field(ctx->form, ctx->fields[ctx->cur_idx]);
+            if (ctx->cur_off > 0) {
+                int k = 0;
+                form_driver_wrap(ctx->form, REQ_BEG_LINE);
+                for (k = 0; k < ctx->cur_off; k++)
+                    form_driver_wrap(ctx->form, REQ_NEXT_CHAR);
             }
         }
+    } else {
+        pos_form_cursor(ctx->form);
     }
+    ctx->prev = NULL;
+    ctx->starty = starty;
+    ctx->startx = startx;
+}
 
-    // cleanup
-    unpost_form(my_form);
-    free_form(my_form);
-    for (i = 0; i < 2; i++) {
-        free_field(fields[i]);
+static void icmp_edit_layout(struct ui_view *view, struct ui_app *app,
+        struct ui_rect area)
+{
+    struct icmp_edit_ctx *ctx = view->ctx;
+    int height = 7, width = 24;
+    int max_height = 0, max_width = 0, starty = 0, startx = 0;
+
+    (void)app;
+    (void)area;
+    getmaxyx(stdscr, max_height, max_width);
+    starty = (max_height - height) / 2;
+    startx = (max_width - width) / 2;
+    if (starty < 0)
+        starty = 0;
+    if (startx < 0)
+        startx = 0;
+
+    if (ctx->win == NULL) {
+        ctx->sub_y = 1;
+        ctx->sub_x = 2;
+        icmp_edit_build(ctx, height, width, starty, startx, false);
+    } else if (max_height != ctx->built_rows ||
+               max_width != ctx->built_cols || starty != ctx->starty ||
+               startx != ctx->startx) {
+        icmp_edit_capture(ctx);
+        icmp_edit_cleanup(ctx);
+        ctx->sub_y = 1;
+        ctx->sub_x = 2;
+        icmp_edit_build(ctx, height, width, starty, startx, true);
     }
-    free(fields);
-    del_panel(my_panels[0]);
-    destroy_win(new_portrange_win);
-    status_print(status_win, gettext("Ready."));
-    update_panels();
-    doupdate();
-    return (retval);
+    ctx->built_rows = max_height;
+    ctx->built_cols = max_width;
+}
+
+static void icmp_edit_draw(struct ui_view *view, struct ui_app *app)
+{
+    struct icmp_edit_ctx *ctx = view->ctx;
+    FIELD *cur = NULL;
+
+    if (ctx->form == NULL || ctx->win == NULL)
+        return;
+    cur = current_field(ctx->form);
+    if (cur == NULL)
+        return;
+    draw_field_active_mark(
+            cur, ctx->prev, ctx->win, ctx->form, vccnf.color_win_mark | A_BOLD);
+    ctx->prev = cur;
+
+    if (cur == ctx->typefld)
+        ui_shell_set_status(app, "%s",
+                gettext("Press SPACE to select an ICMP-type."));
+    else if (cur == ctx->codefld)
+        ui_shell_set_status(app, "%s",
+                gettext("Press SPACE to select an ICMP-code."));
+}
+
+static void icmp_edit_accept(struct icmp_edit_ctx *ctx)
+{
+    struct vrmr_portdata tmp = *ctx->port_ptr;
+
+    form_driver_wrap(ctx->form, REQ_VALIDATION);
+    if (parse_port_field(ctx->typefld, 1, &tmp.dst_low) < 0 ||
+            parse_port_field(ctx->codefld, 1, &tmp.dst_high) < 0) {
+        vrmr_error(-1, VR_ERR,
+                gettext("type/code must be valid numbers."));
+        ctx->retval = -1;
+    } else {
+        tmp.src_low = 0;
+        tmp.src_high = 0;
+        if (validate_portdata_fields(&tmp) < 0) {
+            ctx->retval = -1;
+        } else {
+            *ctx->port_ptr = tmp;
+            ctx->retval = 1;
+        }
+    }
+}
+
+static int icmp_edit_key(struct ui_view *view, struct ui_app *app, int ch)
+{
+    struct icmp_edit_ctx *ctx = view->ctx;
+    FIELD *cur_field = NULL;
+    int result = 0;
+    char icmp_type[4] = "", icmp_code[4] = "";
+
+    (void)app;
+    if (ctx->form == NULL)
+        return 0;
+    if (ch == KEY_RESIZE)
+        return 0;
+    cur_field = current_field(ctx->form);
+    if (cur_field == NULL)
+        return 0;
+
+    switch (ch) {
+        case 32: { // space
+            bool on_type = (cur_field == ctx->typefld);
+            if (on_type) {
+                result = icmp_choose_type();
+                if (result >= 0 && ctx->typefld != NULL) {
+                    (void)snprintf(icmp_type, sizeof(icmp_type), "%u",
+                            (uint8_t)result);
+                    set_field_buffer_wrap(ctx->typefld, 0, icmp_type);
+                }
+            } else if (ctx->typefld != NULL && ctx->codefld != NULL) {
+                const char *typebuf = field_buffer(ctx->typefld, 0);
+                if (typebuf != NULL)
+                    (void)strlcpy(
+                            icmp_type, typebuf, sizeof(icmp_type));
+
+                result = icmp_choose_code(atoi(icmp_type));
+                if (result >= 0) {
+                    (void)snprintf(icmp_code, sizeof(icmp_code), "%u",
+                            (uint8_t)result);
+                    set_field_buffer_wrap(ctx->codefld, 0, icmp_code);
+                }
+            }
+            break;
+        }
+
+        case KEY_DOWN:
+            form_driver_wrap(ctx->form, REQ_NEXT_FIELD);
+            form_driver_wrap(ctx->form, REQ_END_LINE);
+            break;
+
+        case 10: // enter
+            if (cur_field == ctx->codefld) {
+                icmp_edit_accept(ctx);
+                view->result = ctx->retval;
+                view->done = true;
+            } else {
+                form_driver_wrap(ctx->form, REQ_NEXT_FIELD);
+                form_driver_wrap(ctx->form, REQ_END_LINE);
+            }
+            break;
+
+        case 9: // tab
+            form_driver_wrap(ctx->form, REQ_NEXT_FIELD);
+            form_driver_wrap(ctx->form, REQ_END_LINE);
+            break;
+
+        case KEY_UP:
+            form_driver_wrap(ctx->form, REQ_PREV_FIELD);
+            form_driver_wrap(ctx->form, REQ_END_LINE);
+            break;
+
+        case KEY_BACKSPACE:
+            if (form_driver_wrap(ctx->form, REQ_PREV_CHAR) == E_OK)
+                form_driver_wrap(ctx->form, REQ_DEL_CHAR);
+            break;
+
+        case 127:
+        case KEY_DC:
+            form_driver_wrap(ctx->form, REQ_DEL_CHAR);
+            break;
+
+        case KEY_F(10):
+            icmp_edit_accept(ctx);
+            view->result = ctx->retval;
+            view->done = true;
+            break;
+
+        case 27:
+        case 'q':
+        case 'Q':
+            ctx->retval = 0;
+            view->result = 0;
+            view->done = true;
+            break;
+
+        case KEY_F(12):
+        case 'h':
+        case 'H':
+        case '?':
+            print_help(":[VUURMUUR:SERVICE:EDIT:PORTRANGE:ICMP]:");
+            break;
+
+        default:
+            /* If this is a normal character, it gets printed */
+            if (isdigit(ch)) {
+                form_driver_wrap(ctx->form, ch);
+            }
+            break;
+    }
+    return 0;
+}
+
+static void icmp_edit_cursor(struct ui_view *view, struct ui_app *app)
+{
+    struct icmp_edit_ctx *ctx = view->ctx;
+
+    (void)app;
+    if (ctx->form != NULL)
+        pos_form_cursor(ctx->form);
+}
+
+static WINDOW *icmp_edit_focus(struct ui_view *view)
+{
+    struct icmp_edit_ctx *ctx = view->ctx;
+
+    return ctx->win;
+}
+
+static void icmp_edit_destroy(struct ui_view *view)
+{
+    struct icmp_edit_ctx *ctx = view->ctx;
+
+    if (ctx != NULL)
+        icmp_edit_cleanup(ctx);
+}
+
+static const struct ui_view_ops icmp_edit_ops = {
+    .name = "icmp-portrange",
+    .layout = icmp_edit_layout,
+    .draw = icmp_edit_draw,
+    .key = icmp_edit_key,
+    .cursor = icmp_edit_cursor,
+    .focus_win = icmp_edit_focus,
+    .destroy = icmp_edit_destroy,
+};
+
+static int edit_icmp(struct vrmr_portdata *port_ptr)
+{
+    struct ui_app *app = ui_app_current();
+    struct icmp_edit_ctx ctx;
+    struct ui_view *view = NULL;
+
+    /* safety */
+    vrmr_fatal_if_null(port_ptr);
+    if (app == NULL || !app->initialized)
+        return 0;
+
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.port_ptr = port_ptr;
+    view = ui_view_new(&icmp_edit_ops, &ctx, UI_LAYER_MODAL);
+    (void)ui_app_modal_run(app, view);
+    icmp_edit_cleanup(&ctx);
+    ui_shell_set_status(app, "%s", gettext("Ready."));
+    return (ctx.retval);
 }
 
 static void create_portrange_string(
@@ -1389,45 +1774,125 @@ static int edit_serv_portranges_del(
     vrmr_fatal("should be unreachable");
 }
 
-static void edit_serv_portranges_init(struct vrmr_service *ser_ptr)
+struct portrange_ctx {
+    struct vrmr_ctx *vctx;
+    struct vrmr_service *ser_ptr;
+    const int *edit_se_xre;
+
+    WINDOW *win;
+    WINDOW *win_top;
+    WINDOW *win_bot;
+    WINDOW *menu_sub;
+    PANEL *panel;
+    PANEL *panel_top;
+    PANEL *panel_bot;
+    MENU *menu;
+    ITEM **items;
+    size_t n_items;
+    ITEM *top, *bot;
+    struct vrmr_list item_list;
+    struct vrmr_list item_number_list;
+
+    int selected;
+    bool reset_selection;
+    int built_rows;
+    int built_cols;
+
+    struct ui_topbar topbar;
+    const char *keys[5];
+    const char *cmds[5];
+};
+
+static void portrange_cleanup(struct portrange_ctx *ctx)
 {
+    size_t i = 0;
+
+    if (ctx->menu != NULL) {
+        (void)unpost_menu(ctx->menu);
+        (void)free_menu(ctx->menu);
+        ctx->menu = NULL;
+    }
+    if (ctx->items != NULL) {
+        for (i = 0; i < ctx->n_items; i++) {
+            if (ctx->items[i] != NULL)
+                (void)free_item(ctx->items[i]);
+        }
+        free(ctx->items);
+        ctx->items = NULL;
+    }
+    if (ctx->menu_sub != NULL) {
+        (void)ui_delwin(ctx->menu_sub);
+        ctx->menu_sub = NULL;
+    }
+    if (ctx->panel != NULL) {
+        (void)del_panel(ctx->panel);
+        ctx->panel = NULL;
+    }
+    if (ctx->panel_top != NULL) {
+        (void)del_panel(ctx->panel_top);
+        ctx->panel_top = NULL;
+    }
+    if (ctx->panel_bot != NULL) {
+        (void)del_panel(ctx->panel_bot);
+        ctx->panel_bot = NULL;
+    }
+    if (ctx->win != NULL) {
+        (void)ui_delwin(ctx->win);
+        ctx->win = NULL;
+    }
+    if (ctx->win_top != NULL) {
+        (void)ui_delwin(ctx->win_top);
+        ctx->win_top = NULL;
+    }
+    if (ctx->win_bot != NULL) {
+        (void)ui_delwin(ctx->win_bot);
+        ctx->win_bot = NULL;
+    }
+    vrmr_list_cleanup(&ctx->item_list);
+    vrmr_list_cleanup(&ctx->item_number_list);
+    ctx->n_items = 0;
+    ctx->top = NULL;
+    ctx->bot = NULL;
+}
+
+static void portrange_build(struct portrange_ctx *ctx)
+{
+    struct vrmr_service *ser_ptr = ctx->ser_ptr;
     struct vrmr_list_node *d_node = NULL;
     int i = 0;
     int height = 30,
         width = 64, // max width of host_name (32) + box (2) + 4 + 16
-            startx = 5, starty = 5, max_height;
+            startx = 5, starty = 5, max_height = 0;
     struct vrmr_portdata *portrange_ptr = NULL;
-
     char *port_string_ptr = NULL, *item_number_ptr = NULL, proto[5] = "",
          src[12] = "", dst[12] = "", icmp_name[32] = "";
     size_t rangestr_size = 57; /* max length of the string */
     size_t itemnr_size = 16;   /* max length of the itemnr str */
-
-    /* safety */
-    vrmr_fatal_if_null(ser_ptr);
+    int sub_h = 0;
 
     /* get number of items and calloc them */
-    sersec_ctx.edit_service_port.n_items = ser_ptr->PortrangeList.len;
+    ctx->n_items = ser_ptr->PortrangeList.len;
 
     /* get some mem for the menu items */
-    sersec_ctx.edit_service_port.items = (ITEM **)calloc(
-            sersec_ctx.edit_service_port.n_items + 1, sizeof(ITEM *));
-    vrmr_fatal_alloc("calloc", sersec_ctx.edit_service_port.items);
+    ctx->items = (ITEM **)calloc(ctx->n_items + 1, sizeof(ITEM *));
+    vrmr_fatal_alloc("calloc", ctx->items);
 
     max_height = getmaxy(stdscr);
     /* get window height */
-    height = (int)sersec_ctx.edit_service_port.n_items +
+    height = (int)ctx->n_items +
              8; /* 8 because: 3 above the list, 5 below */
     if ((height + 8) > max_height)
         height = max_height - 8;
+    if (height < 8)
+        height = 8;
     /* place on the same y as "edit service" */
-    VrWinGetOffset(-1, -1, height, width, 4, sersec_ctx.edit_service.se_xre + 1,
-            &starty, &startx);
+    VrWinGetOffset(-1, -1, height, width, 4, (*ctx->edit_se_xre) + 1, &starty,
+            &startx);
 
     // string item list
-    vrmr_list_setup(&sersec_ctx.edit_service_port.item_list, free);
+    vrmr_list_setup(&ctx->item_list, free);
     // number item list
-    vrmr_list_setup(&sersec_ctx.edit_service_port.item_number_list, free);
+    vrmr_list_setup(&ctx->item_number_list, free);
 
     for (i = 0, d_node = ser_ptr->PortrangeList.top; d_node;
             d_node = d_node->next, i++) {
@@ -1493,268 +1958,353 @@ static void edit_serv_portranges_init(struct vrmr_service *ser_ptr)
         }
 
         /* load all into item array */
-        sersec_ctx.edit_service_port.items[i] =
-                new_item(item_number_ptr, port_string_ptr);
-        vrmr_fatal_if_null(sersec_ctx.edit_service_port.items[i]);
+        ctx->items[i] = new_item(item_number_ptr, port_string_ptr);
+        vrmr_fatal_if_null(ctx->items[i]);
 
         /* store in list */
-        vrmr_fatal_if(vrmr_list_append(&sersec_ctx.edit_service_port.item_list,
-                              port_string_ptr) == NULL);
-        vrmr_fatal_if(
-                vrmr_list_append(&sersec_ctx.edit_service_port.item_number_list,
-                        item_number_ptr) == NULL);
+        vrmr_fatal_if(vrmr_list_append(&ctx->item_list, port_string_ptr) ==
+                      NULL);
+        vrmr_fatal_if(vrmr_list_append(
+                              &ctx->item_number_list, item_number_ptr) ==
+                      NULL);
     }
-    sersec_ctx.edit_service_port.items[sersec_ctx.edit_service_port.n_items] =
-            (ITEM *)NULL;
+    ctx->items[ctx->n_items] = (ITEM *)NULL;
 
-    if (sersec_ctx.edit_service_port.n_items > 0) {
-        sersec_ctx.edit_service_port.top =
-                sersec_ctx.edit_service_port.items[0];
-        sersec_ctx.edit_service_port.bot =
-                sersec_ctx.edit_service_port
-                        .items[sersec_ctx.edit_service_port.n_items - 1];
+    if (ctx->n_items > 0) {
+        ctx->top = ctx->items[0];
+        ctx->bot = ctx->items[ctx->n_items - 1];
     } else {
-        sersec_ctx.edit_service_port.top = NULL;
-        sersec_ctx.edit_service_port.bot = NULL;
+        ctx->top = NULL;
+        ctx->bot = NULL;
     }
 
     /* create win and panel */
-    sersec_ctx.edit_service_port.win = newwin(height, width, starty, startx);
-    vrmr_fatal_if_null(sersec_ctx.edit_service_port.win);
-    wbkgd(sersec_ctx.edit_service_port.win, vccnf.color_win);
-    keypad(sersec_ctx.edit_service_port.win, TRUE);
-    sersec_ctx.edit_service_port.panel[0] =
-            new_panel(sersec_ctx.edit_service_port.win);
-    vrmr_fatal_if_null(sersec_ctx.edit_service_port.panel[0]);
-    sersec_ctx.edit_service_port.menu =
-            new_menu((ITEM **)sersec_ctx.edit_service_port.items);
-    vrmr_fatal_if_null(sersec_ctx.edit_service_port.menu);
+    ctx->win = newwin(height, width, starty, startx);
+    vrmr_fatal_if_null(ctx->win);
+    (void)wbkgd(ctx->win, vccnf.color_win);
+    keypad(ctx->win, TRUE);
+    ctx->panel = new_panel(ctx->win);
+    vrmr_fatal_if_null(ctx->panel);
+    ctx->menu = new_menu((ITEM **)ctx->items);
+    vrmr_fatal_if_null(ctx->menu);
 
-    set_menu_win(sersec_ctx.edit_service_port.menu,
-            sersec_ctx.edit_service_port.win);
-    set_menu_sub(sersec_ctx.edit_service_port.menu,
-            derwin(sersec_ctx.edit_service_port.win, height - 8, width - 2, 3,
-                    1));
-    set_menu_format(sersec_ctx.edit_service_port.menu, height - 8, 1);
+    set_menu_win(ctx->menu, ctx->win);
+    sub_h = height - 8;
+    if (sub_h < 0)
+        sub_h = 0;
+    ctx->menu_sub = derwin(ctx->win, sub_h, width - 2, 3, 1);
+    vrmr_fatal_if_null(ctx->menu_sub);
+    set_menu_sub(ctx->menu, ctx->menu_sub);
+    set_menu_format(ctx->menu, sub_h, 1);
 
-    box(sersec_ctx.edit_service_port.win, 0, 0);
-    print_in_middle(sersec_ctx.edit_service_port.win, 1, 0, width,
-            STR_CPORTRANGES, vccnf.color_win);
-    mvwaddch(sersec_ctx.edit_service_port.win, 2, 0, ACS_LTEE);
-    mvwhline(sersec_ctx.edit_service_port.win, 2, 1, ACS_HLINE, width - 2);
-    mvwaddch(sersec_ctx.edit_service_port.win, 2, width - 1, ACS_RTEE);
+    (void)box(ctx->win, 0, 0);
+    print_in_middle(ctx->win, 1, 0, width, STR_CPORTRANGES, vccnf.color_win);
+    mvwaddch(ctx->win, 2, 0, ACS_LTEE);
+    mvwhline(ctx->win, 2, 1, ACS_HLINE, width - 2);
+    mvwaddch(ctx->win, 2, width - 1, ACS_RTEE);
 
-    set_menu_back(sersec_ctx.edit_service_port.menu, vccnf.color_win);
-    set_menu_fore(sersec_ctx.edit_service_port.menu, vccnf.color_win_rev);
-    post_menu(sersec_ctx.edit_service_port.menu);
+    set_menu_back(ctx->menu, vccnf.color_win);
+    set_menu_fore(ctx->menu, vccnf.color_win_rev);
+    post_menu(ctx->menu);
+    if (ctx->n_items > 0) {
+        if (ctx->selected < 0 || (size_t)ctx->selected >= ctx->n_items)
+            ctx->selected = (int)ctx->n_items - 1;
+        (void)set_current_item(ctx->menu, ctx->items[ctx->selected]);
+    }
 
-    mvwaddch(sersec_ctx.edit_service_port.win, height - 5, 0, ACS_LTEE);
-    mvwhline(sersec_ctx.edit_service_port.win, height - 5, 1, ACS_HLINE,
-            width - 2);
-    mvwaddch(sersec_ctx.edit_service_port.win, height - 5, width - 1, ACS_RTEE);
+    mvwaddch(ctx->win, height - 5, 0, ACS_LTEE);
+    mvwhline(ctx->win, height - 5, 1, ACS_HLINE, width - 2);
+    mvwaddch(ctx->win, height - 5, width - 1, ACS_RTEE);
 
-    mvwprintw(sersec_ctx.edit_service_port.win, height - 4, 2, "<INS> %s",
-            STR_NEW);
-    mvwprintw(sersec_ctx.edit_service_port.win, height - 3, 2, "<DEL> %s",
-            STR_REMOVE);
-    mvwprintw(sersec_ctx.edit_service_port.win, height - 2, 2, "<RET> %s",
-            STR_EDIT);
+    mvwprintw(ctx->win, height - 4, 2, "<INS> %s", STR_NEW);
+    mvwprintw(ctx->win, height - 3, 2, "<DEL> %s", STR_REMOVE);
+    mvwprintw(ctx->win, height - 2, 2, "<RET> %s", STR_EDIT);
 
     /* create the top and bottom fields */
-    sersec_ctx.edit_service_port.win_top =
-            newwin(1, 6, starty + 2, startx + width - 8);
-    vrmr_fatal_if_null(sersec_ctx.edit_service_port.win_top);
-    wbkgd(sersec_ctx.edit_service_port.win_top, vccnf.color_win);
-    sersec_ctx.edit_service_port.panel_top[0] =
-            new_panel(sersec_ctx.edit_service_port.win_top);
+    ctx->win_top = newwin(1, 6, starty + 2, startx + width - 8);
+    vrmr_fatal_if_null(ctx->win_top);
+    (void)wbkgd(ctx->win_top, vccnf.color_win);
+    ctx->panel_top = new_panel(ctx->win_top);
+    vrmr_fatal_if_null(ctx->panel_top);
     /* TRANSLATORS: max 4 chars */
-    wprintw(sersec_ctx.edit_service_port.win_top, "(%s)", gettext("more"));
-    hide_panel(sersec_ctx.edit_service_port.panel_top[0]);
+    wprintw(ctx->win_top, "(%s)", gettext("more"));
+    hide_panel(ctx->panel_top);
 
-    sersec_ctx.edit_service_port.win_bot =
-            newwin(1, 6, starty + height - 5, startx + width - 8);
-    vrmr_fatal_if_null(sersec_ctx.edit_service_port.win_bot);
-    wbkgd(sersec_ctx.edit_service_port.win_bot, vccnf.color_win);
-    sersec_ctx.edit_service_port.panel_bot[0] =
-            new_panel(sersec_ctx.edit_service_port.win_bot);
+    ctx->win_bot = newwin(1, 6, starty + height - 5, startx + width - 8);
+    vrmr_fatal_if_null(ctx->win_bot);
+    (void)wbkgd(ctx->win_bot, vccnf.color_win);
+    ctx->panel_bot = new_panel(ctx->win_bot);
+    vrmr_fatal_if_null(ctx->panel_bot);
     /* TRANSLATORS: max 4 chars */
-    wprintw(sersec_ctx.edit_service_port.win_bot, "(%s)", gettext("more"));
-    hide_panel(sersec_ctx.edit_service_port.panel_bot[0]);
+    wprintw(ctx->win_bot, "(%s)", gettext("more"));
+    hide_panel(ctx->panel_bot);
 }
 
-static void edit_serv_portranges_destroy(void)
+static int portrange_enter(struct ui_view *view, struct ui_app *app)
 {
-    size_t i = 0;
+    struct portrange_ctx *ctx = view->ctx;
 
-    // Un post form and free the memory
-    unpost_menu(sersec_ctx.edit_service_port.menu);
-    free_menu(sersec_ctx.edit_service_port.menu);
-    for (i = 0; i < sersec_ctx.edit_service_port.n_items; i++) {
-        free_item(sersec_ctx.edit_service_port.items[i]);
+    (void)app;
+    ctx->keys[0] = "F12";
+    ctx->keys[1] = "INS";
+    ctx->keys[2] = "RET";
+    ctx->keys[3] = "DEL";
+    ctx->keys[4] = "F10";
+    ctx->cmds[0] = gettext("help");
+    ctx->cmds[1] = gettext("new");
+    ctx->cmds[2] = gettext("edit");
+    ctx->cmds[3] = gettext("del");
+    ctx->cmds[4] = gettext("back");
+    ctx->topbar.title = gettext("Edit Portrange");
+    ctx->topbar.keys = (const char **)ctx->keys;
+    ctx->topbar.cmds = (const char **)ctx->cmds;
+    ctx->topbar.n = 5;
+    return 0;
+}
+
+static void portrange_layout(struct ui_view *view, struct ui_app *app,
+        struct ui_rect area)
+{
+    struct portrange_ctx *ctx = view->ctx;
+    int rows = 0, cols = 0;
+
+    (void)app;
+    (void)area;
+    getmaxyx(stdscr, rows, cols);
+    if (ctx->win != NULL && !ctx->reset_selection && rows == ctx->built_rows &&
+            cols == ctx->built_cols)
+        return;
+    if (ctx->reset_selection) {
+        ctx->selected = 0;
+        ctx->reset_selection = false;
+    } else if (ctx->menu != NULL) {
+        ITEM *cur = current_item(ctx->menu);
+        if (cur != NULL) {
+            int idx = item_index(cur);
+            if (idx >= 0 && (size_t)idx < ctx->n_items)
+                ctx->selected = idx;
+        }
     }
-    free(sersec_ctx.edit_service_port.items);
-    del_panel(sersec_ctx.edit_service_port.panel[0]);
-    destroy_win(sersec_ctx.edit_service_port.win);
-    del_panel(sersec_ctx.edit_service_port.panel_top[0]);
-    destroy_win(sersec_ctx.edit_service_port.win_top);
-    del_panel(sersec_ctx.edit_service_port.panel_bot[0]);
-    destroy_win(sersec_ctx.edit_service_port.win_bot);
-    vrmr_list_cleanup(&sersec_ctx.edit_service_port.item_list);
-    vrmr_list_cleanup(&sersec_ctx.edit_service_port.item_number_list);
-    update_panels();
-    doupdate();
+    portrange_cleanup(ctx);
+    portrange_build(ctx);
+    ctx->built_rows = rows;
+    ctx->built_cols = cols;
 }
 
-static void edit_serv_portranges(
-        struct vrmr_ctx *vctx, struct vrmr_service *ser_ptr)
+static void portrange_draw(struct ui_view *view, struct ui_app *app)
 {
-    int quit = 0, reload = 0, ch;
+    struct portrange_ctx *ctx = view->ctx;
+
+    (void)app;
+    if (ctx->panel_top != NULL) {
+        if (ctx->top != NULL && !item_visible(ctx->top))
+            (void)show_panel(ctx->panel_top);
+        else
+            (void)hide_panel(ctx->panel_top);
+    }
+    if (ctx->panel_bot != NULL) {
+        if (ctx->bot != NULL && !item_visible(ctx->bot))
+            (void)show_panel(ctx->panel_bot);
+        else
+            (void)hide_panel(ctx->panel_bot);
+    }
+}
+
+static void portrange_request_reload(struct ui_app *app,
+        struct portrange_ctx *ctx)
+{
+    ctx->reset_selection = true;
+    ui_app_request_layout(app);
+}
+
+static int portrange_key(struct ui_view *view, struct ui_app *app, int ch)
+{
+    struct portrange_ctx *ctx = view->ctx;
     ITEM *cur = NULL;
-    /* top menu */
-    const char *key_choices[] = {"F12", "INS", "RET", "DEL", "F10"};
-    int key_choices_n = 5;
-    const char *cmd_choices[] = {gettext("help"), gettext("new"),
-            gettext("edit"), gettext("del"), gettext("back")};
-    int cmd_choices_n = 5;
+
+    if (ch == KEY_RESIZE)
+        return 0;
+    if (ctx->menu == NULL)
+        return 0;
+    switch (ch) {
+        case 27:
+        case 'q':
+        case 'Q':
+        case KEY_F(10): /* quit */
+            view->result = 0;
+            view->done = true;
+            break;
+
+        case KEY_IC:
+        case 'i':
+        case 'I':
+            if (edit_serv_portranges_new(ctx->vctx, ctx->ser_ptr) == 1)
+                portrange_request_reload(app, ctx);
+            break;
+
+        case KEY_DC:
+        case 'd':
+        case 'D':
+            cur = current_item(ctx->menu);
+            if (cur) {
+                edit_serv_portranges_del(
+                        ctx->vctx, atoi(item_name(cur)), ctx->ser_ptr);
+                portrange_request_reload(app, ctx);
+            }
+            break;
+
+        case 10:
+        case 'e':
+        case 'E':
+            cur = current_item(ctx->menu);
+            if (cur) {
+                edit_serv_portranges_edit(
+                        atoi(item_name(cur)), ctx->ser_ptr);
+                portrange_request_reload(app, ctx);
+            }
+            break;
+
+        case KEY_DOWN:
+            menu_driver(ctx->menu, REQ_DOWN_ITEM);
+            break;
+        case KEY_UP:
+            menu_driver(ctx->menu, REQ_UP_ITEM);
+            break;
+        case KEY_NPAGE:
+            if (menu_driver(ctx->menu, REQ_SCR_DPAGE) != E_OK) {
+                while (menu_driver(ctx->menu, REQ_DOWN_ITEM) == E_OK)
+                    ;
+            }
+            break;
+        case KEY_PPAGE:
+            if (menu_driver(ctx->menu, REQ_SCR_UPAGE) != E_OK) {
+                while (menu_driver(ctx->menu, REQ_UP_ITEM) == E_OK)
+                    ;
+            }
+            break;
+        case KEY_HOME:
+            menu_driver(ctx->menu, REQ_FIRST_ITEM);
+            break;
+        case KEY_END:
+            menu_driver(ctx->menu, REQ_LAST_ITEM);
+            break;
+
+        case KEY_F(12):
+        case 'h':
+        case 'H':
+        case '?':
+            print_help(":[VUURMUUR:SERVICE:EDIT:PORTRANGE]:");
+            break;
+    }
+    return 0;
+}
+
+static void portrange_cursor(struct ui_view *view, struct ui_app *app)
+{
+    struct portrange_ctx *ctx = view->ctx;
+
+    (void)app;
+    if (ctx->menu != NULL)
+        pos_menu_cursor(ctx->menu);
+}
+
+static WINDOW *portrange_focus(struct ui_view *view)
+{
+    struct portrange_ctx *ctx = view->ctx;
+
+    return ctx->win;
+}
+
+static const struct ui_topbar *portrange_topbar(struct ui_view *view)
+{
+    struct portrange_ctx *ctx = view->ctx;
+
+    return &ctx->topbar;
+}
+
+static void portrange_destroy(struct ui_view *view)
+{
+    struct portrange_ctx *ctx = view->ctx;
+
+    if (ctx != NULL)
+        portrange_cleanup(ctx);
+}
+
+static const struct ui_view_ops portrange_ops = {
+    .name = "service-portranges",
+    .enter = portrange_enter,
+    .layout = portrange_layout,
+    .draw = portrange_draw,
+    .key = portrange_key,
+    .topbar = portrange_topbar,
+    .focus_win = portrange_focus,
+    .cursor = portrange_cursor,
+    .destroy = portrange_destroy,
+};
+
+static void edit_serv_portranges(struct vrmr_ctx *vctx,
+        struct vrmr_service *ser_ptr, const int *edit_se_xre)
+{
+    struct ui_app *app = ui_app_current();
+    struct portrange_ctx ctx;
+    struct ui_view *view = NULL;
 
     /* safety */
     vrmr_fatal_if_null(ser_ptr);
+    if (app == NULL || !app->initialized)
+        return;
 
-    edit_serv_portranges_init(ser_ptr);
-
-    draw_top_menu(top_win, gettext("Edit Portrange"), key_choices_n,
-            key_choices, cmd_choices_n, cmd_choices);
-
-    while (quit == 0) {
-        if (reload == 1) {
-            edit_serv_portranges_destroy();
-            edit_serv_portranges_init(ser_ptr);
-            reload = 0;
-        }
-
-        while (quit == 0 && reload == 0) {
-            if (sersec_ctx.edit_service_port.top != NULL &&
-                    !item_visible(sersec_ctx.edit_service_port.top))
-                show_panel(sersec_ctx.edit_service_port.panel_top[0]);
-            else
-                hide_panel(sersec_ctx.edit_service_port.panel_top[0]);
-
-            if (sersec_ctx.edit_service_port.bot != NULL &&
-                    !item_visible(sersec_ctx.edit_service_port.bot))
-                show_panel(sersec_ctx.edit_service_port.panel_bot[0]);
-            else
-                hide_panel(sersec_ctx.edit_service_port.panel_bot[0]);
-            update_panels();
-            doupdate();
-
-            /* restore the cursor */
-            pos_menu_cursor(sersec_ctx.edit_service_port.menu);
-
-            ch = wgetch(sersec_ctx.edit_service_port.win);
-            switch (ch) {
-                case 27:
-                case 'q':
-                case 'Q':
-                case KEY_F(10): /* quit */
-
-                    quit = 1;
-                    break;
-
-                case KEY_IC:
-                case 'i':
-                case 'I':
-
-                    if (edit_serv_portranges_new(vctx, ser_ptr) == 1) {
-                        reload = 1;
-
-                        draw_top_menu(top_win, gettext("Edit Portrange"),
-                                key_choices_n, key_choices, cmd_choices_n,
-                                cmd_choices);
-                    }
-                    break;
-
-                case KEY_DC:
-                case 'd':
-                case 'D': {
-                    cur = current_item(sersec_ctx.edit_service_port.menu);
-                    if (cur) {
-                        edit_serv_portranges_del(
-                                vctx, atoi(item_name(cur)), ser_ptr);
-                        reload = 1;
-                    }
-                    break;
-                }
-
-                case 10:
-                case 'e':
-                case 'E': {
-                    cur = current_item(sersec_ctx.edit_service_port.menu);
-                    if (cur) {
-                        edit_serv_portranges_edit(
-                                atoi(item_name(cur)), ser_ptr);
-                        reload = 1;
-                        draw_top_menu(top_win, gettext("Edit Portrange"),
-                                key_choices_n, key_choices, cmd_choices_n,
-                                cmd_choices);
-                    }
-                    break;
-                }
-
-                case KEY_DOWN:
-                    menu_driver(
-                            sersec_ctx.edit_service_port.menu, REQ_DOWN_ITEM);
-                    break;
-                case KEY_UP:
-                    menu_driver(sersec_ctx.edit_service_port.menu, REQ_UP_ITEM);
-                    break;
-                case KEY_NPAGE:
-                    if (menu_driver(sersec_ctx.edit_service_port.menu,
-                                REQ_SCR_DPAGE) != E_OK) {
-                        while (menu_driver(sersec_ctx.edit_service_port.menu,
-                                       REQ_DOWN_ITEM) == E_OK)
-                            ;
-                    }
-                    break;
-                case KEY_PPAGE:
-                    if (menu_driver(sersec_ctx.edit_service_port.menu,
-                                REQ_SCR_UPAGE) != E_OK) {
-                        while (menu_driver(sersec_ctx.edit_service_port.menu,
-                                       REQ_UP_ITEM) == E_OK)
-                            ;
-                    }
-                    break;
-                case KEY_HOME:
-                    menu_driver(sersec_ctx.edit_service_port.menu,
-                            REQ_FIRST_ITEM); // page up
-                    break;
-                case KEY_END:
-                    menu_driver(sersec_ctx.edit_service_port.menu,
-                            REQ_LAST_ITEM); // page down
-                    break;
-
-                case KEY_F(12):
-                case 'h':
-                case 'H':
-                case '?':
-                    print_help(":[VUURMUUR:SERVICE:EDIT:PORTRANGE]:");
-                    break;
-            }
-        }
-    }
-
-    edit_serv_portranges_destroy();
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.vctx = vctx;
+    ctx.ser_ptr = ser_ptr;
+    ctx.edit_se_xre = edit_se_xre;
+    view = ui_view_new(&portrange_ops, &ctx, UI_LAYER_MODAL);
+    (void)ui_app_modal_run(app, view);
+    portrange_cleanup(&ctx);
 }
 
-struct {
+struct service_edit_ctx {
+    struct vrmr_ctx *vctx;
+    struct vrmr_service *ser_ptr;
+    const int *sl_xre;
+
+    WINDOW *win;
+    WINDOW *form_sub;
+    PANEL *panel;
+    FIELD **fields;
+    size_t n_fields;
+    FORM *form;
+
     FIELD *activelabelfld, *activefld, *broadcastlabelfld, *broadcastfld,
             *commentlabelfld, *commentfld, *helperlabelfld, *helperfld,
             *norangewarningfld, *portrangesfld;
-    int portranges_lines;
-} ServiceSec;
 
-static int edit_service_save(
-        struct vrmr_ctx *vctx, struct vrmr_service *ser_ptr)
+    int portranges_lines;
+    int se_xre;
+    int se_yle;
+    bool fields_loaded;
+    int cur_idx;
+    int cur_row_off;
+    int cur_col_off;
+    bool restore_cur_idx;
+    int built_rows;
+    int built_cols;
+    char active_buf[16];
+    char broadcast_buf[16];
+    char helper_buf[64];
+    char comment_buf[512];
+    bool field_changed[10];
+    int retval;
+
+    struct ui_topbar topbar;
+    const char *keys[3];
+    const char *cmds[3];
+};
+
+static int edit_service_save(struct service_edit_ctx *ctx)
 {
+    struct vrmr_ctx *vctx = ctx->vctx;
+    struct vrmr_service *ser_ptr = ctx->ser_ptr;
     int retval = 0, result = 0, active = 0, broadcast = 0;
     char helper[sizeof(ser_ptr->helper)] = "";
     char comment[512] = "";
@@ -1764,14 +2314,14 @@ static int edit_service_save(
     vrmr_fatal_if_null(ser_ptr);
     config_audit_clear();
 
-    for (i = 0; i < sersec_ctx.edit_service.n_fields; i++) {
-        if (field_status(sersec_ctx.edit_service.fields[i]) == FALSE)
+    for (i = 0; i < ctx->n_fields; i++) {
+        if (field_status(ctx->fields[i]) == FALSE)
             continue;
 
-        if (sersec_ctx.edit_service.fields[i] == ServiceSec.activefld) {
+        if (ctx->fields[i] == ctx->activefld) {
             active = tmp.active;
-            if (strncasecmp(field_buffer(sersec_ctx.edit_service.fields[i], 0),
-                        STR_YES, StrLen(STR_YES)) == 0) {
+            if (strncasecmp(field_buffer(ctx->fields[i], 0), STR_YES,
+                        StrLen(STR_YES)) == 0) {
                 tmp.active = 1;
             } else {
                 tmp.active = 0;
@@ -1789,11 +2339,10 @@ static int edit_service_save(
                     STR_SERVICE, tmp.name, STR_HAS_BEEN_CHANGED, STR_ACTIVE,
                     STR_IS_NOW_SET_TO, tmp.active ? "Yes" : "No", STR_WAS,
                     active ? "Yes" : "No");
-        } else if (sersec_ctx.edit_service.fields[i] ==
-                   ServiceSec.broadcastfld) {
+        } else if (ctx->fields[i] == ctx->broadcastfld) {
             broadcast = tmp.broadcast;
-            if (strncasecmp(field_buffer(sersec_ctx.edit_service.fields[i], 0),
-                        STR_YES, StrLen(STR_YES)) == 0) {
+            if (strncasecmp(field_buffer(ctx->fields[i], 0), STR_YES,
+                        StrLen(STR_YES)) == 0) {
                 tmp.broadcast = 1;
             } else {
                 tmp.broadcast = 0;
@@ -1811,10 +2360,10 @@ static int edit_service_save(
                     STR_SERVICE, tmp.name, STR_HAS_BEEN_CHANGED, STR_BROADCAST,
                     STR_IS_NOW_SET_TO, tmp.broadcast ? "Yes" : "No", STR_WAS,
                     broadcast ? "Yes" : "No");
-        } else if (sersec_ctx.edit_service.fields[i] == ServiceSec.helperfld) {
+        } else if (ctx->fields[i] == ctx->helperfld) {
             (void)strlcpy(helper, tmp.helper, sizeof(helper));
-            copy_field2buf(tmp.helper,
-                    field_buffer(sersec_ctx.edit_service.fields[i], 0),
+            copy_field2buf(
+                    tmp.helper, field_buffer(ctx->fields[i], 0),
                     sizeof(tmp.helper));
 
             if (vctx->sf->tell(vctx->serv_backend, tmp.name, "HELPER",
@@ -1826,10 +2375,9 @@ static int edit_service_save(
             config_audit_queue("%s '%s' %s: %s %s '%s' (%s: '%s').",
                     STR_SERVICE, tmp.name, STR_HAS_BEEN_CHANGED, STR_PROTOHELP,
                     STR_IS_NOW_SET_TO, tmp.helper, STR_WAS, helper);
-        } else if (sersec_ctx.edit_service.fields[i] == ServiceSec.commentfld) {
+        } else if (ctx->fields[i] == ctx->commentfld) {
             (void)field_buffer_trimmed(
-                    sersec_ctx.edit_service.fields[i], comment,
-                    sizeof(comment));
+                    ctx->fields[i], comment, sizeof(comment));
             result = vctx->sf->tell(vctx->serv_backend, tmp.name, "COMMENT",
                     comment, 1, VRMR_TYPE_SERVICE);
             if (result < 0) {
@@ -1851,16 +2399,17 @@ fail:
 
 #define MAX_RANGES 4
 
-static void edit_service_update_portrangesfld(struct vrmr_service *ser_ptr)
+static void edit_service_update_portrangesfld(struct service_edit_ctx *ctx)
 {
+    struct vrmr_service *ser_ptr = ctx->ser_ptr;
     struct vrmr_portdata *portrange_ptr = NULL;
     struct vrmr_list_node *d_node = NULL;
     int i;
-    const int lines = ServiceSec.portranges_lines;
+    const int lines = ctx->portranges_lines;
     int bsize = lines * 48;
     size_t x;
 
-    if (ServiceSec.portranges_lines == 0 || bsize == 0)
+    if (ctx->portranges_lines == 0 || bsize == 0 || ctx->portrangesfld == NULL)
         return;
 
     char buffer[bsize];
@@ -1943,21 +2492,60 @@ static void edit_service_update_portrangesfld(struct vrmr_service *ser_ptr)
         if (i == MAX_RANGES)
             break;
     }
-    set_field_buffer_wrap(ServiceSec.portrangesfld, 0, buffer);
+    set_field_buffer_wrap(ctx->portrangesfld, 0, buffer);
 }
 
-static void edit_service_init(
-        struct vrmr_ctx *vctx, struct vrmr_service *ser_ptr)
+static void service_edit_cleanup(struct service_edit_ctx *ctx)
 {
-    int rows, cols, comment_y = 0, comment_x = 0;
-    int height, width, starty, startx, max_height;
+    size_t i = 0;
+
+    if (ctx->form != NULL) {
+        (void)unpost_form(ctx->form);
+        (void)free_form(ctx->form);
+        ctx->form = NULL;
+    }
+    if (ctx->fields != NULL) {
+        for (i = 0; i < ctx->n_fields; i++) {
+            if (ctx->fields[i] != NULL)
+                (void)free_field(ctx->fields[i]);
+        }
+        free(ctx->fields);
+        ctx->fields = NULL;
+        ctx->n_fields = 0;
+        ctx->activelabelfld = NULL;
+        ctx->activefld = NULL;
+        ctx->broadcastlabelfld = NULL;
+        ctx->broadcastfld = NULL;
+        ctx->commentlabelfld = NULL;
+        ctx->commentfld = NULL;
+        ctx->helperlabelfld = NULL;
+        ctx->helperfld = NULL;
+        ctx->norangewarningfld = NULL;
+        ctx->portrangesfld = NULL;
+    }
+    if (ctx->form_sub != NULL) {
+        (void)ui_delwin(ctx->form_sub);
+        ctx->form_sub = NULL;
+    }
+    if (ctx->panel != NULL) {
+        (void)del_panel(ctx->panel);
+        ctx->panel = NULL;
+    }
+    if (ctx->win != NULL) {
+        (void)ui_delwin(ctx->win);
+        ctx->win = NULL;
+    }
+}
+
+static void service_edit_build(struct service_edit_ctx *ctx, bool rebuild)
+{
+    struct vrmr_ctx *vctx = ctx->vctx;
+    struct vrmr_service *ser_ptr = ctx->ser_ptr;
+    int rows = 0, cols = 0, comment_y = 0, comment_x = 0;
+    int height = 0, width = 0, starty = 0, startx = 0, max_height = 0;
     size_t field_num = 0, i = 0;
     int portranges_lines = 0;
-
-    /* safety */
-    vrmr_fatal_if_null(ser_ptr);
-
-    memset(&ServiceSec, 0, sizeof(ServiceSec));
+    int compact = 0;
 
     /* get the screen dimentions for dynamically
      * sizing the window */
@@ -1972,185 +2560,401 @@ static void edit_service_init(
         portranges_lines = height - 20;
     else if (height >= 18)
         portranges_lines = 1;
-    ServiceSec.portranges_lines = portranges_lines;
+    ctx->portranges_lines = portranges_lines;
 
     /* place on the same y as "edit service" */
-    VrWinGetOffset(
-            -1, -1, height, width, 4, sersec_ctx.sl_xre + 1, &starty, &startx);
-    sersec_ctx.edit_service.se_xre = startx + width;
-    sersec_ctx.edit_service.se_yle = starty + height;
+    VrWinGetOffset(-1, -1, height, width, 4, (*ctx->sl_xre) + 1, &starty,
+            &startx);
+    ctx->se_xre = startx + width;
+    ctx->se_yle = starty + height;
 
-    sersec_ctx.edit_service.n_fields = 10;
-    sersec_ctx.edit_service.fields = (FIELD **)calloc(
-            sersec_ctx.edit_service.n_fields + 1, sizeof(FIELD *));
-    vrmr_fatal_alloc("calloc", sersec_ctx.edit_service.fields);
+    if (!ctx->fields_loaded) {
+        (void)strlcpy(ctx->active_buf,
+                ser_ptr->active ? STR_YES : STR_NO, sizeof(ctx->active_buf));
+        (void)strlcpy(ctx->broadcast_buf,
+                ser_ptr->broadcast ? STR_YES : STR_NO,
+                sizeof(ctx->broadcast_buf));
+        (void)strlcpy(
+                ctx->helper_buf, ser_ptr->helper, sizeof(ctx->helper_buf));
+        ctx->comment_buf[0] = '\0';
+        /* load the comment from the backend */
+        if (vctx->sf->ask(vctx->serv_backend, ser_ptr->name, "COMMENT",
+                    ctx->comment_buf, sizeof(ctx->comment_buf),
+                    VRMR_TYPE_SERVICE, 0) < 0)
+            vrmr_error(-1, VR_ERR,
+                    gettext("error while loading the comment."));
+        ctx->fields_loaded = true;
+    }
+
+    ctx->n_fields = 10;
+    ctx->fields = (FIELD **)calloc(ctx->n_fields + 1, sizeof(FIELD *));
+    vrmr_fatal_alloc("calloc", ctx->fields);
 
     /* active */
-    ServiceSec.activelabelfld = (sersec_ctx.edit_service.fields[field_num++] =
-                                         new_field_wrap(1, 10, 2, 0, 0, 0));
-    set_field_buffer_wrap(ServiceSec.activelabelfld, 0, gettext("Active"));
-    field_opts_off(ServiceSec.activelabelfld, O_ACTIVE);
+    ctx->activelabelfld = (ctx->fields[field_num++] =
+                                  new_field_wrap(1, 10, 2, 0, 0, 0));
+    set_field_buffer_wrap(ctx->activelabelfld, 0, gettext("Active"));
+    field_opts_off(ctx->activelabelfld, O_ACTIVE);
 
-    ServiceSec.activefld = (sersec_ctx.edit_service.fields[field_num++] =
-                                    new_field_wrap(1, 3, 3, 1, 0, 0));
-    set_field_buffer_wrap(
-            ServiceSec.activefld, 0, ser_ptr->active ? STR_YES : STR_NO);
+    ctx->activefld = (ctx->fields[field_num++] =
+                             new_field_wrap(1, 3, 3, 1, 0, 0));
+    set_field_buffer_wrap(ctx->activefld, 0, ctx->active_buf);
 
     /* broadcast */
-    ServiceSec.broadcastlabelfld =
-            (sersec_ctx.edit_service.fields[field_num++] =
-                            new_field_wrap(1, 16, 5, 0, 0, 0));
+    ctx->broadcastlabelfld = (ctx->fields[field_num++] =
+                                     new_field_wrap(1, 16, 5, 0, 0, 0));
     set_field_buffer_wrap(
-            ServiceSec.broadcastlabelfld, 0, gettext("Broadcast"));
-    field_opts_off(ServiceSec.broadcastlabelfld, O_ACTIVE);
+            ctx->broadcastlabelfld, 0, gettext("Broadcast"));
+    field_opts_off(ctx->broadcastlabelfld, O_ACTIVE);
 
-    ServiceSec.broadcastfld = (sersec_ctx.edit_service.fields[field_num++] =
-                                       new_field_wrap(1, 3, 6, 1, 0, 0));
-    set_field_buffer_wrap(
-            ServiceSec.broadcastfld, 0, ser_ptr->broadcast ? STR_YES : STR_NO);
+    ctx->broadcastfld = (ctx->fields[field_num++] =
+                                new_field_wrap(1, 3, 6, 1, 0, 0));
+    set_field_buffer_wrap(ctx->broadcastfld, 0, ctx->broadcast_buf);
 
     /* helper */
-    ServiceSec.helperlabelfld = (sersec_ctx.edit_service.fields[field_num++] =
-                                         new_field_wrap(1, 16, 2, 16, 0, 0));
+    ctx->helperlabelfld = (ctx->fields[field_num++] =
+                                  new_field_wrap(1, 16, 2, 16, 0, 0));
     set_field_buffer_wrap(
-            ServiceSec.helperlabelfld, 0, gettext("Protocol helper"));
-    field_opts_off(ServiceSec.helperlabelfld, O_ACTIVE);
+            ctx->helperlabelfld, 0, gettext("Protocol helper"));
+    field_opts_off(ctx->helperlabelfld, O_ACTIVE);
 
-    ServiceSec.helperfld = (sersec_ctx.edit_service.fields[field_num++] =
-                                    new_field_wrap(1, 32, 3, 17, 0, 0));
-    set_field_buffer_wrap(ServiceSec.helperfld, 0, ser_ptr->helper);
+    ctx->helperfld = (ctx->fields[field_num++] =
+                             new_field_wrap(1, 32, 3, 17, 0, 0));
+    set_field_buffer_wrap(ctx->helperfld, 0, ctx->helper_buf);
 
-    ServiceSec.commentlabelfld = (sersec_ctx.edit_service.fields[field_num++] =
-                                          new_field_wrap(1, 16, 8, 0, 0, 0));
-    set_field_buffer_wrap(ServiceSec.commentlabelfld, 0, gettext("Comment"));
-    field_opts_off(ServiceSec.commentlabelfld, O_ACTIVE);
+    ctx->commentlabelfld = (ctx->fields[field_num++] =
+                                   new_field_wrap(1, 16, 8, 0, 0, 0));
+    set_field_buffer_wrap(ctx->commentlabelfld, 0, gettext("Comment"));
+    field_opts_off(ctx->commentlabelfld, O_ACTIVE);
 
     /* comment field size: compact on short terminals so portranges fit */
     comment_y = (height < 20) ? 4 : 5;
     comment_x = 48;
-    /* load the comment from the backend */
-    if (vctx->sf->ask(vctx->serv_backend, ser_ptr->name, "COMMENT",
-                sersec_ctx.comment, sizeof(sersec_ctx.comment),
-                VRMR_TYPE_SERVICE, 0) < 0)
-        vrmr_error(-1, VR_ERR, gettext("error while loading the comment."));
-
-    ServiceSec.commentfld =
-            (sersec_ctx.edit_service.fields[field_num++] =
-                            new_field_wrap(comment_y, comment_x, 9, 1, 0, 0));
-    set_field_buffer_wrap(ServiceSec.commentfld, 0, sersec_ctx.comment);
+    ctx->commentfld = (ctx->fields[field_num++] =
+                              new_field_wrap(comment_y, comment_x, 9, 1, 0, 0));
+    set_field_buffer_wrap(ctx->commentfld, 0, ctx->comment_buf);
 
     {
-        int compact = (height < 20);
+        compact = (height < 20);
         int warn_row = compact ? 13 : 14;
 
-        ServiceSec.norangewarningfld =
-                (sersec_ctx.edit_service.fields[field_num++] =
-                                new_field_wrap(1, 48, warn_row, 1, 0, 0));
+        ctx->norangewarningfld = (ctx->fields[field_num++] =
+                                         new_field_wrap(1, 48, warn_row, 1, 0, 0));
     }
-    set_field_buffer_wrap(ServiceSec.norangewarningfld, 0,
+    set_field_buffer_wrap(ctx->norangewarningfld, 0,
             gettext("Warning: no port(range)s defined!"));
-    field_opts_off(ServiceSec.norangewarningfld, O_VISIBLE | O_ACTIVE);
-    set_field_just(ServiceSec.norangewarningfld, JUSTIFY_CENTER);
+    field_opts_off(ctx->norangewarningfld, O_VISIBLE | O_ACTIVE);
+    set_field_just(ctx->norangewarningfld, JUSTIFY_CENTER);
 
     {
-        int compact = (height < 20);
         int pport_rows = portranges_lines > 0 ? portranges_lines : 1;
         int pport_row = compact ? 15 : 17;
-        ServiceSec.portrangesfld =
-                (sersec_ctx.edit_service.fields[field_num++] =
-                                new_field_wrap(pport_rows, 48, pport_row, 1, 0,
-                                        0));
+        ctx->portrangesfld = (ctx->fields[field_num++] =
+                                     new_field_wrap(pport_rows, 48, pport_row,
+                                             1, 0, 0));
     }
-    field_opts_off(ServiceSec.portrangesfld, O_ACTIVE);
-    set_field_just(ServiceSec.portrangesfld, JUSTIFY_CENTER);
+    field_opts_off(ctx->portrangesfld, O_ACTIVE);
+    set_field_just(ctx->portrangesfld, JUSTIFY_CENTER);
 
-    vrmr_fatal_if(sersec_ctx.edit_service.n_fields != field_num);
+    vrmr_fatal_if(ctx->n_fields != field_num);
     /* terminate */
-    sersec_ctx.edit_service.fields[sersec_ctx.edit_service.n_fields] = NULL;
+    ctx->fields[ctx->n_fields] = NULL;
 
-    for (i = 0; i < sersec_ctx.edit_service.n_fields; i++) {
+    for (i = 0; i < ctx->n_fields; i++) {
         // set field options
-        set_field_back(sersec_ctx.edit_service.fields[i], vccnf.color_win_rev);
-        field_opts_off(sersec_ctx.edit_service.fields[i], O_AUTOSKIP);
-        // set status to false
-        set_field_status(sersec_ctx.edit_service.fields[i], FALSE);
+        set_field_back(ctx->fields[i], vccnf.color_win_rev);
+        field_opts_off(ctx->fields[i], O_AUTOSKIP);
+        // restore status (new fields start clean)
+        set_field_status(
+                ctx->fields[i],
+                (rebuild && ctx->field_changed[i]) ? TRUE : FALSE);
     }
 
-    set_field_back(ServiceSec.activelabelfld, vccnf.color_win);
-    set_field_back(ServiceSec.broadcastlabelfld, vccnf.color_win);
-    set_field_back(ServiceSec.helperlabelfld, vccnf.color_win);
-    set_field_back(ServiceSec.commentlabelfld, vccnf.color_win);
-    set_field_back(ServiceSec.portrangesfld, vccnf.color_win);
+    set_field_back(ctx->activelabelfld, vccnf.color_win);
+    set_field_back(ctx->broadcastlabelfld, vccnf.color_win);
+    set_field_back(ctx->helperlabelfld, vccnf.color_win);
+    set_field_back(ctx->commentlabelfld, vccnf.color_win);
+    set_field_back(ctx->portrangesfld, vccnf.color_win);
 
-    set_field_back(ServiceSec.norangewarningfld, vccnf.color_win);
-    set_field_fore(ServiceSec.norangewarningfld, vccnf.color_win_warn | A_BOLD);
+    set_field_back(ctx->norangewarningfld, vccnf.color_win);
+    set_field_fore(ctx->norangewarningfld, vccnf.color_win_warn | A_BOLD);
 
     /* create window and panel */
-    sersec_ctx.edit_service.win = create_newwin(height, width, starty, startx,
+    ctx->win = create_newwin(height, width, starty, startx,
             gettext("Edit Service"), vccnf.color_win);
-    keypad(sersec_ctx.edit_service.win, TRUE);
-    sersec_ctx.edit_service.panel[0] = new_panel(sersec_ctx.edit_service.win);
+    vrmr_fatal_if_null(ctx->win);
+    keypad(ctx->win, TRUE);
+    ctx->panel = new_panel(ctx->win);
+    vrmr_fatal_if_null(ctx->panel);
 
     /* create and post form */
-    sersec_ctx.edit_service.form = new_form(sersec_ctx.edit_service.fields);
-    scale_form(sersec_ctx.edit_service.form, &rows, &cols);
-    set_form_win(sersec_ctx.edit_service.form, sersec_ctx.edit_service.win);
-    set_form_sub(sersec_ctx.edit_service.form,
-            derwin(sersec_ctx.edit_service.win, rows, cols, 1, 2));
-    post_form(sersec_ctx.edit_service.form);
+    ctx->form = new_form(ctx->fields);
+    vrmr_fatal_if_null(ctx->form);
+    (void)scale_form(ctx->form, &rows, &cols);
+    (void)set_form_win(ctx->form, ctx->win);
+    ctx->form_sub = derwin(ctx->win, rows, cols, 1, 2);
+    vrmr_fatal_if_null(ctx->form_sub);
+    (void)set_form_sub(ctx->form, ctx->form_sub);
+    (void)post_form(ctx->form);
+
+    if (rebuild && ctx->restore_cur_idx && ctx->cur_idx >= 0 &&
+            (size_t)ctx->cur_idx < ctx->n_fields) {
+        (void)set_current_field(ctx->form, ctx->fields[ctx->cur_idx]);
+        for (i = 0; (int)i < ctx->cur_row_off; i++)
+            form_driver_wrap(ctx->form, REQ_DOWN_CHAR);
+        if (ctx->cur_col_off > 0) {
+            form_driver_wrap(ctx->form, REQ_BEG_LINE);
+            for (i = 0; (int)i < ctx->cur_col_off; i++)
+                form_driver_wrap(ctx->form, REQ_NEXT_CHAR);
+        }
+    }
 
     /* print labels */
-    mvwprintw(sersec_ctx.edit_service.win, 1, 2, "%s: %s", gettext("Name"),
-            ser_ptr->name);
+    mvwprintw(ctx->win, 1, 2, "%s: %s", gettext("Name"), ser_ptr->name);
     {
-        int compact = (height < 20);
         int hint_row = compact ? 14 : 16;
         if (!compact || ser_ptr->PortrangeList.len > 0)
-            mvwprintw(sersec_ctx.edit_service.win, hint_row, 1,
+            mvwprintw(ctx->win, hint_row, 1,
                     gettext("Press <F6> to manage the portranges of this "
                             "service."));
     }
 
-    edit_service_update_portrangesfld(ser_ptr);
+    edit_service_update_portrangesfld(ctx);
+    if (ser_ptr->PortrangeList.len == 0)
+        field_opts_on(ctx->norangewarningfld, O_VISIBLE);
 
     /* position the cursor in the active field */
-    pos_form_cursor(sersec_ctx.edit_service.form);
+    pos_form_cursor(ctx->form);
 }
 
-static void edit_service_destroy(void)
+static int service_edit_enter(struct ui_view *view, struct ui_app *app)
 {
-    size_t i;
+    struct service_edit_ctx *ctx = view->ctx;
 
-    /* Un post form and free the memory */
-    unpost_form(sersec_ctx.edit_service.form);
-    free_form(sersec_ctx.edit_service.form);
+    (void)app;
+    ctx->keys[0] = "F12";
+    ctx->keys[1] = "F6";
+    ctx->keys[2] = "F10";
+    ctx->cmds[0] = gettext("help");
+    ctx->cmds[1] = gettext("portranges");
+    ctx->cmds[2] = gettext("back");
+    ctx->topbar.title = gettext("Edit Service");
+    ctx->topbar.keys = (const char **)ctx->keys;
+    ctx->topbar.cmds = (const char **)ctx->cmds;
+    ctx->topbar.n = 3;
+    return 0;
+}
 
-    for (i = 0; i < sersec_ctx.edit_service.n_fields; i++) {
-        free_field(sersec_ctx.edit_service.fields[i]);
+static void service_edit_layout(struct ui_view *view, struct ui_app *app,
+        struct ui_rect area)
+{
+    struct service_edit_ctx *ctx = view->ctx;
+    bool rebuild = (ctx->form != NULL);
+    size_t i = 0;
+    int rows = 0, cols = 0;
+
+    (void)app;
+    (void)area;
+    getmaxyx(stdscr, rows, cols);
+    if (rebuild && rows == ctx->built_rows && cols == ctx->built_cols)
+        return;
+    if (rebuild && ctx->fields != NULL) {
+        form_driver_wrap(ctx->form, REQ_VALIDATION);
+        for (i = 0; i < ctx->n_fields; i++)
+            ctx->field_changed[i] =
+                    (field_status(ctx->fields[i]) != FALSE);
+        ctx->restore_cur_idx = false;
+        ctx->cur_row_off = 0;
+        ctx->cur_col_off = 0;
+        pos_form_cursor(ctx->form);
+        FIELD *cur = current_field(ctx->form);
+        if (cur != NULL) {
+            for (i = 0; i < ctx->n_fields; i++) {
+                if (ctx->fields[i] == cur) {
+                    int frows = 0, fcols = 0, frow = 0, fcol = 0, off = 0,
+                        nbuf = 0;
+                    ctx->cur_idx = (int)i;
+                    ctx->restore_cur_idx = true;
+                    if (ctx->form_sub != NULL &&
+                            field_info(cur, &frows, &fcols, &frow, &fcol,
+                                    &off, &nbuf) == E_OK) {
+                        int wy = getcury(ctx->form_sub);
+                        int wx = getcurx(ctx->form_sub);
+                        ctx->cur_row_off = wy - frow;
+                        ctx->cur_col_off = wx - fcol;
+                        if (ctx->cur_row_off < 0)
+                            ctx->cur_row_off = 0;
+                        if (ctx->cur_row_off >= frows)
+                            ctx->cur_row_off = frows - 1;
+                        if (ctx->cur_col_off < 0)
+                            ctx->cur_col_off = 0;
+                        if (ctx->cur_col_off > fcols)
+                            ctx->cur_col_off = fcols;
+                    }
+                    break;
+                }
+            }
+        }
+        field_capture_text(
+                ctx->activefld, ctx->active_buf, sizeof(ctx->active_buf));
+        field_capture_text(ctx->broadcastfld, ctx->broadcast_buf,
+                sizeof(ctx->broadcast_buf));
+        field_capture_text(
+                ctx->helperfld, ctx->helper_buf, sizeof(ctx->helper_buf));
+        field_capture_text(
+                ctx->commentfld, ctx->comment_buf, sizeof(ctx->comment_buf));
     }
-    free(sersec_ctx.edit_service.fields);
-
-    del_panel(sersec_ctx.edit_service.panel[0]);
-    destroy_win(sersec_ctx.edit_service.win);
-
-    /* clear comment */
-    strlcpy(sersec_ctx.comment, "", sizeof(sersec_ctx.comment));
-
-    update_panels();
-    doupdate();
+    service_edit_cleanup(ctx);
+    service_edit_build(ctx, rebuild);
+    ctx->built_rows = rows;
+    ctx->built_cols = cols;
 }
 
-static int edit_service(
-        struct vrmr_ctx *vctx, struct vrmr_services *services, const char *name)
+static void service_edit_draw(struct ui_view *view, struct ui_app *app)
 {
-    int quit = 0, retval = 0;
+    struct service_edit_ctx *ctx = view->ctx;
+
+    if (ctx->win == NULL || ctx->form == NULL)
+        return;
+
+    /* print or erase warning about the group being empty. */
+    if (ctx->ser_ptr->PortrangeList.len == 0)
+        field_opts_on(ctx->norangewarningfld, O_VISIBLE);
+    else
+        field_opts_off(ctx->norangewarningfld, O_VISIBLE);
+
+    if (ui_app_top(app) == view)
+        (void)wrefresh(ctx->win);
+}
+
+static int service_edit_key(struct ui_view *view, struct ui_app *app, int ch)
+{
+    struct service_edit_ctx *ctx = view->ctx;
+    FIELD *cur = NULL;
+    int not_defined = 0;
+
+    if (ctx->form == NULL)
+        return 0;
+    if (ch == KEY_RESIZE)
+        return 0;
+    cur = current_field(ctx->form);
+    if (cur == NULL)
+        return 0;
+
+    if (cur == ctx->commentfld) {
+        not_defined = !(nav_field_comment(ctx->form, ch));
+    } else if (cur == ctx->helperfld) {
+        not_defined = !(nav_field_simpletext(ctx->form, ch));
+    } else if (cur == ctx->activefld || cur == ctx->broadcastfld) {
+        not_defined = !(nav_field_yesno(ctx->form, ch));
+    } else {
+        not_defined = 1;
+    }
+
+    if (not_defined == 1) {
+        switch (ch) {
+            case KEY_F(6):
+            case 'e':
+            case 'E':
+                /* open portranges window */
+                edit_serv_portranges(
+                        ctx->vctx, ctx->ser_ptr, &ctx->se_xre);
+                edit_service_update_portrangesfld(ctx);
+                break;
+
+            case 27:
+            case KEY_F(10):
+            case 'q':
+            case 'Q':
+                if (edit_service_save(ctx) < 0) {
+                    vrmr_error(-1, "Error", "saving the service failed");
+                    ctx->retval = -1;
+                }
+                if (vrmr_services_save_portranges(ctx->vctx, ctx->ser_ptr) <
+                        0) {
+                    vrmr_error(-1, "Error",
+                            "saving the portranges failed");
+                    ctx->retval = -1;
+                }
+                view->result = ctx->retval;
+                view->done = true;
+                break;
+
+            case KEY_DOWN:
+            case 10: // enter
+            case 9:  // tab
+                form_driver_wrap(ctx->form, REQ_NEXT_FIELD);
+                form_driver_wrap(ctx->form, REQ_END_LINE);
+                break;
+
+            case KEY_UP:
+                form_driver_wrap(ctx->form, REQ_PREV_FIELD);
+                form_driver_wrap(ctx->form, REQ_END_LINE);
+                break;
+
+            case KEY_F(12):
+            case 'h':
+            case 'H':
+            case '?':
+                print_help(":[VUURMUUR:SERVICE:EDIT]:");
+                break;
+        }
+    }
+    (void)app;
+    return 0;
+}
+
+static void service_edit_cursor(struct ui_view *view, struct ui_app *app)
+{
+    struct service_edit_ctx *ctx = view->ctx;
+
+    (void)app;
+    if (ctx->form != NULL)
+        pos_form_cursor(ctx->form);
+}
+
+static WINDOW *service_edit_focus(struct ui_view *view)
+{
+    struct service_edit_ctx *ctx = view->ctx;
+
+    return ctx->win;
+}
+
+static const struct ui_topbar *service_edit_topbar(struct ui_view *view)
+{
+    struct service_edit_ctx *ctx = view->ctx;
+
+    return &ctx->topbar;
+}
+
+static void service_edit_destroy(struct ui_view *view)
+{
+    struct service_edit_ctx *ctx = view->ctx;
+
+    if (ctx != NULL)
+        service_edit_cleanup(ctx);
+}
+
+static const struct ui_view_ops service_edit_ops = {
+    .name = "service-edit",
+    .enter = service_edit_enter,
+    .layout = service_edit_layout,
+    .draw = service_edit_draw,
+    .key = service_edit_key,
+    .topbar = service_edit_topbar,
+    .focus_win = service_edit_focus,
+    .cursor = service_edit_cursor,
+    .destroy = service_edit_destroy,
+};
+
+static int edit_service(struct vrmr_ctx *vctx,
+        struct vrmr_services *services, const char *name,
+        const int *sl_xre)
+{
+    struct ui_app *app = ui_app_current();
+    struct service_edit_ctx ctx;
+    struct ui_view *view = NULL;
     struct vrmr_service *ser_ptr = NULL;
-    FIELD *cur = NULL, *prev = NULL;
-    const char *key_choices[] = {"F12", "F6", "F10"};
-    int key_choices_n = 3;
-    const char *cmd_choices[] = {
-            gettext("help"), gettext("portranges"), gettext("back")};
-    int cmd_choices_n = 3;
 
     vrmr_fatal_if_null(name);
     vrmr_fatal_if_null(services);
@@ -2160,126 +2964,17 @@ static int edit_service(
         vrmr_error(-1, VR_INTERR, "service '%s' was not found", name);
         return (-1);
     }
+    if (app == NULL || !app->initialized)
+        return 0;
 
-    /* Loop through to get user requests */
-    while (quit == 0) {
-        draw_field_active_mark(cur, prev, sersec_ctx.edit_service.win,
-                sersec_ctx.edit_service.form, vccnf.color_win_mark | A_BOLD);
-
-        /* init */
-        edit_service_init(vctx, ser_ptr);
-
-        /* show (or hide) initial warning about the group being empty. */
-        if (ser_ptr->PortrangeList.len == 0) {
-            field_opts_on(ServiceSec.norangewarningfld, O_VISIBLE);
-        }
-
-        pos_form_cursor(sersec_ctx.edit_service.form);
-        cur = current_field(sersec_ctx.edit_service.form);
-
-        wrefresh(sersec_ctx.edit_service.win);
-        update_panels();
-        doupdate();
-
-        draw_top_menu(top_win, gettext("Edit Service"), key_choices_n,
-                key_choices, cmd_choices_n, cmd_choices);
-
-        while (quit == 0) {
-            int ch = wgetch(sersec_ctx.edit_service.win);
-            int not_defined = 0;
-            if (cur == ServiceSec.commentfld) {
-                not_defined =
-                        !(nav_field_comment(sersec_ctx.edit_service.form, ch));
-            } else if (cur == ServiceSec.helperfld) {
-                not_defined = !(
-                        nav_field_simpletext(sersec_ctx.edit_service.form, ch));
-            } else if (cur == ServiceSec.activefld ||
-                       cur == ServiceSec.broadcastfld) {
-                not_defined =
-                        !(nav_field_yesno(sersec_ctx.edit_service.form, ch));
-            } else {
-                not_defined = 1;
-            }
-
-            if (not_defined == 1) {
-                switch (ch) {
-                    case KEY_F(6):
-                    case 'e':
-                    case 'E':
-                        /* open portranges window */
-                        edit_serv_portranges(vctx, ser_ptr);
-                        edit_service_update_portrangesfld(ser_ptr);
-
-                        draw_top_menu(top_win, gettext("Edit Service"),
-                                key_choices_n, key_choices, cmd_choices_n,
-                                cmd_choices);
-                        break;
-
-                    case 27:
-                    case KEY_F(10):
-                    case 'q':
-                    case 'Q':
-                        quit = 1;
-                        break;
-
-                    case KEY_DOWN:
-                    case 10: // enter
-                    case 9:  // tab
-
-                        form_driver_wrap(
-                                sersec_ctx.edit_service.form, REQ_NEXT_FIELD);
-                        form_driver_wrap(
-                                sersec_ctx.edit_service.form, REQ_END_LINE);
-                        break;
-
-                    case KEY_UP:
-
-                        form_driver_wrap(
-                                sersec_ctx.edit_service.form, REQ_PREV_FIELD);
-                        form_driver_wrap(
-                                sersec_ctx.edit_service.form, REQ_END_LINE);
-                        break;
-
-                    case KEY_F(12):
-                    case 'h':
-                    case 'H':
-                    case '?':
-                        print_help(":[VUURMUUR:SERVICE:EDIT]:");
-                        break;
-                }
-            }
-
-            prev = cur;
-            cur = current_field(sersec_ctx.edit_service.form);
-
-            /* print or erase warning about the group being empty. */
-            if (ser_ptr->PortrangeList.len == 0) {
-                field_opts_on(ServiceSec.norangewarningfld, O_VISIBLE);
-            } else
-                field_opts_off(ServiceSec.norangewarningfld, O_VISIBLE);
-
-            wrefresh(sersec_ctx.edit_service.win);
-            pos_form_cursor(sersec_ctx.edit_service.form);
-        }
-    }
-
-    /* save */
-
-    /* save the service */
-    if (edit_service_save(vctx, ser_ptr) < 0) {
-        vrmr_error(-1, "Error", "saving the service failed");
-        retval = -1;
-    }
-
-    /* save the portranges */
-    if (vrmr_services_save_portranges(vctx, ser_ptr) < 0) {
-        vrmr_error(-1, "Error", "saving the portranges failed");
-        retval = -1;
-    }
-
-    /* cleanup */
-    edit_service_destroy();
-    return (retval);
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.vctx = vctx;
+    ctx.ser_ptr = ser_ptr;
+    ctx.sl_xre = sl_xre;
+    view = ui_view_new(&service_edit_ops, &ctx, UI_LAYER_MODAL);
+    (void)ui_app_modal_run(app, view);
+    service_edit_cleanup(&ctx);
+    return (ctx.retval);
 }
 
 static int rename_service(struct vrmr_ctx *vctx, struct vrmr_services *services,
@@ -2366,314 +3061,513 @@ rollback:
     return (-1);
 }
 
-static void vrmr_init_services_section(struct vrmr_services *services,
-        int height, int width, int starty, int startx)
+struct services_view_ctx {
+    struct vrmr_ctx *vctx;
+    struct vrmr_services *services;
+    struct vrmr_rules *rules;
+    struct vrmr_regex *reg;
+
+    WINDOW *win;
+    WINDOW *win_top;
+    WINDOW *win_bot;
+    WINDOW *menu_sub;
+    PANEL *panel;
+    PANEL *panel_top;
+    PANEL *panel_bot;
+    MENU *menu;
+    ITEM **items;
+    unsigned int list_items;
+    ITEM *top, *bot;
+
+    int sl_xre;
+    int sl_yle;
+    int selected;
+    char sel_name[VRMR_MAX_SERVICE];
+    bool reset_selection;
+    int built_rows;
+    int built_cols;
+
+    struct ui_topbar topbar;
+    const char *keys[6];
+    const char *cmds[6];
+};
+
+static void services_list_cleanup(struct services_view_ctx *ctx)
 {
+    unsigned int i = 0;
+
+    if (ctx->menu != NULL) {
+        (void)unpost_menu(ctx->menu);
+        (void)free_menu(ctx->menu);
+        ctx->menu = NULL;
+    }
+    if (ctx->items != NULL) {
+        for (i = 0; i < ctx->list_items; ++i) {
+            if (ctx->items[i] != NULL)
+                (void)free_item(ctx->items[i]);
+        }
+        free(ctx->items);
+        ctx->items = NULL;
+    }
+    if (ctx->menu_sub != NULL) {
+        (void)ui_delwin(ctx->menu_sub);
+        ctx->menu_sub = NULL;
+    }
+    if (ctx->panel != NULL) {
+        (void)del_panel(ctx->panel);
+        ctx->panel = NULL;
+    }
+    if (ctx->panel_top != NULL) {
+        (void)del_panel(ctx->panel_top);
+        ctx->panel_top = NULL;
+    }
+    if (ctx->panel_bot != NULL) {
+        (void)del_panel(ctx->panel_bot);
+        ctx->panel_bot = NULL;
+    }
+    if (ctx->win != NULL) {
+        (void)ui_delwin(ctx->win);
+        ctx->win = NULL;
+    }
+    if (ctx->win_top != NULL) {
+        (void)ui_delwin(ctx->win_top);
+        ctx->win_top = NULL;
+    }
+    if (ctx->win_bot != NULL) {
+        (void)ui_delwin(ctx->win_bot);
+        ctx->win_bot = NULL;
+    }
+    ctx->list_items = 0;
+    ctx->top = NULL;
+    ctx->bot = NULL;
+}
+
+static void services_list_build(struct services_view_ctx *ctx)
+{
+    struct vrmr_services *services = ctx->services;
     int i = 0;
+    int height = 0, width = 34, startx = 0, starty = 0;
     struct vrmr_service *ser_ptr = NULL;
     struct vrmr_list_node *d_node = NULL;
 
-    sersec_ctx.list_items = services->list.len;
-    sersec_ctx.items =
-            (ITEM **)calloc(sersec_ctx.list_items + 1, sizeof(ITEM *));
-    vrmr_fatal_alloc("calloc", sersec_ctx.items);
+    height = getmaxy(stdscr) - 8;
+    /* place on the same y as "edit service" */
+    VrWinGetOffset(-1, -1, height, width, 4, 1, &starty, &startx);
+    ctx->sl_xre = startx + width;
+    ctx->sl_yle = starty + height;
+
+    ctx->list_items = services->list.len;
+    ctx->items = (ITEM **)calloc(ctx->list_items + 1, sizeof(ITEM *));
+    vrmr_fatal_alloc("calloc", ctx->items);
 
     for (i = 0, d_node = services->list.top; d_node;
             d_node = d_node->next, i++) {
         vrmr_fatal_if_null(d_node->data);
         ser_ptr = d_node->data;
-        sersec_ctx.items[i] = new_item(ser_ptr->name, NULL);
+        ctx->items[i] = new_item(ser_ptr->name, NULL);
     }
-    sersec_ctx.items[sersec_ctx.list_items] = (ITEM *)NULL;
+    ctx->items[ctx->list_items] = (ITEM *)NULL;
 
-    if (sersec_ctx.list_items > 0) {
-        sersec_ctx.top = sersec_ctx.items[0];
-        sersec_ctx.bot = sersec_ctx.items[sersec_ctx.list_items - 1];
+    if (ctx->list_items > 0) {
+        ctx->top = ctx->items[0];
+        ctx->bot = ctx->items[ctx->list_items - 1];
     } else {
-        sersec_ctx.top = NULL;
-        sersec_ctx.bot = NULL;
+        ctx->top = NULL;
+        ctx->bot = NULL;
     }
 
-    sersec_ctx.win = newwin(height, width, starty, startx);
-    wbkgd(sersec_ctx.win, vccnf.color_win);
-    keypad(sersec_ctx.win, TRUE);
-    sersec_ctx.panel[0] = new_panel(sersec_ctx.win);
-    sersec_ctx.menu = new_menu((ITEM **)sersec_ctx.items);
-    set_menu_win(sersec_ctx.menu, sersec_ctx.win);
-    set_menu_sub(sersec_ctx.menu,
-            derwin(sersec_ctx.win, height - 7, width - 2, 3, 1));
-    set_menu_format(sersec_ctx.menu, height - 8, 1);
-    box(sersec_ctx.win, 0, 0);
+    ctx->win = newwin(height, width, starty, startx);
+    vrmr_fatal_if_null(ctx->win);
+    (void)wbkgd(ctx->win, vccnf.color_win);
+    keypad(ctx->win, TRUE);
+    ctx->panel = new_panel(ctx->win);
+    vrmr_fatal_if_null(ctx->panel);
+    ctx->menu = new_menu((ITEM **)ctx->items);
+    vrmr_fatal_if_null(ctx->menu);
+    set_menu_win(ctx->menu, ctx->win);
+    ctx->menu_sub = derwin(ctx->win, height - 7, width - 2, 3, 1);
+    vrmr_fatal_if_null(ctx->menu_sub);
+    set_menu_sub(ctx->menu, ctx->menu_sub);
+    set_menu_format(ctx->menu, height - 8, 1);
+    (void)box(ctx->win, 0, 0);
     print_in_middle(
-            sersec_ctx.win, 1, 0, width, gettext("Services"), vccnf.color_win);
+            ctx->win, 1, 0, width, gettext("Services"), vccnf.color_win);
 
-    mvwaddch(sersec_ctx.win, 2, 0, ACS_LTEE);
-    mvwhline(sersec_ctx.win, 2, 1, ACS_HLINE, width - 2);
-    mvwaddch(sersec_ctx.win, 2, width - 1, ACS_RTEE);
+    mvwaddch(ctx->win, 2, 0, ACS_LTEE);
+    mvwhline(ctx->win, 2, 1, ACS_HLINE, width - 2);
+    mvwaddch(ctx->win, 2, width - 1, ACS_RTEE);
 
-    set_menu_back(sersec_ctx.menu, vccnf.color_win);
-    set_menu_fore(sersec_ctx.menu, vccnf.color_win_rev);
-    post_menu(sersec_ctx.menu);
+    set_menu_back(ctx->menu, vccnf.color_win);
+    set_menu_fore(ctx->menu, vccnf.color_win_rev);
+    post_menu(ctx->menu);
 
-    mvwaddch(sersec_ctx.win, height - 5, 0, ACS_LTEE);
-    mvwhline(sersec_ctx.win, height - 5, 1, ACS_HLINE, width - 2);
-    mvwaddch(sersec_ctx.win, height - 5, width - 1, ACS_RTEE);
+    if (ctx->list_items > 0) {
+        int idx = ctx->selected;
+        if (idx < 0 || (unsigned int)idx >= ctx->list_items)
+            idx = 0;
+        if (ctx->sel_name[0] != '\0') {
+            for (i = 0; i < (int)ctx->list_items; i++) {
+                if (strcmp((char *)item_name(ctx->items[i]),
+                            ctx->sel_name) == 0) {
+                    idx = i;
+                    break;
+                }
+            }
+        }
+        (void)set_current_item(ctx->menu, ctx->items[idx]);
+    }
 
-    mvwprintw(sersec_ctx.win, height - 4, 2, "<RET> %s", STR_EDIT);
-    mvwprintw(sersec_ctx.win, height - 3, 2, "<INS> %s", STR_NEW);
-    mvwprintw(sersec_ctx.win, height - 2, 2, "<DEL> %s", STR_REMOVE);
+    mvwaddch(ctx->win, height - 5, 0, ACS_LTEE);
+    mvwhline(ctx->win, height - 5, 1, ACS_HLINE, width - 2);
+    mvwaddch(ctx->win, height - 5, width - 1, ACS_RTEE);
+
+    mvwprintw(ctx->win, height - 4, 2, "<RET> %s", STR_EDIT);
+    mvwprintw(ctx->win, height - 3, 2, "<INS> %s", STR_NEW);
+    mvwprintw(ctx->win, height - 2, 2, "<DEL> %s", STR_REMOVE);
 
     /* create the top and bottom fields */
-    sersec_ctx.win_top = newwin(1, 6, 6, 27);
-    vrmr_fatal_if_null(sersec_ctx.win_top);
-    wbkgd(sersec_ctx.win_top, vccnf.color_win);
-    sersec_ctx.panel_top[0] = new_panel(sersec_ctx.win_top);
+    ctx->win_top = newwin(1, 6, 6, 27);
+    vrmr_fatal_if_null(ctx->win_top);
+    (void)wbkgd(ctx->win_top, vccnf.color_win);
+    ctx->panel_top = new_panel(ctx->win_top);
+    vrmr_fatal_if_null(ctx->panel_top);
     /* TRANSLATORS: max 4 chars */
-    wprintw(sersec_ctx.win_top, "(%s)", gettext("more"));
-    hide_panel(sersec_ctx.panel_top[0]);
+    wprintw(ctx->win_top, "(%s)", gettext("more"));
+    hide_panel(ctx->panel_top);
 
-    sersec_ctx.win_bot = newwin(1, 6, height - 1, 27);
-    vrmr_fatal_if_null(sersec_ctx.win_bot);
-    wbkgd(sersec_ctx.win_bot, vccnf.color_win);
-    sersec_ctx.panel_bot[0] = new_panel(sersec_ctx.win_bot);
+    ctx->win_bot = newwin(1, 6, height - 1, 27);
+    vrmr_fatal_if_null(ctx->win_bot);
+    (void)wbkgd(ctx->win_bot, vccnf.color_win);
+    ctx->panel_bot = new_panel(ctx->win_bot);
+    vrmr_fatal_if_null(ctx->panel_bot);
     /* TRANSLATORS: max 4 chars */
-    wprintw(sersec_ctx.win_bot, "(%s)", gettext("more"));
-    hide_panel(sersec_ctx.panel_bot[0]);
+    wprintw(ctx->win_bot, "(%s)", gettext("more"));
+    hide_panel(ctx->panel_bot);
 }
 
-static void destroy_services_section(void)
+static int services_list_enter(struct ui_view *view, struct ui_app *app)
 {
-    unsigned int i = 0;
+    struct services_view_ctx *ctx = view->ctx;
 
-    unpost_menu(sersec_ctx.menu);
-    free_menu(sersec_ctx.menu);
-    for (i = 0; i < sersec_ctx.list_items; ++i)
-        free_item(sersec_ctx.items[i]);
-    free(sersec_ctx.items);
-    del_panel(sersec_ctx.panel[0]);
-    destroy_win(sersec_ctx.win);
-    del_panel(sersec_ctx.panel_top[0]);
-    destroy_win(sersec_ctx.win_top);
-    del_panel(sersec_ctx.panel_bot[0]);
-    destroy_win(sersec_ctx.win_bot);
+    (void)app;
+    ctx->keys[0] = "F12";
+    ctx->keys[1] = "INS";
+    ctx->keys[2] = "DEL";
+    ctx->keys[3] = "r";
+    ctx->keys[4] = "RET";
+    ctx->keys[5] = "F10";
+    ctx->cmds[0] = gettext("help");
+    ctx->cmds[1] = gettext("new");
+    ctx->cmds[2] = gettext("del");
+    ctx->cmds[3] = gettext("rename");
+    ctx->cmds[4] = gettext("edit");
+    ctx->cmds[5] = gettext("back");
+    ctx->topbar.title = gettext("Services");
+    ctx->topbar.keys = (const char **)ctx->keys;
+    ctx->topbar.cmds = (const char **)ctx->cmds;
+    ctx->topbar.n = 6;
+    return 0;
 }
+
+static void services_list_layout(struct ui_view *view, struct ui_app *app,
+        struct ui_rect area)
+{
+    struct services_view_ctx *ctx = view->ctx;
+    int rows = 0, cols = 0;
+
+    (void)app;
+    (void)area;
+    getmaxyx(stdscr, rows, cols);
+    if (ctx->win != NULL && !ctx->reset_selection && rows == ctx->built_rows &&
+            cols == ctx->built_cols)
+        return;
+    if (ctx->reset_selection) {
+        ctx->selected = 0;
+        ctx->sel_name[0] = '\0';
+        ctx->reset_selection = false;
+    } else if (ctx->menu != NULL) {
+        ITEM *cur = current_item(ctx->menu);
+        if (cur != NULL) {
+            int idx = item_index(cur);
+            const char *name = item_name(cur);
+            if (idx >= 0 && (unsigned int)idx < ctx->list_items) {
+                ctx->selected = idx;
+                if (name != NULL)
+                    (void)strlcpy(ctx->sel_name, name,
+                            sizeof(ctx->sel_name));
+            }
+        }
+    }
+    services_list_cleanup(ctx);
+    services_list_build(ctx);
+    ctx->built_rows = rows;
+    ctx->built_cols = cols;
+}
+
+static void services_list_draw(struct ui_view *view, struct ui_app *app)
+{
+    struct services_view_ctx *ctx = view->ctx;
+
+    (void)app;
+    if (ctx->panel_top != NULL) {
+        if (ctx->top != NULL && !item_visible(ctx->top))
+            (void)show_panel(ctx->panel_top);
+        else
+            (void)hide_panel(ctx->panel_top);
+    }
+    if (ctx->panel_bot != NULL) {
+        if (ctx->bot != NULL && !item_visible(ctx->bot))
+            (void)show_panel(ctx->panel_bot);
+        else
+            (void)hide_panel(ctx->panel_bot);
+    }
+}
+
+static void services_list_request_reload(struct ui_app *app,
+        struct services_view_ctx *ctx)
+{
+    ctx->reset_selection = true;
+    ui_app_request_layout(app);
+}
+
+static int services_list_key(struct ui_view *view, struct ui_app *app, int ch)
+{
+    struct services_view_ctx *ctx = view->ctx;
+    int result = 0;
+    char *new_name_ptr = NULL;
+    char save_ser_name[VRMR_MAX_SERVICE] = "";
+    char target_name[VRMR_MAX_SERVICE] = "";
+    ITEM *cur = NULL;
+
+    if (ch == KEY_RESIZE)
+        return 0;
+    if (ctx->menu == NULL)
+        return 0;
+    switch (ch) {
+        case 27:
+        case 'q':
+        case 'Q':
+        case KEY_F(10): // quit
+            view->result = 0;
+            view->done = true;
+            break;
+
+        case 'r':
+        case 'R':
+            cur = current_item(ctx->menu);
+            target_name[0] = '\0';
+            if (cur != NULL) {
+                const char *n = item_name(cur);
+                if (n != NULL)
+                    (void)strlcpy(
+                            target_name, n, sizeof(target_name));
+            }
+            new_name_ptr = input_box(32, gettext("Rename Service"),
+                    STR_PLEASE_ENTER_THE_NAME);
+            if (target_name[0] != '\0' && new_name_ptr != NULL) {
+                if (vrmr_validate_servicename(
+                            new_name_ptr, ctx->reg->servicename) == 0) {
+                    result = rename_service(ctx->vctx, ctx->services,
+                            ctx->rules, target_name, new_name_ptr);
+                    if (result == 0) {
+                        services_list_request_reload(app, ctx);
+                    } else {
+                        vrmr_error(-1, VR_ERR, "%s", STR_RENAME_FAILED);
+                    }
+                }
+            }
+            free(new_name_ptr);
+            break;
+
+        case KEY_IC: // insert
+        case 'i':
+        case 'I':
+            new_name_ptr = input_box(32, gettext("New Service"),
+                    gettext("Please enter the name of the new "
+                            "service"));
+            if (new_name_ptr != NULL) {
+                if (vrmr_validate_servicename(
+                            new_name_ptr, ctx->reg->servicename) == 0) {
+                    if ((vrmr_search_service(
+                                 ctx->services, new_name_ptr) != NULL)) {
+                        vrmr_error(-1, VR_ERR,
+                                gettext("service %s already exists."),
+                                new_name_ptr);
+                    } else {
+                        result = vrmr_new_service(ctx->vctx, ctx->services,
+                                new_name_ptr, VRMR_TYPE_SERVICE);
+                        if (result == 0) {
+                            /* example: "service 'X-5' has been created" */
+                            vrmr_audit("%s '%s' %s.", STR_SERVICE,
+                                    new_name_ptr, STR_HAS_BEEN_CREATED);
+
+                            edit_service(ctx->vctx, ctx->services,
+                                    new_name_ptr, &ctx->sl_xre);
+                            services_list_request_reload(app, ctx);
+                        } else {
+                            vrmr_error(-1, VR_ERR,
+                                    gettext("creating new service "
+                                            "failed."));
+                        }
+                    }
+                } else {
+                    vrmr_error(-1, VR_ERR,
+                            gettext("service name %s is invalid."),
+                            new_name_ptr);
+                }
+                free(new_name_ptr);
+            }
+            break;
+
+        case KEY_DC: // delete
+        case 'd':
+        case 'D': {
+            bool has_cur = false;
+            cur = current_item(ctx->menu);
+            save_ser_name[0] = '\0';
+            if (cur != NULL) {
+                const char *n = item_name(cur);
+                has_cur = true;
+                if (n != NULL)
+                    (void)strlcpy(
+                            save_ser_name, n, sizeof(save_ser_name));
+            }
+            if (has_cur &&
+                    confirm(gettext("Delete"), gettext("Are you sure?"),
+                            vccnf.color_win_note,
+                            vccnf.color_win_note_rev | A_BOLD, 0) == 1) {
+                result = vrmr_delete_service(ctx->vctx, ctx->services,
+                        save_ser_name, VRMR_TYPE_SERVICE);
+                if (result < 0) {
+                    vrmr_error(-1, VR_ERR, "%s.", STR_DELETE_FAILED);
+                } else {
+                    /* example: "service 'X-5' has been deleted." */
+                    vrmr_audit("%s '%s' %s.", STR_SERVICE, save_ser_name,
+                            STR_HAS_BEEN_DELETED);
+                    services_list_request_reload(app, ctx);
+                }
+            }
+            break;
+        }
+
+        case KEY_DOWN:
+            menu_driver(ctx->menu, REQ_DOWN_ITEM);
+            break;
+        case KEY_UP:
+            menu_driver(ctx->menu, REQ_UP_ITEM);
+            break;
+        case KEY_NPAGE:
+            if (menu_driver(ctx->menu, REQ_SCR_DPAGE) != E_OK) {
+                while (menu_driver(ctx->menu, REQ_DOWN_ITEM) == E_OK)
+                    ;
+            }
+            break;
+        case KEY_PPAGE:
+            if (menu_driver(ctx->menu, REQ_SCR_UPAGE) != E_OK) {
+                while (menu_driver(ctx->menu, REQ_UP_ITEM) == E_OK)
+                    ;
+            }
+            break;
+        case KEY_HOME:
+            menu_driver(ctx->menu, REQ_FIRST_ITEM); // page up
+            break;
+        case KEY_END:
+            menu_driver(ctx->menu, REQ_LAST_ITEM); // end
+            break;
+
+        case KEY_RIGHT:
+        case 10: // enter
+        case 'e':
+        case 'E':
+            cur = current_item(ctx->menu);
+            if (cur) {
+                (void)edit_service(ctx->vctx, ctx->services,
+                        item_name(cur), &ctx->sl_xre);
+            }
+            break;
+
+        case KEY_F(12):
+        case 'h':
+        case 'H':
+        case '?':
+            print_help(":[VUURMUUR:SERVICES]:");
+            break;
+    }
+    return 0;
+}
+
+static void services_list_cursor(struct ui_view *view, struct ui_app *app)
+{
+    struct services_view_ctx *ctx = view->ctx;
+
+    (void)app;
+    if (ctx->menu != NULL)
+        pos_menu_cursor(ctx->menu);
+}
+
+static WINDOW *services_list_focus(struct ui_view *view)
+{
+    struct services_view_ctx *ctx = view->ctx;
+
+    return ctx->win;
+}
+
+static const struct ui_topbar *services_list_topbar(struct ui_view *view)
+{
+    struct services_view_ctx *ctx = view->ctx;
+
+    return &ctx->topbar;
+}
+
+static void services_list_destroy(struct ui_view *view)
+{
+    struct services_view_ctx *ctx = view->ctx;
+
+    if (ctx != NULL)
+        services_list_cleanup(ctx);
+}
+
+static const struct ui_view_ops services_list_ops = {
+    .name = "services-list",
+    .enter = services_list_enter,
+    .layout = services_list_layout,
+    .draw = services_list_draw,
+    .key = services_list_key,
+    .topbar = services_list_topbar,
+    .focus_win = services_list_focus,
+    .cursor = services_list_cursor,
+    .destroy = services_list_destroy,
+};
 
 void services_section(struct vrmr_ctx *vctx, struct vrmr_services *services,
         struct vrmr_rules *rules, struct vrmr_regex *reg)
 {
-    int result = 0, quit = 0, reload = 0;
-    int ch = 0;
-    int height = 0, width = 0, startx = 0, starty = 0;
-    char *new_name_ptr = NULL, save_ser_name[VRMR_MAX_SERVICE] = "";
-    ITEM *cur = NULL;
-    /* top menu */
-    const char *key_choices[] = {"F12", "INS", "DEL", "r", "RET", "F10"};
-    int key_choices_n = 6;
-    const char *cmd_choices[] = {gettext("help"), gettext("new"),
-            gettext("del"), gettext("rename"), gettext("edit"),
-            gettext("back")};
-    int cmd_choices_n = 6;
+    struct ui_app *app = ui_app_current();
+    struct services_view_ctx ctx;
+    struct ui_view *view = NULL;
+    int saved_legacy_depth = 0;
 
     /* safety */
     vrmr_fatal_if_null(reg);
     vrmr_fatal_if_null(services);
     vrmr_fatal_if_null(rules);
+    if (app == NULL || !app->initialized)
+        return;
 
-    height = LINES - 8;
-    width = 34;
-    /* place on the same y as "edit service" */
-    VrWinGetOffset(-1, -1, height, width, 4, 1, &starty, &startx);
-    sersec_ctx.sl_xre = startx + width;
-    sersec_ctx.sl_yle = starty + height;
+    /* Converted views need the central shell/status redraw path. */
+    saved_legacy_depth = app->legacy_depth;
+    while (app->legacy_depth > 0)
+        ui_app_legacy_leave(app);
 
-    vrmr_init_services_section(services, height, width, starty, startx);
-    draw_top_menu(top_win, gettext("Services"), key_choices_n, key_choices,
-            cmd_choices_n, cmd_choices);
-    update_panels();
-    doupdate();
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.vctx = vctx;
+    ctx.services = services;
+    ctx.rules = rules;
+    ctx.reg = reg;
+    view = ui_view_new(&services_list_ops, &ctx, UI_LAYER_MODAL);
+    (void)ui_app_modal_run(app, view);
+    services_list_cleanup(&ctx);
 
-    while (quit == 0) {
-        if (reload == 1) {
-            destroy_services_section();
-            vrmr_init_services_section(services, height, width, starty, startx);
-            reload = 0;
-        }
-
-        while (quit == 0 && reload == 0) {
-            if (sersec_ctx.top != NULL && !item_visible(sersec_ctx.top))
-                show_panel(sersec_ctx.panel_top[0]);
-            else
-                hide_panel(sersec_ctx.panel_top[0]);
-
-            if (sersec_ctx.bot != NULL && !item_visible(sersec_ctx.bot))
-                show_panel(sersec_ctx.panel_bot[0]);
-            else
-                hide_panel(sersec_ctx.panel_bot[0]);
-            update_panels();
-            doupdate();
-
-            /* restore the cursor */
-            pos_menu_cursor(sersec_ctx.menu);
-
-            ch = wgetch(sersec_ctx.win);
-
-            switch (ch) {
-                case 27:
-                case 'q':
-                case 'Q':
-                case KEY_F(10): // quit
-
-                    quit = 1;
-                    break;
-
-                case 'r':
-                case 'R':
-
-                    cur = current_item(sersec_ctx.menu);
-                    new_name_ptr = input_box(32, gettext("Rename Service"),
-                            STR_PLEASE_ENTER_THE_NAME);
-                    if (cur && new_name_ptr != NULL) {
-                        if (vrmr_validate_servicename(
-                                    new_name_ptr, reg->servicename) == 0) {
-                            char *n = (char *)item_name(cur);
-
-                            result = rename_service(
-                                    vctx, services, rules, n, new_name_ptr);
-                            if (result == 0) {
-                                reload = 1;
-                            } else {
-                                vrmr_error(-1, VR_ERR, "%s", STR_RENAME_FAILED);
-                            }
-                        }
-                        free(new_name_ptr);
-                    }
-                    break;
-
-                case KEY_IC: // insert
-                case 'i':
-                case 'I':
-
-                    new_name_ptr = input_box(32, gettext("New Service"),
-                            gettext("Please enter the name of the new "
-                                    "service"));
-                    if (new_name_ptr != NULL) {
-                        if (vrmr_validate_servicename(
-                                    new_name_ptr, reg->servicename) == 0) {
-                            if ((vrmr_search_service(services, new_name_ptr) !=
-                                        NULL)) {
-                                vrmr_error(-1, VR_ERR,
-                                        gettext("service %s already exists."),
-                                        new_name_ptr);
-                            } else {
-                                result = vrmr_new_service(vctx, services,
-                                        new_name_ptr, VRMR_TYPE_SERVICE);
-                                if (result == 0) {
-                                    /* example: "service 'X-5' has been created"
-                                     */
-                                    vrmr_audit("%s '%s' %s.", STR_SERVICE,
-                                            new_name_ptr, STR_HAS_BEEN_CREATED);
-                                    reload = 1;
-
-                                    edit_service(vctx, services, new_name_ptr);
-
-                                    draw_top_menu(top_win, gettext("Services"),
-                                            key_choices_n, key_choices,
-                                            cmd_choices_n, cmd_choices);
-                                } else {
-                                    vrmr_error(-1, VR_ERR,
-                                            gettext("creating new service "
-                                                    "failed."));
-                                }
-                            }
-                        } else {
-                            vrmr_error(-1, VR_ERR,
-                                    gettext("service name %s is invalid."),
-                                    new_name_ptr);
-                        }
-                        free(new_name_ptr);
-                    }
-                    break;
-
-                case KEY_DC: // delete
-                case 'd':
-                case 'D':
-
-                    cur = current_item(sersec_ctx.menu);
-                    if (cur &&
-                            confirm(gettext("Delete"), gettext("Are you sure?"),
-                                    vccnf.color_win_note,
-                                    vccnf.color_win_note_rev | A_BOLD,
-                                    0) == 1) {
-                        (void)strlcpy(save_ser_name, (char *)item_name(cur),
-                                sizeof(save_ser_name));
-
-                        result = vrmr_delete_service(vctx, services,
-                                item_name(cur), VRMR_TYPE_SERVICE);
-                        if (result < 0) {
-                            vrmr_error(-1, VR_ERR, "%s.", STR_DELETE_FAILED);
-                        } else {
-                            /* example: "service 'X-5' has been deleted." */
-                            vrmr_audit("%s '%s' %s.", STR_SERVICE,
-                                    save_ser_name, STR_HAS_BEEN_DELETED);
-                            reload = 1;
-                        }
-                    }
-                    break;
-
-                case KEY_DOWN:
-                    menu_driver(sersec_ctx.menu, REQ_DOWN_ITEM);
-                    break;
-                case KEY_UP:
-                    menu_driver(sersec_ctx.menu, REQ_UP_ITEM);
-                    break;
-                case KEY_NPAGE:
-                    if (menu_driver(sersec_ctx.menu, REQ_SCR_DPAGE) != E_OK) {
-                        while (menu_driver(sersec_ctx.menu, REQ_DOWN_ITEM) ==
-                                E_OK)
-                            ;
-                    }
-                    break;
-                case KEY_PPAGE:
-                    if (menu_driver(sersec_ctx.menu, REQ_SCR_UPAGE) != E_OK) {
-                        while (menu_driver(sersec_ctx.menu, REQ_UP_ITEM) ==
-                                E_OK)
-                            ;
-                    }
-                    break;
-                case KEY_HOME:
-                    menu_driver(sersec_ctx.menu, REQ_FIRST_ITEM); // page up
-                    break;
-                case KEY_END:
-                    menu_driver(sersec_ctx.menu, REQ_LAST_ITEM); // end
-                    break;
-
-                case KEY_RIGHT:
-                case 10: // enter
-                case 'e':
-                case 'E':
-
-                    cur = current_item(sersec_ctx.menu);
-                    if (cur) {
-                        (void)edit_service(vctx, services, item_name(cur));
-
-                        draw_top_menu(top_win, gettext("Services"),
-                                key_choices_n, key_choices, cmd_choices_n,
-                                cmd_choices);
-                    }
-                    break;
-
-                case KEY_F(12):
-                case 'h':
-                case 'H':
-                case '?':
-
-                    print_help(":[VUURMUUR:SERVICES]:");
-                    break;
-            }
-        }
-    }
-
-    destroy_services_section();
-    update_panels();
-    doupdate();
+    for (int i = 0; i < saved_legacy_depth; i++)
+        ui_app_legacy_enter(app);
 }
