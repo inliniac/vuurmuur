@@ -431,8 +431,11 @@ int backend_check_service_tcp(char *value, struct vrmr_regex *reg)
         return (0);
 
     /* check */
-    if (vrmr_process_portrange("TCP", value, &service) == 0)
+    if (vrmr_process_portrange("TCP", value, &service) == 0) {
+        (void)vrmr_list_cleanup(&service.PortrangeList);
         return (0);
+    }
+    (void)vrmr_list_cleanup(&service.PortrangeList);
 
     vrmr_error(VRS_ERR_COMMANDLINE, VR_ERR,
             "'%s' is not a valid value for variable 'TCP'", value);
@@ -453,8 +456,11 @@ int backend_check_service_udp(char *value, struct vrmr_regex *reg)
         return (0);
 
     /* check */
-    if (vrmr_process_portrange("UDP", value, &service) == 0)
+    if (vrmr_process_portrange("UDP", value, &service) == 0) {
+        (void)vrmr_list_cleanup(&service.PortrangeList);
         return (0);
+    }
+    (void)vrmr_list_cleanup(&service.PortrangeList);
 
     vrmr_error(VRS_ERR_COMMANDLINE, VR_ERR,
             "'%s' is not a valid value for variable 'UDP'", value);
@@ -475,8 +481,11 @@ int backend_check_service_icmp(char *value, struct vrmr_regex *reg)
         return (0);
 
     /* check */
-    if (vrmr_process_portrange("ICMP", value, &service) == 0)
+    if (vrmr_process_portrange("ICMP", value, &service) == 0) {
+        (void)vrmr_list_cleanup(&service.PortrangeList);
         return (0);
+    }
+    (void)vrmr_list_cleanup(&service.PortrangeList);
 
     vrmr_error(VRS_ERR_COMMANDLINE, VR_ERR,
             "'%s' is not a valid value for variable 'ICMP'", value);
@@ -497,8 +506,11 @@ int backend_check_service_gre(char *value, struct vrmr_regex *reg)
         return (0);
 
     /* check */
-    if (vrmr_process_portrange("GRE", value, &service) == 0)
+    if (vrmr_process_portrange("GRE", value, &service) == 0) {
+        (void)vrmr_list_cleanup(&service.PortrangeList);
         return (0);
+    }
+    (void)vrmr_list_cleanup(&service.PortrangeList);
 
     vrmr_error(VRS_ERR_COMMANDLINE, VR_ERR,
             "'%s' is not a valid value for variable 'GRE'", value);
@@ -519,8 +531,11 @@ int backend_check_service_ah(char *value, struct vrmr_regex *reg)
         return (0);
 
     /* check */
-    if (vrmr_process_portrange("AH", value, &service) == 0)
+    if (vrmr_process_portrange("AH", value, &service) == 0) {
+        (void)vrmr_list_cleanup(&service.PortrangeList);
         return (0);
+    }
+    (void)vrmr_list_cleanup(&service.PortrangeList);
 
     vrmr_error(VRS_ERR_COMMANDLINE, VR_ERR,
             "'%s' is not a valid value for variable 'AH'", value);
@@ -541,8 +556,11 @@ int backend_check_service_esp(char *value, struct vrmr_regex *reg)
         return (0);
 
     /* check */
-    if (vrmr_process_portrange("ESP", value, &service) == 0)
+    if (vrmr_process_portrange("ESP", value, &service) == 0) {
+        (void)vrmr_list_cleanup(&service.PortrangeList);
         return (0);
+    }
+    (void)vrmr_list_cleanup(&service.PortrangeList);
 
     vrmr_error(VRS_ERR_COMMANDLINE, VR_ERR,
             "'%s' is not a valid value for variable 'ESP'", value);
@@ -563,8 +581,11 @@ int backend_check_service_proto41(char *value, struct vrmr_regex *reg)
         return (0);
 
     /* check */
-    if (vrmr_process_portrange("PROTO_41", value, &service) == 0)
+    if (vrmr_process_portrange("PROTO_41", value, &service) == 0) {
+        (void)vrmr_list_cleanup(&service.PortrangeList);
         return (0);
+    }
+    (void)vrmr_list_cleanup(&service.PortrangeList);
 
     vrmr_error(VRS_ERR_COMMANDLINE, VR_ERR,
             "'%s' is not a valid value for variable 'PROTO_41'", value);
