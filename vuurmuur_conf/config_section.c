@@ -66,27 +66,144 @@ void config_audit_clear(void)
 struct config_section {
     PANEL *panel[1];
     WINDOW *win;
+    WINDOW *sub;
     FIELD **fields;
     FORM *form;
     size_t n_fields;
 } config_section;
+
+#define CONFIG_FORM_MAX_FIELDS 12
+#define CONFIG_FORM_BUF_SIZE 256
+
+struct config_form_snapshot {
+    bool valid;
+    int cur_field;
+    size_t n_fields;
+    char buf[CONFIG_FORM_MAX_FIELDS][CONFIG_FORM_BUF_SIZE];
+    bool changed[CONFIG_FORM_MAX_FIELDS];
+};
+
+static void config_form_capture(struct config_form_snapshot *snap)
+{
+    FIELD *cur = NULL;
+    size_t i = 0;
+
+    memset(snap, 0, sizeof(*snap));
+    if (config_section.form == NULL)
+        return;
+    snap->valid = true;
+    snap->n_fields = config_section.n_fields;
+    cur = current_field(config_section.form);
+    if (cur != NULL) {
+        int idx = field_index(cur);
+        if (idx >= 0 && (size_t)idx < config_section.n_fields)
+            snap->cur_field = idx;
+    }
+    for (i = 0; i < config_section.n_fields &&
+                i < CONFIG_FORM_MAX_FIELDS;
+            i++) {
+        if (config_section.fields[i] == NULL)
+            continue;
+        (void)field_buffer_trimmed(config_section.fields[i], snap->buf[i],
+                sizeof(snap->buf[i]));
+        snap->changed[i] =
+                (field_status(config_section.fields[i]) == TRUE);
+    }
+}
+
+static void config_form_restore(const struct config_form_snapshot *snap)
+{
+    size_t i = 0;
+
+    if (snap == NULL || !snap->valid || config_section.form == NULL)
+        return;
+    for (i = 0; i < config_section.n_fields &&
+                i < CONFIG_FORM_MAX_FIELDS && i < snap->n_fields;
+            i++) {
+        if (config_section.fields[i] == NULL)
+            continue;
+        set_field_buffer_wrap(
+                config_section.fields[i], 0, snap->buf[i]);
+        set_field_status(config_section.fields[i],
+                snap->changed[i] ? TRUE : FALSE);
+    }
+    if (snap->cur_field >= 0 &&
+            (size_t)snap->cur_field < config_section.n_fields &&
+            config_section.fields[snap->cur_field] != NULL) {
+        (void)set_current_field(config_section.form,
+                config_section.fields[snap->cur_field]);
+    }
+}
 
 /* clean up for all config windows */
 static void edit_config_destroy(void)
 {
     size_t i = 0;
 
-    /* Un post form and free the memory */
-    unpost_form(config_section.form);
-    free_form(config_section.form);
-    for (i = 0; i < config_section.n_fields; i++) {
-        free_field(config_section.fields[i]);
+    if (config_section.form != NULL) {
+        (void)unpost_form(config_section.form);
+        (void)free_form(config_section.form);
+        config_section.form = NULL;
     }
-    free(config_section.fields);
-    del_panel(config_section.panel[0]);
-    destroy_win(config_section.win);
-    update_panels();
-    doupdate();
+    if (config_section.fields != NULL) {
+        for (i = 0; i < config_section.n_fields; i++) {
+            if (config_section.fields[i] != NULL)
+                (void)free_field(config_section.fields[i]);
+        }
+        free(config_section.fields);
+        config_section.fields = NULL;
+    }
+    config_section.n_fields = 0;
+    if (config_section.sub != NULL) {
+        (void)ui_delwin(config_section.sub);
+        config_section.sub = NULL;
+    }
+    if (config_section.panel[0] != NULL) {
+        (void)del_panel(config_section.panel[0]);
+        config_section.panel[0] = NULL;
+    }
+    if (config_section.win != NULL) {
+        (void)ui_delwin(config_section.win);
+        config_section.win = NULL;
+    }
+}
+
+/* Run a converted config view on the central modal runner.  Legacy callers
+ * (still main menu and startup) wrap calls in ui_app_legacy_enter(); drop
+ * that marker while the view owns the shell so topbar, status and resize
+ * rebuilds are handled consistently. */
+static int config_run_modal(struct ui_app *app, struct ui_view *view)
+{
+    int legacy_depth = 0;
+    int result = -1;
+
+    if (app == NULL)
+        return -1;
+    legacy_depth = app->legacy_depth;
+    app->legacy_depth = 0;
+    result = ui_app_modal_run(app, view);
+    app->legacy_depth = legacy_depth;
+    return result;
+}
+
+static int config_write_draft(
+        struct vrmr_config *conf, struct vrmr_config *draft)
+{
+    int retval = 0;
+
+    if (memcmp(draft, conf, sizeof(*draft)) != 0) {
+        if (vrmr_write_configfile(draft->configfile, draft) < 0) {
+            vrmr_error(-1, VR_ERR, gettext("writing configfile failed."));
+            config_audit_clear();
+            retval = -1;
+        } else {
+            *conf = *draft;
+            config_audit_commit();
+        }
+    } else {
+        config_audit_clear();
+    }
+    return (retval);
 }
 
 struct {
@@ -168,8 +285,9 @@ static void edit_genconfig_init(
     keypad(config_section.win, TRUE);
     // Set main window and sub window
     set_form_win(config_section.form, config_section.win);
-    set_form_sub(
-            config_section.form, derwin(config_section.win, rows, cols, 1, 2));
+    config_section.sub = derwin(config_section.win, rows, cols, 1, 2);
+    vrmr_fatal_if_null(config_section.sub);
+    set_form_sub(config_section.form, config_section.sub);
     post_form(config_section.form);
 
     /* print labels */
@@ -311,116 +429,197 @@ static void edit_genconfig_save(struct vrmr_config *conf)
     }
 }
 
-int edit_genconfig(struct vrmr_config *conf)
+struct genconfig_view_ctx {
+    struct vrmr_config *conf;
+    struct vrmr_config draft;
+    struct config_form_snapshot snap;
+    FIELD *prev_draw;
+    int result;
+    bool done;
+};
+
+static void genconfig_finish(struct genconfig_view_ctx *ctx)
 {
-    struct vrmr_config draft = *conf;
-    int retval = 0, quit = 0;
-    int height, width, startx, starty, max_height, max_width;
-    FIELD *prev = NULL;
-
-    getmaxyx(stdscr, max_height, max_width);
-    height = 18;
-    width = 76;
-    startx = (max_width - width) / 2;
-    starty = (max_height - height) / 2;
-
-    edit_genconfig_init(conf, height, width, starty, startx);
-    update_panels();
-    doupdate();
-
-    FIELD *cur = current_field(config_section.form);
-
-    /* Loop through to get user requests */
-    while (quit == 0) {
-        draw_field_active_mark(cur, prev, config_section.win,
-                config_section.form, vccnf.color_win_mark | A_BOLD);
-
-        int ch = wgetch(config_section.win);
-        int not_defined = 0;
-        if (cur == GenConfig.iptableslocfld ||
-                cur == GenConfig.iptablesrestorelocfld ||
-                cur == GenConfig.sysctllocfld ||
-#ifdef IPV6_ENABLED
-                cur == GenConfig.ip6tableslocfld ||
-                cur == GenConfig.ip6tablesrestorelocfld ||
-#endif
-                cur == GenConfig.tclocfld || cur == GenConfig.max_permission) {
-            not_defined = !(nav_field_simpletext(config_section.form, ch));
-        } else {
-            not_defined = 1;
-        }
-
-        if (not_defined) {
-            switch (ch) {
-                case 27:
-                case KEY_F(10):
-                case 'q':
-                case 'Q':
-
-                    edit_genconfig_save(&draft);
-                    quit = 1;
-                    break;
-
-                case KEY_DOWN:
-                case 10: // enter
-                case 9:  // tab
-                    // Go to next field
-                    form_driver_wrap(config_section.form, REQ_NEXT_FIELD);
-                    form_driver_wrap(config_section.form, REQ_END_LINE);
-                    break;
-
-                case KEY_UP:
-                    // Go to previous field
-                    form_driver_wrap(config_section.form, REQ_PREV_FIELD);
-                    form_driver_wrap(config_section.form, REQ_END_LINE);
-                    break;
-
-                case 127:
-                case KEY_BACKSPACE:
-                    if (form_driver_wrap(config_section.form, REQ_PREV_CHAR) == E_OK)
-                        form_driver_wrap(config_section.form, REQ_DEL_CHAR);
-                    break;
-
-                case KEY_DC:
-                    form_driver_wrap(config_section.form, REQ_DEL_CHAR);
-                    break;
-
-                case KEY_F(12):
-                case 'h':
-                case 'H':
-                case '?':
-                    print_help(":[VUURMUUR:CONFIG:GENERAL]:");
-                    break;
-
-                default:
-                    /* If this is a normal character, it gets printed into the
-                     * field */
-                    form_driver_wrap(config_section.form, ch);
-                    break;
-            }
-        }
-
-        prev = cur;
-        cur = current_field(config_section.form);
-    }
-
+    if (ctx->done)
+        return;
+    edit_genconfig_save(&ctx->draft);
+    ctx->result = 0;
     /* write configfile only when something changed and the write succeeds */
-    if (memcmp(&draft, conf, sizeof(draft)) != 0) {
-        if (vrmr_write_configfile(draft.configfile, &draft) < 0) {
+    if (memcmp(&ctx->draft, ctx->conf, sizeof(ctx->draft)) != 0) {
+        if (vrmr_write_configfile(ctx->draft.configfile, &ctx->draft) < 0) {
             vrmr_error(-1, VR_ERR, gettext("writing configfile failed."));
             config_audit_clear();
-            retval = -1;
+            ctx->result = -1;
         } else {
-            *conf = draft;
+            *ctx->conf = ctx->draft;
             config_audit_commit();
         }
     } else {
         config_audit_clear();
     }
+    ctx->done = true;
+}
 
-    /* cleanup */
+static void genconfig_view_layout(
+        struct ui_view *view, struct ui_app *app, struct ui_rect area)
+{
+    struct genconfig_view_ctx *ctx = view->ctx;
+    int height = 18, width = 76, startx = 0, starty = 0;
+    int max_height = 0, max_width = 0;
+
+    (void)app;
+    (void)area;
+    if (config_section.form != NULL)
+        config_form_capture(&ctx->snap);
     edit_config_destroy();
-    return (retval);
+    getmaxyx(stdscr, max_height, max_width);
+    startx = (max_width - width) / 2;
+    starty = (max_height - height) / 2;
+    edit_genconfig_init(ctx->conf, height, width, starty, startx);
+    config_form_restore(&ctx->snap);
+    ctx->prev_draw = NULL;
+}
+
+static void genconfig_view_draw(struct ui_view *view, struct ui_app *app)
+{
+    struct genconfig_view_ctx *ctx = view->ctx;
+    FIELD *cur = NULL;
+
+    (void)app;
+    if (config_section.form == NULL)
+        return;
+    cur = current_field(config_section.form);
+    if (cur == NULL)
+        return;
+    draw_field_active_mark(cur, ctx->prev_draw, config_section.win,
+            config_section.form, vccnf.color_win_mark | A_BOLD);
+    ctx->prev_draw = cur;
+}
+
+static int genconfig_view_key(struct ui_view *view, struct ui_app *app, int ch)
+{
+    struct genconfig_view_ctx *ctx = view->ctx;
+    FIELD *cur = NULL;
+    int not_defined = 0;
+
+    (void)app;
+    if (config_section.form == NULL)
+        return 0;
+    if (ch == KEY_RESIZE)
+        return 0;
+    cur = current_field(config_section.form);
+    if (cur == NULL)
+        return 0;
+    if (cur == GenConfig.iptableslocfld ||
+            cur == GenConfig.iptablesrestorelocfld ||
+            cur == GenConfig.sysctllocfld ||
+#ifdef IPV6_ENABLED
+            cur == GenConfig.ip6tableslocfld ||
+            cur == GenConfig.ip6tablesrestorelocfld ||
+#endif
+            cur == GenConfig.tclocfld || cur == GenConfig.max_permission) {
+        not_defined = !(nav_field_simpletext(config_section.form, ch));
+    } else {
+        not_defined = 1;
+    }
+
+    if (not_defined) {
+        switch (ch) {
+            case 27:
+            case KEY_F(10):
+            case 'q':
+            case 'Q':
+                genconfig_finish(ctx);
+                view->result = ctx->result;
+                view->done = true;
+                return 0;
+
+            case KEY_DOWN:
+            case 10: // enter
+            case 9:  // tab
+                // Go to next field
+                form_driver_wrap(config_section.form, REQ_NEXT_FIELD);
+                form_driver_wrap(config_section.form, REQ_END_LINE);
+                break;
+
+            case KEY_UP:
+                // Go to previous field
+                form_driver_wrap(config_section.form, REQ_PREV_FIELD);
+                form_driver_wrap(config_section.form, REQ_END_LINE);
+                break;
+
+            case 127:
+            case KEY_BACKSPACE:
+                if (form_driver_wrap(config_section.form, REQ_PREV_CHAR) ==
+                        E_OK)
+                    form_driver_wrap(config_section.form, REQ_DEL_CHAR);
+                break;
+
+            case KEY_DC:
+                form_driver_wrap(config_section.form, REQ_DEL_CHAR);
+                break;
+
+            case KEY_F(12):
+            case 'h':
+            case 'H':
+            case '?':
+                print_help(":[VUURMUUR:CONFIG:GENERAL]:");
+                break;
+
+            default:
+                /* If this is a normal character, it gets printed into the
+                 * field */
+                form_driver_wrap(config_section.form, ch);
+                break;
+        }
+    }
+    return 0;
+}
+
+static void genconfig_view_cursor(struct ui_view *view, struct ui_app *app)
+{
+    (void)view;
+    (void)app;
+    if (config_section.form != NULL)
+        pos_form_cursor(config_section.form);
+}
+
+static WINDOW *genconfig_view_focus(struct ui_view *view)
+{
+    (void)view;
+    return config_section.win;
+}
+
+static void genconfig_view_destroy(struct ui_view *view)
+{
+    (void)view;
+    edit_config_destroy();
+}
+
+static const struct ui_view_ops genconfig_view_ops = {
+    .name = "config-general",
+    .layout = genconfig_view_layout,
+    .draw = genconfig_view_draw,
+    .key = genconfig_view_key,
+    .cursor = genconfig_view_cursor,
+    .focus_win = genconfig_view_focus,
+    .destroy = genconfig_view_destroy,
+};
+
+int edit_genconfig(struct vrmr_config *conf)
+{
+    struct ui_app *app = ui_app_current();
+    struct genconfig_view_ctx ctx;
+    struct ui_view *view = NULL;
+
+    if (app == NULL || !app->initialized || conf == NULL)
+        return (-1);
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.conf = conf;
+    ctx.draft = *conf;
+    view = ui_view_new(&genconfig_view_ops, &ctx, UI_LAYER_MODAL);
+    (void)config_run_modal(app, view);
+    return (ctx.result);
 }
 
 struct {
@@ -472,8 +671,9 @@ static void edit_intconfig_init(
     keypad(config_section.win, TRUE);
     // Set main window and sub window
     set_form_win(config_section.form, config_section.win);
-    set_form_sub(
-            config_section.form, derwin(config_section.win, rows, cols, 1, 2));
+    config_section.sub = derwin(config_section.win, rows, cols, 1, 2);
+    vrmr_fatal_if_null(config_section.sub);
+    set_form_sub(config_section.form, config_section.sub);
 
     post_form(config_section.form);
 
@@ -525,108 +725,179 @@ static void edit_intconfig_save(struct vrmr_config *conf)
     }
 }
 
-static int edit_intconfig(struct vrmr_config *conf)
-{
-    struct vrmr_config draft = *conf;
-    int retval = 0, quit = 0;
-    int height, width, startx, starty, max_height, max_width;
-    FIELD *cur = NULL, *prev = NULL;
+struct intconfig_view_ctx {
+    struct vrmr_config *conf;
+    struct vrmr_config draft;
+    struct config_form_snapshot snap;
+    FIELD *prev_draw;
+    int result;
+    bool done;
+};
 
+static void intconfig_finish(struct intconfig_view_ctx *ctx)
+{
+    if (ctx->done)
+        return;
+    edit_intconfig_save(&ctx->draft);
+    ctx->result = config_write_draft(ctx->conf, &ctx->draft);
+    ctx->done = true;
+}
+
+static void intconfig_view_layout(
+        struct ui_view *view, struct ui_app *app, struct ui_rect area)
+{
+    struct intconfig_view_ctx *ctx = view->ctx;
+    int height = 18, width = 76, startx = 0, starty = 0;
+    int max_height = 0, max_width = 0;
+
+    (void)app;
+    (void)area;
+    if (config_section.form != NULL)
+        config_form_capture(&ctx->snap);
+    edit_config_destroy();
     getmaxyx(stdscr, max_height, max_width);
-    height = 18;
-    width = 76;
     startx = (max_width - width) / 2;
     starty = (max_height - height) / 2;
-    edit_intconfig_init(conf, height, width, starty, startx);
+    edit_intconfig_init(ctx->conf, height, width, starty, startx);
+    config_form_restore(&ctx->snap);
+    ctx->prev_draw = NULL;
+}
+
+static void intconfig_view_draw(struct ui_view *view, struct ui_app *app)
+{
+    struct intconfig_view_ctx *ctx = view->ctx;
+    FIELD *cur = NULL;
+
+    (void)app;
+    if (config_section.form == NULL)
+        return;
     cur = current_field(config_section.form);
-    update_panels();
-    doupdate();
+    if (cur == NULL)
+        return;
+    draw_field_active_mark(cur, ctx->prev_draw, config_section.win,
+            config_section.form, vccnf.color_win_mark | A_BOLD);
+    ctx->prev_draw = cur;
+}
 
-    /* Loop through to get user requests */
-    while (quit == 0) {
-        draw_field_active_mark(cur, prev, config_section.win,
-                config_section.form, vccnf.color_win_mark | A_BOLD);
+static int intconfig_view_key(struct ui_view *view, struct ui_app *app, int ch)
+{
+    struct intconfig_view_ctx *ctx = view->ctx;
+    FIELD *cur = NULL;
+    int not_defined = 0;
 
-        int ch = wgetch(config_section.win);
-        int not_defined = 0;
-        if (cur == IntConfig.dynchkintfld) {
-            not_defined = !(nav_field_simpletext(config_section.form, ch));
-        } else if (cur == IntConfig.dynchkfld) {
-            not_defined = !(nav_field_toggleX(config_section.form, ch));
-        } else {
-            not_defined = 1;
-        }
-
-        if (not_defined) {
-            switch (ch) {
-                case 27:
-                case KEY_F(10):
-                case 'q':
-                case 'Q':
-                    /* save the field to the conf struct */
-                    edit_intconfig_save(&draft);
-                    quit = 1;
-                    break;
-
-                case KEY_DOWN:
-                case 10: // enter
-                case 9:  // tab
-                    // Go to next field
-                    form_driver_wrap(config_section.form, REQ_NEXT_FIELD);
-                    form_driver_wrap(config_section.form, REQ_END_LINE);
-                    break;
-
-                case KEY_UP:
-                    // Go to previous field
-                    form_driver_wrap(config_section.form, REQ_PREV_FIELD);
-                    form_driver_wrap(config_section.form, REQ_END_LINE);
-                    break;
-
-                case 127:
-                case KEY_BACKSPACE:
-                    if (form_driver_wrap(config_section.form, REQ_PREV_CHAR) == E_OK)
-                        form_driver_wrap(config_section.form, REQ_DEL_CHAR);
-                    break;
-
-                case KEY_DC:
-                    form_driver_wrap(config_section.form, REQ_DEL_CHAR);
-                    break;
-
-                case KEY_F(12):
-                case 'h':
-                case 'H':
-                case '?':
-                    print_help(":[VUURMUUR:CONFIG:INTERFACES]:");
-                    break;
-
-                default:
-                    /* If this is a normal character, it gets printed into the
-                     * field */
-                    form_driver_wrap(config_section.form, ch);
-                    break;
-            }
-        }
-        prev = cur;
-        cur = current_field(config_section.form);
-    }
-
-    /* write configfile only when something changed and the write succeeds */
-    if (memcmp(&draft, conf, sizeof(draft)) != 0) {
-        if (vrmr_write_configfile(draft.configfile, &draft) < 0) {
-            vrmr_error(-1, VR_ERR, gettext("writing configfile failed."));
-            config_audit_clear();
-            retval = -1;
-        } else {
-            *conf = draft;
-            config_audit_commit();
-        }
+    (void)app;
+    if (config_section.form == NULL)
+        return 0;
+    if (ch == KEY_RESIZE)
+        return 0;
+    cur = current_field(config_section.form);
+    if (cur == NULL)
+        return 0;
+    if (cur == IntConfig.dynchkintfld) {
+        not_defined = !(nav_field_simpletext(config_section.form, ch));
+    } else if (cur == IntConfig.dynchkfld) {
+        not_defined = !(nav_field_toggleX(config_section.form, ch));
     } else {
-        config_audit_clear();
+        not_defined = 1;
     }
 
-    /* cleanup */
+    if (not_defined) {
+        switch (ch) {
+            case 27:
+            case KEY_F(10):
+            case 'q':
+            case 'Q':
+                intconfig_finish(ctx);
+                view->result = ctx->result;
+                view->done = true;
+                return 0;
+
+            case KEY_DOWN:
+            case 10: // enter
+            case 9:  // tab
+                // Go to next field
+                form_driver_wrap(config_section.form, REQ_NEXT_FIELD);
+                form_driver_wrap(config_section.form, REQ_END_LINE);
+                break;
+
+            case KEY_UP:
+                // Go to previous field
+                form_driver_wrap(config_section.form, REQ_PREV_FIELD);
+                form_driver_wrap(config_section.form, REQ_END_LINE);
+                break;
+
+            case 127:
+            case KEY_BACKSPACE:
+                if (form_driver_wrap(config_section.form, REQ_PREV_CHAR) ==
+                        E_OK)
+                    form_driver_wrap(config_section.form, REQ_DEL_CHAR);
+                break;
+
+            case KEY_DC:
+                form_driver_wrap(config_section.form, REQ_DEL_CHAR);
+                break;
+
+            case KEY_F(12):
+            case 'h':
+            case 'H':
+            case '?':
+                print_help(":[VUURMUUR:CONFIG:INTERFACES]:");
+                break;
+
+            default:
+                /* If this is a normal character, it gets printed into the
+                 * field */
+                form_driver_wrap(config_section.form, ch);
+                break;
+        }
+    }
+    return 0;
+}
+
+static void intconfig_view_cursor(struct ui_view *view, struct ui_app *app)
+{
+    (void)view;
+    (void)app;
+    if (config_section.form != NULL)
+        pos_form_cursor(config_section.form);
+}
+
+static WINDOW *intconfig_view_focus(struct ui_view *view)
+{
+    (void)view;
+    return config_section.win;
+}
+
+static void intconfig_view_destroy(struct ui_view *view)
+{
+    (void)view;
     edit_config_destroy();
-    return (retval);
+}
+
+static const struct ui_view_ops intconfig_view_ops = {
+    .name = "config-interfaces",
+    .layout = intconfig_view_layout,
+    .draw = intconfig_view_draw,
+    .key = intconfig_view_key,
+    .cursor = intconfig_view_cursor,
+    .focus_win = intconfig_view_focus,
+    .destroy = intconfig_view_destroy,
+};
+
+static int edit_intconfig(struct vrmr_config *conf)
+{
+    struct ui_app *app = ui_app_current();
+    struct intconfig_view_ctx ctx;
+    struct ui_view *view = NULL;
+
+    if (app == NULL || !app->initialized || conf == NULL)
+        return (-1);
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.conf = conf;
+    ctx.draft = *conf;
+    view = ui_view_new(&intconfig_view_ops, &ctx, UI_LAYER_MODAL);
+    (void)config_run_modal(app, view);
+    return (ctx.result);
 }
 
 struct {
@@ -683,8 +954,9 @@ static void edit_modconfig_init(
     keypad(config_section.win, TRUE);
     // Set main window and sub window
     set_form_win(config_section.form, config_section.win);
-    set_form_sub(
-            config_section.form, derwin(config_section.win, rows, cols, 1, 2));
+    config_section.sub = derwin(config_section.win, rows, cols, 1, 2);
+    vrmr_fatal_if_null(config_section.sub);
+    set_form_sub(config_section.form, config_section.sub);
     post_form(config_section.form);
 
     /* print labels */
@@ -746,109 +1018,179 @@ static void edit_modconfig_save(struct vrmr_config *conf)
     }
 }
 
-static int edit_modconfig(struct vrmr_config *conf)
-{
-    struct vrmr_config draft = *conf;
-    int retval = 0, quit = 0;
-    int height, width, startx, starty, max_height, max_width;
-    FIELD *cur = NULL, *prev = NULL;
+struct modconfig_view_ctx {
+    struct vrmr_config *conf;
+    struct vrmr_config draft;
+    struct config_form_snapshot snap;
+    FIELD *prev_draw;
+    int result;
+    bool done;
+};
 
+static void modconfig_finish(struct modconfig_view_ctx *ctx)
+{
+    if (ctx->done)
+        return;
+    edit_modconfig_save(&ctx->draft);
+    ctx->result = config_write_draft(ctx->conf, &ctx->draft);
+    ctx->done = true;
+}
+
+static void modconfig_view_layout(
+        struct ui_view *view, struct ui_app *app, struct ui_rect area)
+{
+    struct modconfig_view_ctx *ctx = view->ctx;
+    int height = 18, width = 76, startx = 0, starty = 0;
+    int max_height = 0, max_width = 0;
+
+    (void)app;
+    (void)area;
+    if (config_section.form != NULL)
+        config_form_capture(&ctx->snap);
+    edit_config_destroy();
     getmaxyx(stdscr, max_height, max_width);
-    height = 18;
-    width = 76;
     startx = (max_width - width) / 2;
     starty = (max_height - height) / 2;
-    edit_modconfig_init(conf, height, width, starty, startx);
+    edit_modconfig_init(ctx->conf, height, width, starty, startx);
+    config_form_restore(&ctx->snap);
+    ctx->prev_draw = NULL;
+}
+
+static void modconfig_view_draw(struct ui_view *view, struct ui_app *app)
+{
+    struct modconfig_view_ctx *ctx = view->ctx;
+    FIELD *cur = NULL;
+
+    (void)app;
+    if (config_section.form == NULL)
+        return;
     cur = current_field(config_section.form);
-    update_panels();
-    doupdate();
+    if (cur == NULL)
+        return;
+    draw_field_active_mark(cur, ctx->prev_draw, config_section.win,
+            config_section.form, vccnf.color_win_mark | A_BOLD);
+    ctx->prev_draw = cur;
+}
 
-    /* Loop through to get user requests */
-    while (quit == 0) {
-        draw_field_active_mark(cur, prev, config_section.win,
-                config_section.form, vccnf.color_win_mark | A_BOLD);
+static int modconfig_view_key(struct ui_view *view, struct ui_app *app, int ch)
+{
+    struct modconfig_view_ctx *ctx = view->ctx;
+    FIELD *cur = NULL;
+    int not_defined = 0;
 
-        int ch = wgetch(config_section.win);
-        int not_defined = 0;
-        if (cur == ModConfig.modprobefld || cur == ModConfig.waittimefld) {
-            not_defined = !(nav_field_simpletext(config_section.form, ch));
-        } else if (cur == ModConfig.loadmodulesfld) {
-            not_defined = !(nav_field_toggleX(config_section.form, ch));
-        } else {
-            not_defined = 1;
-        }
-
-        if (not_defined) {
-            switch (ch) {
-                case 27:
-                case KEY_F(10):
-                case 'q':
-                case 'Q':
-
-                    edit_modconfig_save(&draft);
-                    quit = 1;
-                    break;
-
-                case KEY_DOWN:
-                case 10: // enter
-                case 9:  // tab
-                    // Go to next field
-                    form_driver_wrap(config_section.form, REQ_NEXT_FIELD);
-                    form_driver_wrap(config_section.form, REQ_END_LINE);
-                    break;
-
-                case KEY_UP:
-                    // Go to previous field
-                    form_driver_wrap(config_section.form, REQ_PREV_FIELD);
-                    form_driver_wrap(config_section.form, REQ_END_LINE);
-                    break;
-
-                case 127:
-                case KEY_BACKSPACE:
-                    if (form_driver_wrap(config_section.form, REQ_PREV_CHAR) == E_OK)
-                        form_driver_wrap(config_section.form, REQ_DEL_CHAR);
-                    break;
-
-                case KEY_DC:
-                    form_driver_wrap(config_section.form, REQ_DEL_CHAR);
-                    break;
-
-                case KEY_F(12):
-                case 'h':
-                case 'H':
-                case '?':
-                    print_help(":[VUURMUUR:CONFIG:MODULES]:");
-                    break;
-
-                default:
-                    /* If this is a normal character, it gets printed into the
-                     * field */
-                    form_driver_wrap(config_section.form, ch);
-                    break;
-            }
-        }
-
-        prev = cur;
-        cur = current_field(config_section.form);
-    }
-
-    /* write configfile only when something changed and the write succeeds */
-    if (memcmp(&draft, conf, sizeof(draft)) != 0) {
-        if (vrmr_write_configfile(draft.configfile, &draft) < 0) {
-            vrmr_error(-1, VR_ERR, gettext("writing configfile failed."));
-            config_audit_clear();
-            retval = -1;
-        } else {
-            *conf = draft;
-            config_audit_commit();
-        }
+    (void)app;
+    if (config_section.form == NULL)
+        return 0;
+    if (ch == KEY_RESIZE)
+        return 0;
+    cur = current_field(config_section.form);
+    if (cur == NULL)
+        return 0;
+    if (cur == ModConfig.modprobefld || cur == ModConfig.waittimefld) {
+        not_defined = !(nav_field_simpletext(config_section.form, ch));
+    } else if (cur == ModConfig.loadmodulesfld) {
+        not_defined = !(nav_field_toggleX(config_section.form, ch));
     } else {
-        config_audit_clear();
+        not_defined = 1;
     }
 
-    /* cleanup */
+    if (not_defined) {
+        switch (ch) {
+            case 27:
+            case KEY_F(10):
+            case 'q':
+            case 'Q':
+                modconfig_finish(ctx);
+                view->result = ctx->result;
+                view->done = true;
+                return 0;
+
+            case KEY_DOWN:
+            case 10: // enter
+            case 9:  // tab
+                // Go to next field
+                form_driver_wrap(config_section.form, REQ_NEXT_FIELD);
+                form_driver_wrap(config_section.form, REQ_END_LINE);
+                break;
+
+            case KEY_UP:
+                // Go to previous field
+                form_driver_wrap(config_section.form, REQ_PREV_FIELD);
+                form_driver_wrap(config_section.form, REQ_END_LINE);
+                break;
+
+            case 127:
+            case KEY_BACKSPACE:
+                if (form_driver_wrap(config_section.form, REQ_PREV_CHAR) ==
+                        E_OK)
+                    form_driver_wrap(config_section.form, REQ_DEL_CHAR);
+                break;
+
+            case KEY_DC:
+                form_driver_wrap(config_section.form, REQ_DEL_CHAR);
+                break;
+
+            case KEY_F(12):
+            case 'h':
+            case 'H':
+            case '?':
+                print_help(":[VUURMUUR:CONFIG:MODULES]:");
+                break;
+
+            default:
+                /* If this is a normal character, it gets printed into the
+                 * field */
+                form_driver_wrap(config_section.form, ch);
+                break;
+        }
+    }
+    return 0;
+}
+
+static void modconfig_view_cursor(struct ui_view *view, struct ui_app *app)
+{
+    (void)view;
+    (void)app;
+    if (config_section.form != NULL)
+        pos_form_cursor(config_section.form);
+}
+
+static WINDOW *modconfig_view_focus(struct ui_view *view)
+{
+    (void)view;
+    return config_section.win;
+}
+
+static void modconfig_view_destroy(struct ui_view *view)
+{
+    (void)view;
     edit_config_destroy();
-    return (retval);
+}
+
+static const struct ui_view_ops modconfig_view_ops = {
+    .name = "config-modules",
+    .layout = modconfig_view_layout,
+    .draw = modconfig_view_draw,
+    .key = modconfig_view_key,
+    .cursor = modconfig_view_cursor,
+    .focus_win = modconfig_view_focus,
+    .destroy = modconfig_view_destroy,
+};
+
+static int edit_modconfig(struct vrmr_config *conf)
+{
+    struct ui_app *app = ui_app_current();
+    struct modconfig_view_ctx ctx;
+    struct ui_view *view = NULL;
+
+    if (app == NULL || !app->initialized || conf == NULL)
+        return (-1);
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.conf = conf;
+    ctx.draft = *conf;
+    view = ui_view_new(&modconfig_view_ops, &ctx, UI_LAYER_MODAL);
+    (void)config_run_modal(app, view);
+    return (ctx.result);
 }
 
 struct {
@@ -899,8 +1241,9 @@ static void edit_plugconfig_init(
     keypad(config_section.win, TRUE);
     // Set main window and sub window
     set_form_win(config_section.form, config_section.win);
-    set_form_sub(
-            config_section.form, derwin(config_section.win, rows, cols, 1, 2));
+    config_section.sub = derwin(config_section.win, rows, cols, 1, 2);
+    vrmr_fatal_if_null(config_section.sub);
+    set_form_sub(config_section.form, config_section.sub);
 
     post_form(config_section.form);
 
@@ -959,109 +1302,179 @@ static void edit_plugconfig_save(struct vrmr_config *conf)
     }
 }
 
-static int edit_plugconfig(struct vrmr_config *conf)
-{
-    struct vrmr_config draft = *conf;
-    int retval = 0, quit = 0;
-    int height, width, startx, starty, max_height, max_width;
-    FIELD *cur = NULL, *prev = NULL;
+struct plugconfig_view_ctx {
+    struct vrmr_config *conf;
+    struct vrmr_config draft;
+    struct config_form_snapshot snap;
+    FIELD *prev_draw;
+    int result;
+    bool done;
+};
 
+static void plugconfig_finish(struct plugconfig_view_ctx *ctx)
+{
+    if (ctx->done)
+        return;
+    edit_plugconfig_save(&ctx->draft);
+    ctx->result = config_write_draft(ctx->conf, &ctx->draft);
+    ctx->done = true;
+}
+
+static void plugconfig_view_layout(
+        struct ui_view *view, struct ui_app *app, struct ui_rect area)
+{
+    struct plugconfig_view_ctx *ctx = view->ctx;
+    int height = 18, width = 76, startx = 0, starty = 0;
+    int max_height = 0, max_width = 0;
+
+    (void)app;
+    (void)area;
+    if (config_section.form != NULL)
+        config_form_capture(&ctx->snap);
+    edit_config_destroy();
     getmaxyx(stdscr, max_height, max_width);
-    height = 18;
-    width = 76;
     startx = (max_width - width) / 2;
     starty = (max_height - height) / 2;
-    edit_plugconfig_init(conf, height, width, starty, startx);
+    edit_plugconfig_init(ctx->conf, height, width, starty, startx);
+    config_form_restore(&ctx->snap);
+    ctx->prev_draw = NULL;
+}
+
+static void plugconfig_view_draw(struct ui_view *view, struct ui_app *app)
+{
+    struct plugconfig_view_ctx *ctx = view->ctx;
+    FIELD *cur = NULL;
+
+    (void)app;
+    if (config_section.form == NULL)
+        return;
     cur = current_field(config_section.form);
-    update_panels();
-    doupdate();
+    if (cur == NULL)
+        return;
+    draw_field_active_mark(cur, ctx->prev_draw, config_section.win,
+            config_section.form, vccnf.color_win_mark | A_BOLD);
+    ctx->prev_draw = cur;
+}
 
-    /* Loop through to get user requests */
-    while (quit == 0) {
-        draw_field_active_mark(cur, prev, config_section.win,
-                config_section.form, vccnf.color_win_mark | A_BOLD);
+static int plugconfig_view_key(struct ui_view *view, struct ui_app *app, int ch)
+{
+    struct plugconfig_view_ctx *ctx = view->ctx;
+    FIELD *cur = NULL;
+    int not_defined = 0;
 
-        int ch = wgetch(config_section.win);
-        int not_defined = 0;
-        if (cur == PlugConfig.servbackfld || cur == PlugConfig.zonebackfld ||
-                cur == PlugConfig.ifacbackfld ||
-                cur == PlugConfig.rulebackfld) {
-            not_defined = !(nav_field_simpletext(config_section.form, ch));
-        } else {
-            not_defined = 1;
-        }
-
-        if (not_defined) {
-            switch (ch) {
-                case 27:
-                case KEY_F(10):
-                case 'q':
-                case 'Q':
-
-                    edit_plugconfig_save(&draft);
-                    quit = 1;
-                    break;
-
-                case KEY_DOWN:
-                case 10: // enter
-                case 9:  // tab
-                    // Go to next field
-                    form_driver_wrap(config_section.form, REQ_NEXT_FIELD);
-                    form_driver_wrap(config_section.form, REQ_END_LINE);
-                    break;
-
-                case KEY_UP:
-                    // Go to previous field
-                    form_driver_wrap(config_section.form, REQ_PREV_FIELD);
-                    form_driver_wrap(config_section.form, REQ_END_LINE);
-                    break;
-
-                case 127:
-                case KEY_BACKSPACE:
-                    if (form_driver_wrap(config_section.form, REQ_PREV_CHAR) == E_OK)
-                        form_driver_wrap(config_section.form, REQ_DEL_CHAR);
-                    break;
-
-                case KEY_DC:
-                    form_driver_wrap(config_section.form, REQ_DEL_CHAR);
-                    break;
-
-                case KEY_F(12):
-                case 'h':
-                case 'H':
-                case '?':
-                    print_help(":[VUURMUUR:CONFIG:PLUGINS]:");
-                    break;
-
-                default:
-                    /* If this is a normal character, it gets printed into the
-                     * field */
-                    form_driver_wrap(config_section.form, ch);
-                    break;
-            }
-        }
-
-        prev = cur;
-        cur = current_field(config_section.form);
-    }
-
-    /* write configfile only when something changed and the write succeeds */
-    if (memcmp(&draft, conf, sizeof(draft)) != 0) {
-        if (vrmr_write_configfile(draft.configfile, &draft) < 0) {
-            vrmr_error(-1, VR_ERR, gettext("writing configfile failed."));
-            config_audit_clear();
-            retval = -1;
-        } else {
-            *conf = draft;
-            config_audit_commit();
-        }
+    (void)app;
+    if (config_section.form == NULL)
+        return 0;
+    if (ch == KEY_RESIZE)
+        return 0;
+    cur = current_field(config_section.form);
+    if (cur == NULL)
+        return 0;
+    if (cur == PlugConfig.servbackfld || cur == PlugConfig.zonebackfld ||
+            cur == PlugConfig.ifacbackfld ||
+            cur == PlugConfig.rulebackfld) {
+        not_defined = !(nav_field_simpletext(config_section.form, ch));
     } else {
-        config_audit_clear();
+        not_defined = 1;
     }
 
-    /* cleanup */
+    if (not_defined) {
+        switch (ch) {
+            case 27:
+            case KEY_F(10):
+            case 'q':
+            case 'Q':
+                plugconfig_finish(ctx);
+                view->result = ctx->result;
+                view->done = true;
+                return 0;
+
+            case KEY_DOWN:
+            case 10: // enter
+            case 9:  // tab
+                // Go to next field
+                form_driver_wrap(config_section.form, REQ_NEXT_FIELD);
+                form_driver_wrap(config_section.form, REQ_END_LINE);
+                break;
+
+            case KEY_UP:
+                // Go to previous field
+                form_driver_wrap(config_section.form, REQ_PREV_FIELD);
+                form_driver_wrap(config_section.form, REQ_END_LINE);
+                break;
+
+            case 127:
+            case KEY_BACKSPACE:
+                if (form_driver_wrap(config_section.form, REQ_PREV_CHAR) ==
+                        E_OK)
+                    form_driver_wrap(config_section.form, REQ_DEL_CHAR);
+                break;
+
+            case KEY_DC:
+                form_driver_wrap(config_section.form, REQ_DEL_CHAR);
+                break;
+
+            case KEY_F(12):
+            case 'h':
+            case 'H':
+            case '?':
+                print_help(":[VUURMUUR:CONFIG:PLUGINS]:");
+                break;
+
+            default:
+                /* If this is a normal character, it gets printed into the
+                 * field */
+                form_driver_wrap(config_section.form, ch);
+                break;
+        }
+    }
+    return 0;
+}
+
+static void plugconfig_view_cursor(struct ui_view *view, struct ui_app *app)
+{
+    (void)view;
+    (void)app;
+    if (config_section.form != NULL)
+        pos_form_cursor(config_section.form);
+}
+
+static WINDOW *plugconfig_view_focus(struct ui_view *view)
+{
+    (void)view;
+    return config_section.win;
+}
+
+static void plugconfig_view_destroy(struct ui_view *view)
+{
+    (void)view;
     edit_config_destroy();
-    return (retval);
+}
+
+static const struct ui_view_ops plugconfig_view_ops = {
+    .name = "config-plugins",
+    .layout = plugconfig_view_layout,
+    .draw = plugconfig_view_draw,
+    .key = plugconfig_view_key,
+    .cursor = plugconfig_view_cursor,
+    .focus_win = plugconfig_view_focus,
+    .destroy = plugconfig_view_destroy,
+};
+
+static int edit_plugconfig(struct vrmr_config *conf)
+{
+    struct ui_app *app = ui_app_current();
+    struct plugconfig_view_ctx ctx;
+    struct ui_view *view = NULL;
+
+    if (app == NULL || !app->initialized || conf == NULL)
+        return (-1);
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.conf = conf;
+    ctx.draft = *conf;
+    view = ui_view_new(&plugconfig_view_ops, &ctx, UI_LAYER_MODAL);
+    (void)config_run_modal(app, view);
+    return (ctx.result);
 }
 
 struct {
@@ -1141,8 +1554,9 @@ static void edit_conconfig_init(
     keypad(config_section.win, TRUE);
     /* Set main window and sub window */
     set_form_win(config_section.form, config_section.win);
-    set_form_sub(
-            config_section.form, derwin(config_section.win, rows, cols, 1, 2));
+    config_section.sub = derwin(config_section.win, rows, cols, 1, 2);
+    vrmr_fatal_if_null(config_section.sub);
+    set_form_sub(config_section.form, config_section.sub);
     post_form(config_section.form);
 
     /* print labels */
@@ -1246,131 +1660,200 @@ static void edit_conconfig_save(struct vrmr_config *conf)
     }
 }
 
-static int edit_conconfig(struct vrmr_config *conf)
-{
-    struct vrmr_config draft = *conf;
-    int retval = 0, quit = 0;
-    int height, width, startx, starty, max_height, max_width;
-    FIELD *cur = NULL, *prev = NULL;
+struct conconfig_view_ctx {
+    struct vrmr_config *conf;
+    struct vrmr_config draft;
+    struct config_form_snapshot snap;
+    FIELD *prev_draw;
+    int result;
+    bool done;
+};
 
-    /* window dimentions */
+static void conconfig_finish(struct conconfig_view_ctx *ctx)
+{
+    if (ctx->done)
+        return;
+    edit_conconfig_save(&ctx->draft);
+    ctx->result = config_write_draft(ctx->conf, &ctx->draft);
+    ctx->done = true;
+}
+
+static void conconfig_view_layout(
+        struct ui_view *view, struct ui_app *app, struct ui_rect area)
+{
+    struct conconfig_view_ctx *ctx = view->ctx;
+    int height = 18, width = 76, startx = 0, starty = 0;
+    int max_height = 0, max_width = 0;
+
+    (void)app;
+    (void)area;
+    if (config_section.form != NULL)
+        config_form_capture(&ctx->snap);
+    edit_config_destroy();
     getmaxyx(stdscr, max_height, max_width);
-    height = 18;
-    width = 76;
     startx = (max_width - width) / 2;
     starty = (max_height - height) / 2;
+    edit_conconfig_init(ctx->conf, height, width, starty, startx);
+    config_form_restore(&ctx->snap);
+    ctx->prev_draw = NULL;
+}
 
-    /* setup */
-    edit_conconfig_init(conf, height, width, starty, startx);
+static void conconfig_view_draw(struct ui_view *view, struct ui_app *app)
+{
+    struct conconfig_view_ctx *ctx = view->ctx;
+    FIELD *cur = NULL;
+
+    (void)app;
+    if (config_section.form == NULL)
+        return;
     cur = current_field(config_section.form);
-    update_panels();
-    doupdate();
+    if (cur == NULL)
+        return;
+    /* visual support */
+    draw_field_active_mark(cur, ctx->prev_draw, config_section.win,
+            config_section.form, vccnf.color_win_mark | A_BOLD);
+    ctx->prev_draw = cur;
 
-    /* Loop through to get user requests */
-    while (quit == 0) {
-        /* visual support */
-        draw_field_active_mark(cur, prev, config_section.win,
-                config_section.form, vccnf.color_win_mark | A_BOLD);
-
-        /* when not using synlimit, deactivated the fields */
-        if (field_buffer(ConConfig.usesynlimitfld, 0)[0] == 'X') {
-            field_opts_on(ConConfig.synlimitfld, O_ACTIVE);
-            field_opts_on(ConConfig.synburstfld, O_ACTIVE);
-        } else {
-            field_opts_off(ConConfig.synlimitfld, O_ACTIVE);
-            field_opts_off(ConConfig.synburstfld, O_ACTIVE);
-        }
-
-        /* when not using udplimit, deactivated the fields */
-        if (field_buffer(ConConfig.useudplimitfld, 0)[0] == 'X') {
-            field_opts_on(ConConfig.udplimitfld, O_ACTIVE);
-            field_opts_on(ConConfig.udpburstfld, O_ACTIVE);
-        } else {
-            field_opts_off(ConConfig.udplimitfld, O_ACTIVE);
-            field_opts_off(ConConfig.udpburstfld, O_ACTIVE);
-        }
-
-        int ch = wgetch(config_section.win);
-        int not_defined = 0;
-        if (cur == ConConfig.synlimitfld || cur == ConConfig.synburstfld ||
-                cur == ConConfig.udplimitfld || cur == ConConfig.udpburstfld) {
-            not_defined = !(nav_field_simpletext(config_section.form, ch));
-        } else if (cur == ConConfig.usesynlimitfld ||
-                   cur == ConConfig.useudplimitfld) {
-            not_defined = !(nav_field_toggleX(config_section.form, ch));
-        } else {
-            not_defined = 1;
-        }
-
-        if (not_defined) {
-            switch (ch) {
-                case 27:
-                case KEY_F(10):
-                case 'q':
-                case 'Q':
-                    quit = 1;
-                    break;
-
-                case KEY_DOWN:
-                case 10: // enter
-                case 9:  // tab
-                    // Go to next field
-                    form_driver_wrap(config_section.form, REQ_NEXT_FIELD);
-                    form_driver_wrap(config_section.form, REQ_END_LINE);
-                    break;
-
-                case KEY_UP:
-                    // Go to previous field
-                    form_driver_wrap(config_section.form, REQ_PREV_FIELD);
-                    form_driver_wrap(config_section.form, REQ_END_LINE);
-                    break;
-
-                case 127:
-                case KEY_BACKSPACE:
-                    if (form_driver_wrap(config_section.form, REQ_PREV_CHAR) == E_OK)
-                        form_driver_wrap(config_section.form, REQ_DEL_CHAR);
-                    break;
-
-                case KEY_DC:
-                    form_driver_wrap(config_section.form, REQ_DEL_CHAR);
-                    break;
-
-                case KEY_F(12):
-                case 'h':
-                case 'H':
-                case '?':
-                    print_help(":[VUURMUUR:CONFIG:CONNECTIONS]:");
-                    break;
-
-                default:
-                    /* If this is a normal character, it gets printed into the
-                     * field */
-                    form_driver_wrap(config_section.form, ch);
-                    break;
-            }
-        }
-
-        prev = cur;
-        cur = current_field(config_section.form);
-    }
-
-    edit_conconfig_save(&draft);
-    if (memcmp(&draft, conf, sizeof(draft)) != 0) {
-        if (vrmr_write_configfile(draft.configfile, &draft) < 0) {
-            vrmr_error(-1, VR_ERR, gettext("writing configfile failed."));
-            config_audit_clear();
-            retval = -1;
-        } else {
-            *conf = draft;
-            config_audit_commit();
-        }
+    /* when not using synlimit, deactivated the fields */
+    if (field_buffer(ConConfig.usesynlimitfld, 0)[0] == 'X') {
+        field_opts_on(ConConfig.synlimitfld, O_ACTIVE);
+        field_opts_on(ConConfig.synburstfld, O_ACTIVE);
     } else {
-        config_audit_clear();
+        field_opts_off(ConConfig.synlimitfld, O_ACTIVE);
+        field_opts_off(ConConfig.synburstfld, O_ACTIVE);
     }
 
-    /* cleanup */
+    /* when not using udplimit, deactivated the fields */
+    if (field_buffer(ConConfig.useudplimitfld, 0)[0] == 'X') {
+        field_opts_on(ConConfig.udplimitfld, O_ACTIVE);
+        field_opts_on(ConConfig.udpburstfld, O_ACTIVE);
+    } else {
+        field_opts_off(ConConfig.udplimitfld, O_ACTIVE);
+        field_opts_off(ConConfig.udpburstfld, O_ACTIVE);
+    }
+}
+
+static int conconfig_view_key(struct ui_view *view, struct ui_app *app, int ch)
+{
+    struct conconfig_view_ctx *ctx = view->ctx;
+    FIELD *cur = NULL;
+    int not_defined = 0;
+
+    (void)app;
+    if (config_section.form == NULL)
+        return 0;
+    if (ch == KEY_RESIZE)
+        return 0;
+    cur = current_field(config_section.form);
+    if (cur == NULL)
+        return 0;
+    if (cur == ConConfig.synlimitfld || cur == ConConfig.synburstfld ||
+            cur == ConConfig.udplimitfld || cur == ConConfig.udpburstfld) {
+        not_defined = !(nav_field_simpletext(config_section.form, ch));
+    } else if (cur == ConConfig.usesynlimitfld ||
+               cur == ConConfig.useudplimitfld) {
+        not_defined = !(nav_field_toggleX(config_section.form, ch));
+    } else {
+        not_defined = 1;
+    }
+
+    if (not_defined) {
+        switch (ch) {
+            case 27:
+            case KEY_F(10):
+            case 'q':
+            case 'Q':
+                conconfig_finish(ctx);
+                view->result = ctx->result;
+                view->done = true;
+                return 0;
+
+            case KEY_DOWN:
+            case 10: // enter
+            case 9:  // tab
+                // Go to next field
+                form_driver_wrap(config_section.form, REQ_NEXT_FIELD);
+                form_driver_wrap(config_section.form, REQ_END_LINE);
+                break;
+
+            case KEY_UP:
+                // Go to previous field
+                form_driver_wrap(config_section.form, REQ_PREV_FIELD);
+                form_driver_wrap(config_section.form, REQ_END_LINE);
+                break;
+
+            case 127:
+            case KEY_BACKSPACE:
+                if (form_driver_wrap(config_section.form, REQ_PREV_CHAR) ==
+                        E_OK)
+                    form_driver_wrap(config_section.form, REQ_DEL_CHAR);
+                break;
+
+            case KEY_DC:
+                form_driver_wrap(config_section.form, REQ_DEL_CHAR);
+                break;
+
+            case KEY_F(12):
+            case 'h':
+            case 'H':
+            case '?':
+                print_help(":[VUURMUUR:CONFIG:CONNECTIONS]:");
+                break;
+
+            default:
+                /* If this is a normal character, it gets printed into the
+                 * field */
+                form_driver_wrap(config_section.form, ch);
+                break;
+        }
+    }
+    return 0;
+}
+
+static void conconfig_view_cursor(struct ui_view *view, struct ui_app *app)
+{
+    (void)view;
+    (void)app;
+    if (config_section.form != NULL)
+        pos_form_cursor(config_section.form);
+}
+
+static WINDOW *conconfig_view_focus(struct ui_view *view)
+{
+    (void)view;
+    return config_section.win;
+}
+
+static void conconfig_view_destroy(struct ui_view *view)
+{
+    (void)view;
     edit_config_destroy();
-    return (retval);
+}
+
+static const struct ui_view_ops conconfig_view_ops = {
+    .name = "config-connections",
+    .layout = conconfig_view_layout,
+    .draw = conconfig_view_draw,
+    .key = conconfig_view_key,
+    .cursor = conconfig_view_cursor,
+    .focus_win = conconfig_view_focus,
+    .destroy = conconfig_view_destroy,
+};
+
+static int edit_conconfig(struct vrmr_config *conf)
+{
+    struct ui_app *app = ui_app_current();
+    struct conconfig_view_ctx ctx;
+    struct ui_view *view = NULL;
+
+    if (app == NULL || !app->initialized || conf == NULL)
+        return (-1);
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.conf = conf;
+    ctx.draft = *conf;
+    view = ui_view_new(&conconfig_view_ops, &ctx, UI_LAYER_MODAL);
+    (void)config_run_modal(app, view);
+    return (ctx.result);
 }
 
 struct {
@@ -1452,8 +1935,9 @@ static void edit_vcconfig_init(int height, int width, int starty, int startx)
     keypad(config_section.win, TRUE);
     /* Set main window and sub window */
     set_form_win(config_section.form, config_section.win);
-    set_form_sub(
-            config_section.form, derwin(config_section.win, rows, cols, 1, 2));
+    config_section.sub = derwin(config_section.win, rows, cols, 1, 2);
+    vrmr_fatal_if_null(config_section.sub);
+    set_form_sub(config_section.form, config_section.sub);
     post_form(config_section.form);
 
     /* print labels */
@@ -1550,122 +2034,212 @@ static void edit_vcconfig_save(struct vrmr_gui_conf *cnf)
     }
 }
 
-int edit_vcconfig(void)
+struct vcconfig_view_ctx {
+    struct vrmr_gui_conf draft;
+    struct config_form_snapshot snap;
+    FIELD *prev_draw;
+    struct ui_topbar topbar;
+    const char *keys[2];
+    const char *cmds[2];
+    int result;
+    bool done;
+};
+
+static void vcconfig_finish(struct vcconfig_view_ctx *ctx)
 {
-    struct vrmr_gui_conf draft = vccnf;
-    int retval = 0, quit = 0;
-    int height, width, startx, starty, max_height, max_width;
-    FIELD *cur = NULL, *prev = NULL;
+    if (ctx->done)
+        return;
+    edit_vcconfig_save(&ctx->draft);
+    ctx->result = 0;
+    if (memcmp(&ctx->draft, &vccnf, sizeof(ctx->draft)) != 0) {
+        if (write_vcconfigfile(
+                    ctx->draft.configfile_location, &ctx->draft) < 0) {
+            vrmr_error(-1, VR_ERR, gettext("writing configfile failed."));
+            ctx->result = -1;
+        } else {
+            vccnf = ctx->draft;
+        }
+    }
+    ctx->done = true;
+}
 
-    /* top menu */
-    const char *key_choices[] = {"F12", "F10"};
-    int key_choices_n = 2;
-    const char *cmd_choices[] = {gettext("help"), gettext("back")};
-    int cmd_choices_n = 2;
+static void vcconfig_view_layout(
+        struct ui_view *view, struct ui_app *app, struct ui_rect area)
+{
+    struct vcconfig_view_ctx *ctx = view->ctx;
+    int height = 18, width = 76, startx = 0, starty = 0;
+    int max_height = 0, max_width = 0;
 
-    /* window dimentions */
+    (void)app;
+    (void)area;
+    if (config_section.form != NULL)
+        config_form_capture(&ctx->snap);
+    edit_config_destroy();
     getmaxyx(stdscr, max_height, max_width);
-    height = 18;
-    width = 76;
     startx = (max_width - width) / 2;
     starty = (max_height - height) / 2;
-    /* setup */
     edit_vcconfig_init(height, width, starty, startx);
+    config_form_restore(&ctx->snap);
+    ctx->prev_draw = NULL;
+}
+
+static void vcconfig_view_draw(struct ui_view *view, struct ui_app *app)
+{
+    struct vcconfig_view_ctx *ctx = view->ctx;
+    FIELD *cur = NULL;
+
+    (void)app;
+    if (config_section.form == NULL)
+        return;
     cur = current_field(config_section.form);
-    draw_top_menu(top_win, gettext("Vuurmuur_conf Settings"), key_choices_n,
-            key_choices, cmd_choices_n, cmd_choices);
-    update_panels();
-    doupdate();
+    if (cur == NULL)
+        return;
+    draw_field_active_mark(cur, ctx->prev_draw, config_section.win,
+            config_section.form, vccnf.color_win_mark | A_BOLD);
+    ctx->prev_draw = cur;
+}
 
-    /* Loop through to get user requests */
-    while (quit == 0) {
-        /* visual support */
-        draw_field_active_mark(cur, prev, config_section.win,
-                config_section.form, vccnf.color_win_mark | A_BOLD);
+static int vcconfig_view_key(struct ui_view *view, struct ui_app *app, int ch)
+{
+    struct vcconfig_view_ctx *ctx = view->ctx;
+    FIELD *cur = NULL;
+    int not_defined = 0;
 
-        /* keyboard input */
-        int ch = wgetch(config_section.win);
-        int not_defined = 0;
-        if (cur == VcConfig.newrule_loglimitfld ||
-                cur == VcConfig.logview_bufsizefld ||
-                cur == VcConfig.iptrafvollocfld) {
-            not_defined = !(nav_field_simpletext(config_section.form, ch));
-        } else if (cur == VcConfig.newrule_logfld ||
-                   cur == VcConfig.advancedmodefld ||
-                   cur == VcConfig.mainmenu_statusfld ||
-                   cur == VcConfig.backgroundfld) {
-            not_defined = !(nav_field_toggleX(config_section.form, ch));
-            /* background color preview is applied after a successful save */
-        } else {
-            not_defined = 1;
-        }
+    (void)app;
+    if (config_section.form == NULL)
+        return 0;
+    if (ch == KEY_RESIZE)
+        return 0;
+    cur = current_field(config_section.form);
+    if (cur == NULL)
+        return 0;
+    if (cur == VcConfig.newrule_loglimitfld ||
+            cur == VcConfig.logview_bufsizefld ||
+            cur == VcConfig.iptrafvollocfld) {
+        not_defined = !(nav_field_simpletext(config_section.form, ch));
+    } else if (cur == VcConfig.newrule_logfld ||
+               cur == VcConfig.advancedmodefld ||
+               cur == VcConfig.mainmenu_statusfld ||
+               cur == VcConfig.backgroundfld) {
+        not_defined = !(nav_field_toggleX(config_section.form, ch));
+        /* background color preview is applied after a successful save */
+    } else {
+        not_defined = 1;
+    }
 
-        if (not_defined) {
-            switch (ch) {
-                case 27:
-                case KEY_F(10):
-                case 'q':
-                case 'Q':
-                    quit = 1;
-                    break;
+    if (not_defined) {
+        switch (ch) {
+            case 27:
+            case KEY_F(10):
+            case 'q':
+            case 'Q':
+                vcconfig_finish(ctx);
+                view->result = ctx->result;
+                view->done = true;
+                return 0;
 
-                case KEY_DOWN:
-                case 10: // enter
-                case 9:  // tab
-                    // Go to next field
-                    form_driver_wrap(config_section.form, REQ_NEXT_FIELD);
-                    form_driver_wrap(config_section.form, REQ_END_LINE);
-                    break;
+            case KEY_DOWN:
+            case 10: // enter
+            case 9:  // tab
+                // Go to next field
+                form_driver_wrap(config_section.form, REQ_NEXT_FIELD);
+                form_driver_wrap(config_section.form, REQ_END_LINE);
+                break;
 
-                case KEY_UP:
-                    // Go to previous field
-                    form_driver_wrap(config_section.form, REQ_PREV_FIELD);
-                    form_driver_wrap(config_section.form, REQ_END_LINE);
-                    break;
+            case KEY_UP:
+                // Go to previous field
+                form_driver_wrap(config_section.form, REQ_PREV_FIELD);
+                form_driver_wrap(config_section.form, REQ_END_LINE);
+                break;
 
-                case 127:
-                case KEY_BACKSPACE:
-                    if (form_driver_wrap(config_section.form, REQ_PREV_CHAR) == E_OK)
-                        form_driver_wrap(config_section.form, REQ_DEL_CHAR);
-                    break;
-
-                case KEY_DC:
+            case 127:
+            case KEY_BACKSPACE:
+                if (form_driver_wrap(config_section.form, REQ_PREV_CHAR) ==
+                        E_OK)
                     form_driver_wrap(config_section.form, REQ_DEL_CHAR);
-                    break;
+                break;
 
-                case KEY_F(12):
-                case 'h':
-                case 'H':
-                case '?':
-                    print_help(":[VUURMUURCONF:SETTINGS]:");
-                    break;
+            case KEY_DC:
+                form_driver_wrap(config_section.form, REQ_DEL_CHAR);
+                break;
 
-                default:
-                    /* If this is a normal character, it gets printed into the
-                     * field */
-                    form_driver_wrap(config_section.form, ch);
-                    break;
-            }
-        }
+            case KEY_F(12):
+            case 'h':
+            case 'H':
+            case '?':
+                print_help(":[VUURMUURCONF:SETTINGS]:");
+                break;
 
-        prev = cur;
-        cur = current_field(config_section.form);
-    }
-
-    edit_vcconfig_save(&draft);
-    if (memcmp(&draft, &vccnf, sizeof(draft)) != 0) {
-        if (write_vcconfigfile(draft.configfile_location, &draft) < 0) {
-            vrmr_error(-1, VR_ERR, gettext("writing configfile failed."));
-            retval = -1;
-        } else {
-            vccnf = draft;
+            default:
+                /* If this is a normal character, it gets printed into the
+                 * field */
+                form_driver_wrap(config_section.form, ch);
+                break;
         }
     }
+    return 0;
+}
 
-    /* cleanup */
+static void vcconfig_view_cursor(struct ui_view *view, struct ui_app *app)
+{
+    (void)view;
+    (void)app;
+    if (config_section.form != NULL)
+        pos_form_cursor(config_section.form);
+}
+
+static WINDOW *vcconfig_view_focus(struct ui_view *view)
+{
+    (void)view;
+    return config_section.win;
+}
+
+static void vcconfig_view_destroy(struct ui_view *view)
+{
+    (void)view;
     edit_config_destroy();
+}
+
+static const struct ui_topbar *vcconfig_view_topbar(struct ui_view *view)
+{
+    struct vcconfig_view_ctx *ctx = view->ctx;
+
+    return &ctx->topbar;
+}
+
+static const struct ui_view_ops vcconfig_view_ops = {
+    .name = "vcconfig-settings",
+    .layout = vcconfig_view_layout,
+    .draw = vcconfig_view_draw,
+    .key = vcconfig_view_key,
+    .cursor = vcconfig_view_cursor,
+    .topbar = vcconfig_view_topbar,
+    .focus_win = vcconfig_view_focus,
+    .destroy = vcconfig_view_destroy,
+};
+
+int edit_vcconfig(void)
+{
+    struct ui_app *app = ui_app_current();
+    struct vcconfig_view_ctx ctx;
+    struct ui_view *view = NULL;
+
+    if (app == NULL || !app->initialized)
+        return (-1);
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.draft = vccnf;
+    ctx.keys[0] = "F12";
+    ctx.keys[1] = "F10";
+    ctx.cmds[0] = gettext("help");
+    ctx.cmds[1] = gettext("back");
+    ctx.topbar.title = gettext("Vuurmuur_conf Settings");
+    ctx.topbar.keys = (const char **)ctx.keys;
+    ctx.topbar.cmds = (const char **)ctx.cmds;
+    ctx.topbar.n = 2;
+    view = ui_view_new(&vcconfig_view_ops, &ctx, UI_LAYER_MODAL);
+    (void)config_run_modal(app, view);
     setup_colors();
-    return (retval);
+    return (ctx.result);
 }
 
 struct {
@@ -1767,8 +2341,9 @@ static void edit_logconfig_init(
     keypad(config_section.win, TRUE);
     /* Set main window and sub window */
     set_form_win(config_section.form, config_section.win);
-    set_form_sub(
-            config_section.form, derwin(config_section.win, rows, cols, 1, 2));
+    config_section.sub = derwin(config_section.win, rows, cols, 1, 2);
+    vrmr_fatal_if_null(config_section.sub);
+    set_form_sub(config_section.form, config_section.sub);
     post_form(config_section.form);
 
     /* print labels */
@@ -1960,123 +2535,189 @@ static int edit_logconfig_save(struct vrmr_config *conf)
     return (retval);
 }
 
-int edit_logconfig(struct vrmr_config *conf)
+struct logconfig_view_ctx {
+    struct vrmr_config *conf;
+    struct vrmr_config draft;
+    struct config_form_snapshot snap;
+    FIELD *prev_draw;
+    int result;
+    bool done;
+};
+
+static void logconfig_finish(struct logconfig_view_ctx *ctx)
 {
-    struct vrmr_config draft = *conf;
-    int retval = 0, quit = 0;
-    int height, width, startx, starty, max_height, max_width;
-    FIELD *cur = NULL, *prev = NULL;
-
-    // window dimentions
-    getmaxyx(stdscr, max_height, max_width);
-    height = 20;
-    width = 76;
-    startx = (max_width - width) / 2;
-    starty = (max_height - height) / 2;
-    // setup
-    edit_logconfig_init(conf, height, width, starty, startx);
-    cur = current_field(config_section.form);
-    update_panels();
-    doupdate();
-
-    /* Loop through to get user requests */
-    while (quit == 0) {
-        /* visual support */
-        draw_field_active_mark(cur, prev, config_section.win,
-                config_section.form, vccnf.color_win_mark | A_BOLD);
-
-        int ch = wgetch(config_section.win);
-        int not_defined = 0;
-        if (cur == LogConfig.logdirfld || cur == LogConfig.logpolicylimitfld ||
-                cur == LogConfig.nfgrpfld) {
-            not_defined = !(nav_field_simpletext(config_section.form, ch));
-        } else if (cur == LogConfig.logpolicyfld ||
-                   cur == LogConfig.logblocklistfld ||
-                   cur == LogConfig.loginvalidfld ||
-                   cur == LogConfig.lognosynfld ||
-                   cur == LogConfig.logprobesfld ||
-                   cur == LogConfig.logfragfld) {
-            not_defined = !(nav_field_toggleX(config_section.form, ch));
-        } else {
-            not_defined = 1;
-        }
-
-        if (not_defined) {
-            switch (ch) {
-                case 27:
-                case KEY_F(10):
-                case 'q':
-                case 'Q':
-
-                    quit = 1;
-                    break;
-
-                case KEY_DOWN:
-                case 10: // enter
-                case 9:  // tab
-                    // Go to next field
-                    form_driver_wrap(config_section.form, REQ_NEXT_FIELD);
-                    form_driver_wrap(config_section.form, REQ_END_LINE);
-                    break;
-
-                case KEY_UP:
-                    // Go to previous field
-                    form_driver_wrap(config_section.form, REQ_PREV_FIELD);
-                    form_driver_wrap(config_section.form, REQ_END_LINE);
-                    break;
-
-                case 127:
-                case KEY_BACKSPACE:
-                    if (form_driver_wrap(config_section.form, REQ_PREV_CHAR) == E_OK)
-                        form_driver_wrap(config_section.form, REQ_DEL_CHAR);
-                    break;
-
-                case KEY_DC:
-                    form_driver_wrap(config_section.form, REQ_DEL_CHAR);
-                    break;
-
-                case KEY_F(12):
-                case 'h':
-                case 'H':
-                case '?':
-
-                    print_help(":[VUURMUUR:CONFIG:LOGGING]:");
-                    break;
-
-                default:
-                    // If this is a normal character, it gets printed into the
-                    // field
-                    form_driver_wrap(config_section.form, ch);
-                    break;
-            }
-        }
-
-        prev = cur;
-        cur = current_field(config_section.form);
-    }
-
-    /* write configfile */
-    retval = edit_logconfig_save(&draft);
-    if (retval == 0) {
-        if (memcmp(&draft, conf, sizeof(draft)) != 0) {
-            if (vrmr_write_configfile(draft.configfile, &draft) < 0) {
-                vrmr_error(-1, VR_ERR, gettext("writing configfile failed."));
-                config_audit_clear();
-                retval = -1;
-            } else {
-                *conf = draft;
-                config_audit_commit();
-            }
-        } else {
-            config_audit_clear();
-        }
+    if (ctx->done)
+        return;
+    ctx->result = edit_logconfig_save(&ctx->draft);
+    if (ctx->result == 0) {
+        ctx->result = config_write_draft(ctx->conf, &ctx->draft);
     } else {
         config_audit_clear();
     }
+    ctx->done = true;
+}
 
-    /* cleanup */
+static void logconfig_view_layout(
+        struct ui_view *view, struct ui_app *app, struct ui_rect area)
+{
+    struct logconfig_view_ctx *ctx = view->ctx;
+    int height = 20, width = 76, startx = 0, starty = 0;
+    int max_height = 0, max_width = 0;
+
+    (void)app;
+    (void)area;
+    if (config_section.form != NULL)
+        config_form_capture(&ctx->snap);
     edit_config_destroy();
-    return (retval);
+    getmaxyx(stdscr, max_height, max_width);
+    startx = (max_width - width) / 2;
+    starty = (max_height - height) / 2;
+    edit_logconfig_init(ctx->conf, height, width, starty, startx);
+    config_form_restore(&ctx->snap);
+    ctx->prev_draw = NULL;
+}
+
+static void logconfig_view_draw(struct ui_view *view, struct ui_app *app)
+{
+    struct logconfig_view_ctx *ctx = view->ctx;
+    FIELD *cur = NULL;
+
+    (void)app;
+    if (config_section.form == NULL)
+        return;
+    cur = current_field(config_section.form);
+    if (cur == NULL)
+        return;
+    draw_field_active_mark(cur, ctx->prev_draw, config_section.win,
+            config_section.form, vccnf.color_win_mark | A_BOLD);
+    ctx->prev_draw = cur;
+}
+
+static int logconfig_view_key(struct ui_view *view, struct ui_app *app, int ch)
+{
+    struct logconfig_view_ctx *ctx = view->ctx;
+    FIELD *cur = NULL;
+    int not_defined = 0;
+
+    (void)app;
+    if (config_section.form == NULL)
+        return 0;
+    if (ch == KEY_RESIZE)
+        return 0;
+    cur = current_field(config_section.form);
+    if (cur == NULL)
+        return 0;
+    if (cur == LogConfig.logdirfld || cur == LogConfig.logpolicylimitfld ||
+            cur == LogConfig.nfgrpfld) {
+        not_defined = !(nav_field_simpletext(config_section.form, ch));
+    } else if (cur == LogConfig.logpolicyfld ||
+               cur == LogConfig.logblocklistfld ||
+               cur == LogConfig.loginvalidfld ||
+               cur == LogConfig.lognosynfld ||
+               cur == LogConfig.logprobesfld ||
+               cur == LogConfig.logfragfld) {
+        not_defined = !(nav_field_toggleX(config_section.form, ch));
+    } else {
+        not_defined = 1;
+    }
+
+    if (not_defined) {
+        switch (ch) {
+            case 27:
+            case KEY_F(10):
+            case 'q':
+            case 'Q':
+                logconfig_finish(ctx);
+                view->result = ctx->result;
+                view->done = true;
+                return 0;
+
+            case KEY_DOWN:
+            case 10: // enter
+            case 9:  // tab
+                // Go to next field
+                form_driver_wrap(config_section.form, REQ_NEXT_FIELD);
+                form_driver_wrap(config_section.form, REQ_END_LINE);
+                break;
+
+            case KEY_UP:
+                // Go to previous field
+                form_driver_wrap(config_section.form, REQ_PREV_FIELD);
+                form_driver_wrap(config_section.form, REQ_END_LINE);
+                break;
+
+            case 127:
+            case KEY_BACKSPACE:
+                if (form_driver_wrap(config_section.form, REQ_PREV_CHAR) ==
+                        E_OK)
+                    form_driver_wrap(config_section.form, REQ_DEL_CHAR);
+                break;
+
+            case KEY_DC:
+                form_driver_wrap(config_section.form, REQ_DEL_CHAR);
+                break;
+
+            case KEY_F(12):
+            case 'h':
+            case 'H':
+            case '?':
+                print_help(":[VUURMUUR:CONFIG:LOGGING]:");
+                break;
+
+            default:
+                // If this is a normal character, it gets printed into the
+                // field
+                form_driver_wrap(config_section.form, ch);
+                break;
+        }
+    }
+    return 0;
+}
+
+static void logconfig_view_cursor(struct ui_view *view, struct ui_app *app)
+{
+    (void)view;
+    (void)app;
+    if (config_section.form != NULL)
+        pos_form_cursor(config_section.form);
+}
+
+static WINDOW *logconfig_view_focus(struct ui_view *view)
+{
+    (void)view;
+    return config_section.win;
+}
+
+static void logconfig_view_destroy(struct ui_view *view)
+{
+    (void)view;
+    edit_config_destroy();
+}
+
+static const struct ui_view_ops logconfig_view_ops = {
+    .name = "config-logging",
+    .layout = logconfig_view_layout,
+    .draw = logconfig_view_draw,
+    .key = logconfig_view_key,
+    .cursor = logconfig_view_cursor,
+    .focus_win = logconfig_view_focus,
+    .destroy = logconfig_view_destroy,
+};
+
+int edit_logconfig(struct vrmr_config *conf)
+{
+    struct ui_app *app = ui_app_current();
+    struct logconfig_view_ctx ctx;
+    struct ui_view *view = NULL;
+
+    if (app == NULL || !app->initialized || conf == NULL)
+        return (-1);
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.conf = conf;
+    ctx.draft = *conf;
+    view = ui_view_new(&logconfig_view_ops, &ctx, UI_LAYER_MODAL);
+    (void)config_run_modal(app, view);
+    return (ctx.result);
 }
 
 /* conntrack settings */
@@ -2124,113 +2765,272 @@ static int VrEditConntrackSave(void *ctx, char *name, char *value)
     return (0);
 }
 
-static int VrEditConntrack(struct vrmr_config *conf)
-{
-    struct vrmr_gui_win *win = NULL;
-    struct vrmr_gui_form *form = NULL;
-    int ch = 0, result = 0, retval = 0;
-    struct vrmr_config draft = *conf;
+struct conntrack_view_ctx {
+    struct vrmr_config *conf;
+    struct vrmr_config draft;
     struct edit_conntrack_cnf config;
+    struct vrmr_gui_win *win;
+    struct vrmr_gui_form *form;
+    bool ui_invalid_drop;
+    bool ui_accounting;
+    int cur_field;
+    int retval;
+    bool done;
+};
 
-    vrmr_fatal_if(VrEditConntrackSetup(&config, &draft) < 0);
+static void conntrack_cleanup(struct conntrack_view_ctx *ctx)
+{
+    size_t i = 0;
 
-    /* create the window and put it in the middle of the screen */
-    win = VrNewWin(11, 51, 0, 0, vccnf.color_win);
-    vrmr_fatal_if_null(win);
-    VrWinSetTitle(win, gettext("Conntrack"));
-    form = VrNewForm(
-            9, 58, 1, 1, vccnf.color_win, vccnf.color_win_rev | A_BOLD);
-    VrFormSetSaveFunc(form, VrEditConntrackSave, &config);
-
-    VrFormAddLabelField(form, 1, 35, 1, 1, vccnf.color_win,
-            gettext("Enable dropping INVALID packets"));
-    VrFormAddCheckboxField(
-            form, 1, 38, vccnf.color_win, "S", config.invalid_drop);
-    VrFormAddLabelField(form, 1, 35, 3, 1, vccnf.color_win,
-            gettext("Enable conntrack accounting"));
-    VrFormAddCheckboxField(
-            form, 3, 38, vccnf.color_win, "A", config.accounting);
-
-    VrFormConnectToWin(form, win);
-    VrFormPost(form);
-    update_panels();
-    doupdate();
-
-    /* user input */
-    char quit = FALSE;
-    while (quit == FALSE) {
-        VrFormDrawMarker(win, form);
-
-        ch = VrWinGetch(win);
-
-        /* check OK/Cancel buttons */
-        result = VrFormCheckOKCancel(form, ch);
-        if (result != 0) {
-            break;
+    if (ctx->form != NULL) {
+        if (ctx->form->f != NULL) {
+            (void)unpost_form(ctx->form->f);
+            (void)free_form(ctx->form->f);
+            ctx->form->f = NULL;
         }
-
-        if (VrFormDefaultNavigation(form, ch) == FALSE) {
-            switch (ch) {
-                case KEY_DOWN:
-                case 10: // enter
-                    form_driver_wrap(form->f, REQ_NEXT_FIELD);
-                    form_driver_wrap(form->f, REQ_BEG_LINE);
-                    break;
-                case 27:
-                case 'q':
-                case 'Q':
-                case KEY_F(10):
-                    quit = TRUE;
-                    break;
-                case KEY_F(12):
-                case 'h':
-                case 'H':
-                case '?':
-                    print_help(":[VUURMUUR:CONFIG:CONNTRACK]:");
-                    break;
+        if (ctx->form->dw != NULL) {
+            (void)ui_delwin(ctx->form->dw);
+            ctx->form->dw = NULL;
+        }
+        if (ctx->form->fields != NULL) {
+            for (i = 0; i < ctx->form->nfields; i++) {
+                if (ctx->form->fields[i] != NULL)
+                    (void)free_field(ctx->form->fields[i]);
             }
+            free(ctx->form->fields);
+            ctx->form->fields = NULL;
         }
+        vrmr_list_cleanup(&ctx->form->list);
+        free(ctx->form);
+        ctx->form = NULL;
     }
+    if (ctx->win != NULL) {
+        if (ctx->win->p != NULL) {
+            (void)del_panel(ctx->win->p);
+            ctx->win->p = NULL;
+        }
+        if (ctx->win->w != NULL) {
+            (void)ui_delwin(ctx->win->w);
+            ctx->win->w = NULL;
+        }
+        free(ctx->win);
+        ctx->win = NULL;
+    }
+}
 
-    if (result == 1 && memcmp(&draft, conf, sizeof(draft)) != 0) {
-        if (vrmr_write_configfile(draft.configfile, &draft) < 0) {
+static void conntrack_capture(struct conntrack_view_ctx *ctx)
+{
+    size_t i = 0;
+
+    if (ctx->form == NULL || ctx->form->f == NULL)
+        return;
+    FIELD *cur = current_field(ctx->form->f);
+    if (cur != NULL) {
+        int idx = field_index(cur);
+        if (idx >= 0)
+            ctx->cur_field = idx;
+    }
+    for (i = 0; i < ctx->form->nfields; i++) {
+        FIELD *f = ctx->form->fields[i];
+        char *name = NULL;
+        char *val = NULL;
+
+        if (f == NULL)
+            continue;
+        name = field_buffer(f, 1);
+        val = field_buffer(f, 0);
+        if (name == NULL || val == NULL)
+            continue;
+        if (strncmp(name, "S", 1) == 0)
+            ctx->ui_invalid_drop = (val[0] == 'X');
+        else if (strncmp(name, "A", 1) == 0)
+            ctx->ui_accounting = (val[0] == 'X');
+    }
+}
+
+static void conntrack_finish(struct conntrack_view_ctx *ctx, int result)
+{
+    if (ctx->done)
+        return;
+    ctx->retval = 0;
+    if (result == 1 &&
+            memcmp(&ctx->draft, ctx->conf, sizeof(ctx->draft)) != 0) {
+        if (vrmr_write_configfile(ctx->draft.configfile, &ctx->draft) < 0) {
             vrmr_error(-1, VR_ERR, gettext("writing configfile failed."));
             config_audit_clear();
-            retval = -1;
+            ctx->retval = -1;
         } else {
-            *conf = draft;
+            *ctx->conf = ctx->draft;
             config_audit_commit();
         }
     } else {
         config_audit_clear();
     }
-
-    VrFormUnPost(form);
-    VrDelForm(form);
-    VrDelWin(win);
-    update_panels();
-    doupdate();
-    return (retval);
+    ctx->done = true;
 }
 
-static void view_caps_init(int height, int width, int starty, int startx,
-        struct vrmr_iptcaps *iptcap)
+static void conntrack_view_layout(
+        struct ui_view *view, struct ui_app *app, struct ui_rect area)
+{
+    struct conntrack_view_ctx *ctx = view->ctx;
+    bool had_form = (ctx->form != NULL);
+    int cur_field = ctx->cur_field;
+
+    (void)app;
+    (void)area;
+    if (had_form) {
+        conntrack_capture(ctx);
+        cur_field = ctx->cur_field;
+    }
+    conntrack_cleanup(ctx);
+
+    /* create the window and put it in the middle of the screen */
+    ctx->win = VrNewWin(11, 51, 0, 0, vccnf.color_win);
+    vrmr_fatal_if_null(ctx->win);
+    VrWinSetTitle(ctx->win, gettext("Conntrack"));
+    ctx->form = VrNewForm(
+            9, 58, 1, 1, vccnf.color_win, vccnf.color_win_rev | A_BOLD);
+    VrFormSetSaveFunc(ctx->form, VrEditConntrackSave, &ctx->config);
+
+    VrFormAddLabelField(ctx->form, 1, 35, 1, 1, vccnf.color_win,
+            gettext("Enable dropping INVALID packets"));
+    VrFormAddCheckboxField(ctx->form, 1, 38, vccnf.color_win, "S",
+            ctx->ui_invalid_drop);
+    VrFormAddLabelField(ctx->form, 1, 35, 3, 1, vccnf.color_win,
+            gettext("Enable conntrack accounting"));
+    VrFormAddCheckboxField(ctx->form, 3, 38, vccnf.color_win, "A",
+            ctx->ui_accounting);
+
+    VrFormConnectToWin(ctx->form, ctx->win);
+    VrFormPost(ctx->form);
+    if (had_form && ctx->form->fields != NULL && cur_field >= 0 &&
+            (unsigned int)cur_field < ctx->form->nfields &&
+            ctx->form->fields[cur_field] != NULL) {
+        (void)set_current_field(ctx->form->f, ctx->form->fields[cur_field]);
+    }
+}
+
+static void conntrack_view_draw(struct ui_view *view, struct ui_app *app)
+{
+    struct conntrack_view_ctx *ctx = view->ctx;
+
+    (void)app;
+    if (ctx->win == NULL || ctx->form == NULL)
+        return;
+    VrFormDrawMarker(ctx->win, ctx->form);
+}
+
+static int conntrack_view_key(struct ui_view *view, struct ui_app *app, int ch)
+{
+    struct conntrack_view_ctx *ctx = view->ctx;
+    int result = 0;
+
+    (void)app;
+    if (ctx->form == NULL || ctx->form->f == NULL)
+        return 0;
+    if (ch == KEY_RESIZE)
+        return 0;
+
+    /* check OK/Cancel buttons */
+    result = VrFormCheckOKCancel(ctx->form, ch);
+    if (result != 0) {
+        conntrack_finish(ctx, result);
+        view->result = ctx->retval;
+        view->done = true;
+        return 0;
+    }
+
+    if (VrFormDefaultNavigation(ctx->form, ch) == FALSE) {
+        switch (ch) {
+            case KEY_DOWN:
+            case 10: // enter
+                form_driver_wrap(ctx->form->f, REQ_NEXT_FIELD);
+                form_driver_wrap(ctx->form->f, REQ_BEG_LINE);
+                break;
+            case 27:
+            case 'q':
+            case 'Q':
+            case KEY_F(10):
+                conntrack_finish(ctx, 0);
+                view->result = ctx->retval;
+                view->done = true;
+                return 0;
+            case KEY_F(12):
+            case 'h':
+            case 'H':
+            case '?':
+                print_help(":[VUURMUUR:CONFIG:CONNTRACK]:");
+                break;
+        }
+    }
+    return 0;
+}
+
+static void conntrack_view_cursor(struct ui_view *view, struct ui_app *app)
+{
+    struct conntrack_view_ctx *ctx = view->ctx;
+
+    (void)app;
+    if (ctx->form != NULL && ctx->form->f != NULL)
+        pos_form_cursor(ctx->form->f);
+}
+
+static WINDOW *conntrack_view_focus(struct ui_view *view)
+{
+    struct conntrack_view_ctx *ctx = view->ctx;
+
+    return (ctx->win != NULL) ? ctx->win->w : NULL;
+}
+
+static void conntrack_view_destroy(struct ui_view *view)
+{
+    struct conntrack_view_ctx *ctx = view->ctx;
+
+    if (ctx != NULL)
+        conntrack_cleanup(ctx);
+}
+
+static const struct ui_view_ops conntrack_view_ops = {
+    .name = "config-conntrack",
+    .layout = conntrack_view_layout,
+    .draw = conntrack_view_draw,
+    .key = conntrack_view_key,
+    .cursor = conntrack_view_cursor,
+    .focus_win = conntrack_view_focus,
+    .destroy = conntrack_view_destroy,
+};
+
+static int VrEditConntrack(struct vrmr_config *conf)
+{
+    struct ui_app *app = ui_app_current();
+    struct conntrack_view_ctx ctx;
+    struct ui_view *view = NULL;
+    struct vrmr_config draft = *conf;
+
+    if (app == NULL || !app->initialized)
+        return (-1);
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.conf = conf;
+    ctx.draft = draft;
+    vrmr_fatal_if(VrEditConntrackSetup(&ctx.config, &ctx.draft) < 0);
+    ctx.ui_invalid_drop = ctx.config.invalid_drop;
+    ctx.ui_accounting = ctx.config.accounting;
+    view = ui_view_new(&conntrack_view_ops, &ctx, UI_LAYER_MODAL);
+    (void)config_run_modal(app, view);
+    return (ctx.retval);
+}
+
+static void view_caps_draw_content(WINDOW *win, struct vrmr_iptcaps *iptcap)
 {
     /* safety */
     vrmr_fatal_if_null(iptcap);
-
-    config_section.win = create_newwin(height, width, starty, startx,
-            gettext("View Capabilities"), vccnf.color_win);
-    vrmr_fatal_if_null(config_section.win);
-    config_section.panel[0] = new_panel(config_section.win);
-    vrmr_fatal_if_null(config_section.panel[0]);
-    keypad(config_section.win, TRUE);
+    vrmr_fatal_if_null(win);
 
 #ifdef IPV6_ENABLED
 #define HEADER6 "IPv6"
 #define P6(line, b)                                                            \
-    mvwprintw(config_section.win, (line), 22, "%s", (b) ? STR_YES : STR_NO)
-#define P6_NA(line) mvwprintw(config_section.win, (line), 22, "%s", "N/A");
+    mvwprintw(win, (line), 22, "%s", (b) ? STR_YES : STR_NO)
+#define P6_NA(line) mvwprintw(win, (line), 22, "%s", "N/A");
 #else
 #define HEADER6 ""
 #define P6(line, b)
@@ -2238,169 +3038,315 @@ static void view_caps_init(int height, int width, int starty, int startx,
 #endif
 
     /* print labels */
-    mvwprintw(config_section.win, 2, 3, "Tables      IPv4  %s", HEADER6);
+    mvwprintw(win, 2, 3, "Tables      IPv4  %s", HEADER6);
     if (iptcap->proc_net_names) {
-        mvwprintw(config_section.win, 4, 3, "filter\t%s",
+        mvwprintw(win, 4, 3, "filter\t%s",
                 iptcap->table_filter ? STR_YES : STR_NO);
         P6(4, iptcap->table_ip6_filter);
-        mvwprintw(config_section.win, 5, 3, "mangle\t%s",
+        mvwprintw(win, 5, 3, "mangle\t%s",
                 iptcap->table_mangle ? STR_YES : STR_NO);
         P6(5, iptcap->table_ip6_mangle);
-        mvwprintw(config_section.win, 6, 3, "nat\t\t%s",
+        mvwprintw(win, 6, 3, "nat\t\t%s",
                 iptcap->table_nat ? STR_YES : STR_NO);
         P6_NA(6);
-        mvwprintw(config_section.win, 7, 3, "raw\t\t%s",
+        mvwprintw(win, 7, 3, "raw\t\t%s",
                 iptcap->table_raw ? STR_YES : STR_NO);
         P6(7, iptcap->table_ip6_raw);
     } else {
-        mvwprintw(config_section.win, 4, 3, gettext("Could not check."));
+        mvwprintw(win, 4, 3, gettext("Could not check."));
     }
 
-    mvwprintw(config_section.win, 9, 3, "Connection-");
-    mvwprintw(config_section.win, 10, 3, " tracking");
-    mvwprintw(config_section.win, 12, 3, "conntrack\t%s",
+    mvwprintw(win, 9, 3, "Connection-");
+    mvwprintw(win, 10, 3, " tracking");
+    mvwprintw(win, 12, 3, "conntrack\t%s",
             iptcap->conntrack ? STR_YES : STR_NO);
     P6(12, iptcap->conntrack_ip6);
 
-    mvwprintw(config_section.win, 14, 3, "NAT random\t%s",
+    mvwprintw(win, 14, 3, "NAT random\t%s",
             iptcap->target_nat_random ? STR_YES : STR_NO);
     P6_NA(14);
 #undef P6
 #undef P6_NA
 
-    mvwprintw(config_section.win, 2, 28, "Targets    IPv4  %s", HEADER6);
+    mvwprintw(win, 2, 28, "Targets    IPv4  %s", HEADER6);
     if (iptcap->proc_net_targets) {
 #ifdef IPV6_ENABLED
 #define P6(line, b)                                                            \
-    mvwprintw(config_section.win, (line), 46, "%s", (b) ? STR_YES : STR_NO)
-#define P6_NA(line) mvwprintw(config_section.win, (line), 46, "%s", "N/A");
+    mvwprintw(win, (line), 46, "%s", (b) ? STR_YES : STR_NO)
+#define P6_NA(line) mvwprintw(win, (line), 46, "%s", "N/A");
 #else
 #define P6(line, b)
 #define P6_NA(line)
 #endif
-        mvwprintw(config_section.win, 4, 28, "REJECT\t%s",
+        mvwprintw(win, 4, 28, "REJECT\t%s",
                 iptcap->target_reject ? STR_YES : STR_NO);
         P6(4, iptcap->target_ip6_reject);
-        mvwprintw(config_section.win, 5, 28, "SNAT\t%s",
+        mvwprintw(win, 5, 28, "SNAT\t%s",
                 iptcap->target_snat ? STR_YES : STR_NO);
         P6_NA(5);
-        mvwprintw(config_section.win, 6, 28, "MASQUERADE\t%s",
+        mvwprintw(win, 6, 28, "MASQUERADE\t%s",
                 iptcap->target_masquerade ? STR_YES : STR_NO);
         P6_NA(6);
-        mvwprintw(config_section.win, 7, 28, "DNAT\t%s",
+        mvwprintw(win, 7, 28, "DNAT\t%s",
                 iptcap->target_dnat ? STR_YES : STR_NO);
         P6_NA(7);
-        mvwprintw(config_section.win, 8, 28, "REDIRECT\t%s",
+        mvwprintw(win, 8, 28, "REDIRECT\t%s",
                 iptcap->target_redirect ? STR_YES : STR_NO);
         P6_NA(8);
-        mvwprintw(config_section.win, 9, 28, "MARK\t%s",
+        mvwprintw(win, 9, 28, "MARK\t%s",
                 iptcap->target_mark ? STR_YES : STR_NO);
         P6(9, iptcap->target_ip6_mark);
-        mvwprintw(config_section.win, 10, 28, "CONNMARK\t%s",
+        mvwprintw(win, 10, 28, "CONNMARK\t%s",
                 iptcap->target_connmark ? STR_YES : STR_NO);
         P6(10, iptcap->target_ip6_connmark);
-        mvwprintw(config_section.win, 11, 28, "NFQUEUE\t%s",
+        mvwprintw(win, 11, 28, "NFQUEUE\t%s",
                 iptcap->target_nfqueue ? STR_YES : STR_NO);
         P6(11, iptcap->target_ip6_nfqueue);
-        mvwprintw(config_section.win, 12, 28, "CLASSIFY\t%s",
+        mvwprintw(win, 12, 28, "CLASSIFY\t%s",
                 iptcap->target_classify ? STR_YES : STR_NO);
         P6(12, iptcap->target_ip6_classify);
-        mvwprintw(config_section.win, 13, 28, "TCPMSS\t%s",
+        mvwprintw(win, 13, 28, "TCPMSS\t%s",
                 iptcap->target_tcpmss ? STR_YES : STR_NO);
         P6(13, iptcap->target_ip6_tcpmss);
-        mvwprintw(config_section.win, 14, 28, "NFLOG\t%s",
+        mvwprintw(win, 14, 28, "NFLOG\t%s",
                 iptcap->target_nflog ? STR_YES : STR_NO);
         P6(14, iptcap->target_ip6_nflog);
-        mvwprintw(config_section.win, 15, 28, "CT\t\t%s",
+        mvwprintw(win, 15, 28, "CT\t\t%s",
                 iptcap->target_ct ? STR_YES : STR_NO);
         P6(15, iptcap->target_ip6_ct);
 #undef P6
 #undef P6_NA
     } else {
-        mvwprintw(config_section.win, 4, 28, gettext("Could not check."));
+        mvwprintw(win, 4, 28, gettext("Could not check."));
     }
 
-    mvwprintw(config_section.win, 2, 52, "Matches    IPv4  %s", HEADER6);
+    mvwprintw(win, 2, 52, "Matches    IPv4  %s", HEADER6);
     if (iptcap->proc_net_matches) {
 #ifdef IPV6_ENABLED
 #define P6(line, b)                                                            \
-    mvwprintw(config_section.win, (line), 70, "%s", (b) ? STR_YES : STR_NO)
-#define P6_NA(line) mvwprintw(config_section.win, (line), 70, "%s", "N/A");
+    mvwprintw(win, (line), 70, "%s", (b) ? STR_YES : STR_NO)
+#define P6_NA(line) mvwprintw(win, (line), 70, "%s", "N/A");
 #else
 #define P6(line, b)
 #define P6_NA(line)
 #endif
-        mvwprintw(config_section.win, 4, 52, "state\t%s",
+        mvwprintw(win, 4, 52, "state\t%s",
                 iptcap->match_state ? STR_YES : STR_NO);
         P6(4, iptcap->match_ip6_state);
-        mvwprintw(config_section.win, 5, 52, "mac\t\t%s",
+        mvwprintw(win, 5, 52, "mac\t\t%s",
                 iptcap->match_mac ? STR_YES : STR_NO);
         P6(5, iptcap->match_ip6_mac);
-        mvwprintw(config_section.win, 6, 52, "mark\t%s",
+        mvwprintw(win, 6, 52, "mark\t%s",
                 iptcap->match_mark ? STR_YES : STR_NO);
         P6(6, iptcap->match_ip6_mark);
-        mvwprintw(config_section.win, 7, 52, "limit\t%s",
+        mvwprintw(win, 7, 52, "limit\t%s",
                 iptcap->match_limit ? STR_YES : STR_NO);
         P6(7, iptcap->match_ip6_limit);
-        mvwprintw(config_section.win, 8, 52, "helper\t%s",
+        mvwprintw(win, 8, 52, "helper\t%s",
                 iptcap->match_helper ? STR_YES : STR_NO);
         P6(8, iptcap->match_ip6_helper);
-        mvwprintw(config_section.win, 9, 52, "length\t%s",
+        mvwprintw(win, 9, 52, "length\t%s",
                 iptcap->match_length ? STR_YES : STR_NO);
         P6(9, iptcap->match_ip6_length);
-        mvwprintw(config_section.win, 10, 52, "connmark\t%s",
+        mvwprintw(win, 10, 52, "connmark\t%s",
                 iptcap->match_connmark ? STR_YES : STR_NO);
         P6(10, iptcap->match_ip6_connmark);
-        mvwprintw(config_section.win, 11, 52, "rpfilter\t%s",
+        mvwprintw(win, 11, 52, "rpfilter\t%s",
                 iptcap->match_rpfilter ? STR_YES : STR_NO);
         P6(11, iptcap->match_ip6_rpfilter);
-        mvwprintw(config_section.win, 12, 52, "conntrack\t%s",
+        mvwprintw(win, 12, 52, "conntrack\t%s",
                 iptcap->match_conntrack ? STR_YES : STR_NO);
         P6(12, iptcap->match_ip6_conntrack);
 #undef P6
 #undef P6_NA
     } else {
-        mvwprintw(config_section.win, 4, 52, gettext("Could not check."));
+        mvwprintw(win, 4, 52, gettext("Could not check."));
     }
 }
 
+struct caps_view_ctx {
+    struct vrmr_config *conf;
+    struct vrmr_iptcaps iptcap;
+    WINDOW *win;
+    PANEL *panel;
+    struct ui_topbar topbar;
+    const char *keys[3];
+    const char *cmds[3];
+    int retval;
+};
+
+static int caps_load_caps(
+        struct vrmr_config *conf, struct vrmr_iptcaps *iptcap, int probe)
+{
+    int result = vrmr_load_iptcaps(conf, iptcap, probe);
+#ifdef IPV6_ENABLED
+    result |= vrmr_load_ip6tcaps(conf, iptcap, probe);
+#endif
+    return (result);
+}
+
+static void caps_cleanup(struct caps_view_ctx *ctx)
+{
+    if (ctx->panel != NULL) {
+        (void)del_panel(ctx->panel);
+        ctx->panel = NULL;
+    }
+    if (ctx->win != NULL) {
+        (void)ui_delwin(ctx->win);
+        ctx->win = NULL;
+    }
+}
+
+static void caps_view_layout(
+        struct ui_view *view, struct ui_app *app, struct ui_rect area)
+{
+    struct caps_view_ctx *ctx = view->ctx;
+    int height = 19, width = 76, startx = 0, starty = 0;
+    int max_height = 0, max_width = 0;
+
+    (void)app;
+    (void)area;
+    caps_cleanup(ctx);
+    getmaxyx(stdscr, max_height, max_width);
+    startx = (max_width - width) / 2;
+    starty = (max_height - height) / 2;
+    ctx->win = create_newwin(height, width, starty, startx,
+            gettext("View Capabilities"), vccnf.color_win);
+    vrmr_fatal_if_null(ctx->win);
+    ctx->panel = new_panel(ctx->win);
+    vrmr_fatal_if_null(ctx->panel);
+    keypad(ctx->win, TRUE);
+    view_caps_draw_content(ctx->win, &ctx->iptcap);
+}
+
+static void caps_view_draw(struct ui_view *view, struct ui_app *app)
+{
+    (void)view;
+    (void)app;
+}
+
+static int caps_view_key(struct ui_view *view, struct ui_app *app, int ch)
+{
+    struct caps_view_ctx *ctx = view->ctx;
+    int result = 0;
+
+    if (ch == KEY_RESIZE)
+        return 0;
+    switch (ch) {
+        case 27:
+        case KEY_F(10):
+        case 'q':
+        case 'Q':
+            ctx->retval = 0;
+            view->result = 0;
+            view->done = true;
+            break;
+        case KEY_F(5):
+        case 'p':
+        case 'P':
+            if (confirm(gettext("Probe Capabilities"),
+                        gettext("Try to determine capabities? Warning: "
+                                "this may load iptables modules!"),
+                        vccnf.color_win_note,
+                        vccnf.color_win_note_rev | A_BOLD, 0)) {
+                result = caps_load_caps(ctx->conf, &ctx->iptcap, 1);
+                if (result == -1) {
+                    vrmr_error(-1, VR_ERR,
+                            gettext("checking capabilities failed."));
+                    ctx->retval = -1;
+                    view->result = -1;
+                    view->done = true;
+                } else {
+                    result = caps_load_caps(ctx->conf, &ctx->iptcap, 0);
+                    if (result == -1) {
+                        vrmr_error(-1, VR_ERR,
+                                gettext("checking capabilities failed."));
+                        ctx->retval = -1;
+                        view->result = -1;
+                        view->done = true;
+                    } else {
+                        ui_app_request_layout(app);
+                    }
+                }
+            }
+            break;
+        case KEY_F(12):
+        case 'h':
+        case 'H':
+        case '?':
+            print_help(":[VUURMUUR:CONFIG:CAPABILITIES]:");
+            break;
+    }
+    return 0;
+}
+
+static void caps_view_cursor(struct ui_view *view, struct ui_app *app)
+{
+    (void)view;
+    (void)app;
+}
+
+static WINDOW *caps_view_focus(struct ui_view *view)
+{
+    struct caps_view_ctx *ctx = view->ctx;
+
+    return ctx->win;
+}
+
+static const struct ui_topbar *caps_view_topbar(struct ui_view *view)
+{
+    struct caps_view_ctx *ctx = view->ctx;
+
+    return &ctx->topbar;
+}
+
+static void caps_view_destroy(struct ui_view *view)
+{
+    struct caps_view_ctx *ctx = view->ctx;
+
+    if (ctx != NULL)
+        caps_cleanup(ctx);
+}
+
+static const struct ui_view_ops caps_view_ops = {
+    .name = "config-caps",
+    .layout = caps_view_layout,
+    .draw = caps_view_draw,
+    .key = caps_view_key,
+    .cursor = caps_view_cursor,
+    .topbar = caps_view_topbar,
+    .focus_win = caps_view_focus,
+    .destroy = caps_view_destroy,
+};
+
 static int view_caps(struct vrmr_config *conf)
 {
-    int ch, retval = 0, quit = 0, result = 0;
-    int height, width, startx, starty, max_height, max_width;
-    struct vrmr_iptcaps iptcap;
-    char reload = 0;
-    /* top menu */
-    const char *key_choices[] = {"F12", "F5", "F10"};
-    int key_choices_n = 3;
-    const char *cmd_choices[] = {
-            gettext("help"), gettext("probe"), gettext("back")};
-    int cmd_choices_n = 3;
+    struct ui_app *app = ui_app_current();
+    struct caps_view_ctx ctx;
+    struct ui_view *view = NULL;
+    int result = 0;
 
-    do {
-        reload = 0;
-        quit = 0;
+    if (app == NULL || !app->initialized || conf == NULL)
+        return (-1);
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.conf = conf;
+    ctx.keys[0] = "F12";
+    ctx.keys[1] = "F5";
+    ctx.keys[2] = "F10";
+    ctx.cmds[0] = gettext("help");
+    ctx.cmds[1] = gettext("probe");
+    ctx.cmds[2] = gettext("back");
+    ctx.topbar.title = gettext("Capabilities");
+    ctx.topbar.keys = (const char **)ctx.keys;
+    ctx.topbar.cmds = (const char **)ctx.cmds;
+    ctx.topbar.n = 3;
 
-        /* window dimentions */
-        getmaxyx(stdscr, max_height, max_width);
-
-        height = 19;
-        width = 76;
-        startx = (max_width - width) / 2;
-        starty = (max_height - height) / 2;
-
-        draw_top_menu(top_win, gettext("Capabilities"), key_choices_n,
-                key_choices, cmd_choices_n, cmd_choices);
-
-        /* load iptcaps */
-        result = vrmr_load_iptcaps(conf, &iptcap, 0);
-#ifdef IPV6_ENABLED
-        result |= vrmr_load_ip6tcaps(conf, &iptcap, 0);
-#endif
-        if (result == -1) {
-            vrmr_error(-1, VR_ERR, gettext("checking capabilities failed."));
-            return (-1);
-        }
+    /* load iptcaps */
+    result = caps_load_caps(conf, &ctx.iptcap, 0);
+    if (result == -1) {
+        vrmr_error(-1, VR_ERR, gettext("checking capabilities failed."));
+        return (-1);
+    }
 
     vrmr_debug(LOW,
             "iptcap.proc_net_names %d "
@@ -2408,217 +3354,302 @@ static int view_caps(struct vrmr_config *conf)
             "iptcap.table_filter %d iptcap.conntrack %d "
             "iptcap.match_tcp %d iptcap.match_udp %d iptcap.match_icmp %d "
             "iptcap.match_state %d",
-            iptcap.proc_net_names, iptcap.proc_net_matches,
-            iptcap.proc_net_targets, iptcap.table_filter, iptcap.conntrack,
-            iptcap.match_tcp, iptcap.match_udp, iptcap.match_icmp,
-            iptcap.match_state);
+            ctx.iptcap.proc_net_names, ctx.iptcap.proc_net_matches,
+            ctx.iptcap.proc_net_targets, ctx.iptcap.table_filter,
+            ctx.iptcap.conntrack, ctx.iptcap.match_tcp, ctx.iptcap.match_udp,
+            ctx.iptcap.match_icmp, ctx.iptcap.match_state);
 
-    /* setup */
-    view_caps_init(height, width, starty, startx, &iptcap);
-
-    update_panels();
-    doupdate();
-
-    /* Loop through to get user requests */
-    while (quit == 0) {
-        /* keyboard input */
-        ch = wgetch(config_section.win);
-        switch (ch) {
-            case 27:
-            case KEY_F(10):
-            case 'q':
-            case 'Q':
-
-                quit = 1;
-                break;
-            case KEY_F(5):
-            case 'p':
-            case 'P':
-                if (confirm(gettext("Probe Capabilities"),
-                            gettext("Try to determine capabities? Warning: "
-                                    "this may load iptables modules!"),
-                            vccnf.color_win_note,
-                            vccnf.color_win_note_rev | A_BOLD, 0)) {
-                    result = vrmr_load_iptcaps(conf, &iptcap, 1);
-#ifdef IPV6_ENABLED
-                    result |= vrmr_load_ip6tcaps(conf, &iptcap, 1);
-#endif
-                    if (result == -1) {
-                        vrmr_error(-1, VR_ERR,
-                                gettext("checking capabilities failed."));
-                        retval = -1;
-                    } else {
-                        reload = 1;
-                    }
-                    quit = 1;
-                }
-                break;
-
-            case KEY_F(12):
-            case 'h':
-            case 'H':
-            case '?':
-
-                print_help(":[VUURMUUR:CONFIG:CAPABILITIES]:");
-                break;
-        }
-    }
-
-    /* cleanup */
-    del_panel(config_section.panel[0]);
-    destroy_win(config_section.win);
-    update_panels();
-    doupdate();
-    } while (reload == 1);
-
-    return (retval);
+    view = ui_view_new(&caps_view_ops, &ctx, UI_LAYER_MODAL);
+    (void)config_run_modal(app, view);
+    return (ctx.retval);
 }
 
-int config_menu(struct vrmr_config *conf)
+struct config_menu_view_ctx {
+    struct vrmr_config *conf;
+    ITEM **menu_items;
+    size_t n_choices;
+    MENU *main_menu;
+    WINDOW *mainmenu_win;
+    WINDOW *menu_sub;
+    PANEL *panel;
+    int cur_item;
+    int menu_ret;
+    bool child_open;
+    struct ui_topbar topbar;
+    const char *keys[2];
+    const char *cmds[2];
+};
+
+static void config_menu_cleanup(struct config_menu_view_ctx *ctx)
 {
-    size_t n_choices = 10;
     size_t i = 0;
-    int quit = 0, menu_ret = 0;
-    ITEM **menu_items = NULL;
-    MENU *main_menu = NULL;
-    WINDOW *mainmenu_win = NULL;
-    PANEL *conf_panels[1];
 
-    // menu
-    char *choice_ptr = NULL;
+    if (ctx->main_menu != NULL) {
+        (void)unpost_menu(ctx->main_menu);
+        (void)free_menu(ctx->main_menu);
+        ctx->main_menu = NULL;
+    }
+    if (ctx->menu_sub != NULL) {
+        (void)ui_delwin(ctx->menu_sub);
+        ctx->menu_sub = NULL;
+    }
+    if (ctx->menu_items != NULL) {
+        for (i = 0; i < ctx->n_choices; i++) {
+            if (ctx->menu_items[i] != NULL)
+                (void)free_item(ctx->menu_items[i]);
+        }
+        free(ctx->menu_items);
+        ctx->menu_items = NULL;
+    }
+    if (ctx->panel != NULL) {
+        (void)del_panel(ctx->panel);
+        ctx->panel = NULL;
+    }
+    if (ctx->mainmenu_win != NULL) {
+        (void)ui_delwin(ctx->mainmenu_win);
+        ctx->mainmenu_win = NULL;
+    }
+}
 
-    const char *choices[] = {VROPT_GENERAL, VROPT_CONNECTIONS, VROPT_INTERFACES,
-            VROPT_SYSPROT, VROPT_CONNTRACK, VROPT_LOGGING, VROPT_MODULES,
-            VROPT_PLUGINS, VROPT_CAPS, gettext("Back"), NULL};
-
-    char *descriptions[] = {
+static void config_menu_view_layout(
+        struct ui_view *view, struct ui_app *app, struct ui_rect area)
+{
+    struct config_menu_view_ctx *ctx = view->ctx;
+    size_t n_choices = 10, i = 0;
+    const char *choices[] = {VROPT_GENERAL, VROPT_CONNECTIONS,
+            VROPT_INTERFACES, VROPT_SYSPROT, VROPT_CONNTRACK, VROPT_LOGGING,
+            VROPT_MODULES, VROPT_PLUGINS, VROPT_CAPS, gettext("Back"), NULL};
+    const char *descriptions[] = {
             " ", " ", " ", " ", " ", " ", " ", " ", " ", " ", NULL};
+    int x = 50, y = 9 + (int)n_choices, startx = 0, starty = 0;
+    int maxx = 0, maxy = 0;
 
-    /* top menu */
-    const char *key_choices[] = {"F12", "F10"};
-    int key_choices_n = 2;
-    const char *cmd_choices[] = {gettext("help"), gettext("back")};
-    int cmd_choices_n = 2;
-
-    int x = 50, y = 9 + (int)n_choices, startx = 0, starty = 0, maxx = 0,
-        maxy = 0;
+    (void)app;
+    (void)area;
+    if (ctx->main_menu != NULL) {
+        ITEM *cur = current_item(ctx->main_menu);
+        if (cur != NULL) {
+            int idx = item_index(cur);
+            if (idx >= 0)
+                ctx->cur_item = idx;
+        }
+    }
+    config_menu_cleanup(ctx);
 
     getmaxyx(stdscr, maxy, maxx);
     startx = (maxx - x) / 2;
     starty = (maxy - y) / 2;
 
-    menu_items = (ITEM **)calloc(n_choices + 1, sizeof(ITEM *));
-    vrmr_fatal_alloc("calloc", menu_items);
-
-    for (i = 0; i < n_choices; ++i) {
-        menu_items[i] = new_item(choices[i], descriptions[i]);
-    }
-    menu_items[n_choices] = (ITEM *)NULL;
-
-    main_menu = new_menu((ITEM **)menu_items);
-    mainmenu_win = create_newwin(y, x, starty, startx,
-            gettext("Configuration Menu"), vccnf.color_win);
-    keypad(mainmenu_win, TRUE);
-    wrefresh(mainmenu_win);
-    conf_panels[0] = new_panel(mainmenu_win);
-    // menu settings
-    set_menu_win(main_menu, mainmenu_win);
-    set_menu_sub(main_menu, derwin(mainmenu_win, y - 8, x - 12, 6, 6));
-    set_menu_format(main_menu, y - 4, 1);
-    set_menu_back(main_menu, vccnf.color_win);
-    set_menu_fore(main_menu, vccnf.color_win_rev);
-    post_menu(main_menu);
-    // welcome message
-    mvwprintw(mainmenu_win, 3, 6, gettext("Select a section."));
-
-    draw_top_menu(top_win, gettext("Vuurmuur Config"), key_choices_n,
-            key_choices, cmd_choices_n, cmd_choices);
-
-    update_panels();
-    doupdate();
-
-    while (quit == 0) {
-        show_panel(conf_panels[0]);
-
-        int ch = wgetch(mainmenu_win);
-        switch (ch) {
-            case 27:
-            case 'q':
-            case 'Q':
-            case KEY_F(10):
-
-                quit = 1;
-                break;
-
-            case KEY_DOWN:
-                menu_driver(main_menu, REQ_DOWN_ITEM);
-                break;
-
-            case KEY_UP:
-                menu_driver(main_menu, REQ_UP_ITEM);
-                break;
-
-            case KEY_RIGHT:
-            case 32: // space
-            case 10: // enter
-            {
-                ITEM *cur = current_item(main_menu);
-                vrmr_fatal_if_null(cur);
-                choice_ptr = strdup((char *)item_name(cur));
-                vrmr_fatal_alloc("strdup", choice_ptr);
-                break;
-            }
-        }
-
-        if (choice_ptr != NULL) {
-            hide_panel(conf_panels[0]);
-
-            if (strcmp(choice_ptr, VROPT_GENERAL) == 0) {
-                if (edit_genconfig(conf) < 0)
-                    menu_ret = -1;
-            } else if (strcmp(choice_ptr, VROPT_CONNECTIONS) == 0) {
-                if (edit_conconfig(conf) < 0)
-                    menu_ret = -1;
-            } else if (strcmp(choice_ptr, VROPT_INTERFACES) == 0) {
-                if (edit_intconfig(conf) < 0)
-                    menu_ret = -1;
-            } else if (strcmp(choice_ptr, VROPT_SYSPROT) == 0) {
-                if (edit_sysopt(conf) < 0)
-                    menu_ret = -1;
-            } else if (strcmp(choice_ptr, VROPT_CONNTRACK) == 0) {
-                if (VrEditConntrack(conf) < 0)
-                    menu_ret = -1;
-            } else if (strcmp(choice_ptr, VROPT_LOGGING) == 0) {
-                if (edit_logconfig(conf) < 0)
-                    menu_ret = -1;
-            } else if (strcmp(choice_ptr, VROPT_MODULES) == 0) {
-                if (edit_modconfig(conf) < 0)
-                    menu_ret = -1;
-            } else if (strcmp(choice_ptr, VROPT_PLUGINS) == 0) {
-                if (edit_plugconfig(conf) < 0)
-                    menu_ret = -1;
-            } else if (strcmp(choice_ptr, VROPT_CAPS) == 0) {
-                if (view_caps(conf) < 0)
-                    menu_ret = -1;
-            } else if (strncmp(choice_ptr, gettext("Back"),
-                               StrLen(gettext("Back"))) == 0) {
-                quit = 1;
-            }
-
-            free(choice_ptr);
-            choice_ptr = NULL;
-        }
-    }
-
-    /* cleanup */
-    unpost_menu(main_menu);
-    free_menu(main_menu);
+    ctx->n_choices = n_choices;
+    ctx->menu_items = (ITEM **)calloc(n_choices + 1, sizeof(ITEM *));
+    vrmr_fatal_alloc("calloc", ctx->menu_items);
     for (i = 0; i < n_choices; ++i)
-        free_item(menu_items[i]);
-    free(menu_items);
-    del_panel(conf_panels[0]);
-    destroy_win(mainmenu_win);
-    update_panels();
-    doupdate();
-    return (menu_ret);
+        ctx->menu_items[i] = new_item(choices[i], descriptions[i]);
+    ctx->menu_items[n_choices] = (ITEM *)NULL;
+
+    ctx->main_menu = new_menu((ITEM **)ctx->menu_items);
+    ctx->mainmenu_win = create_newwin(y, x, starty, startx,
+            gettext("Configuration Menu"), vccnf.color_win);
+    vrmr_fatal_if_null(ctx->mainmenu_win);
+    keypad(ctx->mainmenu_win, TRUE);
+    ctx->panel = new_panel(ctx->mainmenu_win);
+    vrmr_fatal_if_null(ctx->panel);
+    if (ctx->child_open)
+        (void)hide_panel(ctx->panel);
+
+    // menu settings
+    set_menu_win(ctx->main_menu, ctx->mainmenu_win);
+    ctx->menu_sub = derwin(ctx->mainmenu_win, y - 8, x - 12, 6, 6);
+    vrmr_fatal_if_null(ctx->menu_sub);
+    set_menu_sub(ctx->main_menu, ctx->menu_sub);
+    set_menu_format(ctx->main_menu, y - 4, 1);
+    set_menu_back(ctx->main_menu, vccnf.color_win);
+    set_menu_fore(ctx->main_menu, vccnf.color_win_rev);
+    post_menu(ctx->main_menu);
+    if (ctx->cur_item >= 0 && (size_t)ctx->cur_item < n_choices &&
+            ctx->menu_items[ctx->cur_item] != NULL) {
+        (void)set_current_item(
+                ctx->main_menu, ctx->menu_items[ctx->cur_item]);
+    }
+    // welcome message
+    mvwprintw(ctx->mainmenu_win, 3, 6, gettext("Select a section."));
+}
+
+static void config_menu_view_draw(struct ui_view *view, struct ui_app *app)
+{
+    struct config_menu_view_ctx *ctx = view->ctx;
+
+    (void)app;
+    if (ctx->panel != NULL && !ctx->child_open)
+        (void)show_panel(ctx->panel);
+}
+
+static int config_menu_view_key(struct ui_view *view, struct ui_app *app, int ch)
+{
+    struct config_menu_view_ctx *ctx = view->ctx;
+    char *choice_ptr = NULL;
+
+    (void)app;
+    if (ctx->main_menu == NULL)
+        return 0;
+    if (ch == KEY_RESIZE)
+        return 0;
+
+    switch (ch) {
+        case 27:
+        case 'q':
+        case 'Q':
+        case KEY_F(10):
+            view->result = ctx->menu_ret;
+            view->done = true;
+            return 0;
+
+        case KEY_DOWN:
+            menu_driver(ctx->main_menu, REQ_DOWN_ITEM);
+            break;
+
+        case KEY_UP:
+            menu_driver(ctx->main_menu, REQ_UP_ITEM);
+            break;
+
+        case KEY_RIGHT:
+        case 32: // space
+        case 10: // enter
+        {
+            ITEM *cur = current_item(ctx->main_menu);
+            vrmr_fatal_if_null(cur);
+            choice_ptr = strdup((char *)item_name(cur));
+            vrmr_fatal_alloc("strdup", choice_ptr);
+            break;
+        }
+    }
+
+    if (choice_ptr != NULL) {
+        if (ctx->panel != NULL)
+            (void)hide_panel(ctx->panel);
+
+        if (strcmp(choice_ptr, VROPT_GENERAL) == 0) {
+            ctx->child_open = true;
+            if (edit_genconfig(ctx->conf) < 0)
+                ctx->menu_ret = -1;
+            ctx->child_open = false;
+        } else if (strcmp(choice_ptr, VROPT_CONNECTIONS) == 0) {
+            ctx->child_open = true;
+            if (edit_conconfig(ctx->conf) < 0)
+                ctx->menu_ret = -1;
+            ctx->child_open = false;
+        } else if (strcmp(choice_ptr, VROPT_INTERFACES) == 0) {
+            ctx->child_open = true;
+            if (edit_intconfig(ctx->conf) < 0)
+                ctx->menu_ret = -1;
+            ctx->child_open = false;
+        } else if (strcmp(choice_ptr, VROPT_SYSPROT) == 0) {
+            ctx->child_open = true;
+            if (edit_sysopt(ctx->conf) < 0)
+                ctx->menu_ret = -1;
+            ctx->child_open = false;
+        } else if (strcmp(choice_ptr, VROPT_CONNTRACK) == 0) {
+            ctx->child_open = true;
+            if (VrEditConntrack(ctx->conf) < 0)
+                ctx->menu_ret = -1;
+            ctx->child_open = false;
+        } else if (strcmp(choice_ptr, VROPT_LOGGING) == 0) {
+            ctx->child_open = true;
+            if (edit_logconfig(ctx->conf) < 0)
+                ctx->menu_ret = -1;
+            ctx->child_open = false;
+        } else if (strcmp(choice_ptr, VROPT_MODULES) == 0) {
+            ctx->child_open = true;
+            if (edit_modconfig(ctx->conf) < 0)
+                ctx->menu_ret = -1;
+            ctx->child_open = false;
+        } else if (strcmp(choice_ptr, VROPT_PLUGINS) == 0) {
+            ctx->child_open = true;
+            if (edit_plugconfig(ctx->conf) < 0)
+                ctx->menu_ret = -1;
+            ctx->child_open = false;
+        } else if (strcmp(choice_ptr, VROPT_CAPS) == 0) {
+            ctx->child_open = true;
+            if (view_caps(ctx->conf) < 0)
+                ctx->menu_ret = -1;
+            ctx->child_open = false;
+        } else if (strncmp(choice_ptr, gettext("Back"),
+                           StrLen(gettext("Back"))) == 0) {
+            free(choice_ptr);
+            view->result = ctx->menu_ret;
+            view->done = true;
+            return 0;
+        }
+
+        free(choice_ptr);
+        choice_ptr = NULL;
+    }
+    return 0;
+}
+
+static void config_menu_view_cursor(struct ui_view *view, struct ui_app *app)
+{
+    struct config_menu_view_ctx *ctx = view->ctx;
+
+    (void)app;
+    if (ctx->main_menu != NULL)
+        pos_menu_cursor(ctx->main_menu);
+}
+
+static WINDOW *config_menu_view_focus(struct ui_view *view)
+{
+    struct config_menu_view_ctx *ctx = view->ctx;
+
+    return ctx->mainmenu_win;
+}
+
+static const struct ui_topbar *config_menu_view_topbar(struct ui_view *view)
+{
+    struct config_menu_view_ctx *ctx = view->ctx;
+
+    return &ctx->topbar;
+}
+
+static void config_menu_view_destroy(struct ui_view *view)
+{
+    struct config_menu_view_ctx *ctx = view->ctx;
+
+    if (ctx != NULL)
+        config_menu_cleanup(ctx);
+}
+
+static const struct ui_view_ops config_menu_view_ops = {
+    .name = "config-menu",
+    .layout = config_menu_view_layout,
+    .draw = config_menu_view_draw,
+    .key = config_menu_view_key,
+    .cursor = config_menu_view_cursor,
+    .topbar = config_menu_view_topbar,
+    .focus_win = config_menu_view_focus,
+    .destroy = config_menu_view_destroy,
+};
+
+int config_menu(struct vrmr_config *conf)
+{
+    struct ui_app *app = ui_app_current();
+    struct config_menu_view_ctx ctx;
+    struct ui_view *view = NULL;
+
+    if (app == NULL || !app->initialized || conf == NULL)
+        return (-1);
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.conf = conf;
+    ctx.cur_item = 0;
+    ctx.menu_ret = 0;
+    ctx.keys[0] = "F12";
+    ctx.keys[1] = "F10";
+    ctx.cmds[0] = gettext("help");
+    ctx.cmds[1] = gettext("back");
+    ctx.topbar.title = gettext("Vuurmuur Config");
+    ctx.topbar.keys = (const char **)ctx.keys;
+    ctx.topbar.cmds = (const char **)ctx.cmds;
+    ctx.topbar.n = 2;
+    view = ui_view_new(&config_menu_view_ops, &ctx, UI_LAYER_MODAL);
+    (void)config_run_modal(app, view);
+    return (ctx.menu_ret);
 }
