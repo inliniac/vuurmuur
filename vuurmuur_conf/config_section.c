@@ -269,17 +269,31 @@ static void edit_genconfig_save(struct vrmr_config *conf)
             copy_field2buf(buf, field_buffer(config_section.fields[i], 0),
                     sizeof(buf));
 
-            /* Parse it as an octal mode */
+            /* Parse it as an octal mode into a signed value wide enough to
+             * catch strtol overflow before converting to mode_t */
+            errno = 0;
             newval = strtol(buf, &endptr, 8);
 
-            /* If strol fails, it will set endptr to buf. Also check that
-             * there was no trailing garbage at the end of the string. */
-            if (endptr != buf && *endptr == '\0') {
-                conf->max_permission = newval;
-
-                config_audit_queue("'maximum permissions' %s '%o'.", STR_IS_NOW_SET_TO,
-                        conf->max_permission);
+            /* If strtol fails, it will set endptr to buf. Also check that
+             * there was no trailing garbage, that the input starts with an
+             * octal digit (no leading whitespace or sign), that strtol did not
+             * overflow, and that the value is a valid permission mode
+             * (0..0777, never the VRMR_ANY_PERMISSION sentinel). */
+            if (buf[0] >= '0' && buf[0] <= '7' && endptr != buf &&
+                    *endptr == '\0' && errno != ERANGE && newval >= 0 &&
+                    newval <= 0777 &&
+                    (mode_t)newval != VRMR_ANY_PERMISSION) {
+                conf->max_permission = (mode_t)newval;
+            } else {
+                vrmr_warning("Warning",
+                        "Invalid MAX_PERMISSION setting: %s. It should be an "
+                        "octal permission number. Using default (%o).",
+                        buf, VRMR_DEFAULT_MAX_PERMISSION);
+                conf->max_permission = VRMR_DEFAULT_MAX_PERMISSION;
             }
+
+            config_audit_queue("'maximum permissions' %s '%o'.", STR_IS_NOW_SET_TO,
+                    conf->max_permission);
         } else if (config_section.fields[i] == GenConfig.sysctllocfld) {
             /* tc location */
             copy_field2buf(conf->sysctl_location,

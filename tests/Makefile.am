@@ -106,6 +106,12 @@ script_script_cli_LDADD = $(LIBVUURMUUR_LDADD)
 
 check_PROGRAMS += script/script-cli
 
+unit_max_permission_SOURCES = unit/max_permission.c lib/tap.c lib/tap.h \
+	lib/vrmr_test.c lib/vrmr_test.h
+unit_max_permission_LDADD = $(LIBVUURMUUR_LDADD)
+
+check_PROGRAMS += unit/max-permission
+
 unit_port_range_SOURCES = unit/portrange.c lib/tap.c lib/tap.h \
 	lib/vrmr_test.c lib/vrmr_test.h
 unit_port_range_LDADD = $(LIBVUURMUUR_LDADD)
@@ -151,9 +157,10 @@ AM_TESTS_ENVIRONMENT = abs_srcdir="$(abs_srcdir)"; export abs_srcdir; \
 	UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1"; export UBSAN_OPTIONS;
 
 TESTS = unit/rules-parse unit/rules-options unit/lineread unit/ifstats \
-	unit/markers unit/exec-status unit/configfile unit/env unit/port-range \
-	unit/devicename unit/ipaddr unit/range-strcpy unit/blocklist-read \
-	unit/proc unit/logrecord unit/lognames unit/linkedlist unit/conntrack \
+	unit/markers unit/exec-status unit/configfile unit/env unit/max-permission \
+	unit/port-range unit/devicename unit/ipaddr unit/range-strcpy \
+	unit/blocklist-read unit/proc unit/logrecord unit/lognames unit/linkedlist \
+	unit/conntrack \
 	tui/conf-smoke tui/conf-windows script/script-cli \
 	gen/ruleset.sh gen/help-coverage.sh
 

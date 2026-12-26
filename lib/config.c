@@ -407,12 +407,21 @@ int vrmr_init_config(struct vrmr_config *cnf)
             cnf, "MAX_PERMISSION", answer, cnf->configfile, sizeof(answer));
     if (result == 1) {
         char *endptr;
-        /* ok, found, parse it as an octal mode */
-        cnf->max_permission = strtol(answer, &endptr, 8);
+        long int newval;
+
+        /* ok, found, parse it as an octal mode into a signed value wide
+         * enough to catch strtol overflow before converting to mode_t */
+        errno = 0;
+        newval = strtol(answer, &endptr, 8);
 
         /* If strtol fails, it will set endptr to answer. Also check that
-         * there was no trailing garbage at the end of the string. */
-        if (endptr == answer || *endptr != '\0') {
+         * there was no trailing garbage, that the input starts with an octal
+         * digit (no leading whitespace or sign), that strtol did not overflow,
+         * and that the value is a valid permission mode (0..0777, never the
+         * VRMR_ANY_PERMISSION sentinel). */
+        if (answer[0] < '0' || answer[0] > '7' || endptr == answer ||
+                *endptr != '\0' || errno == ERANGE || newval < 0 ||
+                newval > 0777 || (mode_t)newval == VRMR_ANY_PERMISSION) {
             vrmr_warning("Warning",
                     "Invalid MAX_PERMISSION setting: %s. It should be an octal "
                     "permission number. Using default (%o).",
@@ -420,6 +429,8 @@ int vrmr_init_config(struct vrmr_config *cnf)
             cnf->max_permission = VRMR_DEFAULT_MAX_PERMISSION;
 
             retval = VRMR_CNF_W_ILLEGAL_VAR;
+        } else {
+            cnf->max_permission = (mode_t)newval;
         }
     } else if (result == 0) {
         /* ignore missing, use default */

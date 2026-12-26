@@ -13,6 +13,7 @@ conntrack        vrmr_conn_hash_name: the connection grouping hash adds
 exec-status      vrmr_cmdout_open/nextline/close: a command's output and its exit
 configfile       vrmr_ask_configfile: one value out of one config file
 env              test-only startup, rundir and username environment seams
+max-permission   vrmr_init_config: MAX_PERMISSION accepts only 0..0777 octal
 port-range       vrmr_process_portrange: ports and ranges as rules write them
                  (the source is portrange.c, the binary is port-range)
 devicename       vrmr_validate_devicename: what an interface may call its device
@@ -26,8 +27,8 @@ proc             vrmr_set_proc_entry: write/close failures and bash_out
 The list above is the unit check_PROGRAMs; TESTS also runs the two TUI programs
 (tui/conf-smoke, tui/conf-windows), the script CLI program (script/script-cli)
 and the two gen shell drivers (gen/ruleset.sh over the gen/ruleset check_PROGRAM,
-and gen/help-coverage.sh). With 18 unit programs, two TUI programs, one script
-CLI program and two drivers, `# TOTAL: 23` is not program-count evidence in
+and gen/help-coverage.sh). With 19 unit programs, two TUI programs, one script
+CLI program and two drivers, `# TOTAL: 24` is not program-count evidence in
 either direction.
 
 Each is a check_PROGRAM and runs under `make check` with no root, no
