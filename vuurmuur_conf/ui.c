@@ -200,6 +200,14 @@ static int shell_rebuild(struct ui_shell *shell)
     shell->mainlog.p = new_panel(shell->mainlog.w);
     shell->status_frame.p = new_panel(shell->status_frame.w);
     shell->status.p = new_panel(shell->status.w);
+    /* Shell panels always stay at the bottom of the panel stack so existing
+     * and newly created screen/dialog panels remain above them after a
+     * resize rebuild. */
+    (void)bottom_panel(shell->status.p);
+    (void)bottom_panel(shell->status_frame.p);
+    (void)bottom_panel(shell->mainlog.p);
+    (void)bottom_panel(shell->main.p);
+    (void)bottom_panel(shell->top.p);
     if (shell->top.p == NULL || shell->main.p == NULL ||
             shell->status.p == NULL || shell->mainlog.p == NULL ||
             shell->status_frame.p == NULL) {
@@ -648,12 +656,13 @@ static const struct ui_topbar *ui_modal_effective_topbar(
         if (tb != NULL)
             return tb;
     }
-    for (int i = app->depth - 1; i >= 0; i--) {
+    for (int i = app->depth - 2; i >= 0; i--) {
         struct ui_view *view = app->stack[i];
-        if (view->layer >= UI_LAYER_MODAL)
-            continue;
-        if (view->ops != NULL && view->ops->topbar != NULL)
-            return view->ops->topbar(view);
+        if (view->ops != NULL && view->ops->topbar != NULL) {
+            const struct ui_topbar *tb = view->ops->topbar(view);
+            if (tb != NULL)
+                return tb;
+        }
     }
     return NULL;
 }
