@@ -40,6 +40,7 @@ int vrmr_lineread(FILE *fp, char *buf, size_t size)
         return (-1);
 
     errno = 0;
+    long start = ftell(fp);
     if (fgets(buf, (int)size, fp) == NULL) {
         /*
          * Both eof and a read error end the attempt. The error has to be
@@ -54,19 +55,34 @@ int vrmr_lineread(FILE *fp, char *buf, size_t size)
         return (0);
     }
 
-    size_t len = strlen(buf);
+    /* strlen() stops at an embedded NUL, so get the bytes fgets() actually
+       consumed from the stream position when the stream can tell us */
+    long end = ftell(fp);
+    size_t len;
+    if (start >= 0 && end >= start)
+        len = (size_t)(end - start);
+    else
+        len = strlen(buf);
 
-    if (len == 0) {
-        /* a NUL byte ends the string early. The byte is left consumed, else a
-           stream full of them would never move the reader forward. */
+    if (len == 0)
         return (0);
-    }
+
+    size_t slen = strlen(buf);
+    int has_nul = (slen < len);
 
     if (len < size - 1 && buf[len - 1] != '\n') {
-        /* short read without a newline: the line is not finished yet */
+        /* short read without a newline: the line is not finished yet, so
+           rewind every consumed byte, including any past a NUL */
         if (fseek(fp, -(long)len, SEEK_CUR) != 0) {
             vrmr_debug(LOW, "fseek(): %s", strerror(errno));
         }
+        return (0);
+    }
+
+    if (has_nul) {
+        /* a NUL byte ends the string early. The completed physical line is
+           left consumed and dropped, like a NUL-first line; rewinding would
+           hand back a prefix-less tail later. */
         return (0);
     }
 

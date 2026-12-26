@@ -252,6 +252,63 @@ static void test_nul_byte(void)
     close_stream(fp);
 }
 
+static void test_embedded_nul_line(void)
+{
+    char buf[BUFSZ];
+    FILE *fp = stream_from("abc\0def\nnext\n", 13);
+    tap_non_null("nul-mid complete: stream", fp);
+    if (fp == NULL)
+        return;
+
+    /* a NUL inside the line drops the whole physical line, like a NUL-first
+       line, instead of rewinding to part of it */
+    tap_int_eq("nul-mid complete: yields nothing",
+            vrmr_lineread(fp, buf, sizeof(buf)), 0);
+    tap_int_eq("nul-mid complete: whole line consumed", (long)ftell(fp), 8);
+    tap_int_eq("nul-mid complete: line after it",
+            vrmr_lineread(fp, buf, sizeof(buf)), 1);
+    tap_str_eq("nul-mid complete: line after it kept", buf, "next\n");
+
+    close_stream(fp);
+}
+
+static void test_embedded_nul_partial(void)
+{
+    char buf[BUFSZ];
+    FILE *fp = stream_from("abc\0def", 7);
+    tap_non_null("nul-mid partial: stream", fp);
+    if (fp == NULL)
+        return;
+
+    tap_int_eq("nul-mid partial: yields nothing",
+            vrmr_lineread(fp, buf, sizeof(buf)), 0);
+    tap_int_eq("nul-mid partial: parked at start", (long)ftell(fp), 0);
+
+    /* polling an unfinished line must not creep past the visible prefix */
+    tap_int_eq("nul-mid partial: second attempt",
+            vrmr_lineread(fp, buf, sizeof(buf)), 0);
+    tap_int_eq("nul-mid partial: still parked", (long)ftell(fp), 0);
+
+    /* once the newline lands the whole line is consumed and dropped, never
+       returned as a prefix-less tail */
+    int afd = open(tmppath, O_WRONLY | O_APPEND);
+    const char *rest = "\nnext\n";
+    ssize_t wrote = afd >= 0 ? write(afd, rest, strlen(rest)) : -1;
+    if (afd >= 0)
+        close(afd);
+    tap_int_eq("nul-mid partial: append landed", wrote > 0, 1);
+    if (wrote > 0) {
+        tap_int_eq("nul-mid partial: completed line dropped",
+                vrmr_lineread(fp, buf, sizeof(buf)), 0);
+        tap_int_eq("nul-mid partial: full line consumed", (long)ftell(fp), 8);
+        tap_int_eq("nul-mid partial: line after it",
+                vrmr_lineread(fp, buf, sizeof(buf)), 1);
+        tap_str_eq("nul-mid partial: line after it kept", buf, "next\n");
+    }
+
+    close_stream(fp);
+}
+
 static void test_bad_args(void)
 {
     char buf[BUFSZ];
@@ -289,6 +346,8 @@ int main(void)
     test_partial_tail();
     test_error_path();
     test_nul_byte();
+    test_embedded_nul_line();
+    test_embedded_nul_partial();
     test_bad_args();
     test_unseekable_stream();
 
