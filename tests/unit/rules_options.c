@@ -248,6 +248,70 @@ static void check_ports(struct vrmr_rule_options *opt, const char *what)
     }
 }
 
+static void check_no_remoteport(struct vrmr_rule_options *opt, const char *what)
+{
+    (void)what;
+    (void)tap_int_eq(
+            "options: rejected remoteport leaves flag clear", opt->remoteport,
+            0);
+    (void)tap_int_eq("options: rejected remoteport leaves list empty",
+            opt->RemoteportList.len, 0);
+}
+
+static void check_no_listenport(struct vrmr_rule_options *opt, const char *what)
+{
+    (void)what;
+    (void)tap_int_eq(
+            "options: rejected listenport leaves flag clear", opt->listenport,
+            0);
+    (void)tap_int_eq("options: rejected listenport leaves list empty",
+            opt->ListenportList.len, 0);
+}
+
+static void check_remoteport_single(struct vrmr_rule_options *opt,
+        const char *what)
+{
+    struct vrmr_portdata *port = NULL;
+
+    (void)what;
+    (void)tap_int_eq(
+            "options: remoteport=80 sets flag", opt->remoteport, 1);
+    (void)tap_int_eq(
+            "options: remoteport=80 has one entry", opt->RemoteportList.len,
+            1);
+
+    port = vrmr_test_port_first(&opt->RemoteportList);
+    (void)tap_non_null("options: remoteport=80 entry", port);
+    if (port != NULL) {
+        (void)tap_int_eq("options: remoteport=80 value", port->dst_low, 80);
+        (void)tap_int_eq(
+                "options: remoteport=80 has no upper bound", port->dst_high,
+                -1);
+    }
+}
+
+static void check_listenport_single(struct vrmr_rule_options *opt,
+        const char *what)
+{
+    struct vrmr_portdata *port = NULL;
+
+    (void)what;
+    (void)tap_int_eq(
+            "options: listenport=80 sets flag", opt->listenport, 1);
+    (void)tap_int_eq(
+            "options: listenport=80 has one entry", opt->ListenportList.len,
+            1);
+
+    port = vrmr_test_port_first(&opt->ListenportList);
+    (void)tap_non_null("options: listenport=80 entry", port);
+    if (port != NULL) {
+        (void)tap_int_eq("options: listenport=80 value", port->dst_low, 80);
+        (void)tap_int_eq(
+                "options: listenport=80 has no upper bound", port->dst_high,
+                -1);
+    }
+}
+
 static void check_multiple(struct vrmr_rule_options *opt, const char *what)
 {
     (void)what;
@@ -302,6 +366,26 @@ static void test_options(void)
             "remoteport=0", -1, check_none, "options: remoteport 0 is refused");
     with_options("remoteport=80,443:500", 0, check_port_comma_split,
             "options: unquoted port list is cut at the comma");
+    with_options("remoteport=80", 0, check_remoteport_single,
+            "options: remoteport=80 parses");
+    with_options("listenport=80", 0, check_listenport_single,
+            "options: listenport=80 parses");
+    with_options("aaaaaaaaaaa80,remoteport", -1, check_no_remoteport,
+            "options: bare remoteport after a long token is refused");
+    with_options("aaaaaaaaaaa81,listenport", -1, check_no_listenport,
+            "options: bare listenport after a long token is refused");
+    with_options("remoteport", -1, check_no_remoteport,
+            "options: bare remoteport is refused");
+    with_options("listenport", -1, check_no_listenport,
+            "options: bare listenport is refused");
+    with_options("remoteportfoo=80", -1, check_no_remoteport,
+            "options: remoteport prefix without '=' is refused");
+    with_options("listenportfoo=80", -1, check_no_listenport,
+            "options: listenport prefix without '=' is refused");
+    with_options("remoteport=", -1, check_no_remoteport,
+            "options: empty remoteport value is refused");
+    with_options("listenport=", -1, check_no_listenport,
+            "options: empty listenport value is refused");
     with_options("log,limit=10/sec,in_int=\"eth0\"", 0, check_multiple,
             "options: mixed list parses");
 

@@ -2116,14 +2116,25 @@ static int parse_option(const char *curopt, struct vrmr_rule_options *op)
     }
     /* remoteport - for portforwarding */
     else if (strncmp(curopt, "remoteport", strlen("remoteport")) == 0) {
+        const size_t prefix_len = strlen("remoteport=");
+
         vrmr_debug(MEDIUM, "remoteport specified.");
 
-        const char *valuestart = curopt + (strlen("remoteport") + 1);
+        if (curopt_len <= prefix_len ||
+                strncmp(curopt, "remoteport=", prefix_len) != 0) {
+            vrmr_error(-1, "Error",
+                    "remoteport option requires a value, e.g. "
+                    "remoteport=80.");
+            return (-1);
+        }
+
+        const char *valuestart = curopt + prefix_len;
         strlcpy(portstring, valuestart, sizeof(portstring));
 
         vrmr_debug(MEDIUM, "remoteport string: '%s'.", portstring);
 
-        if (vrmr_portopts_to_list(portstring, &op->RemoteportList) < 0) {
+        if (vrmr_portopts_to_list(portstring, &op->RemoteportList) < 0 ||
+                op->RemoteportList.len == 0) {
             vrmr_error(-1, "Error",
                     "parsing remoteport option failed. Please check the syntax "
                     "of the rule.");
@@ -2134,14 +2145,25 @@ static int parse_option(const char *curopt, struct vrmr_rule_options *op)
     }
     /* listenport - for portforwarding */
     else if (strncmp(curopt, "listenport", strlen("listenport")) == 0) {
+        const size_t prefix_len = strlen("listenport=");
+
         vrmr_debug(MEDIUM, "listenport specified.");
 
-        const char *valuestart = curopt + (strlen("listenport") + 1);
+        if (curopt_len <= prefix_len ||
+                strncmp(curopt, "listenport=", prefix_len) != 0) {
+            vrmr_error(-1, "Error",
+                    "listenport option requires a value, e.g. "
+                    "listenport=80.");
+            return (-1);
+        }
+
+        const char *valuestart = curopt + prefix_len;
         strlcpy(portstring, valuestart, sizeof(portstring));
 
         vrmr_debug(MEDIUM, "listenport string: '%s'.", portstring);
 
-        if (vrmr_portopts_to_list(portstring, &op->ListenportList) < 0) {
+        if (vrmr_portopts_to_list(portstring, &op->ListenportList) < 0 ||
+                op->ListenportList.len == 0) {
             vrmr_error(-1, "Error",
                     "parsing listenport option failed. Please check the syntax "
                     "of the rule.");
