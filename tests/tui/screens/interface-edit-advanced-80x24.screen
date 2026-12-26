@@ -1,0 +1,24 @@
++- Edit Interface -------------------------------------------------- tui-host -+
+| F12:help  F5:advanced  F6:shaping  F7:tcpmss  F10:back                       |
++----------------+----------------------- Edit Interface ---------------------++
++----------------| Name: dmz                                                  |+
+|+---------------|                                                            ||
+||               | Active             Is interface up?   Protection           ||
+|+---------------|> Yes <              No                                     ||
+||-dmz    tui1   |                                       Src-rt-pkts     [ ]  ||
+|| lan    tui0   | Device             Dynamic IP Address Icmp-redirect   [ ]  ||
+|+---------------|  tui1               [ ]               Send-redirect   [ ]  ||
+|| <RET> edit    | IP address         Virtual            Rp-filter       [ ]  ||
+|| <INS> new     |  10.1.0.1           [ ]               Log martians    [ ]  ||
+|| <DEL> remove  | IPv6 address                                               ||
+|+---------------|                                                            ||
+|                |                                                            ||
+|                | Comment                                                    ||
+|                |  dmz                                                       ||
+|                |                                                            ||
+|                |                                                            ||
+|                |                                                            ||
++----------------|                                                            |+
++- Status -------+------------------------------------------------------------++
+| Ready.                                                                       |
++------------------------------------------------------------- user: tui-user -+

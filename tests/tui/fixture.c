@@ -262,6 +262,7 @@ int tui_fixture_create(struct tui_fixture *fx, const char *tests_dir)
     char overlay[PATH_MAX];
     char path[PATH_MAX];
     char help_src[PATH_MAX];
+    char log_src[PATH_MAX];
     char help_dir[PATH_MAX];
     char scripts_dir[PATH_MAX];
     char log_dir[PATH_MAX];
@@ -306,6 +307,11 @@ int tui_fixture_create(struct tui_fixture *fx, const char *tests_dir)
                 "../help/vuurmuur.hlp") < 0 ||
             path_join(path, sizeof(path), help_dir, "vuurmuur.hlp") < 0 ||
             copy_file(help_src, path, fx->root) < 0)
+        goto err;
+
+    if (path_join(log_src, sizeof(log_src), tests_dir,
+                "tui/cases/common/log") < 0 ||
+            copy_tree(log_src, log_dir, fx->root) < 0)
         goto err;
 
     if (setenv("VUURMUUR_SYSCONFDIR", fx->root, 1) != 0 ||

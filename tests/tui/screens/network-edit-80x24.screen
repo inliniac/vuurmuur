@@ -1,0 +1,24 @@
++- Network --------------------------------------------------------- tui-host -+
+| F12:help  F6:interfaces  F10:back                                            |
+++----------------------------- Edit Zone: Network ---------------------------++
++| Name: dmznet.dmz                                                           |+
+||                                                                            ||
+|| Active                      Anti-spoofing                                  ||
+||> Yes <                                                                     ||
+||                     Loopback    [ ]  Test-net       [ ]  DHCP Server   [ ] ||
+|| Network             Class A     [ ]  Link local net [ ]  DHCP Client   [ ] ||
+||  10.1.0.0           Class B     [ ]  0.0.0.0/8 res. [ ]                    ||
+|| Netmask             Class C     [ ]  Broadcast src. [ ]                    ||
+||  255.255.255.0      Class D     [ ]  Broadcast dst. [ ]                    ||
+|| IPv6 Network        Class E     [ ]                                        ||
+||                                                                            ||
+|| IPv6 CIDR                                                   Hosts      1   ||
+||  0                                                          Groups     1   ||
+|| Comment                                                                    ||
+||  dmz net                                                                   ||
+||                                                                            ||
+||                                                                            ||
++|                                                                            |+
++|                                                                            |+
+|+----------------------------------------------------------------------------+|
++------------------------------------------------------------- user: tui-user -+

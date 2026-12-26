@@ -1,0 +1,24 @@
++- Edit Rule ------------------------------------------------------- tui-host -+
+| F12:help  F5:advanced  F6:shaping  F10:back                                  |
+++-------------------------------- Edit Rule: 1 ------------------------------++
++|                                                                            |+
+||  Action > A+-------------------- Shaping --------------------+Limit        ||
+||            |                                                 |             ||
+||            | Incoming guaranteed rate > 0          < kbit    |rst          ||
+||            |                                                 |             ||
+||            | Incoming maximum rate      0            kbit    |             ||
+||            |                                                 |             ||
+||  Service  h| Outgoing guaranteed rate   0            kbit    |             ||
+||            |                                                 |             ||
+||           M| Outgoing maximum rate      0            kbit    |             ||
+||            |                                                 |             ||
+||  From     l| Priority                   0                    |             ||
+||           L|                                                 |             ||
+||            |                                                 |             ||
+||  To       d|      OK          Cancel                         |             ||
+||           O|                                                 |             ||
+||            +-------------------------------------------------+             ||
++|  Comment                                                                   |+
+++----------------------------------------------------------------------------++
+| Press SPACE to select an action.                                             |
++------------------------------------------------------------- user: tui-user -+

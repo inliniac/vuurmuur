@@ -1,0 +1,765 @@
+/***************************************************************************
+ *   Copyright (C) 2002-2026 by Victor Julien                              *
+ *   victor@vuurmuur.org                                                   *
+ *                                                                         *
+ *   This program is free software; you can redistribute it and/or modify  *
+ *   it under the terms of the GNU General Public License as published by  *
+ *   the Free Software Foundation; either version 2 of the License, or     *
+ *   (at your option) any later version.                                   *
+ *                                                                         *
+ *   This program is distributed in the hope that it will be useful,       *
+ *   but WITHOUT ANY WARRANTY; without even the implied warranty of        *
+ *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the         *
+ *   GNU General Public License for more details.                          *
+ *                                                                         *
+ *   You should have received a copy of the GNU General Public License     *
+ *   along with this program; if not, write to the                         *
+ *   Free Software Foundation, Inc.,                                       *
+ *   59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.             *
+ ***************************************************************************/
+
+/* Per-window TUI tests: every unique window/panel and the confirm, input,
+ * select and filter dialogs, at 80x24 and 175x50. Fresh fixture per case. */
+
+#include "config.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "../lib/tap.h"
+#include "session.h"
+
+#define SNAP(name)                                                             \
+    do {                                                                       \
+        tui_session_quiet(s);                                                  \
+        tui_session_expect_snapshot(s, tests_dir, name, update);               \
+    } while (0)
+
+static void close_dialog(struct tui_session *s, const char *needle)
+{
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_wait_absent(s, needle, 2000);
+    tui_session_quiet(s);
+}
+
+static void dismiss_dialog(struct tui_session *s, const char *key)
+{
+    tui_session_send(s, key);
+    tui_session_quiet(s);
+}
+
+static void case_viewers(struct tui_session *s, const char *tests_dir,
+        int update)
+{
+    tui_session_send(s, TUI_F12);
+    (void)tui_session_expect(s, "Help", "help window opens");
+    SNAP("help");
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_wait(s, "Main Menu", 2000);
+    tui_session_quiet(s);
+
+    tui_session_send(s, TUI_F5);
+    (void)tui_session_expect(s, "Status", "status list window opens");
+    (void)tui_session_expect(s, "One or more problems", "status list content");
+    SNAP("status-list");
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_wait(s, "Main Menu", 2000);
+    tui_session_send(s, TUI_HOME);
+    for (int i = 0; i < 12; i++)
+        tui_session_send(s, TUI_DOWN);
+    tui_session_send(s, TUI_ENTER);
+    (void)tui_session_expect(s, "About", "about window opens");
+    SNAP("about");
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_wait(s, "Main Menu", 2000);
+}
+
+static void case_logview(struct tui_session *s, const char *tests_dir,
+        int update)
+{
+    tui_session_send(s, "l");
+    (void)tui_session_expect(s, "DROP", "traffic logview shows a line");
+    SNAP("logview-traffic");
+
+    tui_session_send(s, "f");
+    (void)tui_session_expect(s, "Enter filter", "log filter dialog opens");
+    SNAP("log-filter");
+    tui_session_send(s, "DROP\r\r");
+    (void)tui_session_expect(s, "Active filter", "log filter applies");
+    (void)tui_session_wait_absent(s, "ACCEPT", 3000);
+    (void)tui_session_absolutely_not_contains(
+            s, "ACCEPT", "log filter removes non-matching lines");
+    SNAP("logview-filtered");
+
+    tui_session_send(s, "m");
+    (void)tui_session_expect(s, "Manage Logging", "manage log list opens");
+    SNAP("manage-logging");
+    tui_session_send(s, TUI_ENTER);
+    /* The action menu queries conntrack first; the sandbox has no kernel
+     * conntrack access, so an error popup can precede the menu. */
+    for (int k = 0; k < 3; k++) {
+        if (tui_session_wait(s, "Kill options", 150))
+            break;
+        if (tui_session_contains(s, "Press any key to continue...")) {
+            tui_session_send(s, TUI_ENTER);
+            (void)tui_session_wait_absent(
+                    s, "Press any key to continue...", 2000);
+            tui_session_quiet(s);
+        }
+    }
+    (void)tui_session_expect(s, "Manage Log", "manage log actions open");
+    (void)tui_session_expect(s, "Kill options", "manage log action list");
+    SNAP("manage-log-actions");
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_wait(s, "Manage Logging", 2000);
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_wait(s, "Logview", 2000);
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_wait(s, "Main Menu", 2000);
+    tui_session_quiet(s);
+
+    tui_session_main_item(s, 6);
+    (void)tui_session_expect(s, "Select a log to view.", "log chooser opens");
+    SNAP("logview-chooser");
+    for (int i = 0; i < 5; i++)
+        tui_session_send(s, TUI_DOWN);
+    tui_session_send(s, TUI_ENTER);
+    (void)tui_session_expect(s, "test error line two", "plain logview opens");
+    SNAP("logview-plain");
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_wait(s, "Select a log to view.", 2000);
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_wait(s, "Main Menu", 2000);
+}
+
+static void case_config(struct tui_session *s, const char *tests_dir,
+        int update)
+{
+    static const struct {
+        const char *needle;
+        const char *snap;
+    } forms[] = {
+            {"Edit Config: General", "config-general"},
+            {"Edit Config: Connections", "config-connections"},
+            {"Edit Config: Interfaces", "config-interfaces"},
+            {"System Protection", "config-sysprot"},
+            {"Conntrack", "config-conntrack"},
+            {"Edit Config: Logging", "config-logging"},
+            {"Edit Config: Modules", "config-modules"},
+            {"Edit Config: Plugins", "config-plugins"},
+    };
+
+    tui_session_main_item(s, 10);
+    (void)tui_session_expect(s, "Defaults for creating new rules:",
+            "Vuurmuur_conf settings form opens");
+    SNAP("vcconfig-settings");
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_wait(s, "Main Menu", 3000);
+    tui_session_quiet(s);
+
+    tui_session_send(s, TUI_F6);
+    (void)tui_session_expect(s, "Configuration Menu", "config menu opens");
+    SNAP("config-menu");
+    for (size_t i = 0; i < sizeof(forms) / sizeof(forms[0]); i++) {
+        if (i > 0)
+            tui_session_send(s, TUI_DOWN);
+        tui_session_send(s, TUI_ENTER);
+        (void)tui_session_expect(
+                s, forms[i].needle, "config form opens");
+        SNAP(forms[i].snap);
+        tui_session_send(s, TUI_F10);
+        (void)tui_session_wait(s, "Configuration Menu", 2000);
+        tui_session_quiet(s);
+    }
+    tui_session_send(s, TUI_DOWN);
+    tui_session_send(s, TUI_ENTER);
+    for (int k = 0; k < 8; k++) {
+        if (tui_session_wait(s, "Tables", 150))
+            break;
+        if (tui_session_contains(s, "Press any key to continue...")) {
+            tui_session_send(s, TUI_ENTER);
+            (void)tui_session_wait_absent(
+                    s, "Press any key to continue...", 2000);
+            tui_session_quiet(s);
+        }
+    }
+    (void)tui_session_expect(s, "Tables", "capabilities view opens");
+    SNAP("config-caps");
+    tui_session_send(s, TUI_F5);
+    (void)tui_session_expect(
+            s, "Probe Capabilities", "capabilities probe confirm opens");
+    SNAP("config-probe-confirm");
+}
+
+static void case_zones(struct tui_session *s, const char *tests_dir, int update)
+{
+    tui_session_send(s, TUI_F7);
+    (void)tui_session_expect(
+            s, "to enter the networks", "zones list opens");
+    SNAP("zones-list");
+
+    tui_session_send(s, TUI_INS);
+    (void)tui_session_expect(s, "New Zone", "new zone input opens");
+    SNAP("new-zone");
+    close_dialog(s, "New Zone");
+
+    tui_session_send(s, "e");
+    (void)tui_session_expect(s, "Edit Zone: Zone", "zone edit opens");
+    SNAP("zone-edit");
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_wait(s, "to enter the networks", 2000);
+    tui_session_quiet(s);
+
+    tui_session_send(s, "r");
+    (void)tui_session_expect(s, "Rename Zone", "rename zone dialog opens");
+    SNAP("rename-zone");
+    close_dialog(s, "Rename Zone");
+
+    tui_session_send(s, TUI_DOWN);
+    tui_session_send(s, "d");
+    (void)tui_session_expect(s, "This zone?", "zone delete confirm opens");
+    SNAP("zone-delete-confirm");
+    dismiss_dialog(s, "n");
+    (void)tui_session_wait_absent(s, "This zone?", 2000);
+    (void)tui_session_wait(s, "to enter the networks", 2000);
+    tui_session_quiet(s);
+    tui_session_send(s, TUI_UP);
+    tui_session_quiet(s);
+
+    tui_session_send(s, TUI_ENTER);
+    (void)tui_session_expect(s, "dmznet", "networks list opens");
+    SNAP("networks-list");
+
+    tui_session_send(s, TUI_ENTER);
+    (void)tui_session_expect(s, "Hosts, Groups or this Network",
+            "network open chooser opens");
+    SNAP("network-open-select");
+    close_dialog(s, "Hosts, Groups or this Network");
+
+    tui_session_send(s, "r");
+    (void)tui_session_expect(s, "Rename Network", "rename network input opens");
+    SNAP("rename-network");
+    close_dialog(s, "Rename Network");
+
+    tui_session_send(s, TUI_INS);
+    (void)tui_session_expect(s, "New Network", "new network input opens");
+    SNAP("new-network");
+    close_dialog(s, "New Network");
+
+    tui_session_send(s, TUI_DOWN);
+    tui_session_send(s, "d");
+    (void)tui_session_expect(
+            s, "This network?", "network delete confirm opens");
+    SNAP("network-delete-confirm");
+    dismiss_dialog(s, "n");
+    (void)tui_session_wait_absent(s, "This network?", 2000);
+    (void)tui_session_wait(s, "dmznet", 2000);
+    tui_session_quiet(s);
+    tui_session_send(s, TUI_UP);
+    tui_session_quiet(s);
+
+    tui_session_send(s, "e");
+    (void)tui_session_expect(s, "Edit Zone: Network", "network edit opens");
+    SNAP("network-edit");
+    tui_session_send(s, TUI_F6);
+    (void)tui_session_expect(s, "Interfaces", "network interfaces opens");
+    SNAP("network-interfaces");
+    tui_session_send(s, TUI_INS);
+    (void)tui_session_expect(
+            s, "Select an interface", "network interface chooser opens");
+    SNAP("network-interface-add");
+    close_dialog(s, "Select an interface");
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_wait(s, "Edit Zone: Network", 2000);
+    tui_session_quiet(s);
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_wait(s, "dmznet", 2000);
+}
+
+static void case_hosts_groups(struct tui_session *s, const char *tests_dir,
+        int update)
+{
+    tui_session_send(s, TUI_F7);
+    (void)tui_session_expect(
+            s, "to enter the networks", "zones list opens");
+    tui_session_send(s, TUI_ENTER);
+    (void)tui_session_expect(s, "dmznet", "networks list opens");
+    tui_session_send(s, "h");
+    (void)tui_session_expect(s, "Hosts", "hosts list opens");
+    SNAP("hosts-list");
+
+    tui_session_send(s, TUI_INS);
+    (void)tui_session_expect(s, "New Host", "new host input opens");
+    SNAP("new-host");
+    close_dialog(s, "New Host");
+
+    tui_session_send(s, "e");
+    (void)tui_session_expect(s, "Edit Zone: Host", "host edit opens");
+    SNAP("host-edit");
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_wait(s, "Hosts", 2000);
+    tui_session_quiet(s);
+
+    tui_session_send(s, "r");
+    (void)tui_session_expect(s, "Rename Host", "rename host dialog opens");
+    SNAP("rename-host");
+    close_dialog(s, "Rename Host");
+
+    tui_session_send(s, "d");
+    (void)tui_session_expect(s, "This host?", "host delete confirm opens");
+    SNAP("host-delete-confirm");
+    dismiss_dialog(s, "n");
+    (void)tui_session_wait_absent(s, "This host?", 2000);
+    (void)tui_session_wait(s, "Hosts", 2000);
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_wait(s, "dmznet", 2000);
+    tui_session_send(s, "g");
+    (void)tui_session_expect(s, "Groups", "groups list opens");
+    SNAP("groups-list");
+
+    tui_session_send(s, TUI_INS);
+    (void)tui_session_expect(s, "New Group", "new group input opens");
+    SNAP("new-group");
+    close_dialog(s, "New Group");
+
+    tui_session_send(s, "r");
+    (void)tui_session_expect(s, "Rename Group", "rename group input opens");
+    SNAP("rename-group");
+    close_dialog(s, "Rename Group");
+
+    tui_session_send(s, "d");
+    (void)tui_session_expect(
+            s, "This group?", "group delete confirm opens");
+    SNAP("group-delete-confirm");
+    dismiss_dialog(s, "n");
+    (void)tui_session_wait_absent(s, "This group?", 2000);
+    (void)tui_session_wait(s, "Groups", 2000);
+    tui_session_quiet(s);
+
+    tui_session_send(s, "e");
+    (void)tui_session_expect(s, "Edit Zone: Group", "group edit opens");
+    SNAP("group-edit");
+    tui_session_send(s, TUI_F6);
+    (void)tui_session_expect(s, "Members", "group members opens");
+    SNAP("group-members");
+    tui_session_send(s, TUI_INS);
+    (void)tui_session_expect(s, "Select a host", "member chooser opens");
+    SNAP("group-member-select");
+    close_dialog(s, "Select a host");
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_wait(s, "Edit Zone: Group", 2000);
+}
+
+static void case_blocklist(struct tui_session *s, const char *tests_dir,
+        int update)
+{
+    tui_session_send(s, "b");
+    (void)tui_session_expect(s, "BlockList", "blocklist list opens");
+    (void)tui_session_expect(s, "192.0.2.1", "seed blocklist entry visible");
+    SNAP("blocklist-list");
+    tui_session_send(s, TUI_INS);
+    (void)tui_session_expect(
+            s, "What do you want to block?", "blocklist type chooser opens");
+    SNAP("blocklist-add-type");
+    tui_session_send(s, TUI_ENTER);
+    (void)tui_session_expect(s, "New IPAddress", "blocklist IP input opens");
+    SNAP("blocklist-add-ip");
+    tui_session_send(s, "198.51.100.7\r");
+    (void)tui_session_expect(
+            s, "198.51.100.7", "added blocklist entry appears");
+    SNAP("blocklist-added");
+    tui_session_send(s, "d");
+    (void)tui_session_expect(
+            s, "This IP/Host/Group?", "blocklist remove confirm opens");
+    SNAP("blocklist-remove-confirm");
+    tui_session_send(s, "n");
+    (void)tui_session_wait_absent(s, "This IP/Host/Group?", 2000);
+    (void)tui_session_wait(s, "BlockList", 2000);
+    tui_session_quiet(s);
+
+    tui_session_send(s, TUI_INS);
+    (void)tui_session_expect(
+            s, "What do you want to block?", "blocklist type chooser reopens");
+    tui_session_send(s, TUI_DOWN);
+    tui_session_send(s, TUI_ENTER);
+    (void)tui_session_expect(s, "Select a host or group to block",
+            "blocklist host/group chooser opens");
+    SNAP("blocklist-add-host-select");
+    close_dialog(s, "Select a host or group to block");
+
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_wait(s, "Main Menu", 2000);
+    (void)tui_session_file_contains(s, "state/rules/blocklist.conf",
+            "block 198.51.100.7", "new blocklist entry persisted");
+}
+
+static void case_services(struct tui_session *s, const char *tests_dir,
+        int update)
+{
+    tui_session_send(s, TUI_F8);
+    (void)tui_session_expect(s, "Services", "services list opens");
+    SNAP("services-list");
+    tui_session_send(s, TUI_ENTER);
+    (void)tui_session_expect(s, "Edit Service", "service edit opens");
+    SNAP("service-edit");
+    tui_session_send(s, TUI_F6);
+    (void)tui_session_expect(s, "Portranges", "portrange manager opens");
+    SNAP("service-portranges");
+
+    tui_session_send(s, TUI_INS);
+    (void)tui_session_expect(
+            s, "Select a Protocol", "portrange protocol chooser opens");
+    SNAP("portrange-type");
+    tui_session_send(s, TUI_ENTER);
+    (void)tui_session_expect(s, "TCP Portrange", "TCP portrange form opens");
+    SNAP("portrange-tcp");
+    tui_session_send(s, "8080");
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_wait_absent(s, "TCP Portrange", 2000);
+    (void)tui_session_expect(s, "8080", "new portrange appears in manager");
+    SNAP("service-portranges-added");
+    tui_session_send(s, "d");
+    (void)tui_session_expect(
+            s, "Delete portrange", "portrange delete confirm opens");
+    SNAP("portrange-delete-confirm");
+    tui_session_send(s, "y");
+    (void)tui_session_wait(s, "Portranges", 2000);
+    tui_session_quiet(s);
+
+    tui_session_send(s, TUI_INS);
+    (void)tui_session_expect(
+            s, "Select a Protocol", "portrange protocol chooser reopens");
+    tui_session_send(s, TUI_DOWN);
+    tui_session_send(s, TUI_DOWN);
+    tui_session_send(s, TUI_ENTER);
+    (void)tui_session_expect(s, "ICMP", "ICMP portrange form opens");
+    SNAP("portrange-icmp");
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_wait_absent(s, "ICMP Portrange", 2000);
+    (void)tui_session_wait(s, "Portranges", 2000);
+    tui_session_quiet(s);
+
+    tui_session_send(s, TUI_INS);
+    (void)tui_session_expect(
+            s, "Select a Protocol", "portrange protocol chooser reopens");
+    tui_session_send(s, TUI_DOWN);
+    tui_session_send(s, TUI_ENTER);
+    (void)tui_session_expect(s, "UDP Portrange", "UDP portrange form opens");
+    SNAP("portrange-udp");
+    tui_session_send(s, "9090");
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_wait_absent(s, "UDP Portrange", 2000);
+    (void)tui_session_expect(s, "9090", "UDP portrange added to manager");
+    (void)tui_session_wait(s, "Portranges", 2000);
+    tui_session_quiet(s);
+
+    tui_session_send(s, TUI_INS);
+    (void)tui_session_expect(
+            s, "Select a Protocol", "portrange protocol chooser reopens");
+    for (int i = 0; i < 6; i++)
+        tui_session_send(s, TUI_DOWN);
+    tui_session_send(s, TUI_ENTER);
+    (void)tui_session_expect(
+            s, "Enter protocol number", "other protocol input opens");
+    SNAP("portrange-other-protocol");
+    tui_session_send(s, "99\r");
+    (void)tui_session_wait_absent(s, "Enter protocol number", 2000);
+    (void)tui_session_expect(s, "this protocol doesn't use ports",
+            "other protocol portrange added");
+    (void)tui_session_quiet(s);
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_wait_absent(s, "Portranges", 2000);
+    (void)tui_session_wait(s, "Edit Service", 2000);
+    tui_session_quiet(s);
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_wait_absent(s, "Edit Service", 2000);
+    (void)tui_session_wait(s, "Services", 2000);
+    tui_session_quiet(s);
+
+    tui_session_send(s, TUI_INS);
+    (void)tui_session_expect(s, "New Service", "new service input opens");
+    SNAP("new-service");
+    close_dialog(s, "New Service");
+
+    tui_session_send(s, "r");
+    (void)tui_session_expect(s, "Rename Service", "rename service input opens");
+    SNAP("rename-service");
+    close_dialog(s, "Rename Service");
+
+    tui_session_send(s, "d");
+    (void)tui_session_expect(s, "Are you sure?", "service delete confirm opens");
+    SNAP("service-delete-confirm");
+    tui_session_send(s, "n");
+    (void)tui_session_wait_absent(s, "Are you sure?", 2000);
+    (void)tui_session_wait(s, "Services", 2000);
+    tui_session_quiet(s);
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_wait(s, "Main Menu", 2000);
+    (void)tui_session_file_contains(s, "state/services/http", "COMMENT=\"HTTP\"",
+            "service fixture still exists");
+}
+
+static void case_interfaces(struct tui_session *s, const char *tests_dir,
+        int update)
+{
+    tui_session_main_item(s, 3);
+    (void)tui_session_expect(s, "Interfaces", "interfaces list opens");
+    SNAP("interfaces-list");
+    tui_session_send(s, TUI_ENTER);
+    (void)tui_session_expect(s, "Edit Interface", "interface edit opens");
+    SNAP("interface-edit");
+    tui_session_send(s, TUI_F5);
+    (void)tui_session_quiet(s);
+    SNAP("interface-edit-advanced");
+    tui_session_send(s, TUI_F6);
+    (void)tui_session_expect(s, "Shaping", "shaping interface form opens");
+    SNAP("shape-interface");
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_wait(s, "Edit Interface", 2000);
+    tui_session_quiet(s);
+    tui_session_send(s, TUI_F7);
+    (void)tui_session_expect(s, "Tcpmss", "tcpmss interface form opens");
+    SNAP("tcpmss-interface");
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_wait(s, "Edit Interface", 2000);
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_wait(s, "Interfaces", 2000);
+    tui_session_quiet(s);
+
+    tui_session_send(s, TUI_INS);
+    (void)tui_session_expect(
+            s, "New Interface", "new interface input opens");
+    SNAP("new-interface");
+    close_dialog(s, "New Interface");
+
+    tui_session_send(s, "r");
+    (void)tui_session_expect(
+            s, "Rename Interface", "rename interface input opens");
+    SNAP("rename-interface");
+    close_dialog(s, "Rename Interface");
+
+    tui_session_send(s, "d");
+    (void)tui_session_expect(
+            s, "Are you sure?", "interface delete confirm opens");
+    SNAP("interface-delete-confirm");
+    tui_session_send(s, "n");
+    (void)tui_session_wait(s, "Interfaces", 2000);
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_wait(s, "Main Menu", 2000);
+}
+
+static void case_rules(struct tui_session *s, const char *tests_dir, int update)
+{
+    tui_session_send(s, TUI_F9);
+    (void)tui_session_expect(s, "Rules Section", "rules list opens");
+    SNAP("rules-list");
+
+    tui_session_send(s, TUI_ENTER);
+    (void)tui_session_expect(s, "Edit Rule: 1", "rule edit opens");
+    SNAP("rule-edit");
+    tui_session_send(s, TUI_F5);
+    (void)tui_session_quiet(s);
+    SNAP("rule-edit-advanced");
+    tui_session_send(s, TUI_F6);
+    (void)tui_session_expect(s, "Shaping", "rule shaping form opens");
+    SNAP("rule-shape");
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_wait(s, "Edit Rule: 1", 2000);
+    tui_session_quiet(s);
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_wait(s, "Rules Section", 2000);
+    tui_session_quiet(s);
+
+    tui_session_send(s, "m");
+    (void)tui_session_expect(s, "Move Rule", "move rule dialog opens");
+    SNAP("rule-move");
+    close_dialog(s, "Enter the new rule number:");
+
+    tui_session_send(s, TUI_DOWN);
+    tui_session_send(s, "e");
+    (void)tui_session_expect(
+            s, "Enter comment (optional)", "separator editor opens");
+    SNAP("rule-separator");
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_wait(s, "Rules Section", 2000);
+    tui_session_send(s, TUI_HOME);
+    (void)tui_session_quiet(s);
+
+    tui_session_send(s, "f");
+    (void)tui_session_expect(s, "Set the filter", "rule filter dialog opens");
+    SNAP("rule-filter");
+    close_dialog(s, "Set the filter");
+
+    tui_session_send(s, TUI_INS);
+    (void)tui_session_expect(s, "Edit Rule: 1", "new rule editor opens");
+    tui_session_send(s, " ");
+    (void)tui_session_expect(s, "Select action", "action chooser opens");
+    SNAP("rule-action-select");
+    tui_session_send(s, TUI_UP);
+    tui_session_send(s, TUI_ENTER);
+    (void)tui_session_wait(s, "Edit Rule: 1", 2000);
+    tui_session_quiet(s);
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_expect(s, "Not all required fields are filled in",
+            "incomplete rule confirm opens");
+    SNAP("rule-incomplete-confirm");
+    tui_session_send(s, "n");
+    (void)tui_session_wait(s, "Rules Section", 2000);
+    tui_session_quiet(s);
+
+    tui_session_send(s, TUI_HOME);
+    tui_session_send(s, "c");
+    (void)tui_session_quiet(s);
+    SNAP("rules-duplicated");
+    tui_session_send(s, TUI_END);
+    (void)tui_session_quiet(s);
+    tui_session_send(s, "d");
+    (void)tui_session_expect(s, "Are you sure?", "rule delete confirm opens");
+    SNAP("rule-delete-confirm");
+    tui_session_send(s, "y");
+    (void)tui_session_wait(s, "Rules Section", 2000);
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_wait(s, "Main Menu", 2000);
+    (void)tui_session_file_count(s, "state/rules/rules.conf",
+            "Accept service http from lan to dmz", 2,
+            "duplicated rule addition persisted");
+    (void)tui_session_file_not_contains(s, "state/rules/rules.conf",
+            "testdrop", "deleted rule was removed");
+    (void)tui_session_file_not_contains(s, "state/rules/rules.conf",
+            "service  from", "incomplete rule was not saved");
+}
+
+static void dismiss_popups(struct tui_session *s)
+{
+    for (int i = 0; i < 8; i++) {
+        if (!tui_session_contains(s, "Press any key to continue..."))
+            break;
+        tui_session_send(s, TUI_ENTER);
+        tui_session_quiet(s);
+    }
+}
+
+static void case_status(struct tui_session *s, const char *tests_dir,
+        int update)
+{
+    (void)update;
+    (void)tests_dir;
+    tui_session_send(s, "s");
+    (void)tui_session_expect(s, "Status Section", "status section opens");
+    /* The first status update queries conntrack; without kernel conntrack
+     * access an error popup covers the lower half of the status panel. */
+    (void)tui_session_wait(s, "Press any key to continue...", 1500);
+    dismiss_popups(s);
+    (void)tui_session_expect(s, "Hostname", "status hostname label visible");
+    (void)tui_session_expect(s, "Uptime", "status uptime label visible");
+    (void)tui_session_expect(s, "Load", "status load label visible");
+    (void)tui_session_expect(s, "Connections", "status connections label visible");
+    (void)tui_session_expect(s, "Interfaces", "status interfaces label visible");
+}
+
+static void case_traffic_volume(struct tui_session *s, const char *tests_dir,
+        int update)
+{
+    tui_session_send(s, "a");
+    (void)tui_session_expect(s, "Traffic Volume", "traffic volume opens");
+    (void)tui_session_expect(s, "Today", "traffic volume table visible");
+    (void)tui_session_expect(s, "dmz", "traffic volume interface rows");
+    (void)tui_session_expect(s, "lan", "traffic volume interface rows done");
+    SNAP("traffic-volume");
+}
+
+static void case_connections(struct tui_session *s, const char *tests_dir,
+        int update)
+{
+    (void)update;
+    (void)tests_dir;
+    tui_session_send(s, "c");
+    (void)tui_session_expect(s, "Connections", "connections section opens");
+    (void)tui_session_expect(s, "Press any key to continue...",
+            "connections conntrack error popup opens");
+    for (int k = 0; k < 3; k++) {
+        if (!tui_session_wait(s, "Press any key to continue...", 700))
+            break;
+        tui_session_send(s, TUI_ENTER);
+        (void)tui_session_wait_absent(
+                s, "Press any key to continue...", 2000);
+        tui_session_quiet(s);
+    }
+    (void)tui_session_expect(s, "Connections", "connections panel visible");
+    SNAP("connections-panel");
+}
+
+static void case_apply_error(struct tui_session *s, const char *tests_dir,
+        int update)
+{
+    tui_session_send(s, TUI_F11);
+    (void)tui_session_expect(s, "Error", "apply reports an error dialog");
+    (void)tui_session_expect(
+            s, "daemon not running", "apply names the missing daemon");
+    (void)tui_session_expect(s, "Press any key to continue...",
+            "apply error dialog waits for keypress");
+    tui_session_send(s, TUI_ENTER);
+}
+
+struct tui_case {
+    const char *name;
+    void (*fn)(struct tui_session *, const char *, int);
+};
+
+int main(void)
+{
+    static const struct tui_case cases[] = {
+            {"viewers", case_viewers},
+            {"logview", case_logview},
+            {"config", case_config},
+            {"zones", case_zones},
+            {"hosts-groups", case_hosts_groups},
+            {"blocklist", case_blocklist},
+            {"services", case_services},
+            {"interfaces", case_interfaces},
+            {"rules", case_rules},
+            {"status", case_status},
+            {"traffic-volume", case_traffic_volume},
+            {"connections", case_connections},
+            {"apply-error", case_apply_error},
+    };
+    static const struct {
+        int cols;
+        int rows;
+    } sizes[] = {{80, 24}, {175, 50}};
+    const char *tests_dir = getenv("abs_srcdir");
+    const char *bin = getenv("VUURMUUR_CONF_BIN");
+    const char *update_env = getenv("UPDATE");
+    const char *only_case = getenv("TUI_CASE");
+    int update = update_env != NULL && strcmp(update_env, "--update") == 0;
+
+    if (tests_dir == NULL) {
+        (void)fprintf(stdout, "Bail out! abs_srcdir not set\n");
+        return EXIT_FAILURE;
+    }
+    if (bin == NULL || bin[0] == '\0') {
+        (void)fprintf(stdout, "Bail out! VUURMUUR_CONF_BIN not set\n");
+        return EXIT_FAILURE;
+    }
+
+    for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        if (only_case != NULL && strcmp(only_case, cases[c].name) != 0)
+            continue;
+        for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
+            struct tui_session s;
+            char msg[160] = "";
+            if (tui_session_start(&s, tests_dir, bin, sizes[i].cols,
+                        sizes[i].rows, cases[c].name) != 0) {
+                (void)snprintf(msg, sizeof(msg), "%s-%dx%d: startup failed",
+                        cases[c].name, sizes[i].cols, sizes[i].rows);
+                (void)tap_ok(0, msg);
+                continue;
+            }
+            cases[c].fn(&s, tests_dir, update);
+            tui_session_close(&s);
+        }
+    }
+
+    return tap_finish();
+}

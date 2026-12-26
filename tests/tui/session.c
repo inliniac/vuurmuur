@@ -1,0 +1,492 @@
+/***************************************************************************
+ *   Copyright (C) 2002-2026 by Victor Julien                              *
+ *   victor@vuurmuur.org                                                   *
+ *                                                                         *
+ *   This program is free software; you can redistribute it and/or modify  *
+ *   it under the terms of the GNU General Public License as published by  *
+ *   the Free Software Foundation; either version 2 of the License, or     *
+ *   (at your option) any later version.                                   *
+ *                                                                         *
+ *   This program is distributed in the hope that it will be useful,       *
+ *   but WITHOUT ANY WARRANTY; without even the implied warranty of        *
+ *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the         *
+ *   GNU General Public License for more details.                          *
+ *                                                                         *
+ *   You should have received a copy of the GNU General Public License     *
+ *   along with this program; if not, write to the                         *
+ *   Free Software Foundation, Inc.,                                       *
+ *   59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.             *
+ ***************************************************************************/
+
+#include "config.h"
+
+#include <errno.h>
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "../lib/tap.h"
+#include "session.h"
+
+static long now_ms(void)
+{
+    struct timespec ts;
+
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+        return 0;
+    return (long)ts.tv_sec * 1000L + (long)(ts.tv_nsec / 1000000L);
+}
+
+int tui_session_start(struct tui_session *s, const char *tests_dir,
+        const char *bin, int cols, int rows, const char *prefix)
+{
+    char *argv[] = {(char *)bin, NULL};
+
+    memset(s, 0, sizeof(*s));
+    s->cols = cols;
+    s->rows = rows;
+    (void)snprintf(s->prefix, sizeof(s->prefix), "%s-%dx%d", prefix, cols,
+            rows);
+
+    if (tui_fixture_create(&s->fx, tests_dir) != 0)
+        return -1;
+    if (tui_screen_init(&s->scr, rows, cols) != 0) {
+        tui_fixture_destroy(&s->fx);
+        return -1;
+    }
+    if (tui_pty_spawn(&s->pty, bin, argv, rows, cols) != 0) {
+        tui_screen_free(&s->scr);
+        tui_fixture_destroy(&s->fx);
+        return -1;
+    }
+    if (!tui_session_wait(s, "Main Menu", 8000)) {
+        (void)tap_ok(0, "startup did not reach main menu");
+        tui_screen_dump(&s->scr, "startup");
+        return -1;
+    }
+    (void)tui_session_wait(s, "Quit", 2000);
+    tui_session_quiet(s);
+    return 0;
+}
+
+void tui_session_close(struct tui_session *s)
+{
+    tui_pty_close(&s->pty);
+    tui_screen_free(&s->scr);
+    tui_fixture_destroy(&s->fx);
+}
+
+int tui_session_wait(struct tui_session *s, const char *needle, int timeout_ms)
+{
+    char buf[4096];
+    long deadline = now_ms() + timeout_ms;
+
+    while (now_ms() < deadline) {
+        if (tui_screen_contains(&s->scr, needle))
+            return 1;
+        ssize_t n = tui_pty_read(&s->pty, buf, sizeof(buf), 25);
+        if (n > 0) {
+            tui_screen_feed(&s->scr, buf, (size_t)n);
+        } else if (n < 0) {
+            break;
+        }
+    }
+    return tui_screen_contains(&s->scr, needle);
+}
+
+void tui_session_quiet(struct tui_session *s)
+{
+    char buf[4096];
+
+    for (int i = 0; i < 10000; i++) {
+        ssize_t n = tui_pty_read(&s->pty, buf, sizeof(buf), 120);
+        if (n > 0)
+            tui_screen_feed(&s->scr, buf, (size_t)n);
+        else
+            break;
+    }
+}
+
+int tui_session_contains(struct tui_session *s, const char *needle)
+{
+    return tui_screen_contains(&s->scr, needle);
+}
+
+int tui_session_wait_absent(
+        struct tui_session *s, const char *needle, int timeout_ms)
+{
+    char buf[4096];
+    long deadline = now_ms() + timeout_ms;
+
+    while (now_ms() < deadline) {
+        if (!tui_screen_contains(&s->scr, needle))
+            return 1;
+        ssize_t n = tui_pty_read(&s->pty, buf, sizeof(buf), 25);
+        if (n > 0)
+            tui_screen_feed(&s->scr, buf, (size_t)n);
+        else if (n < 0)
+            break;
+    }
+    return !tui_screen_contains(&s->scr, needle);
+}
+
+void tui_session_send(struct tui_session *s, const char *str)
+{
+    (void)tui_pty_send(&s->pty, str, strlen(str));
+}
+
+static char *replace_all(char *text, const char *needle, const char *repl)
+{
+    size_t needle_len = strlen(needle);
+    size_t repl_len = strlen(repl);
+    size_t count = 0;
+    size_t old_len = strlen(text);
+    char *out = NULL;
+    const char *p = text;
+    const char *src = text;
+    size_t o = 0;
+
+    if (needle_len == 0)
+        return text;
+    while ((p = strstr(p, needle)) != NULL) {
+        count++;
+        p += needle_len;
+    }
+    if (count == 0)
+        return text;
+    out = malloc(old_len + count * (repl_len + 1) + 1);
+    if (out == NULL) {
+        free(text);
+        return NULL;
+    }
+    while ((p = strstr(src, needle)) != NULL) {
+        size_t n = (size_t)(p - src);
+        memcpy(out + o, src, n);
+        o += n;
+        memcpy(out + o, repl, repl_len);
+        o += repl_len;
+        src = p + needle_len;
+    }
+    (void)strcpy(out + o, src);
+    free(text);
+    return out;
+}
+
+static char *normalize_snapshot(char *snap, const char *root)
+{
+    if (snap == NULL)
+        return NULL;
+
+    if (root != NULL && root[0] != '\0') {
+        char *masked = strdup(root);
+        size_t len = masked != NULL ? strlen(masked) : 0;
+        if (masked == NULL) {
+            free(snap);
+            return NULL;
+        }
+        if (len >= 6)
+            memcpy(masked + len - 6, "XXXXXX", 6);
+        else if (len > 0)
+            memset(masked, 'X', len);
+        snap = replace_all(snap, root, masked);
+        free(masked);
+        if (snap == NULL)
+            return NULL;
+    }
+    snap = replace_all(snap, PACKAGE_VERSION, "X.Y.Z");
+    return snap;
+}
+
+static int read_file(const char *path, char **out, size_t *len_out)
+{
+    FILE *fp = fopen(path, "rb");
+    char *buf = NULL;
+    long size = 0;
+
+    *out = NULL;
+    *len_out = 0;
+    if (fp == NULL)
+        return -1;
+    if (fseek(fp, 0, SEEK_END) != 0) {
+        fclose(fp);
+        return -1;
+    }
+    size = ftell(fp);
+    if (size < 0 || fseek(fp, 0, SEEK_SET) != 0) {
+        fclose(fp);
+        return -1;
+    }
+    buf = malloc((size_t)size + 1);
+    if (buf == NULL) {
+        fclose(fp);
+        return -1;
+    }
+    if (size > 0 && fread(buf, 1, (size_t)size, fp) != (size_t)size) {
+        free(buf);
+        fclose(fp);
+        return -1;
+    }
+    buf[size] = '\0';
+    fclose(fp);
+    *out = buf;
+    *len_out = (size_t)size;
+    return 0;
+}
+
+static void report_snapshot_diff(const char *want, const char *got)
+{
+    const char *a = want;
+    const char *b = got;
+    int line = 1;
+    char wl[512] = "";
+    char gl[512] = "";
+    size_t wn = 0;
+    size_t gn = 0;
+
+    while (*a != '\0' && *b != '\0' && *a == *b) {
+        if (*a == '\n')
+            line++;
+        a++;
+        b++;
+    }
+    while (wn + 1 < sizeof(wl) && a[wn] != '\0' && a[wn] != '\n')
+        wn++;
+    while (gn + 1 < sizeof(gl) && b[gn] != '\0' && b[gn] != '\n')
+        gn++;
+    memcpy(wl, a, wn);
+    memcpy(gl, b, gn);
+    wl[wn] = '\0';
+    gl[gn] = '\0';
+    tap_note("first difference at line %d", line);
+    tap_note("golden: %s", wl);
+    tap_note("actual: %s", gl);
+}
+
+int tui_session_expect_snapshot(struct tui_session *s, const char *tests_dir,
+        const char *name, int update)
+{
+    char path[PATH_MAX];
+    char msg[160] = "";
+    char *snap = tui_screen_snapshot(&s->scr);
+    char *got = normalize_snapshot(snap, s->fx.root);
+    char *want = NULL;
+    size_t want_len = 0;
+    int ok = 0;
+
+    if (got == NULL) {
+        (void)tap_ok(0, "snapshot allocation failed");
+        return 0;
+    }
+    if (snprintf(path, sizeof(path), "%s/tui/screens/%s-%dx%d.screen",
+                tests_dir, name, s->cols, s->rows) >= (int)sizeof(path)) {
+        (void)tap_ok(0, "snapshot path too long");
+        free(got);
+        return 0;
+    }
+    if (update) {
+        char dir[PATH_MAX] = "";
+        FILE *fp = NULL;
+        (void)snprintf(dir, sizeof(dir), "%s/tui/screens", tests_dir);
+        if (mkdir(dir, 0700) < 0 && errno != EEXIST) {
+            (void)tap_ok(0, "cannot create snapshot directory");
+            free(got);
+            return 0;
+        }
+        fp = fopen(path, "wb");
+        if (fp == NULL) {
+            (void)tap_ok(0, "cannot write snapshot golden");
+            free(got);
+            return 0;
+        }
+        ok = fwrite(got, 1, strlen(got), fp) == strlen(got);
+        fclose(fp);
+        (void)snprintf(msg, sizeof(msg), "%s: %s snapshot updated",
+                s->prefix, name);
+        (void)tap_ok(ok, msg);
+        free(got);
+        return ok;
+    }
+    if (read_file(path, &want, &want_len) != 0) {
+        (void)snprintf(msg, sizeof(msg), "%s: %s snapshot golden missing",
+                s->prefix, name);
+        (void)tap_ok(0, msg);
+        tap_note("expected %s; run `make check UPDATE=--update`", path);
+        tui_screen_dump(&s->scr, "actual");
+        free(got);
+        return 0;
+    }
+    if (strcmp(want, got) == 0) {
+        (void)snprintf(msg, sizeof(msg), "%s: %s snapshot matches",
+                s->prefix, name);
+        ok = 1;
+        (void)tap_ok(ok, msg);
+    } else {
+        (void)snprintf(msg, sizeof(msg), "%s: %s snapshot differs",
+                s->prefix, name);
+        (void)tap_ok(0, msg);
+        report_snapshot_diff(want, got);
+        tui_screen_dump(&s->scr, "actual");
+    }
+    free(want);
+    free(got);
+    (void)want_len;
+    return ok;
+}
+
+int tui_session_expect(struct tui_session *s, const char *needle,
+        const char *what)
+{
+    char msg[256] = "";
+    int ok = tui_session_wait(s, needle, 4000);
+
+    (void)snprintf(msg, sizeof(msg), "%s: %s", s->prefix, what);
+    (void)tap_ok(ok, msg);
+    if (!ok) {
+        tap_note("expected to find '%s'", needle);
+        tui_screen_dump(&s->scr, "screen");
+    }
+    return ok;
+}
+
+int tui_session_absolutely_not_contains(
+        struct tui_session *s, const char *needle, const char *what)
+{
+    char msg[256] = "";
+    int absent = !tui_session_contains(s, needle);
+
+    (void)snprintf(msg, sizeof(msg), "%s: %s", s->prefix, what);
+    (void)tap_ok(absent, msg);
+    if (!absent)
+        tap_note("unexpected text '%s' still on screen", needle);
+    return absent;
+}
+
+int tui_session_file_contains(struct tui_session *s, const char *relpath,
+        const char *needle, const char *what)
+{
+    char path[PATH_MAX];
+    char msg[256] = "";
+    char *buf = NULL;
+    size_t len = 0;
+    const char *root = getenv("VUURMUUR_SYSCONFDIR");
+    int ok = 0;
+
+    if (root != NULL &&
+            snprintf(path, sizeof(path), "%s/%s", root, relpath) <
+                    (int)sizeof(path) &&
+            read_file(path, &buf, &len) == 0) {
+        ok = strstr(buf, needle) != NULL;
+        free(buf);
+    }
+    (void)len;
+    (void)snprintf(msg, sizeof(msg), "%s: %s", s->prefix, what);
+    (void)tap_ok(ok, msg);
+    if (!ok)
+        tap_note("expected '%s' in %s/%s", needle, root ? root : "?", relpath);
+    return ok;
+}
+
+int tui_session_file_not_contains(struct tui_session *s, const char *relpath,
+        const char *needle, const char *what)
+{
+    char path[PATH_MAX];
+    char msg[256] = "";
+    char *buf = NULL;
+    size_t len = 0;
+    const char *root = getenv("VUURMUUR_SYSCONFDIR");
+    int ok = 0;
+
+    if (root != NULL &&
+            snprintf(path, sizeof(path), "%s/%s", root, relpath) <
+                    (int)sizeof(path) &&
+            read_file(path, &buf, &len) == 0) {
+        ok = strstr(buf, needle) == NULL;
+        free(buf);
+    }
+    (void)len;
+    (void)snprintf(msg, sizeof(msg), "%s: %s", s->prefix, what);
+    (void)tap_ok(ok, msg);
+    if (!ok)
+        tap_note("unexpected '%s' in %s/%s", needle, root ? root : "?", relpath);
+    return ok;
+}
+
+int tui_session_file_count(struct tui_session *s, const char *relpath,
+        const char *needle, int want, const char *what)
+{
+    char path[PATH_MAX];
+    char msg[256] = "";
+    char *buf = NULL;
+    size_t len = 0;
+    const char *root = getenv("VUURMUUR_SYSCONFDIR");
+    int count = 0;
+    int ok = 0;
+
+    if (root != NULL &&
+            snprintf(path, sizeof(path), "%s/%s", root, relpath) <
+                    (int)sizeof(path) &&
+            read_file(path, &buf, &len) == 0) {
+        const char *p = buf;
+        while ((p = strstr(p, needle)) != NULL) {
+            count++;
+            p += strlen(needle);
+        }
+        free(buf);
+        ok = count == want;
+    }
+    (void)len;
+    (void)snprintf(msg, sizeof(msg), "%s: %s", s->prefix, what);
+    (void)tap_ok(ok, msg);
+    if (!ok)
+        tap_note("expected %d occurrences of '%s' in %s/%s, got %d", want,
+                needle, root ? root : "?", relpath, count);
+    return ok;
+}
+
+int tui_session_file_missing(
+        struct tui_session *s, const char *relpath, const char *what)
+{
+    char path[PATH_MAX];
+    char msg[256] = "";
+    const char *root = getenv("VUURMUUR_SYSCONFDIR");
+    struct stat st;
+    int ok = 0;
+
+    if (root != NULL &&
+            snprintf(path, sizeof(path), "%s/%s", root, relpath) <
+                    (int)sizeof(path)) {
+        ok = stat(path, &st) != 0;
+    }
+    (void)snprintf(msg, sizeof(msg), "%s: %s", s->prefix, what);
+    (void)tap_ok(ok, msg);
+    if (!ok)
+        tap_note("expected %s/%s to be absent", root ? root : "?", relpath);
+    return ok;
+}
+
+int tui_session_wait_exit(struct tui_session *s, int timeout_ms)
+{
+    char buf[4096];
+    long deadline = now_ms() + timeout_ms;
+
+    while (now_ms() < deadline) {
+        if (tui_pty_reap(&s->pty))
+            return 1;
+        ssize_t n = tui_pty_read(&s->pty, buf, sizeof(buf), 20);
+        if (n > 0)
+            tui_screen_feed(&s->scr, buf, (size_t)n);
+    }
+    return tui_pty_reap(&s->pty);
+}
+
+void tui_session_main_item(struct tui_session *s, int index)
+{
+    tui_session_send(s, TUI_HOME);
+    for (int i = 0; i < index; i++)
+        tui_session_send(s, TUI_DOWN);
+    tui_session_send(s, TUI_ENTER);
+}

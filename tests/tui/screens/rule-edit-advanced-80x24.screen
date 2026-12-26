@@ -1,0 +1,24 @@
++- Edit Rule ------------------------------------------------------- tui-host -+
+| F12:help  F5:advanced  F6:shaping  F10:back                                  |
+++-------------------------------- Edit Rule: 1 ------------------------------++
++|                                                                            |+
+||  Action > Accept           < Log  [ ]  Prefix                 Limit        ||
+||                                                                            ||
+||                              Rule Limit         /           Burst          ||
+||                                                                            ||
+||                                                                            ||
+||                                                                            ||
+||  Service  http                                                             ||
+||                                                                            ||
+||           Mark                                                             ||
+||                                                                            ||
+||  From     lan                                                              ||
+||           Listen Interface                                                 ||
+||                                                                            ||
+||  To       dmz                                                              ||
+||           Outgoing Interface                                               ||
+||                                                                            ||
++|  Comment                                                                   |+
+++----------------------------------------------------------------------------++
+| Press SPACE to select an action.                                             |
++------------------------------------------------------------- user: tui-user -+

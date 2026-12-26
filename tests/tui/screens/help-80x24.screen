@@ -1,0 +1,24 @@
++- Main ------------------------------------------------------------ tui-host -+
+| F12:help                                                                     |
++------------------------------------------------------------------------------+
++--+--------------------------------- Help -------------------------------+----+
+|  | Vuurmuur Help                                                        |    |
+|  |                                                                      |    |
+|  | Welcome to Vuurmuur-conf. This the Ncurses-based configuration       |    |
+|  | tool for Vuurmuur. It can be run from the console and X, but also    |    |
+|  | from Windows with Putty. Make sure you use an fixed-width font,      |    |
+|  | otherwise the interface won't look as intended.                      |    |
+|  |                                                                      |    |
+|  | In most parts of this program you can get help by pressing F12.      |    |
+|  |                                                                      |    |
+|  | In Vuurmuur the administrator controls the firewall by creating      |    |
+|  | traffic rules. Those rules are build with two main components:       |    |
+|  | 1. Services.                                                         |    |
+|  | 2. Zones.                                                            |    |
+|  |                                                                      |    |
+|  | You can manage both in the 'Services' section and the 'Zones'        |    |
+|  | section. A Zone is a container for Networks, Hosts and Groups. A     |    |
++--+------------------ Press <F10> to close this window. -----------------+----+
++- Status ---------------------------------------------------------------------+
+| Ready.                                                                       |
++------------------------------------------------------------- user: tui-user -+

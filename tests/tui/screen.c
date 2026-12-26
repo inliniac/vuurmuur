@@ -50,40 +50,50 @@ static void screen_clear_all(struct tui_screen *s)
     s->x = 0;
 }
 
-static void scroll_up(struct tui_screen *s, int n)
+static void region_scroll_up(struct tui_screen *s, int top, int bot, int n)
 {
+    int height = bot - top + 1;
+
     if (n <= 0)
         return;
-    if (n >= s->rows) {
-        screen_clear_all(s);
+    if (top < 0 || bot >= s->rows || top > bot)
+        return;
+    if (n >= height) {
+        for (int y = top; y <= bot; y++)
+            row_clear(s, y);
         return;
     }
-    for (int y = 0; y < s->rows - n; y++)
+    for (int y = top; y <= bot - n; y++)
         memcpy(s->cells[y], s->cells[y + n], (size_t)s->cols);
-    for (int y = s->rows - n; y < s->rows; y++)
+    for (int y = bot - n + 1; y <= bot; y++)
         row_clear(s, y);
 }
 
-static void scroll_down(struct tui_screen *s, int n)
+static void region_scroll_down(struct tui_screen *s, int top, int bot, int n)
 {
+    int height = bot - top + 1;
+
     if (n <= 0)
         return;
-    if (n >= s->rows) {
-        screen_clear_all(s);
+    if (top < 0 || bot >= s->rows || top > bot)
+        return;
+    if (n >= height) {
+        for (int y = top; y <= bot; y++)
+            row_clear(s, y);
         return;
     }
-    for (int y = s->rows - 1; y >= n; y--)
+    for (int y = bot; y >= top + n; y--)
         memcpy(s->cells[y], s->cells[y - n], (size_t)s->cols);
-    for (int y = 0; y < n; y++)
+    for (int y = top; y < top + n; y++)
         row_clear(s, y);
 }
 
 static void line_feed(struct tui_screen *s)
 {
-    if (s->y + 1 >= s->rows) {
-        scroll_up(s, 1);
-        s->y = s->rows - 1;
-    } else {
+    if (s->y == s->scroll_bot) {
+        region_scroll_up(s, s->scroll_top, s->scroll_bot, 1);
+        s->y = s->scroll_bot;
+    } else if (s->y + 1 < s->rows) {
         s->y++;
     }
 }
@@ -115,8 +125,12 @@ static char acs_char(char c)
 static void put_mapped(struct tui_screen *s, char c)
 {
     if (s->x >= s->cols) {
-        s->x = 0;
-        line_feed(s);
+        if (s->autowrap) {
+            s->x = 0;
+            line_feed(s);
+        } else {
+            s->x = s->cols - 1;
+        }
     }
     if (s->y >= 0 && s->y < s->rows && s->x >= 0 && s->x < s->cols)
         s->cells[s->y][s->x] = c;
@@ -180,11 +194,12 @@ static void handle_csi(struct tui_screen *s, const char *csi, char final)
     int n = parse_params(params, vals, 8);
 
     if (private_mode) {
-        if (final == 'h') {
-            for (int i = 0; i < n; i++) {
-                if (vals[i] == 1049 || vals[i] == 1047 || vals[i] == 47)
-                    screen_clear_all(s);
-            }
+        for (int i = 0; i < n; i++) {
+            if (vals[i] == 7)
+                s->autowrap = (final == 'h');
+            else if (final == 'h' &&
+                    (vals[i] == 1049 || vals[i] == 1047 || vals[i] == 47))
+                screen_clear_all(s);
         }
         return;
     }
@@ -325,9 +340,10 @@ static void handle_csi(struct tui_screen *s, const char *csi, char final)
         }
         case 'L': {
             int k = param_or(vals, n, 0, 1);
-            if (k > s->rows - s->y)
-                k = s->rows - s->y;
-            for (int y = s->rows - 1; y >= s->y + k; y--)
+            int bot = s->scroll_bot;
+            if (k > bot - s->y + 1)
+                k = bot - s->y + 1;
+            for (int y = bot; y >= s->y + k; y--)
                 memcpy(s->cells[y], s->cells[y - k], (size_t)s->cols);
             for (int y = s->y; y < s->y + k; y++)
                 row_clear(s, y);
@@ -335,11 +351,12 @@ static void handle_csi(struct tui_screen *s, const char *csi, char final)
         }
         case 'M': {
             int k = param_or(vals, n, 0, 1);
-            if (k > s->rows - s->y)
-                k = s->rows - s->y;
-            for (int y = s->y; y < s->rows - k; y++)
+            int bot = s->scroll_bot;
+            if (k > bot - s->y + 1)
+                k = bot - s->y + 1;
+            for (int y = s->y; y <= bot - k; y++)
                 memcpy(s->cells[y], s->cells[y + k], (size_t)s->cols);
-            for (int y = s->rows - k; y < s->rows; y++)
+            for (int y = bot - k + 1; y <= bot; y++)
                 row_clear(s, y);
             break;
         }
@@ -351,11 +368,28 @@ static void handle_csi(struct tui_screen *s, const char *csi, char final)
             }
             break;
         }
+        case 'r': {
+            int top = param_or(vals, n, 0, 1) - 1;
+            int bot = param_or(vals, n, 1, s->rows) - 1;
+            if (top < 0)
+                top = 0;
+            if (bot >= s->rows)
+                bot = s->rows - 1;
+            if (top <= bot) {
+                s->scroll_top = top;
+                s->scroll_bot = bot;
+                s->y = top;
+                s->x = 0;
+            }
+            break;
+        }
         case 'S':
-            scroll_up(s, param_or(vals, n, 0, 1));
+            region_scroll_up(s, s->scroll_top, s->scroll_bot,
+                    param_or(vals, n, 0, 1));
             break;
         case 'T':
-            scroll_down(s, param_or(vals, n, 0, 1));
+            region_scroll_down(s, s->scroll_top, s->scroll_bot,
+                    param_or(vals, n, 0, 1));
             break;
         case 's':
             s->saved_y = s->y;
@@ -385,6 +419,9 @@ int tui_screen_init(struct tui_screen *s, int rows, int cols)
     memset(s, 0, sizeof(*s));
     s->rows = rows;
     s->cols = cols;
+    s->scroll_top = 0;
+    s->scroll_bot = rows - 1;
+    s->autowrap = 1;
     s->cells = calloc((size_t)rows, sizeof(char *));
     if (s->cells == NULL)
         return -1;
@@ -460,9 +497,10 @@ void tui_screen_feed(struct tui_screen *s, const char *data, size_t len)
                     s->x = s->saved_x;
                     s->state = SCREEN_STATE_GROUND;
                 } else if (c == 'M') {
-                    if (s->y == 0)
-                        scroll_down(s, 1);
-                    else
+                    if (s->y == s->scroll_top)
+                        region_scroll_down(
+                                s, s->scroll_top, s->scroll_bot, 1);
+                    else if (s->y > 0)
                         s->y--;
                     s->state = SCREEN_STATE_GROUND;
                 } else if (c == 'D') {

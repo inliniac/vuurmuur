@@ -79,6 +79,7 @@ tests/unit/logrecord
 tests/unit/lognames
 tests/unit/env
 tests/tui/conf-smoke
+tests/tui/conf-windows
 
 # automake stamp files in build directories
 .dirstamp
@@ -93,3 +94,6 @@ tests/failures/
 tests/unit/blocklist-read
 tests/unit/blocklist-read.log
 tests/unit/blocklist-read.trs
+
+# TUI log fixtures are tracked despite the *.log rule
+!tests/tui/cases/common/log/*.log

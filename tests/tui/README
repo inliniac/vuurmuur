@@ -2,11 +2,46 @@ TUI tests
 
 conf-smoke starts the real vuurmuur_conf binary on a fixture tree inside a pty
 and checks the main menu at 80x24 and 175x50: the expected items are present,
-a canonical 80x24/175x50 screen-grid snapshot matches, and q exits cleanly.
+a canonical screen-grid snapshot matches, and q exits cleanly.
+
+conf-windows drives the real binary through each unique window/panel at both
+80x24 and 175x50, using a fresh fixture per case. Each screen or dialog gets a
+snapshot plus TAP assertions for the action it exercises:
+
+  viewers       help, status list, about
+  logview       traffic log, filter dialog, filtered view, manage logging,
+                manage log actions, log chooser, plain log view
+  config        Vuurmuur_conf settings, config menu, all config forms,
+                capabilities view and its probe confirm dialog
+  zones         zones list, new/rename/edit/delete-zone dialogs, networks
+                list, open chooser, new/rename/edit/delete-network dialogs,
+                network edit and interface manager/add chooser
+  hosts-groups  hosts list and new/rename/edit/delete-host dialogs; groups
+                list and new/rename/edit/delete-group dialogs, members list
+                and member chooser
+  blocklist     list, add type/IP/host chooser, added entry, remove confirm
+  services      list, edit, portrange manager, protocol chooser, TCP/UDP/ICMP
+                forms, other-protocol input, portrange remove confirm,
+                new/rename/delete-service dialogs
+  interfaces    list, edit, advanced fields, shaping, tcpmss, new/rename/
+                delete-interface dialogs
+  rules         list, edit, advanced fields, shaping, move dialog, separator
+                input, filter input, action chooser, incomplete-rule confirm,
+                duplicate/delete behavior and delete confirm; rules.conf
+                persistence checks for addition, deletion and rejected
+                incomplete rule
+  status        status section labels (no snapshot: hostname, kernel, load,
+                memory and statistics are environment-dependent)
+  traffic-volume traffic volume table rows
+  connections   conntrack error popup (assertions) and empty panel
+  apply-error   apply changes daemon error dialog (assertions; error text
+                embeds the build-time source path, so it is not snapshotted)
 
 The fixture is tests/cases/common/etc plus the TUI overlay in
-tests/tui/cases/common/etc, with a sandbox datadir (help/vuurmuur.hlp and an
-empty scripts dir) and an empty run dir. Test-only seams keep it deterministic:
+tests/tui/cases/common/etc (rules, blocklist, host/group fixtures, an empty
+zone/network for delete dialogs) with sandbox log files copied from
+tests/tui/cases/common/log, a sandbox datadir (help/vuurmuur.hlp and an empty
+scripts dir) and an empty run dir. Test-only seams keep it deterministic:
 VUURMUUR_SYSCONFDIR, VUURMUUR_DATADIR, VUURMUUR_TRUSTED_UID=auto,
 VUURMUUR_RUNDIR, VUURMUUR_HOSTNAME and VUURMUUR_TEST_USERNAME. The terminal
 uses TERM=xterm and LC_ALL=C. No root, firewall, or daemons are needed.
@@ -14,9 +49,11 @@ uses TERM=xterm and LC_ALL=C. No root, firewall, or daemons are needed.
 Snapshots live in tests/tui/screens/<name>-<cols>x<rows>.screen as the rendered
 text grid: ACS line-drawing is mapped to +-|, colours/attributes are dropped,
 trailing spaces and trailing blank rows are trimmed, leading columns/rows are
-kept, and the printed version is replaced with X.Y.Z. They are reviewed in
-diffs like goldens; refresh after an intended layout change with:
+kept, the printed version is replaced with X.Y.Z, and the per-run fixture
+directory suffix is masked to XXXXXX. They are reviewed in diffs like goldens;
+refresh after an intended layout change with:
 
     make check UPDATE=--update
 
-VRMR_TEST_KEEP=1 preserves the sandbox and prints its path for manual replay.
+Run a single conf-windows case with TUI_CASE=<name>. VRMR_TEST_KEEP=1 preserves
+the sandbox and prints its path for manual replay.

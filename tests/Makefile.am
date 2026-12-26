@@ -80,6 +80,13 @@ tui_conf_smoke_LDADD = $(LIBINTL)
 
 check_PROGRAMS += tui/conf-smoke
 
+tui_conf_windows_SOURCES = tui/conf_windows.c tui/session.c tui/session.h \
+	tui/pty.c tui/pty.h tui/screen.c tui/screen.h tui/fixture.c \
+	tui/fixture.h lib/tap.c lib/tap.h
+tui_conf_windows_LDADD = $(LIBINTL)
+
+check_PROGRAMS += tui/conf-windows
+
 unit_port_range_SOURCES = unit/portrange.c lib/tap.c lib/tap.h \
 	lib/vrmr_test.c lib/vrmr_test.h
 unit_port_range_LDADD = $(LIBVUURMUUR_LDADD)
@@ -114,7 +121,7 @@ AM_TESTS_ENVIRONMENT = abs_srcdir="$(abs_srcdir)"; export abs_srcdir; \
 TESTS = unit/rules-parse unit/rules-options unit/lineread unit/ifstats \
 	unit/markers unit/exec-status unit/configfile unit/env unit/port-range \
 	unit/devicename unit/ipaddr unit/blocklist-read unit/logrecord \
-	unit/lognames tui/conf-smoke \
+	unit/lognames tui/conf-smoke tui/conf-windows \
 	gen/ruleset.sh gen/help-coverage.sh
 
 EXTRA_DIST = DESIGN.md unit/README tui/README gen/ruleset.sh gen/help-coverage.sh \
@@ -161,4 +168,10 @@ EXTRA_DIST = DESIGN.md unit/README tui/README gen/ruleset.sh gen/help-coverage.s
 	tui/cases/common/etc/vuurmuur/plugins/textdir.conf \
 	tui/cases/common/etc/state/interfaces/lan.conf \
 	tui/cases/common/etc/state/interfaces/dmz.conf \
+	$(wildcard tui/cases/common/etc/state/rules/*) \
+	$(wildcard tui/cases/common/etc/state/zones/*/*.config) \
+	$(wildcard tui/cases/common/etc/state/zones/*/networks/*/*.config) \
+	$(wildcard tui/cases/common/etc/state/zones/*/networks/*/hosts/*) \
+	$(wildcard tui/cases/common/etc/state/zones/*/networks/*/groups/*) \
+	$(wildcard tui/cases/common/log/*) \
 	$(wildcard tui/screens/*.screen)

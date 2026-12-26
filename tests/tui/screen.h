@@ -31,6 +31,9 @@ struct tui_screen {
     int x;
     int saved_y;
     int saved_x;
+    int scroll_top;
+    int scroll_bot;
+    int autowrap;
     int acs;
     char last_ch;
     int has_last;

@@ -1,0 +1,3 @@
+Oct  3 12:34:56: DROP service tcp/80 from lan to wan, prefix: "policy" (in: eth0 out: eth1 192.0.2.1:443 -> 192.0.2.2:80 TCP flags: *A**S* len:52 ttl:64)
+Oct  3 12:34:57: ACCEPT service http from lan to dmz, prefix: "accept" (in: tui0 out: tui1 10.0.0.5:1234 -> 10.1.0.5:80 TCP flags: ****** len:60 ttl:63)
+Oct  3 12:34:58: DROP service tcp/80 from lan to wan, prefix: "policy" (in: eth0 out: eth1 192.0.2.3:443 -> 192.0.2.2:80 TCP flags: *A**S* len:52 ttl:64)
