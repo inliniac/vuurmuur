@@ -268,10 +268,13 @@ int vrmr_compare_ports(const void *serv_hash, const void *serv_req)
                                             table_port_ptr->dst_low &&
                                     search_port_ptr->dst_low <=
                                             table_port_ptr->dst_high))) {
-                if ((table_port_ptr->src_high == 0 &&
-                            table_port_ptr->src_low ==
-                                    search_port_ptr
-                                            ->src_low) || /* not a range */
+                if ((table_port_ptr->src_low == 0 &&
+                            table_port_ptr->src_high ==
+                                    0) || /* any source port */
+                        (table_port_ptr->src_high == 0 &&
+                                table_port_ptr->src_low ==
+                                        search_port_ptr
+                                                ->src_low) || /* not a range */
                         (table_port_ptr->src_high != 0 && /* range */
                                 (search_port_ptr->src_low >=
                                                 table_port_ptr->src_low &&

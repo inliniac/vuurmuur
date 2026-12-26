@@ -21,7 +21,9 @@
 /* Tier 0: vrmr_process_portrange(), the parser behind every portrange= line in
  * a service definition. It wrote each part of an entry into fixed stack
  * buffers without bounding itself to them, so one long line in a service file
- * overwrote the return address. Plain strings, no root, no UI. */
+ * overwrote the return address. The service hash lookup is driven from the same
+ * parsed entries so a source-any definition matches a real client source port.
+ * Plain strings, no root, no UI. */
 
 #include "config.h"
 #include "vuurmuur.h"
@@ -35,6 +37,32 @@
 static void list_free(struct vrmr_list *list)
 {
     (void)vrmr_list_cleanup(list);
+}
+
+/* one parsed service, for the hash-lookup assertions below */
+static struct vrmr_service *make_service(
+        const char *name, const char *proto, const char *portrange)
+{
+    struct vrmr_service *svc = vrmr_service_malloc();
+
+    if (svc == NULL)
+        return NULL;
+    (void)snprintf(svc->name, sizeof(svc->name), "%s", name);
+    vrmr_list_setup(&svc->PortrangeList, free);
+    if (vrmr_process_portrange(proto, portrange, svc) != 0) {
+        list_free(&svc->PortrangeList);
+        free(svc);
+        return NULL;
+    }
+    return svc;
+}
+
+static void free_service(struct vrmr_service *svc)
+{
+    if (svc == NULL)
+        return;
+    list_free(&svc->PortrangeList);
+    free(svc);
 }
 
 /* one call, one service: what it returns, how many entries it made */
@@ -224,6 +252,93 @@ int main(void)
     (void)tap_int_eq("portopts: a valid range still parses",
             portopts("80:90", &count), 0);
     (void)tap_int_eq("portopts: a valid range makes one entry", (long)count, 1);
+
+    /* service hash lookup: an omitted source half parses to src 0:0 and must
+     * match any client source port; explicit source ranges keep their bounds */
+    {
+        struct vrmr_service *svcs[] = {
+            make_service("web-any", "TCP", "80"),
+            make_service("dns-any", "UDP", "53"),
+            make_service("range-any", "RANGE", "6;6060*0"),
+            make_service("web-range", "TCP", "8080:8081*1024:65535"),
+            make_service("web-exact-src", "TCP", "4444*443"),
+        };
+        struct vrmr_list svc_list;
+        struct vrmr_hash_table hash;
+        struct vrmr_service *found = NULL;
+        size_t i = 0;
+
+        for (i = 0; i < sizeof(svcs) / sizeof(svcs[0]); i++)
+            (void)tap_ok(svcs[i] != NULL, "hash: fixture service parsed");
+
+        vrmr_list_setup(&svc_list, NULL);
+        for (i = 0; i < sizeof(svcs) / sizeof(svcs[0]); i++) {
+            if (svcs[i] != NULL)
+                (void)tap_ok(vrmr_list_append(&svc_list, svcs[i]) != NULL,
+                        "hash: fixture service listed");
+        }
+        (void)tap_int_eq("hash: table builds from parsed services",
+                vrmr_init_services_hashtable(16, &svc_list, vrmr_hash_port,
+                        vrmr_compare_ports, &hash),
+                0);
+
+        found = vrmr_search_service_in_hash(51234, 80, 6, &hash);
+        (void)tap_str_eq(
+                "hash: dest-only TCP=\"80\" matches client 51234->80",
+                found ? found->name : "(not found)", "web-any");
+
+        found = vrmr_search_service_in_hash(40000, 53, 17, &hash);
+        (void)tap_str_eq(
+                "hash: dest-only UDP=\"53\" matches client 40000->53",
+                found ? found->name : "(not found)", "dns-any");
+
+        found = vrmr_search_service_in_hash(51234, 6060, 6, &hash);
+        (void)tap_str_eq("hash: RANGE=\"6;6060*0\" matches any source",
+                found ? found->name : "(not found)", "range-any");
+
+        found = vrmr_search_service_in_hash(51234, 81, 6, &hash);
+        (void)tap_ok(found == NULL,
+                "hash: dest-only TCP=\"80\" does not match dst 81");
+
+        found = vrmr_search_service_in_hash(51234, 80, 17, &hash);
+        (void)tap_ok(found == NULL,
+                "hash: dest-only TCP=\"80\" does not match protocol 17");
+
+        found = vrmr_search_service_in_hash(51234, 8080, 6, &hash);
+        (void)tap_str_eq(
+                "hash: explicit source range matches its first dst and src",
+                found ? found->name : "(not found)", "web-range");
+
+        found = vrmr_search_service_in_hash(51234, 8081, 6, &hash);
+        (void)tap_str_eq(
+                "hash: explicit source range matches its last dst and src",
+                found ? found->name : "(not found)", "web-range");
+
+        found = vrmr_search_service_in_hash(1023, 8080, 6, &hash);
+        (void)tap_ok(found == NULL,
+                "hash: explicit source range rejects src below its low port");
+
+        found = vrmr_search_service_in_hash(51234, 8082, 6, &hash);
+        (void)tap_ok(found == NULL,
+                "hash: explicit source range rejects dst above its high port");
+
+        found = vrmr_search_service_in_hash(443, 4444, 6, &hash);
+        (void)tap_str_eq("hash: explicit single source port matches exactly",
+                found ? found->name : "(not found)", "web-exact-src");
+
+        found = vrmr_search_service_in_hash(444, 4444, 6, &hash);
+        (void)tap_ok(found == NULL,
+                "hash: explicit single source port rejects another src");
+
+        found = vrmr_search_service_in_hash(0, 4444, 6, &hash);
+        (void)tap_ok(found == NULL,
+                "hash: explicit single source port is not treated as any");
+
+        (void)vrmr_hash_cleanup(&hash);
+        (void)vrmr_list_cleanup(&svc_list);
+        for (i = 0; i < sizeof(svcs) / sizeof(svcs[0]); i++)
+            free_service(svcs[i]);
+    }
 
     vrmr_test_teardown();
 
