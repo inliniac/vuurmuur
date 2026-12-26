@@ -72,7 +72,7 @@ unit_env_LDADD = $(LIBVUURMUUR_LDADD)
 
 check_PROGRAMS += unit/env
 
-# tier TUI smoke: real vuurmuur_conf on a fixture pty, 80x24 and 120x45
+# tier TUI smoke: real vuurmuur_conf on a fixture pty, 80x24 and 135x40
 tui_conf_smoke_SOURCES = tui/conf_smoke.c tui/pty.c tui/pty.h \
 	tui/screen.c tui/screen.h tui/fixture.c tui/fixture.h \
 	lib/tap.c lib/tap.h

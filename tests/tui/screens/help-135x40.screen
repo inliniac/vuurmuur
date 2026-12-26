@@ -1,0 +1,40 @@
++- Main ------------------------------------------------------------------------------------------------------------------- tui-host -+
+| F12:help                                                                                                                            |
++-------------------------------------------------------------------------------------------------------------------------------------+
++---------------------------------------------------------+--------------------------------- Help -------------------------------+----+
+|                                                         | Vuurmuur Help                                                        |    |
+|                                                         |                                                                      |    |
+|                                                         | Welcome to Vuurmuur-conf. This the Ncurses-based configuration       |    |
+|                                                         | tool for Vuurmuur. It can be run from the console and X, but also    |    |
+|                                                         | from Windows with Putty. Make sure you use an fixed-width font,      |    |
+|                                                         | otherwise the interface won't look as intended.                      |    |
+|                                                         |                                                                      |    |
+|                                                         | In most parts of this program you can get help by pressing F12.      |    |
+|                                                         |                                                                      |    |
+|                                                         | In Vuurmuur the administrator controls the firewall by creating      |    |
+|                                                         | traffic rules. Those rules are build with two main components:       |    |
+|                                                         | 1. Services.                                                         |    |
+|                                                         | 2. Zones.                                                            |    |
+|                                                         |                                                                      |    |
+|                                                         | You can manage both in the 'Services' section and the 'Zones'        |    |
+|                                                         | section. A Zone is a container for Networks, Hosts and Groups. A     |    |
+|                                                         | Zone is used to group networks that are similar together. The        |    |
+|                                                         | firewall can have multiple interfaces in the same network, for       |    |
+|                                                         | example an DSL internet-connection, and a cable backup-connection.   |    |
+|                                                         | Therefore interfaces need to be defined seperately and need to be    |    |
+|                                                         | attached to a Network. Managing interfaces can be done in the        |    |
+|                                                         | 'Interfaces' section.                                                |    |
+|                                                         |                                                                      |    |
+|                                                         | Managing a firewall is impossible without good information about     |    |
+|                                                         | what is currently going on. Therefore three tools are available:     |    |
+|                                                         | 1. log viewer.                                                       |    |
+|                                                         | 2. connections viewer.                                               |    |
+|                                                         | 3. status viewer.                                                    |    |
+|                                                         |                                                                      |    |
+|                                                         | The Log Viewer allows the administrator to view the logs in          |    |
+|                                                         | real-time. The log uses the same names for Zones, Services and       |    |
+|                                                         | Interfaces as the rules. Filtering and searching through the logs    |    |
++---------------------------------------------------------+------------------ Press <F10> to close this window. -----------------+----+
++- Status ----------------------------------------------------------------------------------------------------------------------------+
+| Ready.                                                                                                                              |
++-------------------------------------------------------------------------------------------------------------------- user: tui-user -+

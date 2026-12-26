@@ -19,7 +19,7 @@
  ***************************************************************************/
 
 /* TUI smoke test: start the real vuurmuur_conf binary on a fixture tree in a
- * pty at 80x24 and 120x45, reach the main menu, compare the canonical screen
+ * pty at 80x24 and 135x40, reach the main menu, compare the canonical screen
  * grid snapshot, and exit cleanly. */
 
 #include "config.h"
@@ -282,7 +282,7 @@ int main(void)
     static const struct {
         int cols;
         int rows;
-    } sizes[] = {{80, 24}, {120, 45}};
+    } sizes[] = {{80, 24}, {135, 40}};
     const char *tests_dir = getenv("abs_srcdir");
     const char *bin = getenv("VUURMUUR_CONF_BIN");
     const char *update_env = getenv("UPDATE");
