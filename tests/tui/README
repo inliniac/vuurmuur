@@ -67,3 +67,7 @@ refresh after an intended layout change with:
 Run a single conf-windows case with TUI_CASE=<name>. VRMR_TEST_KEEP=1 preserves
 the sandbox and prints its path for manual replay. On a snapshot mismatch the
 captured PTY bytes are dumped as hex for reproducing terminal output diffs.
+Tests wait for a marker unique to the new screen before taking a snapshot;
+the session helper drains pending PTY output and requires a conservative
+no-output window so instrumented or busy CI runners do not capture a stale
+or half-painted frame.

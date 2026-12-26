@@ -181,6 +181,15 @@ jobs:
       # %p: every test process (and every vuurmuur process the tests
       # spawn) writes its own profile file, so no merge races
       - run: LLVM_PROFILE_FILE=/tmp/vm-%p.profraw make -k check
+      - name: Upload test logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-logs-${{ github.job }}
+          path: |
+            tests/test-suite.log
+            tests/**/*.log
+          if-no-files-found: ignore
       # the suite's binaries: the GitLab coverage job's scope. The program
       # binaries would drag in the untestable vuurmuur_conf TUI - 45% of
       # the product denominator at 0%

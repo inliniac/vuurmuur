@@ -30,6 +30,9 @@
 #include "../lib/tap.h"
 #include "session.h"
 
+/* Callers must wait for text unique to the new screen first: quiet only
+ * waits for the pty to go idle, it cannot tell the old frame from a slow
+ * redraw of the new one. */
 #define SNAP(name)                                                             \
     do {                                                                       \
         tui_session_quiet(s);                                                  \
@@ -77,7 +80,8 @@ static void case_viewers(struct tui_session *s, const char *tests_dir,
     tui_session_quiet(s);
 
     tui_session_send(s, TUI_F5);
-    (void)tui_session_expect(s, "Status", "status list window opens");
+    (void)tui_session_expect(
+            s, "Press <F10> to close this window.", "status list window opens");
     (void)tui_session_expect(s, "One or more problems", "status list content");
     SNAP("status-list");
     tui_session_send(s, TUI_F10);
@@ -86,7 +90,7 @@ static void case_viewers(struct tui_session *s, const char *tests_dir,
     for (int i = 0; i < 12; i++)
         tui_session_send(s, TUI_DOWN);
     tui_session_send(s, TUI_ENTER);
-    (void)tui_session_expect(s, "About", "about window opens");
+    (void)tui_session_expect(s, "GPL2+", "about window opens");
     SNAP("about");
     tui_session_send(s, TUI_F10);
     (void)tui_session_wait(s, "Main Menu", 2000);
@@ -128,11 +132,13 @@ static void case_logview(struct tui_session *s, const char *tests_dir,
             tui_session_quiet(s);
         }
     }
-    (void)tui_session_expect(s, "Manage Log", "manage log actions open");
+    (void)tui_session_expect(
+            s, "BlockList options", "manage log actions open");
     (void)tui_session_expect(s, "Kill options", "manage log action list");
     SNAP("manage-log-actions");
     tui_session_send(s, TUI_F10);
-    (void)tui_session_wait(s, "Manage Logging", 2000);
+    (void)tui_session_wait_absent(s, "Kill options", 2000);
+    tui_session_quiet(s);
     tui_session_send(s, TUI_F10);
     (void)tui_session_wait(s, "Logview", 2000);
     tui_session_send(s, TUI_F10);
@@ -233,6 +239,7 @@ static void case_zones(struct tui_session *s, const char *tests_dir, int update)
     (void)tui_session_expect(s, "Edit Zone: Zone", "zone edit opens");
     SNAP("zone-edit");
     tui_session_send(s, TUI_F10);
+    (void)tui_session_wait_absent(s, "Edit Zone: Zone", 2000);
     (void)tui_session_wait(s, "to enter the networks", 2000);
     tui_session_quiet(s);
 
@@ -296,10 +303,12 @@ static void case_zones(struct tui_session *s, const char *tests_dir, int update)
     SNAP("network-interface-add");
     close_dialog(s, "Select an interface");
     tui_session_send(s, TUI_F10);
-    (void)tui_session_wait(s, "Edit Zone: Network", 2000);
+    (void)tui_session_wait_absent(s, "Interfaces", 2000);
     tui_session_quiet(s);
     tui_session_send(s, TUI_F10);
+    (void)tui_session_wait_absent(s, "Edit Zone: Network", 2000);
     (void)tui_session_wait(s, "dmznet", 2000);
+    tui_session_quiet(s);
 }
 
 static void case_hosts_groups(struct tui_session *s, const char *tests_dir,
@@ -323,6 +332,7 @@ static void case_hosts_groups(struct tui_session *s, const char *tests_dir,
     (void)tui_session_expect(s, "Edit Zone: Host", "host edit opens");
     SNAP("host-edit");
     tui_session_send(s, TUI_F10);
+    (void)tui_session_wait_absent(s, "Edit Zone: Host", 2000);
     (void)tui_session_wait(s, "Hosts", 2000);
     tui_session_quiet(s);
 
@@ -337,7 +347,9 @@ static void case_hosts_groups(struct tui_session *s, const char *tests_dir,
     dismiss_dialog(s, "n");
     (void)tui_session_wait_absent(s, "This host?", 2000);
     (void)tui_session_wait(s, "Hosts", 2000);
+    tui_session_quiet(s);
     tui_session_send(s, TUI_F10);
+    (void)tui_session_wait_absent(s, "Hosts", 2000);
     (void)tui_session_wait(s, "dmznet", 2000);
     tui_session_send(s, "g");
     (void)tui_session_expect(s, "Groups", "groups list opens");
@@ -374,13 +386,14 @@ static void case_hosts_groups(struct tui_session *s, const char *tests_dir,
     close_dialog(s, "Select a host");
     tui_session_send(s, TUI_F10);
     (void)tui_session_wait(s, "Edit Zone: Group", 2000);
+    tui_session_quiet(s);
 }
 
 static void case_blocklist(struct tui_session *s, const char *tests_dir,
         int update)
 {
     tui_session_send(s, "b");
-    (void)tui_session_expect(s, "BlockList", "blocklist list opens");
+    (void)tui_session_expect(s, "<INS> new", "blocklist list opens");
     (void)tui_session_expect(s, "192.0.2.1", "seed blocklist entry visible");
     SNAP("blocklist-list");
     tui_session_send(s, TUI_INS);
@@ -391,6 +404,7 @@ static void case_blocklist(struct tui_session *s, const char *tests_dir,
     (void)tui_session_expect(s, "New IPAddress", "blocklist IP input opens");
     SNAP("blocklist-add-ip");
     tui_session_send(s, "198.51.100.7\r");
+    (void)tui_session_wait_absent(s, "New IPAddress", 2000);
     (void)tui_session_expect(
             s, "198.51.100.7", "added blocklist entry appears");
     SNAP("blocklist-added");
@@ -423,7 +437,7 @@ static void case_services(struct tui_session *s, const char *tests_dir,
         int update)
 {
     tui_session_send(s, TUI_F8);
-    (void)tui_session_expect(s, "Services", "services list opens");
+    (void)tui_session_expect(s, "http", "services list opens");
     SNAP("services-list");
     tui_session_send(s, TUI_ENTER);
     (void)tui_session_expect(s, "Edit Service", "service edit opens");
@@ -449,7 +463,7 @@ static void case_services(struct tui_session *s, const char *tests_dir,
             s, "Delete portrange", "portrange delete confirm opens");
     SNAP("portrange-delete-confirm");
     tui_session_send(s, "y");
-    (void)tui_session_wait(s, "Portranges", 2000);
+    (void)tui_session_wait_absent(s, "Delete portrange", 2000);
     tui_session_quiet(s);
 
     tui_session_send(s, TUI_INS);
@@ -530,26 +544,29 @@ static void case_interfaces(struct tui_session *s, const char *tests_dir,
         int update)
 {
     tui_session_main_item(s, 3);
-    (void)tui_session_expect(s, "Interfaces", "interfaces list opens");
+    (void)tui_session_expect(s, "10.1.0.1", "interfaces list opens");
     SNAP("interfaces-list");
     tui_session_send(s, TUI_ENTER);
     (void)tui_session_expect(s, "Edit Interface", "interface edit opens");
     SNAP("interface-edit");
     tui_session_send(s, TUI_F5);
-    (void)tui_session_quiet(s);
+    (void)tui_session_expect(
+            s, "Src-rt-pkts", "interface advanced fields appear");
     SNAP("interface-edit-advanced");
     tui_session_send(s, TUI_F6);
     (void)tui_session_expect(s, "Shaping", "shaping interface form opens");
     SNAP("shape-interface");
     tui_session_send(s, TUI_F10);
-    (void)tui_session_wait(s, "Edit Interface", 2000);
+    (void)tui_session_wait_absent(s, "Shaping", 2000);
     tui_session_quiet(s);
     tui_session_send(s, TUI_F7);
     (void)tui_session_expect(s, "Tcpmss", "tcpmss interface form opens");
     SNAP("tcpmss-interface");
     tui_session_send(s, TUI_F10);
-    (void)tui_session_wait(s, "Edit Interface", 2000);
+    (void)tui_session_wait_absent(s, "Tcpmss", 2000);
+    tui_session_quiet(s);
     tui_session_send(s, TUI_F10);
+    (void)tui_session_wait_absent(s, "Edit Interface", 2000);
     (void)tui_session_wait(s, "Interfaces", 2000);
     tui_session_quiet(s);
 
@@ -570,9 +587,12 @@ static void case_interfaces(struct tui_session *s, const char *tests_dir,
             s, "Are you sure?", "interface delete confirm opens");
     SNAP("interface-delete-confirm");
     tui_session_send(s, "n");
+    (void)tui_session_wait_absent(s, "Are you sure?", 2000);
     (void)tui_session_wait(s, "Interfaces", 2000);
+    tui_session_quiet(s);
     tui_session_send(s, TUI_F10);
     (void)tui_session_wait(s, "Main Menu", 2000);
+    tui_session_quiet(s);
 }
 
 static void case_rules(struct tui_session *s, const char *tests_dir, int update)
@@ -585,15 +605,16 @@ static void case_rules(struct tui_session *s, const char *tests_dir, int update)
     (void)tui_session_expect(s, "Edit Rule: 1", "rule edit opens");
     SNAP("rule-edit");
     tui_session_send(s, TUI_F5);
-    (void)tui_session_quiet(s);
+    (void)tui_session_expect(s, "Rule Limit", "rule advanced fields appear");
     SNAP("rule-edit-advanced");
     tui_session_send(s, TUI_F6);
     (void)tui_session_expect(s, "Shaping", "rule shaping form opens");
     SNAP("rule-shape");
     tui_session_send(s, TUI_F10);
-    (void)tui_session_wait(s, "Edit Rule: 1", 2000);
+    (void)tui_session_wait_absent(s, "Shaping", 2000);
     tui_session_quiet(s);
     tui_session_send(s, TUI_F10);
+    (void)tui_session_wait_absent(s, "Edit Rule: 1", 2000);
     (void)tui_session_wait(s, "Rules Section", 2000);
     tui_session_quiet(s);
 
@@ -608,6 +629,7 @@ static void case_rules(struct tui_session *s, const char *tests_dir, int update)
             s, "Enter comment (optional)", "separator editor opens");
     SNAP("rule-separator");
     tui_session_send(s, TUI_F10);
+    (void)tui_session_wait_absent(s, "Enter comment (optional)", 2000);
     (void)tui_session_wait(s, "Rules Section", 2000);
     tui_session_send(s, TUI_HOME);
     (void)tui_session_quiet(s);
@@ -624,6 +646,7 @@ static void case_rules(struct tui_session *s, const char *tests_dir, int update)
     SNAP("rule-action-select");
     tui_session_send(s, TUI_UP);
     tui_session_send(s, TUI_ENTER);
+    (void)tui_session_wait_absent(s, "Select action", 2000);
     (void)tui_session_wait(s, "Edit Rule: 1", 2000);
     tui_session_quiet(s);
     tui_session_send(s, TUI_F10);
@@ -636,7 +659,8 @@ static void case_rules(struct tui_session *s, const char *tests_dir, int update)
 
     tui_session_send(s, TUI_HOME);
     tui_session_send(s, "c");
-    (void)tui_session_quiet(s);
+    (void)tui_session_expect_occurrences(
+            s, "Accept", 2, "duplicated rule row appears");
     SNAP("rules-duplicated");
     tui_session_send(s, TUI_END);
     (void)tui_session_quiet(s);
@@ -644,9 +668,12 @@ static void case_rules(struct tui_session *s, const char *tests_dir, int update)
     (void)tui_session_expect(s, "Are you sure?", "rule delete confirm opens");
     SNAP("rule-delete-confirm");
     tui_session_send(s, "y");
+    (void)tui_session_wait_absent(s, "Are you sure?", 2000);
     (void)tui_session_wait(s, "Rules Section", 2000);
+    tui_session_quiet(s);
     tui_session_send(s, TUI_F10);
     (void)tui_session_wait(s, "Main Menu", 2000);
+    tui_session_quiet(s);
     (void)tui_session_file_count(s, "state/rules/rules.conf",
             "Accept service http from lan to dmz", 2,
             "duplicated rule addition persisted");
@@ -674,7 +701,8 @@ static void case_traffic_volume(struct tui_session *s, const char *tests_dir,
         int update)
 {
     tui_session_send(s, "a");
-    (void)tui_session_expect(s, "Traffic Volume", "traffic volume opens");
+    (void)tui_session_expect(
+            s, "Traffic Volume Section", "traffic volume opens");
     (void)tui_session_expect(s, "Today", "traffic volume table visible");
     (void)tui_session_expect(s, "dmz", "traffic volume interface rows");
     (void)tui_session_expect(s, "lan", "traffic volume interface rows done");
@@ -687,7 +715,7 @@ static void case_connections(struct tui_session *s, const char *tests_dir,
     (void)update;
     (void)tests_dir;
     tui_session_send(s, "c");
-    (void)tui_session_expect(s, "Connections", "connections section opens");
+    (void)tui_session_expect(s, "m:manage", "connections section opens");
     (void)tui_session_expect(s, "3: https", "connections panel groups flows");
     (void)tui_session_expect(s, "home.lan", "connections panel shows zone name");
     (void)tui_session_expect(s, "pc1.dmznet.dmz",

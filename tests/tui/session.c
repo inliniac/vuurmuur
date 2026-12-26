@@ -115,35 +115,52 @@ void tui_session_close(struct tui_session *s)
     s->raw_cap = 0;
 }
 
-int tui_session_wait(struct tui_session *s, const char *needle, int timeout_ms)
+/* Wait for one PTY read and feed it to the screen model. */
+static ssize_t session_pump(struct tui_session *s, int timeout_ms)
 {
     char buf[4096];
+    ssize_t n = tui_pty_read(&s->pty, buf, sizeof(buf), timeout_ms);
+
+    if (n > 0) {
+        raw_append(s, buf, (size_t)n);
+        tui_screen_feed(&s->scr, buf, (size_t)n);
+    }
+    return n;
+}
+
+/* Drain output already buffered by the pty without waiting for more. */
+static void session_drain(struct tui_session *s)
+{
+    while (session_pump(s, 0) > 0)
+        ;
+}
+
+/* The coverage-instrumented child can be descheduled between frame writes.
+ * A 120ms idle window was observed to be too short on a busy CI runner, so
+ * require a longer no-output window before trusting a snapshot. */
+#define TUI_QUIET_IDLE_MS 250
+
+int tui_session_wait(struct tui_session *s, const char *needle, int timeout_ms)
+{
     long deadline = now_ms() + timeout_ms;
 
-    while (now_ms() < deadline) {
+    for (;;) {
+        session_drain(s);
         if (tui_screen_contains(&s->scr, needle))
             return 1;
-        ssize_t n = tui_pty_read(&s->pty, buf, sizeof(buf), 25);
-        if (n > 0) {
-            raw_append(s, buf, (size_t)n);
-            tui_screen_feed(&s->scr, buf, (size_t)n);
-        } else if (n < 0) {
+        if (now_ms() >= deadline)
             break;
-        }
+        if (session_pump(s, 25) < 0)
+            break;
     }
+    session_drain(s);
     return tui_screen_contains(&s->scr, needle);
 }
 
 void tui_session_quiet(struct tui_session *s)
 {
-    char buf[4096];
-
     for (int i = 0; i < 10000; i++) {
-        ssize_t n = tui_pty_read(&s->pty, buf, sizeof(buf), 120);
-        if (n > 0) {
-            raw_append(s, buf, (size_t)n);
-            tui_screen_feed(&s->scr, buf, (size_t)n);
-        } else
+        if (session_pump(s, TUI_QUIET_IDLE_MS) <= 0)
             break;
     }
 }
@@ -156,19 +173,18 @@ int tui_session_contains(struct tui_session *s, const char *needle)
 int tui_session_wait_absent(
         struct tui_session *s, const char *needle, int timeout_ms)
 {
-    char buf[4096];
     long deadline = now_ms() + timeout_ms;
 
-    while (now_ms() < deadline) {
+    for (;;) {
+        session_drain(s);
         if (!tui_screen_contains(&s->scr, needle))
             return 1;
-        ssize_t n = tui_pty_read(&s->pty, buf, sizeof(buf), 25);
-        if (n > 0) {
-            raw_append(s, buf, (size_t)n);
-            tui_screen_feed(&s->scr, buf, (size_t)n);
-        } else if (n < 0)
+        if (now_ms() >= deadline)
+            break;
+        if (session_pump(s, 25) < 0)
             break;
     }
+    session_drain(s);
     return !tui_screen_contains(&s->scr, needle);
 }
 
@@ -386,6 +402,50 @@ int tui_session_expect(struct tui_session *s, const char *needle,
     (void)tap_ok(ok, msg);
     if (!ok) {
         tap_note("expected to find '%s'", needle);
+        tui_screen_dump(&s->scr, "screen");
+    }
+    return ok;
+}
+
+static int session_count(struct tui_session *s, const char *needle)
+{
+    char *snap = tui_screen_snapshot(&s->scr);
+    size_t nlen = strlen(needle);
+    int count = 0;
+
+    if (snap == NULL || nlen == 0) {
+        free(snap);
+        return 0;
+    }
+    for (const char *p = snap; (p = strstr(p, needle)) != NULL; p += nlen)
+        count++;
+    free(snap);
+    return count;
+}
+
+int tui_session_expect_occurrences(struct tui_session *s, const char *needle,
+        int want, const char *what)
+{
+    char msg[256] = "";
+    long deadline = now_ms() + 4000;
+    int ok = 0;
+
+    for (;;) {
+        session_drain(s);
+        if (session_count(s, needle) >= want) {
+            ok = 1;
+            break;
+        }
+        if (now_ms() >= deadline)
+            break;
+        if (session_pump(s, 25) < 0)
+            break;
+    }
+    (void)snprintf(msg, sizeof(msg), "%s: %s", s->prefix, what);
+    (void)tap_ok(ok, msg);
+    if (!ok) {
+        tap_note("expected at least %d occurrences of '%s', got %d", want,
+                needle, session_count(s, needle));
         tui_screen_dump(&s->scr, "screen");
     }
     return ok;
