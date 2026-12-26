@@ -257,7 +257,9 @@ static int remove_tree(const char *path)
 
 int tui_fixture_create(struct tui_fixture *fx, const char *tests_dir)
 {
-    const char *tmp = getenv("TMPDIR");
+    /* Fixed short base: config-logging renders this path in snapshots, so a
+     * caller's TMPDIR must not change the golden. */
+    const char *tmp = "/tmp";
     char base[PATH_MAX];
     char overlay[PATH_MAX];
     char path[PATH_MAX];

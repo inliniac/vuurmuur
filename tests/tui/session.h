@@ -76,6 +76,8 @@ void tui_session_send(struct tui_session *s, const char *str);
 /* Wait for needle then emit one TAP assertion with the session prefix. */
 int tui_session_expect(struct tui_session *s, const char *needle,
         const char *what);
+int tui_session_expect_absent(struct tui_session *s, const char *needle,
+        int timeout_ms, const char *what);
 int tui_session_absolutely_not_contains(
         struct tui_session *s, const char *needle, const char *what);
 int tui_session_expect_snapshot(struct tui_session *s, const char *tests_dir,

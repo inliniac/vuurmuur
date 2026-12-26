@@ -38,7 +38,9 @@ snapshot plus TAP assertions for the action it exercises:
   apply-error   apply changes daemon error dialog (assertions; error text
                 embeds the build-time source path, so it is not snapshotted)
 
-The fixture is tests/cases/common/etc plus the TUI overlay in
+The fixture is created under a fixed short base (/tmp/vuurmuur-tui-XXXXXX so
+the rendered log path is independent of the caller's TMPDIR) from
+tests/cases/common/etc plus the TUI overlay in
 tests/tui/cases/common/etc (rules, blocklist, host/group fixtures, an empty
 zone/network for delete dialogs) with sandbox log files copied from
 tests/tui/cases/common/log, a sandbox datadir (help/vuurmuur.hlp and an empty

@@ -413,6 +413,21 @@ int tui_session_raw_contains(
     return found;
 }
 
+int tui_session_expect_absent(struct tui_session *s, const char *needle,
+        int timeout_ms, const char *what)
+{
+    char msg[256] = "";
+    int ok = tui_session_wait_absent(s, needle, timeout_ms);
+
+    (void)snprintf(msg, sizeof(msg), "%s: %s", s->prefix, what);
+    (void)tap_ok(ok, msg);
+    if (!ok) {
+        tap_note("text '%s' is still on screen", needle);
+        tui_screen_dump(&s->scr, "screen");
+    }
+    return ok;
+}
+
 int tui_session_absolutely_not_contains(
         struct tui_session *s, const char *needle, const char *what)
 {

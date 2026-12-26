@@ -456,7 +456,8 @@ static void case_services(struct tui_session *s, const char *tests_dir,
     (void)tui_session_expect(s, "ICMP", "ICMP portrange form opens");
     SNAP("portrange-icmp");
     tui_session_send(s, TUI_F10);
-    (void)tui_session_wait_absent(s, "ICMP Portrange", 2000);
+    (void)tui_session_expect_absent(s, "Type   Code", 2000,
+            "ICMP portrange form closes");
     (void)tui_session_wait(s, "Portranges", 2000);
     tui_session_quiet(s);
 
