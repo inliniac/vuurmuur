@@ -22,8 +22,39 @@
 
 struct conntrack conntrack;
 
-/* internal stuff */
-static int fromzone_width = 0, tozone_width = 0, service_width = 0;
+struct conn_view_ctx {
+    struct vrmr_ctx *vctx;
+    struct vrmr_config *cnf;
+    struct vrmr_zones *zones;
+    struct vrmr_interfaces *interfaces;
+    struct vrmr_services *services;
+    struct vrmr_blocklist *blocklist;
+    struct conntrack *ct;
+
+    struct vrmr_conntrack_request connreq;
+    bool connreq_ready;
+
+    WINDOW *conn_win;
+    PANEL *panel;
+    int max_height;
+    int max_width;
+    int max_onscreen;
+
+    int fromzone_width;
+    int tozone_width;
+    int service_width;
+
+    bool paused;
+    bool cursor_hidden;
+    bool have_geometry;
+    int update_interval;
+    int slept_us;
+    int retval;
+
+    struct ui_topbar topbar;
+    const char *key_choices[10];
+    const char *cmd_choices[10];
+};
 
 /* taken from suricata:src/util-device.c
  * turn long string abcdefghi into "abc~ghi"
@@ -80,7 +111,7 @@ static int get_space(WINDOW *w, int size)
 /**
  *  \param acct print accounting is enabled
  */
-static int print_connection(WINDOW *local_win,
+static int print_connection(struct conn_view_ctx *ctx, WINDOW *local_win,
         struct vrmr_conntrack_entry *cd_ptr,
         struct vrmr_conntrack_request *connreq, int max_onscreen, int cnt,
         const int screen_width, int acct)
@@ -129,7 +160,7 @@ static int print_connection(WINDOW *local_win,
 
     /* SERVICE name */
     wattron(local_win, vccnf.color_bgd_cyan | A_BOLD);
-    copy_name(servicename, cd_ptr->sername, service_width);
+    copy_name(servicename, cd_ptr->sername, ctx->service_width);
     strlcpy(printline, servicename, printline_width);
     if (start_with_service) {
         mvwprintw(local_win, start_print, 0, "%s ", printline);
@@ -146,7 +177,7 @@ static int print_connection(WINDOW *local_win,
         wattron(local_win, vccnf.color_bgd_yellow | A_BOLD);
     else
         wattron(local_win, vccnf.color_bgd | A_BOLD);
-    copy_name(zonename, cd_ptr->fromname, fromzone_width);
+    copy_name(zonename, cd_ptr->fromname, ctx->fromzone_width);
     strlcpy(printline, zonename, printline_width);
     wprintw(local_win, "%s ", printline);
     if (strncmp(cd_ptr->fromname, "firewall", 8) == 0)
@@ -169,7 +200,7 @@ static int print_connection(WINDOW *local_win,
         wattron(local_win, vccnf.color_bgd_yellow | A_BOLD);
     else
         wattron(local_win, vccnf.color_bgd | A_BOLD);
-    copy_name(zonename, cd_ptr->toname, tozone_width);
+    copy_name(zonename, cd_ptr->toname, ctx->tozone_width);
     strlcpy(printline, zonename, printline_width);
     wprintw(local_win, "%s ", printline);
     if (strncmp(cd_ptr->toname, "firewall", 8) == 0)
@@ -362,8 +393,8 @@ static int print_connection(WINDOW *local_win,
     return (1);
 }
 
-static void update_draw_size(
-        int width, int service_request, int from_request, int to_request)
+static void update_draw_size(struct conn_view_ctx *ctx, int width,
+        int service_request, int from_request, int to_request)
 {
     /* max: cnt sp ser sp from sp arrow sp to sp stat sp dir
      *        5  1   15 1   46  1     2  1 46  1    5  1   4 = 129 */
@@ -382,9 +413,9 @@ static void update_draw_size(
     left -= tow;
     (void)left;
 
-    service_width = serw;
-    fromzone_width = fromw;
-    tozone_width = tow;
+    ctx->service_width = serw;
+    ctx->fromzone_width = fromw;
+    ctx->tozone_width = tow;
 }
 
 void conn_free_ct(struct conntrack **ct, struct vrmr_zones *zones)
@@ -508,514 +539,610 @@ void conn_ct_clear_connections(struct conntrack *ct)
     ct->conn_array = NULL;
 }
 
+static void connections_cleanup_window(struct conn_view_ctx *ctx)
+{
+    if (ctx->panel != NULL) {
+        (void)del_panel(ctx->panel);
+        ctx->panel = NULL;
+    }
+    if (ctx->conn_win != NULL) {
+        (void)ui_delwin(ctx->conn_win);
+        ctx->conn_win = NULL;
+    }
+}
+
+static void connections_cleanup(struct conn_view_ctx *ctx)
+{
+    if (ctx == NULL)
+        return;
+    connections_cleanup_window(ctx);
+    if (ctx->connreq_ready) {
+        vrmr_connreq_cleanup(&ctx->connreq);
+        ctx->connreq_ready = false;
+    }
+    if (ctx->ct != NULL) {
+        conn_free_ct(&ctx->ct, ctx->zones);
+        ctx->ct = NULL;
+    }
+    if (ctx->cursor_hidden) {
+        curs_set(1);
+        ctx->cursor_hidden = false;
+    }
+}
+
+static void connections_refresh(struct conn_view_ctx *ctx)
+{
+    struct conntrack *ct = ctx->ct;
+    struct vrmr_conntrack_request *connreq = &ctx->connreq;
+    int max_onscreen = ctx->max_onscreen;
+    int max_width = ctx->max_width;
+    int connecting = 0, connected = 0, disconnecting = 0, max_connecting = 0,
+        max_connected = 0, max_disconnecting = 0, incoming = 0, forwarding = 0,
+        outgoing = 0, max_incoming = 0, max_forwarding = 0, max_outgoing = 0;
+    int printed = 0;
+    int print_accounting = 0;
+
+    vrmr_debug(LOW, "now update: slept_us '%d'.", ctx->slept_us);
+    ctx->slept_us = 0;
+
+    /* TODO retval */
+    conn_ct_get_connections(ctx->cnf, ct, connreq);
+
+    if (ct->conn_stats.accounting == 1)
+        print_accounting = 1;
+    else
+        print_accounting = 0;
+
+    update_draw_size(ctx, max_width - 2, ct->conn_stats.sername_max + 1,
+            ct->conn_stats.fromname_max + 1, ct->conn_stats.toname_max + 1);
+
+    /* determine how many lines we can draw for each section */
+    if (connreq->sort_conn_status) {
+        /* connected get half the screen, connecting and disconnecting
+         * both 1/4 */
+        max_connecting = (max_onscreen / 4) - 1;
+        max_connected = (max_onscreen / 4) * 2 - 1 - 2;
+        max_disconnecting = (max_onscreen / 4) - 1;
+
+        connecting = 0;
+        connected = 0;
+        disconnecting = 0;
+    } else if (connreq->sort_in_out_fwd) {
+        /* three equal parts */
+        max_incoming = (max_onscreen / 3) - 2;
+        max_forwarding = (max_onscreen / 3);
+        max_outgoing = (max_onscreen / 3) - 3;
+
+        incoming = 0;
+        forwarding = 0;
+        outgoing = 0;
+    }
+
+    /* clear screen */
+    werase(ctx->conn_win);
+
+    /* dump connections to screen */
+    if (ct->conn_array != NULL) {
+        const unsigned int array_size = ct->conn_list.len;
+        unsigned int idx = 0;
+
+        for (printed = 0; printed < max_onscreen && idx < array_size; idx++) {
+            struct vrmr_conntrack_entry *cd_ptr = ct->conn_array[idx];
+            vrmr_fatal_if_null(cd_ptr);
+
+            if (connreq->sort_conn_status) {
+                if (cd_ptr->connect_status == VRMR_CONN_CONNECTING) {
+                    if (connecting < max_connecting) {
+                        if (print_connection(ctx, ctx->conn_win, cd_ptr,
+                                    connreq, max_onscreen, connecting,
+                                    max_width - 2, print_accounting) == 1) {
+                            connecting++;
+                            printed++;
+                        }
+                    }
+                } else if (cd_ptr->connect_status == VRMR_CONN_DISCONNECTING) {
+                    if (disconnecting < max_disconnecting) {
+                        if (print_connection(ctx, ctx->conn_win, cd_ptr,
+                                    connreq, max_onscreen, disconnecting,
+                                    max_width - 2, print_accounting) == 1) {
+                            disconnecting++;
+                            printed++;
+                        }
+                    }
+                } else {
+                    if (connected < max_connected) {
+                        if (print_connection(ctx, ctx->conn_win, cd_ptr,
+                                    connreq, max_onscreen, connected,
+                                    max_width - 2, print_accounting) == 1) {
+                            connected++;
+                            printed++;
+                        }
+                    }
+                }
+
+                /* check if it usefull to continue the loop */
+                if (connecting == max_connecting &&
+                        disconnecting == max_disconnecting &&
+                        connected == max_connected) {
+                    break;
+                }
+            } else if (connreq->sort_in_out_fwd) {
+                if (cd_ptr->direction_status == VRMR_CONN_IN) {
+                    if (incoming < max_incoming) {
+                        if (print_connection(ctx, ctx->conn_win, cd_ptr,
+                                    connreq, max_onscreen, incoming,
+                                    max_width - 2, print_accounting) == 1) {
+                            incoming++;
+                            printed++;
+                        }
+                    }
+                } else if (cd_ptr->direction_status == VRMR_CONN_OUT) {
+                    if (outgoing < max_outgoing) {
+                        if (print_connection(ctx, ctx->conn_win, cd_ptr,
+                                    connreq, max_onscreen, outgoing,
+                                    max_width - 2, print_accounting) == 1) {
+                            outgoing++;
+                            printed++;
+                        }
+                    }
+                } else {
+                    if (forwarding < max_forwarding) {
+                        if (print_connection(ctx, ctx->conn_win, cd_ptr,
+                                    connreq, max_onscreen, forwarding,
+                                    max_width - 2, print_accounting) == 1) {
+                            forwarding++;
+                            printed++;
+                        }
+                    }
+                }
+
+                /* check if it usefull to continue the loop */
+                if (incoming == max_incoming && outgoing == max_outgoing &&
+                        forwarding == max_forwarding) {
+                    break;
+                }
+            } else {
+                if (print_connection(ctx, ctx->conn_win, cd_ptr, connreq,
+                            max_onscreen, printed, max_width - 2,
+                            print_accounting) == 1) {
+                    printed++;
+                }
+
+                /* check if it usefull to continue the loop */
+                if (printed == max_onscreen)
+                    break;
+            }
+        }
+    }
+
+    /* print the seperators */
+    if (connreq->sort_conn_status) {
+        int rval_x = (max_width <= 80) ? max_width - 6 : 78;
+        int rlabel_x = (max_width <= 80) ? rval_x - 12 : 64;
+        int rin_x = (max_width <= 80) ? rlabel_x - 5 : 58;
+
+        wattron(ctx->conn_win, vccnf.color_bgd_green | A_BOLD);
+        mvwprintw(ctx->conn_win, 0, 4, "%s:", gettext("Connections"));
+        mvwprintw(ctx->conn_win, 0, 20, "%s:", gettext("Total"));
+        mvwprintw(ctx->conn_win, 0, 40, "%s:", gettext("Incoming"));
+        mvwprintw(ctx->conn_win, 0, rlabel_x, "%s:", gettext("Forwarding"));
+        mvwprintw(ctx->conn_win, 1, 40, "%s:", gettext("Outgoing"));
+
+        mvwprintw(ctx->conn_win, 0, 34, "%4d", ct->conn_stats.conn_total);
+        mvwprintw(ctx->conn_win, 0, rin_x, "%4d", ct->conn_stats.conn_in);
+        mvwprintw(ctx->conn_win, 0, rval_x, "%4d", ct->conn_stats.conn_fw);
+        mvwprintw(ctx->conn_win, 1, rin_x, "%4d", ct->conn_stats.conn_out);
+
+        wattroff(ctx->conn_win, vccnf.color_bgd_green | A_BOLD);
+
+        //
+        mvwhline(ctx->conn_win, 2, 0, ACS_HLINE, max_width - 2);
+        wattron(ctx->conn_win, vccnf.color_bgd_yellow | A_BOLD);
+        mvwprintw(ctx->conn_win, 2, 3, " %s ",
+                gettext("Established Connections"));
+        mvwprintw(ctx->conn_win, 2, max_width - 11, " (%d) ",
+                ct->conn_stats.stat_estab);
+        wattroff(ctx->conn_win, vccnf.color_bgd_yellow | A_BOLD);
+
+        // print at the half of the screen
+        mvwhline(ctx->conn_win, (max_onscreen / 4) * 2, 0, ACS_HLINE,
+                max_width - 2);
+        wattron(ctx->conn_win, vccnf.color_bgd_green | A_BOLD);
+        mvwprintw(ctx->conn_win, (max_onscreen / 4) * 2, 3, " %s ",
+                gettext("Connections Initializing"));
+        mvwprintw(ctx->conn_win, (max_onscreen / 4) * 2, max_width - 11,
+                " (%d) ", ct->conn_stats.stat_connect);
+        wattroff(ctx->conn_win, vccnf.color_bgd_green | A_BOLD);
+
+        mvwhline(ctx->conn_win, (max_onscreen / 4) * 3, 0, ACS_HLINE,
+                max_width - 2);
+        wattron(ctx->conn_win, vccnf.color_bgd_red | A_BOLD);
+        mvwprintw(ctx->conn_win, (max_onscreen / 4) * 3, 3, " %s ",
+                gettext("Connections Closing"));
+        mvwprintw(ctx->conn_win, (max_onscreen / 4) * 3, max_width - 11,
+                " (%d) ", ct->conn_stats.stat_closing);
+        wattroff(ctx->conn_win, vccnf.color_bgd_red | A_BOLD);
+
+        // move the cursor a bit out of sight
+        mvwprintw(ctx->conn_win, max_onscreen - 1, max_width - 3, " ");
+    }
+
+    if (connreq->sort_in_out_fwd) {
+        int rval_x = (max_width <= 80) ? max_width - 6 : 78;
+        int rlabel_x = (max_width <= 80) ? rval_x - 12 : 64;
+        int rin_x = (max_width <= 80) ? rlabel_x - 5 : 58;
+
+        wattron(ctx->conn_win, vccnf.color_bgd_green | A_BOLD);
+        mvwprintw(ctx->conn_win, 0, 4, "%s:", gettext("Connections"));
+        mvwprintw(ctx->conn_win, 0, 20, "%s:", gettext("Total"));
+        mvwprintw(ctx->conn_win, 0, 40, "%s:", gettext("Connecting"));
+        mvwprintw(ctx->conn_win, 0, rlabel_x, "%s:", gettext("Established"));
+        mvwprintw(ctx->conn_win, 1, 40, "%s:", gettext("Disconnecting"));
+
+        mvwprintw(ctx->conn_win, 0, 34, "%4d", ct->conn_stats.conn_total);
+        mvwprintw(
+                ctx->conn_win, 0, rin_x, "%4d", ct->conn_stats.stat_connect);
+        mvwprintw(ctx->conn_win, 0, rval_x, "%4d", ct->conn_stats.stat_estab);
+        mvwprintw(
+                ctx->conn_win, 1, rin_x, "%4d", ct->conn_stats.stat_closing);
+        wattroff(ctx->conn_win, vccnf.color_bgd_green | A_BOLD);
+
+        /* */
+        mvwhline(ctx->conn_win, 2, 0, ACS_HLINE, max_width - 2);
+        wattron(ctx->conn_win, vccnf.color_bgd_yellow | A_BOLD);
+        mvwprintw(
+                ctx->conn_win, 2, 3, " %s ", gettext("Forwarded Connections"));
+        mvwprintw(
+                ctx->conn_win, 2, max_width - 11, " (%d) ", ct->conn_stats.conn_fw);
+        wattroff(ctx->conn_win, vccnf.color_bgd_yellow | A_BOLD);
+
+        /* print at the one third of the screen */
+        mvwhline(
+                ctx->conn_win, (max_onscreen / 3) + 3, 0, ACS_HLINE, max_width - 2);
+        wattron(ctx->conn_win, vccnf.color_bgd_green | A_BOLD);
+        mvwprintw(ctx->conn_win, (max_onscreen / 3) + 3, 3, " %s ",
+                gettext("Incoming Connections"));
+        mvwprintw(ctx->conn_win, (max_onscreen / 3) + 3, max_width - 11,
+                " (%d) ", ct->conn_stats.conn_in);
+        wattroff(ctx->conn_win, vccnf.color_bgd_green | A_BOLD);
+
+        mvwhline(ctx->conn_win, (max_onscreen / 3) * 2 + 2, 0, ACS_HLINE,
+                max_width - 2);
+        wattron(ctx->conn_win, vccnf.color_bgd_red | A_BOLD);
+        mvwprintw(ctx->conn_win, (max_onscreen / 3) * 2 + 2, 3, " %s ",
+                gettext("Outgoing Connections"));
+        mvwprintw(ctx->conn_win, (max_onscreen / 3) * 2 + 2, max_width - 11,
+                " (%d) ", ct->conn_stats.conn_out);
+        wattroff(ctx->conn_win, vccnf.color_bgd_red | A_BOLD);
+
+        /* move the cursor a bit out of sight */
+        mvwprintw(ctx->conn_win, max_onscreen - 1, max_width - 3, " ");
+    }
+
+    conn_ct_clear_connections(ct);
+}
+
+static int connections_enter(struct ui_view *view, struct ui_app *app)
+{
+    struct conn_view_ctx *ctx = view->ctx;
+
+    (void)app;
+    ctx->key_choices[0] = "F12";
+    ctx->key_choices[1] = "m";
+    ctx->key_choices[2] = "i";
+    ctx->key_choices[3] = "c";
+    ctx->key_choices[4] = "g";
+    ctx->key_choices[5] = "u";
+    ctx->key_choices[6] = "f";
+    ctx->key_choices[7] = "a";
+    ctx->key_choices[8] = "d";
+    ctx->key_choices[9] = "F10";
+    ctx->cmd_choices[0] = gettext("help");
+    ctx->cmd_choices[1] = gettext("manage");
+    ctx->cmd_choices[2] = gettext("in/out/fw");
+    ctx->cmd_choices[3] = gettext("connect");
+    ctx->cmd_choices[4] = gettext("grp");
+    ctx->cmd_choices[5] = gettext("unknown ip");
+    ctx->cmd_choices[6] = gettext("filter");
+    ctx->cmd_choices[7] = gettext("account");
+    ctx->cmd_choices[8] = gettext("details");
+    ctx->cmd_choices[9] = gettext("back");
+    ctx->topbar.title = gettext("Connections");
+    ctx->topbar.keys = (const char **)ctx->key_choices;
+    ctx->topbar.cmds = (const char **)ctx->cmd_choices;
+    ctx->topbar.n = 10;
+    ctx->update_interval = 1000000;
+    ctx->slept_us = 0;
+    ctx->paused = false;
+    ctx->retval = 0;
+
+    /* init filter */
+    vrmr_connreq_setup(&ctx->connreq);
+    ctx->connreq_ready = true;
+    ctx->connreq.group_conns = TRUE;
+    ctx->connreq.unknown_ip_as_net = TRUE;
+    /* sorting, relevant for grouping */
+    ctx->connreq.sort_in_out_fwd = FALSE;
+    ctx->connreq.sort_conn_status = FALSE;
+    /* drawing */
+    ctx->connreq.draw_acc_data = TRUE;
+    ctx->connreq.draw_details = TRUE;
+
+    /* dont display the cursor */
+    curs_set(0);
+    ctx->cursor_hidden = true;
+
+    ctx->ct = conn_init_ct(ctx->zones, ctx->interfaces, ctx->services);
+    vrmr_fatal_if_null(ctx->ct);
+    return 0;
+}
+
+static void connections_layout(struct ui_view *view, struct ui_app *app,
+        struct ui_rect area)
+{
+    struct conn_view_ctx *ctx = view->ctx;
+    int max_height = 0, max_width = 0, max_onscreen = 0;
+
+    (void)app;
+    (void)area;
+    getmaxyx(stdscr, max_height, max_width);
+    max_onscreen = max_height - 8;
+
+    if (ctx->have_geometry && ctx->max_height == max_height &&
+            ctx->max_width == max_width)
+        return;
+
+    connections_cleanup_window(ctx);
+    ctx->max_height = max_height;
+    ctx->max_width = max_width;
+    ctx->max_onscreen = max_onscreen;
+    ctx->have_geometry = true;
+
+    ctx->conn_win = newwin(max_height - 8, max_width - 2, 4, 1);
+    if (ctx->conn_win == NULL) {
+        ctx->retval = -1;
+        view->result = -1;
+        view->done = true;
+        return;
+    }
+    wbkgd(ctx->conn_win, vccnf.color_bgd);
+    keypad(ctx->conn_win, TRUE);
+    ctx->panel = new_panel(ctx->conn_win);
+    if (ctx->panel == NULL) {
+        ctx->retval = -1;
+        view->result = -1;
+        view->done = true;
+        return;
+    }
+
+    connections_refresh(ctx);
+}
+
+static int connections_tick(struct ui_view *view, struct ui_app *app)
+{
+    struct conn_view_ctx *ctx = view->ctx;
+
+    if (ctx->paused)
+        return 0;
+    if (ctx->slept_us < ctx->update_interval)
+        ctx->slept_us += 100000;
+    if (ctx->slept_us >= ctx->update_interval) {
+        ctx->slept_us = 0;
+        connections_refresh(ctx);
+        ui_app_mark_dirty(app);
+    }
+    return 0;
+}
+
+static void connections_draw(struct ui_view *view, struct ui_app *app)
+{
+    struct conn_view_ctx *ctx = view->ctx;
+
+    if (app->legacy_depth > 0 && ctx->conn_win != NULL &&
+            ctx->topbar.title != NULL)
+        draw_top_menu_into(app->shell.top.w, ctx->topbar.title, ctx->topbar.n,
+                (const char **)ctx->topbar.keys, ctx->topbar.n,
+                (const char **)ctx->topbar.cmds);
+}
+
+static int connections_key(struct ui_view *view, struct ui_app *app, int ch)
+{
+    struct conn_view_ctx *ctx = view->ctx;
+    bool no_sleep = false;
+
+    switch (ch) {
+        /* QUIT */
+        case 27:
+        case 'q':
+        case 'Q':
+        case KEY_F(10):
+            view->result = ctx->retval;
+            view->done = true;
+            no_sleep = true;
+            break;
+
+        case 'u':
+            if (ctx->connreq.unknown_ip_as_net == TRUE) {
+                ctx->connreq.unknown_ip_as_net = FALSE;
+            } else {
+                ctx->connreq.unknown_ip_as_net = TRUE;
+            }
+            no_sleep = true;
+            break;
+
+        case 'g':
+            if (ctx->connreq.group_conns == TRUE) {
+                ctx->connreq.group_conns = FALSE;
+            } else {
+                ctx->connreq.group_conns = TRUE;
+            }
+            no_sleep = true;
+            break;
+
+        case 'c':
+            if (ctx->connreq.sort_conn_status == TRUE) {
+                ctx->connreq.sort_conn_status = FALSE;
+            } else {
+                ctx->connreq.sort_conn_status = TRUE;
+                ctx->connreq.sort_in_out_fwd = FALSE;
+            }
+            no_sleep = true;
+            break;
+
+        case 'i':
+            if (ctx->connreq.sort_in_out_fwd == TRUE) {
+                ctx->connreq.sort_in_out_fwd = FALSE;
+            } else {
+                ctx->connreq.sort_in_out_fwd = TRUE;
+                ctx->connreq.sort_conn_status = FALSE;
+            }
+            no_sleep = true;
+            break;
+
+        case 'a':
+            if (ctx->connreq.draw_acc_data == TRUE) {
+                ctx->connreq.draw_acc_data = FALSE;
+            } else {
+                ctx->connreq.draw_acc_data = TRUE;
+            }
+            no_sleep = true;
+            break;
+
+        case 'd':
+            if (ctx->connreq.draw_details == TRUE) {
+                ctx->connreq.draw_details = FALSE;
+            } else {
+                ctx->connreq.draw_details = TRUE;
+            }
+            no_sleep = true;
+            break;
+
+        // PAUSE
+        case 'p':
+        case 32: // space
+            if (ctx->paused) {
+                status_print(status_win, "%s", "");
+                ctx->paused = false;
+            } else {
+                ctx->paused = true;
+                status_print(status_win,
+                        "*** PAUSED *** (press 'p' to continue)");
+            }
+            no_sleep = true;
+            break;
+
+        case 'f':
+        case 'F':
+        case 10:
+            if (ch != 10) {
+                filter_input_box(&ctx->connreq.filter);
+            } else {
+                vrmr_filter_cleanup(&ctx->connreq.filter);
+            }
+
+            if (ctx->connreq.filter.reg_active == TRUE) {
+                status_print(status_win,
+                        gettext("Active filter: '%s' (press 'enter' to "
+                                "clear)."),
+                        ctx->connreq.filter.str);
+                ctx->connreq.use_filter = TRUE;
+            } else if (ctx->connreq.use_filter == TRUE &&
+                       ctx->connreq.filter.reg_active == FALSE) {
+                status_print(status_win, gettext("Filter removed."));
+                ctx->connreq.use_filter = FALSE;
+            }
+            break;
+
+        /* manage / kill */
+        case 'm':
+        case 'M':
+        case 'k':
+            conn_ct_get_connections(ctx->cnf, ctx->ct, &ctx->connreq);
+            statevent(ctx->vctx, ctx->cnf, STATEVENTTYPE_CONN,
+                    &ctx->ct->conn_list, ctx->ct, &ctx->connreq, ctx->zones,
+                    ctx->blocklist, ctx->interfaces, ctx->services);
+            conn_ct_clear_connections(ctx->ct);
+            ui_app_mark_dirty(app);
+            break;
+
+        case KEY_F(12):
+        case 'h':
+        case 'H':
+        case '?':
+            print_help(":[VUURMUUR:CONNECTIONS]:");
+            break;
+
+        default:
+            break;
+    }
+
+    if (view->done)
+        return 0;
+
+    if (no_sleep) {
+        ctx->slept_us = ctx->update_interval;
+        if (!ctx->paused) {
+            connections_refresh(ctx);
+            ui_app_mark_dirty(app);
+        }
+    }
+    return 0;
+}
+
+static const struct ui_topbar *connections_topbar(struct ui_view *view)
+{
+    struct conn_view_ctx *ctx = view->ctx;
+
+    return &ctx->topbar;
+}
+
+static WINDOW *connections_focus_win(struct ui_view *view)
+{
+    struct conn_view_ctx *ctx = view->ctx;
+
+    return ctx->conn_win;
+}
+
+static void connections_destroy(struct ui_view *view)
+{
+    struct conn_view_ctx *ctx = view->ctx;
+
+    connections_cleanup(ctx);
+}
+
+static const struct ui_view_ops connections_ops = {
+    .name = "connections-section",
+    .enter = connections_enter,
+    .layout = connections_layout,
+    .draw = connections_draw,
+    .key = connections_key,
+    .tick = connections_tick,
+    .topbar = connections_topbar,
+    .focus_win = connections_focus_win,
+    .destroy = connections_destroy,
+};
+
 int connections_section(struct vrmr_ctx *vctx, struct vrmr_config *cnf,
         struct vrmr_zones *zones, struct vrmr_interfaces *interfaces,
         struct vrmr_services *services, struct vrmr_blocklist *blocklist)
 {
-    int retval = 0;
-    WINDOW *conn_win = NULL;
-    PANEL *my_panels[1];
-    int quit = 0, ch = 0;
-
-    int max_onscreen = 0, max_height = 0, max_width = 0, connecting = 0,
-        connected = 0, disconnecting = 0, max_connecting = 0, max_connected = 0,
-        max_disconnecting = 0, incoming = 0, forwarding = 0, outgoing = 0,
-        max_incoming = 0, max_forwarding = 0, max_outgoing = 0;
-
-    struct {
-        char print; /* do we print to screen this run? */
-        char sleep; /* do we sleep this run */
-        char pause; /* are we in pause mode? 0 no, 1 yes */
-    } control = {
-            0,
-            0,
-            0,
-    };
-
-    int update_interval =
-            1000000;            /* weird, in pratice this seems to be two sec */
-    int slept_so_far = 1000000; /* time slept since last update */
-
-    /* top menu */
-    const char *key_choices[] = {
-            "F12", "m", "i", "c", "g", "u", "f", "a", "d", "F10"};
-    int key_choices_n = 10;
-    const char *cmd_choices[] = {gettext("help"), gettext("manage"),
-            gettext("in/out/fw"), gettext("connect"), gettext("grp"),
-            gettext("unknown ip"), gettext("filter"), gettext("account"),
-            gettext("details"), gettext("back")};
-    int cmd_choices_n = 10;
-
-    struct conntrack *ct = NULL;
-    struct vrmr_conntrack_request connreq;
-    int printed = 0;
-    int print_accounting = 0;
-
-    /* init filter */
-    vrmr_connreq_setup(&connreq);
-    connreq.group_conns = TRUE;
-    connreq.unknown_ip_as_net = TRUE;
-    /* sorting, relevant for grouping */
-    connreq.sort_in_out_fwd = FALSE;
-    connreq.sort_conn_status = FALSE;
-    /* drawing */
-    connreq.draw_acc_data = TRUE;
-    connreq.draw_details = TRUE;
-
-    /* set up & create the logwin */
-    getmaxyx(stdscr, max_height, max_width);
-    max_onscreen = max_height - 8;
-    conn_win = newwin(max_height - 8, max_width - 2, 4, 1);
-    wbkgd(conn_win, vccnf.color_bgd);
-    my_panels[0] = new_panel(conn_win);
-    keypad(conn_win, TRUE);
-    /* make sure wgetch doesn't block the printing of the screen */
-    nodelay(conn_win, TRUE);
-    /* dont display the cursor */
-    curs_set(0);
-
-    ct = conn_init_ct(zones, interfaces, services);
-    vrmr_fatal_if_null(ct);
-
-    draw_top_menu(top_win, gettext("Connections"), key_choices_n, key_choices,
-            cmd_choices_n, cmd_choices);
-
-    /* the main loop */
-    while (quit == 0) {
-        control.sleep = 1;
-
-        if (control.pause)
-            control.print = 0;
-        else
-            control.print = 1;
-
-        /* check if we have slept long enough */
-        if (slept_so_far >= update_interval && !control.pause) {
-            vrmr_debug(LOW, "now update: slept_so_far '%d'.", slept_so_far);
-
-            /* reset the wait counter */
-            slept_so_far = 0;
-
-            /* TODO retval */
-            conn_ct_get_connections(cnf, ct, &connreq);
-
-            if (ct->conn_stats.accounting == 1)
-                print_accounting = 1;
-            else
-                print_accounting = 0;
-
-            update_draw_size(max_width - 2, ct->conn_stats.sername_max + 1,
-                    ct->conn_stats.fromname_max + 1,
-                    ct->conn_stats.toname_max + 1);
-
-            /* determine how many lines we can draw for each section */
-            if (connreq.sort_conn_status) {
-                /* connected get half the screen, connecting and disconnecting
-                 * both 1/4 */
-                max_connecting = (max_onscreen / 4) - 1;
-                max_connected = (max_onscreen / 4) * 2 - 1 - 2;
-                max_disconnecting = (max_onscreen / 4) - 1;
-
-                connecting = 0;
-                connected = 0;
-                disconnecting = 0;
-            } else if (connreq.sort_in_out_fwd) {
-                /* three equal parts */
-                max_incoming = (max_onscreen / 3) - 2;
-                max_forwarding = (max_onscreen / 3);
-                max_outgoing = (max_onscreen / 3) - 3;
-
-                incoming = 0;
-                forwarding = 0;
-                outgoing = 0;
-            }
-
-            /* clear screen */
-            if (control.print)
-                werase(conn_win);
-
-            /* dump connections to screen */
-            if (control.print && ct->conn_array != NULL) {
-                const unsigned int array_size = ct->conn_list.len;
-                unsigned int idx = 0;
-
-                for (printed = 0; printed < max_onscreen && idx < array_size;
-                        idx++) {
-                    struct vrmr_conntrack_entry *cd_ptr = ct->conn_array[idx];
-                    vrmr_fatal_if_null(cd_ptr);
-
-                    if (connreq.sort_conn_status) {
-                        if (cd_ptr->connect_status == VRMR_CONN_CONNECTING) {
-                            if (connecting < max_connecting) {
-                                if (print_connection(conn_win, cd_ptr, &connreq,
-                                            max_onscreen, connecting,
-                                            max_width - 2,
-                                            print_accounting) == 1) {
-                                    connecting++;
-                                    printed++;
-                                }
-                            }
-                        } else if (cd_ptr->connect_status ==
-                                   VRMR_CONN_DISCONNECTING) {
-                            if (disconnecting < max_disconnecting) {
-                                if (print_connection(conn_win, cd_ptr, &connreq,
-                                            max_onscreen, disconnecting,
-                                            max_width - 2,
-                                            print_accounting) == 1) {
-                                    disconnecting++;
-                                    printed++;
-                                }
-                            }
-                        } else {
-                            if (connected < max_connected) {
-                                if (print_connection(conn_win, cd_ptr, &connreq,
-                                            max_onscreen, connected,
-                                            max_width - 2,
-                                            print_accounting) == 1) {
-                                    connected++;
-                                    printed++;
-                                }
-                            }
-                        }
-
-                        /* check if it usefull to continue the loop */
-                        if (connecting == max_connecting &&
-                                disconnecting == max_disconnecting &&
-                                connected == max_connected) {
-                            break;
-                        }
-                    } else if (connreq.sort_in_out_fwd) {
-                        if (cd_ptr->direction_status == VRMR_CONN_IN) {
-                            if (incoming < max_incoming) {
-                                if (print_connection(conn_win, cd_ptr, &connreq,
-                                            max_onscreen, incoming,
-                                            max_width - 2,
-                                            print_accounting) == 1) {
-                                    incoming++;
-                                    printed++;
-                                }
-                            }
-                        } else if (cd_ptr->direction_status == VRMR_CONN_OUT) {
-                            if (outgoing < max_outgoing) {
-                                if (print_connection(conn_win, cd_ptr, &connreq,
-                                            max_onscreen, outgoing,
-                                            max_width - 2,
-                                            print_accounting) == 1) {
-                                    outgoing++;
-                                    printed++;
-                                }
-                            }
-                        } else {
-                            if (forwarding < max_forwarding) {
-                                if (print_connection(conn_win, cd_ptr, &connreq,
-                                            max_onscreen, forwarding,
-                                            max_width - 2,
-                                            print_accounting) == 1) {
-                                    forwarding++;
-                                    printed++;
-                                }
-                            }
-                        }
-
-                        /* check if it usefull to continue the loop */
-                        if (incoming == max_incoming &&
-                                outgoing == max_outgoing &&
-                                forwarding == max_forwarding) {
-                            break;
-                        }
-                    } else {
-                        if (print_connection(conn_win, cd_ptr, &connreq,
-                                    max_onscreen, printed, max_width - 2,
-                                    print_accounting) == 1) {
-                            printed++;
-                        }
-
-                        /* check if it usefull to continue the loop */
-                        if (printed == max_onscreen)
-                            break;
-                    }
-                }
-            }
-            if (control.print) {
-                /* print the seperators */
-                if (connreq.sort_conn_status) {
-                    int rval_x = (max_width <= 80) ? max_width - 6 : 78;
-                    int rlabel_x = (max_width <= 80) ? rval_x - 12 : 64;
-                    int rin_x = (max_width <= 80) ? rlabel_x - 5 : 58;
-
-                    wattron(conn_win, vccnf.color_bgd_green | A_BOLD);
-                    mvwprintw(conn_win, 0, 4, "%s:", gettext("Connections"));
-                    mvwprintw(conn_win, 0, 20, "%s:", gettext("Total"));
-                    mvwprintw(conn_win, 0, 40, "%s:", gettext("Incoming"));
-                    mvwprintw(conn_win, 0, rlabel_x, "%s:",
-                            gettext("Forwarding"));
-                    mvwprintw(conn_win, 1, 40, "%s:", gettext("Outgoing"));
-
-                    mvwprintw(
-                            conn_win, 0, 34, "%4d", ct->conn_stats.conn_total);
-                    mvwprintw(conn_win, 0, rin_x, "%4d", ct->conn_stats.conn_in);
-                    mvwprintw(
-                            conn_win, 0, rval_x, "%4d", ct->conn_stats.conn_fw);
-                    mvwprintw(conn_win, 1, rin_x, "%4d", ct->conn_stats.conn_out);
-
-                    wattroff(conn_win, vccnf.color_bgd_green | A_BOLD);
-
-                    //
-                    mvwhline(conn_win, 2, 0, ACS_HLINE, max_width - 2);
-                    wattron(conn_win, vccnf.color_bgd_yellow | A_BOLD);
-                    mvwprintw(conn_win, 2, 3, " %s ",
-                            gettext("Established Connections"));
-                    mvwprintw(conn_win, 2, max_width - 11, " (%d) ",
-                            ct->conn_stats.stat_estab);
-                    wattroff(conn_win, vccnf.color_bgd_yellow | A_BOLD);
-
-                    // print at the half of the screen
-                    mvwhline(conn_win, (max_onscreen / 4) * 2, 0, ACS_HLINE,
-                            max_width - 2);
-                    wattron(conn_win, vccnf.color_bgd_green | A_BOLD);
-                    mvwprintw(conn_win, (max_onscreen / 4) * 2, 3, " %s ",
-                            gettext("Connections Initializing"));
-                    mvwprintw(conn_win, (max_onscreen / 4) * 2, max_width - 11,
-                            " (%d) ", ct->conn_stats.stat_connect);
-                    wattroff(conn_win, vccnf.color_bgd_green | A_BOLD);
-
-                    mvwhline(conn_win, (max_onscreen / 4) * 3, 0, ACS_HLINE,
-                            max_width - 2);
-                    wattron(conn_win, vccnf.color_bgd_red | A_BOLD);
-                    mvwprintw(conn_win, (max_onscreen / 4) * 3, 3, " %s ",
-                            gettext("Connections Closing"));
-                    mvwprintw(conn_win, (max_onscreen / 4) * 3, max_width - 11,
-                            " (%d) ", ct->conn_stats.stat_closing);
-                    wattroff(conn_win, vccnf.color_bgd_red | A_BOLD);
-
-                    // move the cursor a bit out of sight
-                    mvwprintw(conn_win, max_onscreen - 1, max_width - 3, " ");
-                }
-
-                if (connreq.sort_in_out_fwd) {
-                    int rval_x = (max_width <= 80) ? max_width - 6 : 78;
-                    int rlabel_x = (max_width <= 80) ? rval_x - 12 : 64;
-                    int rin_x = (max_width <= 80) ? rlabel_x - 5 : 58;
-
-                    wattron(conn_win, vccnf.color_bgd_green | A_BOLD);
-                    mvwprintw(conn_win, 0, 4, "%s:", gettext("Connections"));
-                    mvwprintw(conn_win, 0, 20, "%s:", gettext("Total"));
-                    mvwprintw(conn_win, 0, 40, "%s:", gettext("Connecting"));
-                    mvwprintw(conn_win, 0, rlabel_x, "%s:",
-                            gettext("Established"));
-                    mvwprintw(conn_win, 1, 40, "%s:", gettext("Disconnecting"));
-
-                    mvwprintw(
-                            conn_win, 0, 34, "%4d", ct->conn_stats.conn_total);
-                    mvwprintw(conn_win, 0, rin_x, "%4d",
-                            ct->conn_stats.stat_connect);
-                    mvwprintw(conn_win, 0, rval_x, "%4d",
-                            ct->conn_stats.stat_estab);
-                    mvwprintw(conn_win, 1, rin_x, "%4d",
-                            ct->conn_stats.stat_closing);
-                    wattroff(conn_win, vccnf.color_bgd_green | A_BOLD);
-
-                    /* */
-                    mvwhline(conn_win, 2, 0, ACS_HLINE, max_width - 2);
-                    wattron(conn_win, vccnf.color_bgd_yellow | A_BOLD);
-                    mvwprintw(conn_win, 2, 3, " %s ",
-                            gettext("Forwarded Connections"));
-                    mvwprintw(conn_win, 2, max_width - 11, " (%d) ",
-                            ct->conn_stats.conn_fw);
-                    wattroff(conn_win, vccnf.color_bgd_yellow | A_BOLD);
-
-                    /* print at the one third of the screen */
-                    mvwhline(conn_win, (max_onscreen / 3) + 3, 0, ACS_HLINE,
-                            max_width - 2);
-                    wattron(conn_win, vccnf.color_bgd_green | A_BOLD);
-                    mvwprintw(conn_win, (max_onscreen / 3) + 3, 3, " %s ",
-                            gettext("Incoming Connections"));
-                    mvwprintw(conn_win, (max_onscreen / 3) + 3, max_width - 11,
-                            " (%d) ", ct->conn_stats.conn_in);
-                    wattroff(conn_win, vccnf.color_bgd_green | A_BOLD);
-
-                    mvwhline(conn_win, (max_onscreen / 3) * 2 + 2, 0, ACS_HLINE,
-                            max_width - 2);
-                    wattron(conn_win, vccnf.color_bgd_red | A_BOLD);
-                    mvwprintw(conn_win, (max_onscreen / 3) * 2 + 2, 3, " %s ",
-                            gettext("Outgoing Connections"));
-                    mvwprintw(conn_win, (max_onscreen / 3) * 2 + 2,
-                            max_width - 11, " (%d) ", ct->conn_stats.conn_out);
-                    wattroff(conn_win, vccnf.color_bgd_red | A_BOLD);
-
-                    /* move the cursor a bit out of sight */
-                    mvwprintw(conn_win, max_onscreen - 1, max_width - 3, " ");
-                }
-
-                wrefresh(conn_win);
-            }
-
-            conn_ct_clear_connections(ct);
-        }
-
-        /*
-            //////// HANDLE KEYBOARD //////////
-        */
-        ch = wgetch(conn_win);
-        switch (ch) {
-            /* QUIT */
-            case 27:
-            case 'q':
-            case 'Q':
-            case KEY_F(10):
-                quit = 1;
-                control.sleep = 0;
-                break;
-
-            case 'u':
-                if (connreq.unknown_ip_as_net == TRUE) {
-                    connreq.unknown_ip_as_net = FALSE;
-                } else {
-                    connreq.unknown_ip_as_net = TRUE;
-                }
-
-                control.sleep = 0;
-                break;
-
-            case 'g':
-                if (connreq.group_conns == TRUE) {
-                    connreq.group_conns = FALSE;
-                } else {
-                    connreq.group_conns = TRUE;
-                }
-
-                control.sleep = 0;
-                break;
-
-            case 'c':
-                if (connreq.sort_conn_status == TRUE) {
-                    connreq.sort_conn_status = FALSE;
-                } else {
-                    connreq.sort_conn_status = TRUE;
-                    connreq.sort_in_out_fwd = FALSE;
-                }
-
-                control.sleep = 0;
-                break;
-
-            case 'i':
-                if (connreq.sort_in_out_fwd == TRUE) {
-                    connreq.sort_in_out_fwd = FALSE;
-                } else {
-                    connreq.sort_in_out_fwd = TRUE;
-                    connreq.sort_conn_status = FALSE;
-                }
-
-                control.sleep = 0;
-                break;
-
-            case 'a':
-                if (connreq.draw_acc_data == TRUE) {
-                    connreq.draw_acc_data = FALSE;
-                } else {
-                    connreq.draw_acc_data = TRUE;
-                }
-
-                control.sleep = 0;
-                break;
-
-            case 'd':
-                if (connreq.draw_details == TRUE) {
-                    connreq.draw_details = FALSE;
-                } else {
-                    connreq.draw_details = TRUE;
-                }
-
-                control.sleep = 0;
-                break;
-
-            // PAUSE
-            case 'p':
-            case 32: // space
-
-                if (control.pause == 1) {
-                    status_print(status_win, "%s", "");
-                    control.pause = 0;
-                } else {
-                    control.pause = 1;
-                    status_print(status_win,
-                            "*** PAUSED *** (press 'p' to continue)");
-                }
-
-                control.sleep = 0;
-                break;
-
-            case 'f':
-            case 'F':
-            case 10:
-
-                if (ch != 10) {
-                    filter_input_box(&connreq.filter);
-                } else {
-                    vrmr_filter_cleanup(&connreq.filter);
-                }
-
-                if (connreq.filter.reg_active == TRUE) {
-                    status_print(status_win,
-                            gettext("Active filter: '%s' (press 'enter' to "
-                                    "clear)."),
-                            connreq.filter.str);
-                    connreq.use_filter = TRUE;
-                } else if (connreq.use_filter == TRUE &&
-                           connreq.filter.reg_active == FALSE) {
-                    status_print(status_win, gettext("Filter removed."));
-                    connreq.use_filter = FALSE;
-                }
-
-                break;
-
-            /* manage / kill */
-            case 'm':
-            case 'M':
-            case 'k':
-
-                conn_ct_get_connections(cnf, ct, &connreq);
-                statevent(vctx, cnf, STATEVENTTYPE_CONN, &ct->conn_list, ct,
-                        &connreq, zones, blocklist, interfaces, services);
-                conn_ct_clear_connections(ct);
-
-                draw_top_menu(top_win, gettext("Connections"), key_choices_n,
-                        key_choices, cmd_choices_n, cmd_choices);
-                break;
-
-            case KEY_F(12):
-            case 'h':
-            case 'H':
-            case '?':
-                print_help(":[VUURMUUR:CONNECTIONS]:");
-                break;
-        }
-
-        /* now sleep! */
-        if (control.sleep == 1) {
-            usleep(10000);
-            slept_so_far = slept_so_far + 10000;
-        } else {
-            slept_so_far = update_interval;
-
-            vrmr_debug(LOW,
-                    "control.sleep = 0: set slept_so_far to update_interval.");
-        }
-    }
-
-    conn_free_ct(&ct, zones);
-
-    /* filter clean up */
-    vrmr_connreq_cleanup(&connreq);
-
-    nodelay(conn_win, FALSE);
-    del_panel(my_panels[0]);
-    destroy_win(conn_win);
-    /* display the cursor again */
-    curs_set(1);
-    update_panels();
-    doupdate();
-    return (retval);
+    struct ui_app *app = ui_app_current();
+    struct conn_view_ctx ctx;
+    struct ui_view *view = NULL;
+
+    if (app == NULL || !app->initialized)
+        return (-1);
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.vctx = vctx;
+    ctx.cnf = cnf;
+    ctx.zones = zones;
+    ctx.interfaces = interfaces;
+    ctx.services = services;
+    ctx.blocklist = blocklist;
+    view = ui_view_new(&connections_ops, &ctx, UI_LAYER_MODAL);
+    (void)ui_app_modal_run(app, view);
+    connections_cleanup(&ctx);
+    return ctx.retval;
 }
 
 /* protocol numbers */

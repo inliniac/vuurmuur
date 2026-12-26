@@ -20,13 +20,63 @@
 
 #include "main.h"
 
-struct {
-    PANEL *panel[1];
+struct shadow_ifac_ {
+    char calc;
+
+    uint64_t prev_recv_bytes;
+    uint64_t prev_send_bytes;
+
+    uint32_t prev_recv_packets;
+    uint32_t prev_send_packets;
+
+    uint64_t cur_recv_bytes;
+    uint64_t cur_send_bytes;
+
+    uint32_t cur_recv_packets;
+    uint32_t cur_send_packets;
+
+    uint64_t send_host, recv_host, send_host_packets, recv_host_packets,
+            send_net, recv_net, send_net_packets, recv_net_packets;
+
+    /* for the correction of the speed */
+    struct timeval begin_tv;
+    struct timeval end_tv;
+};
+
+struct stat_section_ctx {
+    struct vrmr_config *cnf;
+    struct vrmr_interfaces *interfaces;
+    PANEL *panel;
     WINDOW *win;
+    WINDOW *sub;
     FIELD **fields;
     FORM *form;
     size_t n_fields;
-} statsec_ctx;
+    unsigned int ifac_num;
+    int height;
+    int width;
+    int starty;
+    int startx;
+    int maxy;
+    bool have_geometry;
+
+    struct vrmr_list shadow_list;
+    bool shadow_ready;
+
+    char hostname[60];
+    char kernel[256];
+    char conn_max[7];
+
+    int update_interval;
+    int slept_us;
+    int retval;
+    int (*saved_error)(int, const char *, char *, ...);
+    bool error_swapped;
+
+    struct ui_topbar topbar;
+    const char *key_choices[2];
+    const char *cmd_choices[2];
+};
 
 /*  get_sys_load
 
@@ -194,8 +244,8 @@ static int get_system_uptime(
          0: ok
         -1: error
 */
-static int status_section_init(
-        int height, int width, int starty, int startx, unsigned int ifac_num)
+static int status_section_init(struct stat_section_ctx *ctx, int height,
+        int width, int starty, int startx, unsigned int ifac_num)
 {
     int rows, cols;
     unsigned int ifac_fields = 0, ifacs = 0, ifac_start = 12;
@@ -213,125 +263,130 @@ static int status_section_init(
     }
 
     /* set the number of fields */
-    statsec_ctx.n_fields = (size_t)(16 + (6 * ifac_num));
+    ctx->n_fields = (size_t)(16 + (6 * ifac_num));
 
     /* alloc the needed memory */
-    if (!(statsec_ctx.fields = (FIELD **)calloc(
-                  statsec_ctx.n_fields + 1, sizeof(FIELD *)))) {
+    if (!(ctx->fields = (FIELD **)calloc(
+                  ctx->n_fields + 1, sizeof(FIELD *)))) {
         vrmr_error(-1, VR_ERR, gettext("calloc failed: %s"), strerror(errno));
         return (-1);
     }
 
     /* create the fields */
-    statsec_ctx.fields[0] = new_field_wrap(1, 5, 4, 13, 0, 1);
-    set_field_buffer_wrap(statsec_ctx.fields[0], 1, "ld_s");
-    statsec_ctx.fields[1] = new_field_wrap(1, 5, 4, 19, 0, 1);
-    set_field_buffer_wrap(statsec_ctx.fields[1], 1, "ld_m");
-    statsec_ctx.fields[2] = new_field_wrap(1, 5, 4, 25, 0, 1);
-    set_field_buffer_wrap(statsec_ctx.fields[2], 1, "ld_l");
+    ctx->fields[0] = new_field_wrap(1, 5, 4, 13, 0, 1);
+    set_field_buffer_wrap(ctx->fields[0], 1, "ld_s");
+    ctx->fields[1] = new_field_wrap(1, 5, 4, 19, 0, 1);
+    set_field_buffer_wrap(ctx->fields[1], 1, "ld_m");
+    ctx->fields[2] = new_field_wrap(1, 5, 4, 25, 0, 1);
+    set_field_buffer_wrap(ctx->fields[2], 1, "ld_l");
 
-    statsec_ctx.fields[3] = new_field_wrap(1, 6, 4, 43, 0, 1);
-    set_field_buffer_wrap(statsec_ctx.fields[3], 1, "mem_t");
-    statsec_ctx.fields[4] = new_field_wrap(1, 6, 4, 51, 0, 1);
-    set_field_buffer_wrap(statsec_ctx.fields[4], 1, "mem_f");
-    statsec_ctx.fields[5] = new_field_wrap(1, 6, 4, 59, 0, 1);
-    set_field_buffer_wrap(statsec_ctx.fields[5], 1, "mem_c");
-    statsec_ctx.fields[6] = new_field_wrap(1, 6, 4, 67, 0, 1);
-    set_field_buffer_wrap(statsec_ctx.fields[6], 1, "mem_b");
+    ctx->fields[3] = new_field_wrap(1, 6, 4, 43, 0, 1);
+    set_field_buffer_wrap(ctx->fields[3], 1, "mem_t");
+    ctx->fields[4] = new_field_wrap(1, 6, 4, 51, 0, 1);
+    set_field_buffer_wrap(ctx->fields[4], 1, "mem_f");
+    ctx->fields[5] = new_field_wrap(1, 6, 4, 59, 0, 1);
+    set_field_buffer_wrap(ctx->fields[5], 1, "mem_c");
+    ctx->fields[6] = new_field_wrap(1, 6, 4, 67, 0, 1);
+    set_field_buffer_wrap(ctx->fields[6], 1, "mem_b");
 
-    statsec_ctx.fields[7] = new_field_wrap(1, 4, 1, 61, 0, 1);
-    set_field_buffer_wrap(statsec_ctx.fields[7], 1, "up_d");
-    statsec_ctx.fields[8] = new_field_wrap(1, 2, 1, 66, 0, 1);
-    set_field_buffer_wrap(statsec_ctx.fields[8], 1, "uh");
-    statsec_ctx.fields[9] = new_field_wrap(1, 2, 1, 69, 0, 1);
-    set_field_buffer_wrap(statsec_ctx.fields[9], 1, "um");
-    statsec_ctx.fields[10] = new_field_wrap(1, 2, 1, 72, 0, 1);
-    set_field_buffer_wrap(statsec_ctx.fields[10], 1, "us");
+    ctx->fields[7] = new_field_wrap(1, 4, 1, 61, 0, 1);
+    set_field_buffer_wrap(ctx->fields[7], 1, "up_d");
+    ctx->fields[8] = new_field_wrap(1, 2, 1, 66, 0, 1);
+    set_field_buffer_wrap(ctx->fields[8], 1, "uh");
+    ctx->fields[9] = new_field_wrap(1, 2, 1, 69, 0, 1);
+    set_field_buffer_wrap(ctx->fields[9], 1, "um");
+    ctx->fields[10] = new_field_wrap(1, 2, 1, 72, 0, 1);
+    set_field_buffer_wrap(ctx->fields[10], 1, "us");
 
-    statsec_ctx.fields[11] = new_field_wrap(1, 6, 6, 23, 0, 1);
-    set_field_buffer_wrap(statsec_ctx.fields[11], 1, "con_t");
-    statsec_ctx.fields[12] = new_field_wrap(1, 6, 7, 23, 0, 1);
-    set_field_buffer_wrap(statsec_ctx.fields[12], 1, "con_u");
-    statsec_ctx.fields[13] = new_field_wrap(1, 6, 6, 41, 0, 1);
-    set_field_buffer_wrap(statsec_ctx.fields[13], 1, "con_o");
+    ctx->fields[11] = new_field_wrap(1, 6, 6, 23, 0, 1);
+    set_field_buffer_wrap(ctx->fields[11], 1, "con_t");
+    ctx->fields[12] = new_field_wrap(1, 6, 7, 23, 0, 1);
+    set_field_buffer_wrap(ctx->fields[12], 1, "con_u");
+    ctx->fields[13] = new_field_wrap(1, 6, 6, 41, 0, 1);
+    set_field_buffer_wrap(ctx->fields[13], 1, "con_o");
 
-    statsec_ctx.fields[14] = new_field_wrap(1, 6, 6, 59, 0, 1);
-    set_field_buffer_wrap(statsec_ctx.fields[14], 1, "con_c");
-    statsec_ctx.fields[15] = new_field_wrap(1, 6, 7, 59, 0, 1);
-    set_field_buffer_wrap(statsec_ctx.fields[15], 1, "con_m");
+    ctx->fields[14] = new_field_wrap(1, 6, 6, 59, 0, 1);
+    set_field_buffer_wrap(ctx->fields[14], 1, "con_c");
+    ctx->fields[15] = new_field_wrap(1, 6, 7, 59, 0, 1);
+    set_field_buffer_wrap(ctx->fields[15], 1, "con_m");
 
     /* create iface stats fields */
     for (ifacs = 0, ifac_fields = 16; ifacs < ifac_num; ifacs++) {
-        statsec_ctx.fields[ifac_fields] =
+        ctx->fields[ifac_fields] =
                 new_field_wrap(1, 8, (int)(ifac_start + ifacs), 13, 0, 1);
-        set_field_buffer_wrap(statsec_ctx.fields[ifac_fields], 1, "recv_s");
+        set_field_buffer_wrap(ctx->fields[ifac_fields], 1, "recv_s");
         ifac_fields++;
 
-        statsec_ctx.fields[ifac_fields] =
+        ctx->fields[ifac_fields] =
                 new_field_wrap(1, 8, (int)(ifac_start + ifacs), 22, 0, 1);
-        set_field_buffer_wrap(statsec_ctx.fields[ifac_fields], 1, "send_s");
+        set_field_buffer_wrap(ctx->fields[ifac_fields], 1, "send_s");
         ifac_fields++;
 
-        statsec_ctx.fields[ifac_fields] =
+        ctx->fields[ifac_fields] =
                 new_field_wrap(1, 10, (int)(ifac_start + ifacs), 31, 0, 1);
-        set_field_buffer_wrap(statsec_ctx.fields[ifac_fields], 1, "rcv_ti");
+        set_field_buffer_wrap(ctx->fields[ifac_fields], 1, "rcv_ti");
         ifac_fields++;
 
-        statsec_ctx.fields[ifac_fields] =
+        ctx->fields[ifac_fields] =
                 new_field_wrap(1, 10, (int)(ifac_start + ifacs), 42, 0, 1);
-        set_field_buffer_wrap(statsec_ctx.fields[ifac_fields], 1, "snd_to");
+        set_field_buffer_wrap(ctx->fields[ifac_fields], 1, "snd_to");
         ifac_fields++;
 
-        statsec_ctx.fields[ifac_fields] =
+        ctx->fields[ifac_fields] =
                 new_field_wrap(1, 10, (int)(ifac_start + ifacs), 53, 0, 1);
-        set_field_buffer_wrap(statsec_ctx.fields[ifac_fields], 1, "rcv_tf");
+        set_field_buffer_wrap(ctx->fields[ifac_fields], 1, "rcv_tf");
         ifac_fields++;
 
-        statsec_ctx.fields[ifac_fields] =
+        ctx->fields[ifac_fields] =
                 new_field_wrap(1, 10, (int)(ifac_start + ifacs), 64, 0, 1);
-        set_field_buffer_wrap(statsec_ctx.fields[ifac_fields], 1, "snd_tf");
+        set_field_buffer_wrap(ctx->fields[ifac_fields], 1, "snd_tf");
         ifac_fields++;
     }
 
     /* terminate the field array */
-    statsec_ctx.fields[statsec_ctx.n_fields] = NULL;
+    ctx->fields[ctx->n_fields] = NULL;
 
     /* create the window and the panel */
-    if (!(statsec_ctx.win = create_newwin(height, width, starty, startx,
+    if (!(ctx->win = create_newwin(height, width, starty, startx,
                   gettext("Status Section"), vccnf.color_win))) {
         vrmr_error(-1, VR_INTERR, "create_newwin() failed");
         return (-1);
     }
-    if (!(statsec_ctx.panel[0] = new_panel(statsec_ctx.win))) {
+    if (!(ctx->panel = new_panel(ctx->win))) {
         vrmr_error(-1, VR_INTERR, "new_panel() failed");
         return (-1);
     }
 
     /* field options */
-    for (i = 0; i < statsec_ctx.n_fields; i++) {
+    for (i = 0; i < ctx->n_fields; i++) {
         if (vrmr_debug_level >= LOW)
-            set_field_back(statsec_ctx.fields[i], vccnf.color_win_rev);
+            set_field_back(ctx->fields[i], vccnf.color_win_rev);
         else
-            set_field_back(statsec_ctx.fields[i], vccnf.color_win);
+            set_field_back(ctx->fields[i], vccnf.color_win);
 
-        field_opts_off(statsec_ctx.fields[i], O_AUTOSKIP);
+        field_opts_off(ctx->fields[i], O_AUTOSKIP);
         /* set status to false */
-        set_field_status(statsec_ctx.fields[i], FALSE);
+        set_field_status(ctx->fields[i], FALSE);
     }
 
     /* Create the form and post it */
-    if (!(statsec_ctx.form = new_form(statsec_ctx.fields))) {
+    if (!(ctx->form = new_form(ctx->fields))) {
         vrmr_error(-1, VR_INTERR, "new_form() failed");
         return (-1);
     }
     /* Calculate the area required for the form */
-    scale_form(statsec_ctx.form, &rows, &cols);
-    keypad(statsec_ctx.win, TRUE);
+    scale_form(ctx->form, &rows, &cols);
+    keypad(ctx->win, TRUE);
     /* Set main window and sub window */
-    set_form_win(statsec_ctx.form, statsec_ctx.win);
-    set_form_sub(statsec_ctx.form, derwin(statsec_ctx.win, rows, cols, 1, 2));
+    set_form_win(ctx->form, ctx->win);
+    ctx->sub = derwin(ctx->win, rows, cols, 1, 2);
+    if (ctx->sub == NULL) {
+        vrmr_error(-1, VR_INTERR, "derwin() failed");
+        return (-1);
+    }
+    set_form_sub(ctx->form, ctx->sub);
 
-    if (post_form(statsec_ctx.form) != E_OK) {
+    if (post_form(ctx->form) != E_OK) {
         vrmr_error(-1, VR_INTERR, "post_form() failed");
         return (-1);
     }
@@ -339,213 +394,245 @@ static int status_section_init(
     /* print the field labels */
 
     /* TRANSLATORS: max 11 chars. */
-    mvwprintw(statsec_ctx.win, 1, 2, gettext("Hostname"));
-    mvwprintw(statsec_ctx.win, 2, 2, "Kernel");
+    mvwprintw(ctx->win, 1, 2, gettext("Hostname"));
+    mvwprintw(ctx->win, 2, 2, "Kernel");
 
     /* TRANSLATORS: max 3 chars. */
-    mvwprintw(statsec_ctx.win, 1, 64, gettext("day"));
+    mvwprintw(ctx->win, 1, 64, gettext("day"));
     /* TRANSLATORS: this must be exactly the same regarding positions. */
-    mvwprintw(statsec_ctx.win, 1, 68, gettext("h  m  s"));
-    mvwprintw(statsec_ctx.win, 2, 70, ":");
-    mvwprintw(statsec_ctx.win, 2, 73, ":");
+    mvwprintw(ctx->win, 1, 68, gettext("h  m  s"));
+    mvwprintw(ctx->win, 2, 70, ":");
+    mvwprintw(ctx->win, 2, 73, ":");
     /* TRANSLATORS: max 6 chars. */
-    mvwprintw(statsec_ctx.win, 2, 55, gettext("Uptime"));
+    mvwprintw(ctx->win, 2, 55, gettext("Uptime"));
 
-    mvwprintw(statsec_ctx.win, 4, 15, "1m    5m    15m");
+    mvwprintw(ctx->win, 4, 15, "1m    5m    15m");
 
     /* TRANSLATORS: max 10 chars. */
-    mvwprintw(statsec_ctx.win, 5, 2, gettext("Load"));
+    mvwprintw(ctx->win, 5, 2, gettext("Load"));
     /* TRANSLATORS: max 5 chars. */
-    mvwprintw(statsec_ctx.win, 4, 46, gettext("Total"));
+    mvwprintw(ctx->win, 4, 46, gettext("Total"));
     /* TRANSLATORS: max 5 chars. */
-    mvwprintw(statsec_ctx.win, 4, 54, gettext("Free"));
+    mvwprintw(ctx->win, 4, 54, gettext("Free"));
     /* TRANSLATORS: max 5 chars. */
-    mvwprintw(statsec_ctx.win, 4, 62, gettext("Cache"));
+    mvwprintw(ctx->win, 4, 62, gettext("Cache"));
     /* TRANSLATORS: max 6 chars. */
-    mvwprintw(statsec_ctx.win, 4, 70, gettext("Buffer"));
+    mvwprintw(ctx->win, 4, 70, gettext("Buffer"));
     /* TRANSLATORS: max 9 chars. */
-    mvwprintw(statsec_ctx.win, 5, 34, gettext("Memory(MB)"));
+    mvwprintw(ctx->win, 5, 34, gettext("Memory(MB)"));
 
     /* TRANSLATORS: max 11 chars. */
-    mvwprintw(statsec_ctx.win, 8, 2, gettext("Connections"));
+    mvwprintw(ctx->win, 8, 2, gettext("Connections"));
 
-    mvwprintw(statsec_ctx.win, 7, 16, "Tcp");
-    mvwprintw(statsec_ctx.win, 8, 16, "Udp");
+    mvwprintw(ctx->win, 7, 16, "Tcp");
+    mvwprintw(ctx->win, 8, 16, "Udp");
 
     /* TRANSLATORS: max 7 chars. */
-    mvwprintw(statsec_ctx.win, 7, 34, gettext("Other"));
+    mvwprintw(ctx->win, 7, 34, gettext("Other"));
 
     /* TRANSLATORS: max 7 chars. */
-    mvwprintw(statsec_ctx.win, 7, 52, gettext("Current"));
+    mvwprintw(ctx->win, 7, 52, gettext("Current"));
     /* TRANSLATORS: max 7 chars. */
-    mvwprintw(statsec_ctx.win, 8, 52, gettext("Maximal"));
+    mvwprintw(ctx->win, 8, 52, gettext("Maximal"));
 
     /* TRANSLATORS: max 11 chars. */
-    mvwprintw(statsec_ctx.win, 10, 15, gettext("Speed/s"));
+    mvwprintw(ctx->win, 10, 15, gettext("Speed/s"));
     /* TRANSLATORS: max 11 chars. */
-    mvwprintw(statsec_ctx.win, 10, 33, gettext("Firewall"));
+    mvwprintw(ctx->win, 10, 33, gettext("Firewall"));
     /* TRANSLATORS: max 11 chars. */
-    mvwprintw(statsec_ctx.win, 10, 55, gettext("Forwarded"));
+    mvwprintw(ctx->win, 10, 55, gettext("Forwarded"));
 
     /* TRANSLATORS: max 11 chars. */
-    mvwprintw(statsec_ctx.win, 11, 2, gettext("Interfaces"));
+    mvwprintw(ctx->win, 11, 2, gettext("Interfaces"));
 
     /* TRANSLATORS: max 6 chars. */
-    mvwprintw(statsec_ctx.win, 11, 15, gettext("Down"));
+    mvwprintw(ctx->win, 11, 15, gettext("Down"));
     /* TRANSLATORS: max 6 chars. */
-    mvwprintw(statsec_ctx.win, 11, 24, gettext("Up"));
+    mvwprintw(ctx->win, 11, 24, gettext("Up"));
     /* TRANSLATORS: max 6 chars. */
-    mvwprintw(statsec_ctx.win, 11, 33, gettext("In"));
+    mvwprintw(ctx->win, 11, 33, gettext("In"));
     /* TRANSLATORS: max 6 chars. */
-    mvwprintw(statsec_ctx.win, 11, 44, gettext("Out"));
+    mvwprintw(ctx->win, 11, 44, gettext("Out"));
     /* TRANSLATORS: max 6 chars. */
-    mvwprintw(statsec_ctx.win, 11, 55, gettext("Recv"));
+    mvwprintw(ctx->win, 11, 55, gettext("Recv"));
     /* TRANSLATORS: max 6 chars. */
-    mvwprintw(statsec_ctx.win, 11, 66, gettext("Send"));
+    mvwprintw(ctx->win, 11, 66, gettext("Send"));
 
     /*
         DRAW THE LINES
     */
 
     /* kernel and domainname */
-    mvwvline(statsec_ctx.win, 1, 14, ACS_VLINE, 2);
-    mvwvline(statsec_ctx.win, 1, 53, ACS_VLINE, 2);
-    mvwvline(statsec_ctx.win, 1, 62, ACS_VLINE, 2);
+    mvwvline(ctx->win, 1, 14, ACS_VLINE, 2);
+    mvwvline(ctx->win, 1, 53, ACS_VLINE, 2);
+    mvwvline(ctx->win, 1, 62, ACS_VLINE, 2);
 
     /* T-pieces on top */
-    mvwaddch(statsec_ctx.win, 0, 14, ACS_TTEE);
-    mvwaddch(statsec_ctx.win, 0, 53, ACS_TTEE);
-    mvwaddch(statsec_ctx.win, 0, 62, ACS_TTEE);
+    mvwaddch(ctx->win, 0, 14, ACS_TTEE);
+    mvwaddch(ctx->win, 0, 53, ACS_TTEE);
+    mvwaddch(ctx->win, 0, 62, ACS_TTEE);
 
-    mvwhline(statsec_ctx.win, 3, 1, ACS_HLINE, 76);
-    mvwaddch(statsec_ctx.win, 3, 0, ACS_LTEE);
-    mvwaddch(statsec_ctx.win, 3, 77, ACS_RTEE);
+    mvwhline(ctx->win, 3, 1, ACS_HLINE, 76);
+    mvwaddch(ctx->win, 3, 0, ACS_LTEE);
+    mvwaddch(ctx->win, 3, 77, ACS_RTEE);
 
-    mvwaddch(statsec_ctx.win, 3, 14, ACS_PLUS);
-    mvwaddch(statsec_ctx.win, 3, 20, ACS_TTEE);
-    mvwaddch(statsec_ctx.win, 3, 26, ACS_TTEE);
-    mvwaddch(statsec_ctx.win, 3, 32, ACS_TTEE);
-    mvwaddch(statsec_ctx.win, 3, 44, ACS_TTEE);
-    mvwaddch(statsec_ctx.win, 3, 52, ACS_TTEE);
-    mvwaddch(statsec_ctx.win, 3, 53, ACS_BTEE);
-    mvwaddch(statsec_ctx.win, 3, 60, ACS_TTEE);
-    mvwaddch(statsec_ctx.win, 3, 62, ACS_BTEE);
-    mvwaddch(statsec_ctx.win, 3, 68, ACS_TTEE);
+    mvwaddch(ctx->win, 3, 14, ACS_PLUS);
+    mvwaddch(ctx->win, 3, 20, ACS_TTEE);
+    mvwaddch(ctx->win, 3, 26, ACS_TTEE);
+    mvwaddch(ctx->win, 3, 32, ACS_TTEE);
+    mvwaddch(ctx->win, 3, 44, ACS_TTEE);
+    mvwaddch(ctx->win, 3, 52, ACS_TTEE);
+    mvwaddch(ctx->win, 3, 53, ACS_BTEE);
+    mvwaddch(ctx->win, 3, 60, ACS_TTEE);
+    mvwaddch(ctx->win, 3, 62, ACS_BTEE);
+    mvwaddch(ctx->win, 3, 68, ACS_TTEE);
 
     /* load fields */
-    mvwvline(statsec_ctx.win, 4, 14, ACS_VLINE, 2);
-    mvwvline(statsec_ctx.win, 4, 20, ACS_VLINE, 2);
-    mvwvline(statsec_ctx.win, 4, 26, ACS_VLINE, 2);
-    mvwvline(statsec_ctx.win, 4, 32, ACS_VLINE, 2);
+    mvwvline(ctx->win, 4, 14, ACS_VLINE, 2);
+    mvwvline(ctx->win, 4, 20, ACS_VLINE, 2);
+    mvwvline(ctx->win, 4, 26, ACS_VLINE, 2);
+    mvwvline(ctx->win, 4, 32, ACS_VLINE, 2);
 
     /* memory */
-    mvwvline(statsec_ctx.win, 4, 44, ACS_VLINE, 2);
-    mvwvline(statsec_ctx.win, 4, 52, ACS_VLINE, 2);
-    mvwvline(statsec_ctx.win, 4, 60, ACS_VLINE, 2);
-    mvwvline(statsec_ctx.win, 4, 68, ACS_VLINE, 2);
+    mvwvline(ctx->win, 4, 44, ACS_VLINE, 2);
+    mvwvline(ctx->win, 4, 52, ACS_VLINE, 2);
+    mvwvline(ctx->win, 4, 60, ACS_VLINE, 2);
+    mvwvline(ctx->win, 4, 68, ACS_VLINE, 2);
 
-    mvwhline(statsec_ctx.win, 6, 1, ACS_HLINE, 76);
-    mvwaddch(statsec_ctx.win, 6, 0, ACS_LTEE);
-    mvwaddch(statsec_ctx.win, 6, 77, ACS_RTEE);
+    mvwhline(ctx->win, 6, 1, ACS_HLINE, 76);
+    mvwaddch(ctx->win, 6, 0, ACS_LTEE);
+    mvwaddch(ctx->win, 6, 77, ACS_RTEE);
 
-    mvwaddch(statsec_ctx.win, 6, 14, ACS_PLUS);
+    mvwaddch(ctx->win, 6, 14, ACS_PLUS);
 
-    mvwaddch(statsec_ctx.win, 6, 20, ACS_BTEE);
-    mvwaddch(statsec_ctx.win, 6, 26, ACS_BTEE);
-    mvwaddch(statsec_ctx.win, 6, 32, ACS_PLUS);
-    mvwaddch(statsec_ctx.win, 6, 44, ACS_BTEE);
-    mvwaddch(statsec_ctx.win, 6, 50, ACS_TTEE);
-    mvwaddch(statsec_ctx.win, 6, 52, ACS_BTEE);
+    mvwaddch(ctx->win, 6, 20, ACS_BTEE);
+    mvwaddch(ctx->win, 6, 26, ACS_BTEE);
+    mvwaddch(ctx->win, 6, 32, ACS_PLUS);
+    mvwaddch(ctx->win, 6, 44, ACS_BTEE);
+    mvwaddch(ctx->win, 6, 50, ACS_TTEE);
+    mvwaddch(ctx->win, 6, 52, ACS_BTEE);
 
-    mvwaddch(statsec_ctx.win, 6, 60, ACS_BTEE);
-    mvwaddch(statsec_ctx.win, 6, 68, ACS_PLUS);
+    mvwaddch(ctx->win, 6, 60, ACS_BTEE);
+    mvwaddch(ctx->win, 6, 68, ACS_PLUS);
 
     /* uptime fields */
-    mvwvline(statsec_ctx.win, 7, 14, ACS_VLINE, 2);
-    mvwvline(statsec_ctx.win, 7, 32, ACS_VLINE, 2);
-    mvwvline(statsec_ctx.win, 7, 50, ACS_VLINE, 2);
-    mvwvline(statsec_ctx.win, 7, 68, ACS_VLINE, 2);
+    mvwvline(ctx->win, 7, 14, ACS_VLINE, 2);
+    mvwvline(ctx->win, 7, 32, ACS_VLINE, 2);
+    mvwvline(ctx->win, 7, 50, ACS_VLINE, 2);
+    mvwvline(ctx->win, 7, 68, ACS_VLINE, 2);
 
     /* connection fields */
-    mvwhline(statsec_ctx.win, 9, 1, ACS_HLINE, 76);
-    mvwaddch(statsec_ctx.win, 9, 0, ACS_LTEE);
-    mvwaddch(statsec_ctx.win, 9, 77, ACS_RTEE);
+    mvwhline(ctx->win, 9, 1, ACS_HLINE, 76);
+    mvwaddch(ctx->win, 9, 0, ACS_LTEE);
+    mvwaddch(ctx->win, 9, 77, ACS_RTEE);
 
-    mvwvline(statsec_ctx.win, 10, 14, ACS_VLINE, 2);
-    mvwvline(statsec_ctx.win, 10, 32, ACS_VLINE, 2);
-    mvwvline(statsec_ctx.win, 10, 54, ACS_VLINE, 2);
-    // mvwvline(statsec_ctx.win, 10, 68, ACS_VLINE, 2);
+    mvwvline(ctx->win, 10, 14, ACS_VLINE, 2);
+    mvwvline(ctx->win, 10, 32, ACS_VLINE, 2);
+    mvwvline(ctx->win, 10, 54, ACS_VLINE, 2);
+    // mvwvline(ctx->win, 10, 68, ACS_VLINE, 2);
 
-    mvwaddch(statsec_ctx.win, 9, 14, ACS_PLUS);
-    mvwaddch(statsec_ctx.win, 9, 32, ACS_PLUS);
-    mvwaddch(statsec_ctx.win, 9, 50, ACS_BTEE);
-    mvwaddch(statsec_ctx.win, 9, 54, ACS_TTEE);
-    mvwaddch(statsec_ctx.win, 9, 68, ACS_BTEE);
+    mvwaddch(ctx->win, 9, 14, ACS_PLUS);
+    mvwaddch(ctx->win, 9, 32, ACS_PLUS);
+    mvwaddch(ctx->win, 9, 50, ACS_BTEE);
+    mvwaddch(ctx->win, 9, 54, ACS_TTEE);
+    mvwaddch(ctx->win, 9, 68, ACS_BTEE);
 
     /* interface fields */
-    mvwhline(statsec_ctx.win, (int)ifac_start, 14, ACS_HLINE, 63);
-    mvwaddch(statsec_ctx.win, (int)ifac_start, 77, ACS_RTEE);
-    mvwhline(statsec_ctx.win, (int)(ifac_start + ifac_num + 1), 1, ACS_HLINE,
+    mvwhline(ctx->win, (int)ifac_start, 14, ACS_HLINE, 63);
+    mvwaddch(ctx->win, (int)ifac_start, 77, ACS_RTEE);
+    mvwhline(ctx->win, (int)(ifac_start + ifac_num + 1), 1, ACS_HLINE,
             76);
     if (!(maxy - 4 == height))
         mvwaddch(
-                statsec_ctx.win, (int)(ifac_start + ifac_num + 1), 0, ACS_LTEE);
+                ctx->win, (int)(ifac_start + ifac_num + 1), 0, ACS_LTEE);
     if (!(maxy - 4 == height))
-        mvwaddch(statsec_ctx.win, (int)(ifac_start + ifac_num + 1), 77,
+        mvwaddch(ctx->win, (int)(ifac_start + ifac_num + 1), 77,
                 ACS_RTEE);
 
-    mvwaddch(statsec_ctx.win, (int)ifac_start, 14, ACS_LTEE);
-    // mvwaddch(statsec_ctx.win, ifac_start, 68, ACS_RTEE);
+    mvwaddch(ctx->win, (int)ifac_start, 14, ACS_LTEE);
+    // mvwaddch(ctx->win, ifac_start, 68, ACS_RTEE);
 
-    mvwaddch(statsec_ctx.win, (int)(ifac_start + ifac_num + 1), 14, ACS_BTEE);
-    // mvwaddch(statsec_ctx.win, ifac_start+ifac_num+1, 68, ACS_BTEE);
+    mvwaddch(ctx->win, (int)(ifac_start + ifac_num + 1), 14, ACS_BTEE);
+    // mvwaddch(ctx->win, ifac_start+ifac_num+1, 68, ACS_BTEE);
 
-    mvwvline(statsec_ctx.win, (int)(ifac_start + 1), 14, ACS_VLINE,
+    mvwvline(ctx->win, (int)(ifac_start + 1), 14, ACS_VLINE,
             (int)ifac_num);
 
-    mvwaddch(statsec_ctx.win, (int)ifac_start, 23, ACS_TTEE);
-    mvwvline(statsec_ctx.win, (int)(ifac_start + 1), 23, ACS_VLINE,
+    mvwaddch(ctx->win, (int)ifac_start, 23, ACS_TTEE);
+    mvwvline(ctx->win, (int)(ifac_start + 1), 23, ACS_VLINE,
             (int)ifac_num);
-    mvwaddch(statsec_ctx.win, (int)(ifac_start + ifac_num + 1), 23, ACS_BTEE);
+    mvwaddch(ctx->win, (int)(ifac_start + ifac_num + 1), 23, ACS_BTEE);
 
-    mvwaddch(statsec_ctx.win, (int)ifac_start, 32, ACS_PLUS);
-    mvwvline(statsec_ctx.win, (int)(ifac_start + 1), 32, ACS_VLINE,
+    mvwaddch(ctx->win, (int)ifac_start, 32, ACS_PLUS);
+    mvwvline(ctx->win, (int)(ifac_start + 1), 32, ACS_VLINE,
             (int)ifac_num);
-    mvwaddch(statsec_ctx.win, (int)(ifac_start + ifac_num + 1), 32, ACS_BTEE);
+    mvwaddch(ctx->win, (int)(ifac_start + ifac_num + 1), 32, ACS_BTEE);
 
-    mvwaddch(statsec_ctx.win, (int)ifac_start, 43, ACS_TTEE);
-    mvwvline(statsec_ctx.win, (int)(ifac_start + 1), 43, ACS_VLINE,
+    mvwaddch(ctx->win, (int)ifac_start, 43, ACS_TTEE);
+    mvwvline(ctx->win, (int)(ifac_start + 1), 43, ACS_VLINE,
             (int)ifac_num);
-    mvwaddch(statsec_ctx.win, (int)(ifac_start + ifac_num + 1), 43, ACS_BTEE);
+    mvwaddch(ctx->win, (int)(ifac_start + ifac_num + 1), 43, ACS_BTEE);
 
-    mvwaddch(statsec_ctx.win, (int)ifac_start, 54, ACS_PLUS);
-    mvwvline(statsec_ctx.win, (int)(ifac_start + 1), 54, ACS_VLINE,
+    mvwaddch(ctx->win, (int)ifac_start, 54, ACS_PLUS);
+    mvwvline(ctx->win, (int)(ifac_start + 1), 54, ACS_VLINE,
             (int)ifac_num);
-    mvwaddch(statsec_ctx.win, (int)(ifac_start + ifac_num + 1), 54, ACS_BTEE);
+    mvwaddch(ctx->win, (int)(ifac_start + ifac_num + 1), 54, ACS_BTEE);
 
-    mvwaddch(statsec_ctx.win, (int)ifac_start, 65, ACS_TTEE);
-    mvwvline(statsec_ctx.win, (int)(ifac_start + 1), 65, ACS_VLINE,
+    mvwaddch(ctx->win, (int)ifac_start, 65, ACS_TTEE);
+    mvwvline(ctx->win, (int)(ifac_start + 1), 65, ACS_VLINE,
             (int)ifac_num);
-    mvwaddch(statsec_ctx.win, (int)(ifac_start + ifac_num + 1), 65, ACS_BTEE);
+    mvwaddch(ctx->win, (int)(ifac_start + ifac_num + 1), 65, ACS_BTEE);
 
-    // mvwvline(statsec_ctx.win, ifac_start+1, 68, ACS_VLINE, ifac_num);
+    // mvwvline(ctx->win, ifac_start+1, 68, ACS_VLINE, ifac_num);
 
     return (0);
 }
 
-static void status_section_destroy(void)
+static void status_section_cleanup_widgets(struct stat_section_ctx *ctx)
 {
-    unpost_form(statsec_ctx.form);
-    free_form(statsec_ctx.form);
-    for (size_t i = 0; i < statsec_ctx.n_fields; i++) {
-        free_field(statsec_ctx.fields[i]);
+    if (ctx == NULL)
+        return;
+    if (ctx->form != NULL) {
+        (void)unpost_form(ctx->form);
+        (void)free_form(ctx->form);
+        ctx->form = NULL;
     }
-    free(statsec_ctx.fields);
-    del_panel(statsec_ctx.panel[0]);
-    nodelay(statsec_ctx.win, FALSE);
-    destroy_win(statsec_ctx.win);
-    update_panels();
-    doupdate();
+    if (ctx->fields != NULL) {
+        for (size_t i = 0; i < ctx->n_fields; i++) {
+            if (ctx->fields[i] != NULL)
+                (void)free_field(ctx->fields[i]);
+        }
+        free(ctx->fields);
+        ctx->fields = NULL;
+    }
+    if (ctx->sub != NULL) {
+        (void)ui_delwin(ctx->sub);
+        ctx->sub = NULL;
+    }
+    if (ctx->panel != NULL) {
+        (void)del_panel(ctx->panel);
+        ctx->panel = NULL;
+    }
+    if (ctx->win != NULL) {
+        (void)ui_delwin(ctx->win);
+        ctx->win = NULL;
+    }
+    ctx->n_fields = 0;
+}
+
+static void status_section_cleanup(struct stat_section_ctx *ctx)
+{
+    if (ctx == NULL)
+        return;
+    status_section_cleanup_widgets(ctx);
+    if (ctx->shadow_ready) {
+        vrmr_list_cleanup(&ctx->shadow_list);
+        ctx->shadow_ready = false;
+    }
+    if (ctx->error_swapped) {
+        vrprint.error = ctx->saved_error;
+        ctx->error_swapped = false;
+    }
 }
 
 static void bytes_to_string(const uint64_t bytes, char *str, size_t size)
@@ -588,466 +675,541 @@ static int status_quiet_error(
     return (0);
 }
 
-int status_section(struct vrmr_config *cnf, struct vrmr_interfaces *interfaces)
+static int status_section_refresh(
+        struct ui_view *view, struct stat_section_ctx *ctx)
 {
     FIELD *cur = NULL;
-    int quit = 0;
-    int retval = 0;
     int y = 0;
     unsigned int cur_interface = 0;
-    int (*saved_error)(int, const char *, char *, ...) = vrprint.error;
 
-    uint32_t conntrack_conn_max = 0, conntrack_conn_total = 0,
-             conntrack_conn_tcp = 0, conntrack_conn_udp = 0,
-             conntrack_conn_other = 0;
+    uint32_t conntrack_conn_total = 0, conntrack_conn_tcp = 0,
+             conntrack_conn_udp = 0, conntrack_conn_other = 0;
     uint32_t mem_total = 0, mem_free = 0, mem_cached = 0, mem_bufferd = 0;
 
-    char hostname[60] = "", load_str[6] = "", mem_str[7] = "",
-         interfacename[32] = "", upt_day[5] = "", upt_hour[3] = "",
-         upt_minute[3] = "", upt_second[3] = "", conn_max[7] = "",
-         conn_total[7] = "", conn_tcp[7] = "", conn_udp[7] = "",
-         conn_other[7] = "", recv_host[11] = "", send_host[11] = "",
-         recv_net[11] = "", send_net[11] = "", recv_speed[9] = "",
-         send_speed[9] = "";
+    char load_str[6] = "", mem_str[7] = "", interfacename[32] = "",
+         upt_day[5] = "", upt_hour[3] = "", upt_minute[3] = "",
+         upt_second[3] = "", conn_total[7] = "", conn_tcp[7] = "",
+         conn_udp[7] = "", conn_other[7] = "", recv_host[11] = "",
+         send_host[11] = "", recv_net[11] = "", send_net[11] = "",
+         recv_speed[9] = "", send_speed[9] = "";
 
-    /* uname struct, for gettig the kernel version */
-    struct utsname uts_name;
-
-    /* the byte counters */
     uint32_t recv_bytes = 0, trans_bytes = 0, delta_bytes = 0, speed_bytes = 0;
-
-    /* load */
-    float load_s = 0,   // 1 min
-            load_m = 0, // 5 min
-            load_l = 0; // 15 min
-
-    /* structure for storing byte counters per interface */
-    struct shadow_ifac_ {
-        char calc;
-
-        uint64_t prev_recv_bytes;
-        uint64_t prev_send_bytes;
-
-        uint32_t prev_recv_packets;
-        uint32_t prev_send_packets;
-
-        uint64_t cur_recv_bytes;
-        uint64_t cur_send_bytes;
-
-        uint32_t cur_recv_packets;
-        uint32_t cur_send_packets;
-
-        uint64_t send_host, recv_host, send_host_packets, recv_host_packets,
-                send_net, recv_net, send_net_packets, recv_net_packets;
-
-        /* for the correction of the speed */
-        struct timeval begin_tv;
-        struct timeval end_tv;
-    };
+    float load_s = 0, load_m = 0, load_l = 0;
 
     struct shadow_ifac_ *shadow_ptr = NULL;
     struct vrmr_interface *iface_ptr = NULL;
-
     struct vrmr_list_node *d_node = NULL;
     struct vrmr_list_node *shadow_node = NULL;
 
-    // list which will hold the structs analog to the interfaces list
-    struct vrmr_list shadow_list;
-
-    // we correct the speed with the time it takes to get all stats
     double elapse = 0;
     float correction = 0;
 
-    int update_interval =
-            1000000;            /* weird, in pratice this seems to be two sec */
-    int slept_so_far = 1000000; /* time slept since last update */
+    (void)view;
+    ctx->slept_us = 0;
 
-    /* top menu */
-    const char *key_choices[] = {"F12", "F10"};
-    int key_choices_n = 2;
-    const char *cmd_choices[] = {gettext("help"), gettext("back")};
-    int cmd_choices_n = 2;
+    vrmr_debug(LOW, "slept_us: %d, update_interval: %d.", ctx->slept_us,
+            ctx->update_interval);
 
-    // first create our shadow list
-    vrmr_list_setup(&shadow_list, free);
+    vrmr_debug(HIGH, "slept_so_far: %d -> now print.", ctx->slept_us);
 
-    for (unsigned int i = 0; i < interfaces->list.len; i++) {
-        if (!(shadow_ptr = malloc(sizeof(struct shadow_ifac_))))
-            return (-1);
-
-        shadow_ptr->calc = 1;
-
-        shadow_ptr->prev_recv_bytes = 0;
-        shadow_ptr->prev_send_bytes = 0;
-        shadow_ptr->cur_recv_bytes = 0;
-        shadow_ptr->cur_send_bytes = 0;
-
-        gettimeofday(&shadow_ptr->begin_tv, 0);
-
-        /* append to the list */
-        if (vrmr_list_append(&shadow_list, shadow_ptr) == NULL)
-            return (-1);
-    }
-
-    int maxy = getmaxy(stdscr);
-    int height = maxy - 8;
-    if (height - 13 < (int)interfaces->list.len)
-        height = maxy - 4;
-    if (height > 15 + (int)interfaces->list.len)
-        height = 15 + (int)interfaces->list.len;
-    if (status_section_init(height, 78, 4, 1, interfaces->list.len) < 0) {
-        vrmr_list_cleanup(&shadow_list);
+    /*  update the information */
+    if (get_sys_load(&load_s, &load_m, &load_l) < 0) {
+        vrmr_error(-1, VR_INTERR, "get_sys_load() failed");
         return (-1);
     }
 
-    /* make sure wgetch doesn't block */
-    nodelay(statsec_ctx.win, TRUE);
-    keypad(statsec_ctx.win, TRUE);
+    if (get_meminfo(&mem_total, &mem_free, &mem_cached, &mem_bufferd) < 0) {
+        vrmr_error(-1, VR_INTERR, "get_meminfo() failed");
+        return (-1);
+    }
+
+    if (get_system_uptime(upt_day, upt_hour, upt_minute, upt_second) < 0) {
+        vrmr_error(-1, VR_INTERR, "get_system_uptime() failed");
+        return (-1);
+    }
+
+    if (count_conntrack_conn(&conntrack_conn_total, &conntrack_conn_tcp,
+                &conntrack_conn_udp, &conntrack_conn_other) < 0) {
+        snprintf(conn_total, sizeof(conn_total), gettext("error"));
+        snprintf(conn_tcp, sizeof(conn_tcp), gettext("error"));
+        snprintf(conn_udp, sizeof(conn_udp), gettext("error"));
+        snprintf(conn_other, sizeof(conn_other), gettext("error"));
+    } else {
+        conntrack_conn_total = MIN(conntrack_conn_total, 999999);
+        conntrack_conn_tcp = MIN(conntrack_conn_tcp, 999999);
+        conntrack_conn_udp = MIN(conntrack_conn_udp, 999999);
+        conntrack_conn_other = MIN(conntrack_conn_other, 999999);
+
+        snprintf(conn_total, sizeof(conn_total), "%6u", conntrack_conn_total);
+        snprintf(conn_tcp, sizeof(conn_tcp), "%6u", conntrack_conn_tcp);
+        snprintf(conn_udp, sizeof(conn_udp), "%6u", conntrack_conn_udp);
+        snprintf(conn_other, sizeof(conn_other), "%6u", conntrack_conn_other);
+    }
+
+    /* loop trough the fields and update the information */
+    for (size_t i = 0; i < ctx->n_fields; i++) {
+        FIELD *cf = ctx->fields[i];
+
+        if (strncmp(field_buffer(cf, 1), "ld_s", 4) == 0) {
+            if (load_s > 2 && load_s < 5)
+                set_field_fore(cf, vccnf.color_win_yellow | A_BOLD);
+            else if (load_s >= 5)
+                set_field_fore(cf, vccnf.color_win_red | A_BOLD);
+            else
+                set_field_fore(cf, vccnf.color_win);
+
+            (void)snprintf(load_str, sizeof(load_str), "%2.2f", load_s);
+            set_field_buffer_wrap(cf, 0, load_str);
+        } else if (strncmp(field_buffer(cf, 1), "ld_m", 4) == 0) {
+            if (load_m > 2 && load_m < 5)
+                set_field_fore(cf, vccnf.color_win_yellow | A_BOLD);
+            else if (load_m >= 5)
+                set_field_fore(cf, vccnf.color_win_red | A_BOLD);
+            else
+                set_field_fore(cf, vccnf.color_win);
+
+            (void)snprintf(load_str, sizeof(load_str), "%2.2f", load_m);
+            set_field_buffer_wrap(cf, 0, load_str);
+        } else if (strncmp(field_buffer(cf, 1), "ld_l", 4) == 0) {
+            if (load_l > 2 && load_l < 5)
+                set_field_fore(cf, vccnf.color_win_yellow | A_BOLD);
+            else if (load_l >= 5)
+                set_field_fore(cf, vccnf.color_win_red | A_BOLD);
+            else
+                set_field_fore(cf, vccnf.color_win);
+
+            (void)snprintf(load_str, sizeof(load_str), "%2.2f", load_l);
+            set_field_buffer_wrap(cf, 0, load_str);
+        } else if (strncmp(field_buffer(cf, 1), "mem_t", 5) == 0) {
+            uint32_t mem = (uint32_t)(mem_total / 1024);
+            mem = MIN(mem, 999999UL);
+            snprintf(mem_str, sizeof(mem_str), "%6u", mem);
+            set_field_buffer_wrap(cf, 0, mem_str);
+        } else if (strncmp(field_buffer(cf, 1), "mem_f", 5) == 0) {
+            uint32_t mem = (uint32_t)(mem_free / 1024);
+            mem = MIN(mem, 999999UL);
+            snprintf(mem_str, sizeof(mem_str), "%6u", mem);
+            set_field_buffer_wrap(cf, 0, mem_str);
+        } else if (strncmp(field_buffer(cf, 1), "mem_c", 5) == 0) {
+            uint32_t mem = (uint32_t)(mem_cached / 1024);
+            mem = MIN(mem, 999999UL);
+            snprintf(mem_str, sizeof(mem_str), "%6u", mem);
+            set_field_buffer_wrap(cf, 0, mem_str);
+        } else if (strncmp(field_buffer(cf, 1), "mem_b", 5) == 0) {
+            uint32_t mem = (uint32_t)(mem_bufferd / 1024);
+            mem = MIN(mem, 999999UL);
+            snprintf(mem_str, sizeof(mem_str), "%6u", mem);
+            set_field_buffer_wrap(cf, 0, mem_str);
+        } else if (strncmp(field_buffer(cf, 1), "up_d", 4) == 0) {
+            set_field_buffer_wrap(cf, 0, upt_day);
+        } else if (strncmp(field_buffer(cf, 1), "uh", 2) == 0) {
+            set_field_buffer_wrap(cf, 0, upt_hour);
+        } else if (strncmp(field_buffer(cf, 1), "um", 2) == 0) {
+            set_field_buffer_wrap(cf, 0, upt_minute);
+        } else if (strncmp(field_buffer(cf, 1), "us", 2) == 0) {
+            set_field_buffer_wrap(cf, 0, upt_second);
+        } else if (strncmp(field_buffer(cf, 1), "con_m", 5) == 0) {
+            set_field_buffer_wrap(cf, 0, ctx->conn_max);
+        } else if (strncmp(field_buffer(cf, 1), "con_c", 5) == 0) {
+            set_field_buffer_wrap(cf, 0, conn_total);
+        } else if (strncmp(field_buffer(cf, 1), "con_t", 5) == 0) {
+            set_field_buffer_wrap(cf, 0, conn_tcp);
+        } else if (strncmp(field_buffer(cf, 1), "con_u", 5) == 0) {
+            set_field_buffer_wrap(cf, 0, conn_udp);
+        } else if (strncmp(field_buffer(cf, 1), "con_o", 5) == 0) {
+            set_field_buffer_wrap(cf, 0, conn_other);
+        }
+    }
+
+    /* print interfaces, starting at line 13 */
+    for (cur_interface = 0, y = 13, d_node = ctx->interfaces->list.top,
+        shadow_node = ctx->shadow_list.top;
+            d_node && y < ctx->height - 1 && shadow_node;
+            d_node = d_node->next, shadow_node = shadow_node->next) {
+        uint64_t tmp;
+
+        iface_ptr = d_node->data;
+        vrmr_fatal_if_null(iface_ptr);
+        shadow_ptr = shadow_node->data;
+        vrmr_fatal_if_null(shadow_ptr);
+
+        /* only show real interfaces */
+        if (iface_ptr->device_virtual == TRUE) {
+            continue;
+        }
+        /* get the counters for determining speed */
+        vrmr_get_iface_stats(iface_ptr->device, &recv_bytes, NULL, &trans_bytes,
+                NULL);
+
+        /* get the real counters from iptables */
+        vrmr_get_iface_stats_from_ipt(ctx->cnf, iface_ptr->device, "INPUT",
+                &shadow_ptr->recv_host_packets, &shadow_ptr->recv_host, &tmp,
+                &tmp);
+        vrmr_get_iface_stats_from_ipt(ctx->cnf, iface_ptr->device, "OUTPUT",
+                &tmp, &tmp, &shadow_ptr->send_host_packets,
+                &shadow_ptr->send_host);
+        vrmr_get_iface_stats_from_ipt(ctx->cnf, iface_ptr->device, "FORWARD",
+                &shadow_ptr->recv_net_packets, &shadow_ptr->recv_net,
+                &shadow_ptr->send_net_packets, &shadow_ptr->send_net);
+
+        /* RECV host/firewall */
+        bytes_to_string(shadow_ptr->recv_host, recv_host, sizeof(recv_host));
+        bytes_to_string(shadow_ptr->send_host, send_host, sizeof(send_host));
+        bytes_to_string(shadow_ptr->recv_net, recv_net, sizeof(recv_net));
+        bytes_to_string(shadow_ptr->send_net, send_net, sizeof(send_net));
+
+        /* store the number of bytes */
+        shadow_ptr->cur_recv_bytes = recv_bytes;
+        shadow_ptr->cur_send_bytes = trans_bytes;
+
+        /* get the time we needed for our run */
+        gettimeofday(&shadow_ptr->end_tv, 0);
+        elapse = (double)shadow_ptr->end_tv.tv_sec +
+                 (double)shadow_ptr->end_tv.tv_usec * 1e-6;
+        elapse -= (double)shadow_ptr->begin_tv.tv_sec +
+                  (double)shadow_ptr->begin_tv.tv_usec * 1e-6;
+        gettimeofday(&shadow_ptr->begin_tv, 0);
+
+        /* this the correction value */
+        correction = elapse;
+
+        /* this is the value to be corrected */
+        delta_bytes = (shadow_ptr->cur_recv_bytes -
+                       shadow_ptr->prev_recv_bytes);
+        /* now we correct it */
+        speed_bytes = (delta_bytes / correction);
+
+        vrmr_debug(HIGH, "bytes: %d, corrections: %f", (int)speed_bytes,
+                correction);
+
+        /* calculating the current connection speed */
+        if (iface_ptr->up == TRUE) {
+            if (shadow_ptr->calc == 1)
+                snprintf(recv_speed, sizeof(recv_speed), "calc");
+            else if ((speed_bytes / 1024) < 1)
+                snprintf(recv_speed, sizeof(recv_speed), "%5d b",
+                        (int)speed_bytes);
+            else if ((speed_bytes / 1024) >= 1024)
+                snprintf(recv_speed, sizeof(recv_speed), "%5.1f mb",
+                        (float)speed_bytes / (1024 * 1024));
+            else
+                snprintf(recv_speed, sizeof(recv_speed), "%5.1f kb",
+                        (float)speed_bytes / 1024);
+        } else {
+            snprintf(recv_speed, sizeof(recv_speed), "%5s", "-");
+        }
+
+        /* this is the value to be corrected */
+        delta_bytes = (shadow_ptr->cur_send_bytes -
+                       shadow_ptr->prev_send_bytes);
+        /* now we correct it */
+        delta_bytes = (delta_bytes / correction);
+
+        if (iface_ptr->up == TRUE) {
+            if (shadow_ptr->calc == 1)
+                snprintf(send_speed, sizeof(send_speed), "calc");
+            else if ((delta_bytes / 1024) < 1)
+                snprintf(send_speed, sizeof(send_speed), "%5d b",
+                        (int)delta_bytes);
+            else if ((delta_bytes / 1024) >= 1024)
+                snprintf(send_speed, sizeof(send_speed), "%5.1f mb",
+                        (float)delta_bytes / (1024 * 1024));
+            else
+                snprintf(send_speed, sizeof(send_speed), "%5.1f kb",
+                        (float)delta_bytes / 1024);
+        } else {
+            snprintf(send_speed, sizeof(send_speed), "%5s", "-");
+        }
+
+        /* set the fields to the form */
+        size_t i;
+        for (i = cur_interface; i < ctx->n_fields; i++) {
+            cur = ctx->fields[i];
+
+            if (strncmp(field_buffer(cur, 1), "recv_s", 6) == 0)
+                set_field_buffer_wrap(cur, 0, recv_speed);
+            else if (strncmp(field_buffer(cur, 1), "send_s", 6) == 0)
+                set_field_buffer_wrap(cur, 0, send_speed);
+
+            else if (strncmp(field_buffer(cur, 1), "rcv_ti", 6) == 0)
+                set_field_buffer_wrap(cur, 0, recv_host);
+            else if (strncmp(field_buffer(cur, 1), "snd_to", 6) == 0)
+                set_field_buffer_wrap(cur, 0, send_host);
+
+            else if (strncmp(field_buffer(cur, 1), "rcv_tf", 6) == 0)
+                set_field_buffer_wrap(cur, 0, recv_net);
+            else if (strncmp(field_buffer(cur, 1), "snd_tf", 6) == 0) {
+                set_field_buffer_wrap(cur, 0, send_net);
+                break;
+            }
+        }
+        cur_interface = i + 1;
+
+        /* draw the interface name */
+        snprintf(interfacename, sizeof(interfacename), "%s", iface_ptr->name);
+
+        if (iface_ptr->up == TRUE)
+            wattron(ctx->win, vccnf.color_win | A_BOLD);
+
+        mvwprintw(ctx->win, y, 2, "%s", interfacename);
+
+        if (iface_ptr->up == TRUE)
+            wattroff(ctx->win, vccnf.color_win | A_BOLD);
+
+        /* store the number of bytes */
+        shadow_ptr->prev_recv_bytes = recv_bytes;
+        shadow_ptr->prev_send_bytes = trans_bytes;
+
+        y++;
+
+        /*  after the first run we are no
+            longer calculating. */
+        if (shadow_ptr->calc > 0)
+            shadow_ptr->calc--;
+    }
+    return (0);
+}
+
+static int status_section_enter(struct ui_view *view, struct ui_app *app)
+{
+    struct stat_section_ctx *ctx = view->ctx;
+    struct shadow_ifac_ *shadow_ptr = NULL;
+    struct utsname uts_name;
+    uint32_t conntrack_conn_max = 0;
+
+    (void)app;
+    ctx->key_choices[0] = "F12";
+    ctx->key_choices[1] = "F10";
+    ctx->cmd_choices[0] = gettext("help");
+    ctx->cmd_choices[1] = gettext("back");
+    ctx->topbar.title = gettext("System Status");
+    ctx->topbar.keys = (const char **)ctx->key_choices;
+    ctx->topbar.cmds = (const char **)ctx->cmd_choices;
+    ctx->topbar.n = 2;
+    ctx->update_interval = 1000000;
+    ctx->slept_us = 0;
+
+    /* first create our shadow list */
+    vrmr_list_setup(&ctx->shadow_list, free);
+    ctx->shadow_ready = true;
+
+    for (unsigned int i = 0; i < ctx->interfaces->list.len; i++) {
+        shadow_ptr = malloc(sizeof(struct shadow_ifac_));
+        if (shadow_ptr == NULL) {
+            ctx->retval = -1;
+            view->result = -1;
+            view->done = true;
+            return 0;
+        }
+        memset(shadow_ptr, 0, sizeof(*shadow_ptr));
+        shadow_ptr->calc = 1;
+        gettimeofday(&shadow_ptr->begin_tv, 0);
+
+        /* append to the list */
+        if (vrmr_list_append(&ctx->shadow_list, shadow_ptr) == NULL) {
+            free(shadow_ptr);
+            ctx->retval = -1;
+            view->result = -1;
+            view->done = true;
+            return 0;
+        }
+    }
 
     /* get the hostname of the system, or set to error on failure */
-    if (gethostname(hostname, sizeof(hostname)) < 0)
-        (void)strlcpy(hostname, gettext("error"), sizeof(hostname));
-
-    mvwprintw(statsec_ctx.win, 1, 15, "%s", hostname);
+    if (gethostname(ctx->hostname, sizeof(ctx->hostname)) < 0)
+        (void)strlcpy(ctx->hostname, gettext("error"), sizeof(ctx->hostname));
 
     /* uname - get some system information */
     if (uname(&uts_name) < 0)
         vrmr_error(-1, VR_ERR, "uname() failed.");
-
-    mvwprintw(statsec_ctx.win, 2, 15, "%s %s", uts_name.sysname,
+    (void)snprintf(ctx->kernel, sizeof(ctx->kernel), "%s %s", uts_name.sysname,
             uts_name.release);
 
     /* get the maximum connections */
     if (get_conntrack_max(&conntrack_conn_max) < 0)
-        (void)snprintf(conn_max, sizeof(conn_max), gettext("error"));
+        (void)snprintf(ctx->conn_max, sizeof(ctx->conn_max), gettext("error"));
     else {
         conntrack_conn_max = MIN(conntrack_conn_max, 999999);
-        (void)snprintf(conn_max, sizeof(conn_max), "%6u", conntrack_conn_max);
+        (void)snprintf(ctx->conn_max, sizeof(ctx->conn_max), "%6u",
+                conntrack_conn_max);
     }
-
-    draw_top_menu(top_win, gettext("System Status"), key_choices_n, key_choices,
-            cmd_choices_n, cmd_choices);
-    update_panels();
-    doupdate();
 
     /* sampling failures are reflected in the displayed fallback values and
      * must not open modal error windows */
+    ctx->saved_error = vrprint.error;
     vrprint.error = status_quiet_error;
+    ctx->error_swapped = true;
+    return 0;
+}
 
-    /* the main loop */
-    while (quit == 0) {
-        vrmr_debug(LOW, "slept_so_far: %d, update_interval: %d.", slept_so_far,
-                update_interval);
+static void status_section_layout(struct ui_view *view, struct ui_app *app,
+        struct ui_rect area)
+{
+    struct stat_section_ctx *ctx = view->ctx;
+    int maxy = getmaxy(stdscr);
+    int height = maxy - 8;
+    int width = 78, starty = 4, startx = 1;
+    int max_ifaces = 0;
+    unsigned int ifac_num = (unsigned int)ctx->interfaces->list.len;
 
-        /* check if we have slept long enough */
-        if (slept_so_far >= update_interval) {
-            vrmr_debug(HIGH, "slept_so_far: %d -> now print.", slept_so_far);
+    (void)app;
+    (void)area;
 
-            slept_so_far = 0;
+    if (height - 13 < (int)ctx->interfaces->list.len)
+        height = maxy - 4;
+    if (height > 15 + (int)ctx->interfaces->list.len)
+        height = 15 + (int)ctx->interfaces->list.len;
+    (void)VrWinGetOffset(
+            -1, -1, height, width, starty, startx, &starty, &startx);
 
-            /*  update the information */
-            if (get_sys_load(&load_s, &load_m, &load_l) < 0) {
-                vrmr_error(-1, VR_INTERR, "get_sys_load() failed");
-                retval = -1;
-                goto status_end;
-            }
+    max_ifaces = height - 14;
+    if (max_ifaces < 0)
+        max_ifaces = 0;
+    if ((int)ifac_num > max_ifaces)
+        ifac_num = (unsigned int)max_ifaces;
 
-            if (get_meminfo(&mem_total, &mem_free, &mem_cached, &mem_bufferd) <
-                    0) {
-                vrmr_error(-1, VR_INTERR, "get_meminfo() failed");
-                retval = -1;
-                goto status_end;
-            }
+    if (ctx->have_geometry && ctx->maxy == maxy && ctx->height == height &&
+            ctx->width == width && ctx->starty == starty &&
+            ctx->startx == startx && ctx->ifac_num == ifac_num)
+        return;
 
-            if (get_system_uptime(upt_day, upt_hour, upt_minute, upt_second) <
-                    0) {
-                vrmr_error(-1, VR_INTERR, "get_system_uptime() failed");
-                retval = -1;
-                goto status_end;
-            }
+    status_section_cleanup_widgets(ctx);
+    ctx->maxy = maxy;
+    ctx->height = height;
+    ctx->width = width;
+    ctx->starty = starty;
+    ctx->startx = startx;
+    ctx->ifac_num = ifac_num;
+    ctx->have_geometry = true;
 
-            if (count_conntrack_conn(&conntrack_conn_total, &conntrack_conn_tcp,
-                        &conntrack_conn_udp, &conntrack_conn_other) < 0) {
-                snprintf(conn_total, sizeof(conn_total), gettext("error"));
-                snprintf(conn_tcp, sizeof(conn_tcp), gettext("error"));
-                snprintf(conn_udp, sizeof(conn_udp), gettext("error"));
-                snprintf(conn_other, sizeof(conn_other), gettext("error"));
-            } else {
-                conntrack_conn_total = MIN(conntrack_conn_total, 999999);
-                conntrack_conn_tcp = MIN(conntrack_conn_tcp, 999999);
-                conntrack_conn_udp = MIN(conntrack_conn_udp, 999999);
-                conntrack_conn_other = MIN(conntrack_conn_other, 999999);
-
-                snprintf(conn_total, sizeof(conn_total), "%6u",
-                        conntrack_conn_total);
-                snprintf(conn_tcp, sizeof(conn_tcp), "%6u", conntrack_conn_tcp);
-                snprintf(conn_udp, sizeof(conn_udp), "%6u", conntrack_conn_udp);
-                snprintf(conn_other, sizeof(conn_other), "%6u",
-                        conntrack_conn_other);
-            }
-
-            /* loop trough the fields and update the information */
-            for (size_t i = 0; i < statsec_ctx.n_fields; i++) {
-                FIELD *cf = statsec_ctx.fields[i];
-
-                if (strncmp(field_buffer(cf, 1), "ld_s", 4) == 0) {
-                    if (load_s > 2 && load_s < 5)
-                        set_field_fore(cf, vccnf.color_win_yellow | A_BOLD);
-                    else if (load_s >= 5)
-                        set_field_fore(cf, vccnf.color_win_red | A_BOLD);
-                    else
-                        set_field_fore(cf, vccnf.color_win);
-
-                    (void)snprintf(load_str, sizeof(load_str), "%2.2f", load_s);
-                    set_field_buffer_wrap(cf, 0, load_str);
-                } else if (strncmp(field_buffer(cf, 1), "ld_m", 4) == 0) {
-                    if (load_m > 2 && load_m < 5)
-                        set_field_fore(cf, vccnf.color_win_yellow | A_BOLD);
-                    else if (load_m >= 5)
-                        set_field_fore(cf, vccnf.color_win_red | A_BOLD);
-                    else
-                        set_field_fore(cf, vccnf.color_win);
-
-                    (void)snprintf(load_str, sizeof(load_str), "%2.2f", load_m);
-                    set_field_buffer_wrap(cf, 0, load_str);
-                } else if (strncmp(field_buffer(cf, 1), "ld_l", 4) == 0) {
-                    if (load_l > 2 && load_l < 5)
-                        set_field_fore(cf, vccnf.color_win_yellow | A_BOLD);
-                    else if (load_l >= 5)
-                        set_field_fore(cf, vccnf.color_win_red | A_BOLD);
-                    else
-                        set_field_fore(cf, vccnf.color_win);
-
-                    (void)snprintf(load_str, sizeof(load_str), "%2.2f", load_l);
-                    set_field_buffer_wrap(cf, 0, load_str);
-                } else if (strncmp(field_buffer(cf, 1), "mem_t", 5) == 0) {
-                    uint32_t mem = (uint32_t)(mem_total / 1024);
-                    mem = MIN(mem, 999999UL);
-                    snprintf(mem_str, sizeof(mem_str), "%6u", mem);
-                    set_field_buffer_wrap(cf, 0, mem_str);
-                } else if (strncmp(field_buffer(cf, 1), "mem_f", 5) == 0) {
-                    uint32_t mem = (uint32_t)(mem_free / 1024);
-                    mem = MIN(mem, 999999UL);
-                    snprintf(mem_str, sizeof(mem_str), "%6u", mem);
-                    set_field_buffer_wrap(cf, 0, mem_str);
-                } else if (strncmp(field_buffer(cf, 1), "mem_c", 5) == 0) {
-                    uint32_t mem = (uint32_t)(mem_cached / 1024);
-                    mem = MIN(mem, 999999UL);
-                    snprintf(mem_str, sizeof(mem_str), "%6u", mem);
-                    set_field_buffer_wrap(cf, 0, mem_str);
-                } else if (strncmp(field_buffer(cf, 1), "mem_b", 5) == 0) {
-                    uint32_t mem = (uint32_t)(mem_bufferd / 1024);
-                    mem = MIN(mem, 999999UL);
-                    snprintf(mem_str, sizeof(mem_str), "%6u", mem);
-                    set_field_buffer_wrap(cf, 0, mem_str);
-                } else if (strncmp(field_buffer(cf, 1), "up_d", 4) == 0) {
-                    set_field_buffer_wrap(cf, 0, upt_day);
-                } else if (strncmp(field_buffer(cf, 1), "uh", 2) == 0) {
-                    set_field_buffer_wrap(cf, 0, upt_hour);
-                } else if (strncmp(field_buffer(cf, 1), "um", 2) == 0) {
-                    set_field_buffer_wrap(cf, 0, upt_minute);
-                } else if (strncmp(field_buffer(cf, 1), "us", 2) == 0) {
-                    set_field_buffer_wrap(cf, 0, upt_second);
-                } else if (strncmp(field_buffer(cf, 1), "con_m", 5) == 0) {
-                    set_field_buffer_wrap(cf, 0, conn_max);
-                } else if (strncmp(field_buffer(cf, 1), "con_c", 5) == 0) {
-                    set_field_buffer_wrap(cf, 0, conn_total);
-                } else if (strncmp(field_buffer(cf, 1), "con_t", 5) == 0) {
-                    set_field_buffer_wrap(cf, 0, conn_tcp);
-                } else if (strncmp(field_buffer(cf, 1), "con_u", 5) == 0) {
-                    set_field_buffer_wrap(cf, 0, conn_udp);
-                } else if (strncmp(field_buffer(cf, 1), "con_o", 5) == 0) {
-                    set_field_buffer_wrap(cf, 0, conn_other);
-                }
-            }
-
-            /* print interfaces, starting at line 13 */
-            for (cur_interface = 0, y = 13, d_node = interfaces->list.top,
-                shadow_node = shadow_list.top;
-                    d_node && y < height - 1 && shadow_node;
-                    d_node = d_node->next, shadow_node = shadow_node->next) {
-                uint64_t tmp;
-
-                iface_ptr = d_node->data;
-                vrmr_fatal_if_null(iface_ptr);
-                shadow_ptr = shadow_node->data;
-                vrmr_fatal_if_null(shadow_ptr);
-
-                /* only show real interfaces */
-                if (iface_ptr->device_virtual == TRUE) {
-                    continue;
-                }
-                /* get the counters for determining speed */
-                vrmr_get_iface_stats(iface_ptr->device, &recv_bytes, NULL,
-                        &trans_bytes, NULL);
-
-                /* get the real counters from iptables */
-                vrmr_get_iface_stats_from_ipt(cnf, iface_ptr->device, "INPUT",
-                        &shadow_ptr->recv_host_packets, &shadow_ptr->recv_host,
-                        &tmp, &tmp);
-                vrmr_get_iface_stats_from_ipt(cnf, iface_ptr->device, "OUTPUT",
-                        &tmp, &tmp, &shadow_ptr->send_host_packets,
-                        &shadow_ptr->send_host);
-                vrmr_get_iface_stats_from_ipt(cnf, iface_ptr->device, "FORWARD",
-                        &shadow_ptr->recv_net_packets, &shadow_ptr->recv_net,
-                        &shadow_ptr->send_net_packets, &shadow_ptr->send_net);
-
-                /* RECV host/firewall */
-                bytes_to_string(
-                        shadow_ptr->recv_host, recv_host, sizeof(recv_host));
-                bytes_to_string(
-                        shadow_ptr->send_host, send_host, sizeof(send_host));
-                bytes_to_string(
-                        shadow_ptr->recv_net, recv_net, sizeof(recv_net));
-                bytes_to_string(
-                        shadow_ptr->send_net, send_net, sizeof(send_net));
-
-                /* store the number of bytes */
-                shadow_ptr->cur_recv_bytes = recv_bytes;
-                shadow_ptr->cur_send_bytes = trans_bytes;
-
-                /* get the time we needed for our run */
-                gettimeofday(&shadow_ptr->end_tv, 0);
-                elapse = (double)shadow_ptr->end_tv.tv_sec +
-                         (double)shadow_ptr->end_tv.tv_usec * 1e-6;
-                elapse -= (double)shadow_ptr->begin_tv.tv_sec +
-                          (double)shadow_ptr->begin_tv.tv_usec * 1e-6;
-                gettimeofday(&shadow_ptr->begin_tv, 0);
-
-                /* this the correction value */
-                correction = elapse;
-
-                /* this is the value to be corrected */
-                delta_bytes = (shadow_ptr->cur_recv_bytes -
-                               shadow_ptr->prev_recv_bytes);
-                /* now we correct it */
-                speed_bytes = (delta_bytes / correction);
-
-                vrmr_debug(HIGH, "bytes: %d, corrections: %f", (int)speed_bytes,
-                        correction);
-
-                /* calculating the current connection speed */
-                if (iface_ptr->up == TRUE) {
-                    if (shadow_ptr->calc == 1)
-                        snprintf(recv_speed, sizeof(recv_speed), "calc");
-                    else if ((speed_bytes / 1024) < 1)
-                        snprintf(recv_speed, sizeof(recv_speed), "%5d b",
-                                (int)speed_bytes);
-                    else if ((speed_bytes / 1024) >= 1024)
-                        snprintf(recv_speed, sizeof(recv_speed), "%5.1f mb",
-                                (float)speed_bytes / (1024 * 1024));
-                    else
-                        snprintf(recv_speed, sizeof(recv_speed), "%5.1f kb",
-                                (float)speed_bytes / 1024);
-                } else {
-                    snprintf(recv_speed, sizeof(recv_speed), "%5s", "-");
-                }
-
-                /* this is the value to be corrected */
-                delta_bytes = (shadow_ptr->cur_send_bytes -
-                               shadow_ptr->prev_send_bytes);
-                /* now we correct it */
-                delta_bytes = (delta_bytes / correction);
-
-                if (iface_ptr->up == TRUE) {
-                    if (shadow_ptr->calc == 1)
-                        snprintf(send_speed, sizeof(send_speed), "calc");
-                    else if ((delta_bytes / 1024) < 1)
-                        snprintf(send_speed, sizeof(send_speed), "%5d b",
-                                (int)delta_bytes);
-                    else if ((delta_bytes / 1024) >= 1024)
-                        snprintf(send_speed, sizeof(send_speed), "%5.1f mb",
-                                (float)delta_bytes / (1024 * 1024));
-                    else
-                        snprintf(send_speed, sizeof(send_speed), "%5.1f kb",
-                                (float)delta_bytes / 1024);
-                } else {
-                    snprintf(send_speed, sizeof(send_speed), "%5s", "-");
-                }
-
-                /* set the fields to the form */
-                size_t i;
-                for (i = cur_interface; i < statsec_ctx.n_fields; i++) {
-                    cur = statsec_ctx.fields[i];
-
-                    if (strncmp(field_buffer(cur, 1), "recv_s", 6) == 0)
-                        set_field_buffer_wrap(cur, 0, recv_speed);
-                    else if (strncmp(field_buffer(cur, 1), "send_s", 6) == 0)
-                        set_field_buffer_wrap(cur, 0, send_speed);
-
-                    else if (strncmp(field_buffer(cur, 1), "rcv_ti", 6) == 0)
-                        set_field_buffer_wrap(cur, 0, recv_host);
-                    else if (strncmp(field_buffer(cur, 1), "snd_to", 6) == 0)
-                        set_field_buffer_wrap(cur, 0, send_host);
-
-                    else if (strncmp(field_buffer(cur, 1), "rcv_tf", 6) == 0)
-                        set_field_buffer_wrap(cur, 0, recv_net);
-                    else if (strncmp(field_buffer(cur, 1), "snd_tf", 6) == 0) {
-                        set_field_buffer_wrap(cur, 0, send_net);
-                        break;
-                    }
-                }
-                cur_interface = i + 1;
-
-                /* draw the interface name */
-                snprintf(interfacename, sizeof(interfacename), "%s",
-                        iface_ptr->name);
-
-                if (iface_ptr->up == TRUE)
-                    wattron(statsec_ctx.win, vccnf.color_win | A_BOLD);
-
-                mvwprintw(statsec_ctx.win, y, 2, "%s", interfacename);
-
-                if (iface_ptr->up == TRUE)
-                    wattroff(statsec_ctx.win, vccnf.color_win | A_BOLD);
-
-                /* store the number of bytes */
-                shadow_ptr->prev_recv_bytes = recv_bytes;
-                shadow_ptr->prev_send_bytes = trans_bytes;
-
-                y++;
-
-                /*  after the first run we are no
-                    longer calculating. */
-                if (shadow_ptr->calc > 0)
-                    shadow_ptr->calc--;
-            }
-            wrefresh(statsec_ctx.win);
-        }
-
-        /* process the keyboard input */
-        int ch = wgetch(statsec_ctx.win);
-        switch (ch) {
-            /* quit */
-            case 27:
-            case 'q':
-            case 'Q':
-            case KEY_F(10):
-                quit = 1;
-                break;
-
-            case KEY_F(12):
-            case 'h':
-            case 'H':
-            case '?':
-                print_help(":[VUURMUUR:STATUS]:");
-                break;
-        }
-
-        if (quit == 0) {
-            usleep(10000);
-            slept_so_far = slept_so_far + 10000;
-            vrmr_debug(HIGH, "just slept: slept_so_far '%d'.", slept_so_far);
-        }
+    if (status_section_init(ctx, height, width, starty, startx, ifac_num) < 0) {
+        ctx->retval = -1;
+        view->result = -1;
+        view->done = true;
+        return;
     }
+    keypad(ctx->win, TRUE);
 
-status_end:
-    vrprint.error = saved_error;
+    mvwprintw(ctx->win, 1, 15, "%s", ctx->hostname);
+    mvwprintw(ctx->win, 2, 15, "%s", ctx->kernel);
 
-    /* destroy hashtables and the shadowlist */
-    vrmr_list_cleanup(&shadow_list);
+    if (status_section_refresh(view, ctx) < 0) {
+        ctx->retval = -1;
+        view->result = -1;
+        view->done = true;
+        return;
+    }
+}
 
-    /* destroy the window and form */
-    status_section_destroy();
-    return (retval);
+static int status_section_tick(struct ui_view *view, struct ui_app *app)
+{
+    struct stat_section_ctx *ctx = view->ctx;
+
+    if (ctx->slept_us < ctx->update_interval)
+        ctx->slept_us += 100000;
+    if (ctx->slept_us >= ctx->update_interval) {
+        ctx->slept_us = 0;
+        if (status_section_refresh(view, ctx) < 0) {
+            ctx->retval = -1;
+            view->result = -1;
+            view->done = true;
+        }
+        ui_app_mark_dirty(app);
+    }
+    return 0;
+}
+
+static void status_section_draw(struct ui_view *view, struct ui_app *app)
+{
+    struct stat_section_ctx *ctx = view->ctx;
+
+    if (app->legacy_depth > 0 && ctx->win != NULL && ctx->topbar.title != NULL)
+        draw_top_menu_into(app->shell.top.w, ctx->topbar.title, ctx->topbar.n,
+                (const char **)ctx->topbar.keys, ctx->topbar.n,
+                (const char **)ctx->topbar.cmds);
+}
+
+static int status_section_key(struct ui_view *view, struct ui_app *app, int ch)
+{
+    struct stat_section_ctx *ctx = view->ctx;
+
+    (void)app;
+    switch (ch) {
+        /* quit */
+        case 27:
+        case 'q':
+        case 'Q':
+        case KEY_F(10):
+            view->result = ctx->retval;
+            view->done = true;
+            break;
+
+        case KEY_F(12):
+        case 'h':
+        case 'H':
+        case '?':
+            print_help(":[VUURMUUR:STATUS]:");
+            break;
+        default:
+            break;
+    }
+    return 0;
+}
+
+static const struct ui_topbar *status_section_topbar(struct ui_view *view)
+{
+    struct stat_section_ctx *ctx = view->ctx;
+
+    return &ctx->topbar;
+}
+
+static WINDOW *status_section_focus_win(struct ui_view *view)
+{
+    struct stat_section_ctx *ctx = view->ctx;
+
+    return ctx->win;
+}
+
+static void status_section_destroy(struct ui_view *view)
+{
+    struct stat_section_ctx *ctx = view->ctx;
+
+    status_section_cleanup(ctx);
+}
+
+static const struct ui_view_ops status_section_ops = {
+    .name = "status-section",
+    .enter = status_section_enter,
+    .layout = status_section_layout,
+    .draw = status_section_draw,
+    .key = status_section_key,
+    .tick = status_section_tick,
+    .topbar = status_section_topbar,
+    .focus_win = status_section_focus_win,
+    .destroy = status_section_destroy,
+};
+
+/*  status_section
+
+    This section shows information about the system.
+
+    Returncodes:
+        0: ok
+        -1: error
+*/
+int status_section(struct vrmr_config *cnf, struct vrmr_interfaces *interfaces)
+{
+    struct ui_app *app = ui_app_current();
+    struct stat_section_ctx ctx;
+    struct ui_view *view = NULL;
+
+    if (app == NULL || !app->initialized)
+        return (-1);
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.cnf = cnf;
+    ctx.interfaces = interfaces;
+    view = ui_view_new(&status_section_ops, &ctx, UI_LAYER_MODAL);
+    (void)ui_app_modal_run(app, view);
+    status_section_cleanup(&ctx);
+    return ctx.retval;
 }

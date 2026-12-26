@@ -405,6 +405,463 @@ static int kill_connections(struct vrmr_conntrack_request *connreq,
     }
 }
 
+static void se_draw_legacy_topbar(
+        struct ui_app *app, const struct ui_topbar *tb)
+{
+    if (app != NULL && app->legacy_depth > 0 && tb != NULL &&
+            tb->title != NULL)
+        draw_top_menu_into(app->shell.top.w, tb->title, tb->n,
+                (const char **)tb->keys, tb->n, (const char **)tb->cmds);
+}
+
+static void se_win_free(struct vrmr_gui_win *win)
+{
+    if (win == NULL)
+        return;
+    if (win->p != NULL) {
+        (void)del_panel(win->p);
+        win->p = NULL;
+    }
+    if (win->w != NULL) {
+        (void)ui_delwin(win->w);
+        win->w = NULL;
+    }
+    free(win);
+}
+
+static void se_menu_free(struct vrmr_gui_menu *menu)
+{
+    size_t i = 0;
+
+    if (menu == NULL)
+        return;
+    if (menu->m != NULL) {
+        (void)unpost_menu(menu->m);
+        (void)free_menu(menu->m);
+        menu->m = NULL;
+    }
+    if (menu->dw != NULL) {
+        (void)ui_delwin(menu->dw);
+        menu->dw = NULL;
+    }
+    if (menu->i != NULL) {
+        for (i = 0; i < menu->nitems; i++) {
+            if (menu->i[i] != NULL)
+                (void)free_item(menu->i[i]);
+        }
+        free(menu->i);
+        menu->i = NULL;
+    }
+    if (menu->use_namelist == TRUE)
+        vrmr_list_cleanup(&menu->name);
+    if (menu->use_desclist == TRUE)
+        vrmr_list_cleanup(&menu->desc);
+    free(menu);
+}
+
+static void se_widgets_cleanup(
+        struct vrmr_gui_win **pwin, struct vrmr_gui_menu **pmenu)
+{
+    if (pmenu != NULL && *pmenu != NULL) {
+        se_menu_free(*pmenu);
+        *pmenu = NULL;
+    }
+    if (pwin != NULL && *pwin != NULL) {
+        se_win_free(*pwin);
+        *pwin = NULL;
+    }
+}
+
+static void se_menu_capture(
+        struct vrmr_gui_menu *menu, int *sel_index, bool *has_sel)
+{
+    if (menu == NULL || menu->m == NULL)
+        return;
+    ITEM *cur = current_item(menu->m);
+    if (cur == NULL)
+        return;
+    int idx = item_index(cur);
+    if (idx >= 0) {
+        *sel_index = idx;
+        *has_sel = true;
+    }
+}
+
+static void se_menu_restore(
+        struct vrmr_gui_menu *menu, int sel_index, bool has_sel)
+{
+    if (menu == NULL || menu->m == NULL || !has_sel || menu->i == NULL)
+        return;
+    if (sel_index < 0 || (unsigned int)sel_index >= menu->nitems)
+        return;
+    if (menu->i[sel_index] == NULL)
+        return;
+    if (!(item_opts(menu->i[sel_index]) & O_SELECTABLE))
+        return;
+    (void)set_current_item(menu->m, menu->i[sel_index]);
+}
+
+struct se_conn_menu_ctx {
+    struct vrmr_ctx *vctx;
+    struct vrmr_config *cnf;
+    struct stat_event_ctx *ctl;
+    struct conntrack *ct;
+    struct vrmr_conntrack_request *connreq;
+    struct vrmr_zones *zones;
+    struct vrmr_blocklist *blocklist;
+    struct vrmr_interfaces *interfaces;
+    struct vrmr_services *services;
+    struct stat_event_conn *con;
+
+    struct vrmr_gui_win *win;
+    struct vrmr_gui_menu *menu;
+    int menu_items;
+    int width;
+    const char *title;
+    int sel_index;
+    bool has_sel;
+    bool have_geometry;
+    int last_maxy;
+    int last_maxx;
+
+    char ungroup_conns;
+    struct conntrack *privct;
+    struct vrmr_list_node *zone_tail_before;
+
+    struct ui_topbar topbar;
+    const char *key_choices[2];
+    const char *cmd_choices[2];
+};
+
+static void se_conn_menu_cleanup(struct se_conn_menu_ctx *ctx)
+{
+    if (ctx == NULL)
+        return;
+    se_widgets_cleanup(&ctx->win, &ctx->menu);
+    if (ctx->ungroup_conns == TRUE) {
+        ctx->connreq->group_conns = TRUE;
+        conn_ct_clear_connections(ctx->privct);
+        conn_free_ct(&ctx->privct, NULL);
+        /* remove only the temporary firewall/broadcast zones this private
+         * conntrack appended; outer zones remain valid for its own hash */
+        while (ctx->zones->list.bot != ctx->zone_tail_before &&
+                ctx->zones->list.bot != NULL) {
+            struct vrmr_list_node *n = ctx->zones->list.bot;
+            struct vrmr_zone *z = n->data;
+            if (vrmr_list_remove_node(&ctx->zones->list, n) < 0)
+                break;
+            vrmr_zone_free(z);
+        }
+        ctx->ungroup_conns = FALSE;
+    }
+}
+
+static int se_conn_menu_enter(struct ui_view *view, struct ui_app *app)
+{
+    struct se_conn_menu_ctx *ctx = view->ctx;
+
+    (void)app;
+    ctx->key_choices[0] = "F12";
+    ctx->key_choices[1] = "F10";
+    ctx->cmd_choices[0] = gettext("help");
+    ctx->cmd_choices[1] = gettext("back");
+    ctx->title = gettext("Manage Connection");
+    ctx->topbar.title = ctx->title;
+    ctx->topbar.keys = (const char **)ctx->key_choices;
+    ctx->topbar.cmds = (const char **)ctx->cmd_choices;
+    ctx->topbar.n = 2;
+    ctx->menu_items = 10;
+    ctx->width = 70;
+
+    /* if needed get our own private ungrouped ct */
+    if (ctx->connreq->group_conns == TRUE) {
+        ctx->ungroup_conns = TRUE; /* we are ungrouping the list */
+        ctx->connreq->group_conns = FALSE;
+
+        ctx->zone_tail_before = ctx->zones->list.bot;
+        ctx->privct =
+                conn_init_ct(ctx->zones, ctx->interfaces, ctx->services);
+        vrmr_fatal_if_null(ctx->privct);
+
+        conn_ct_get_connections(ctx->cnf, ctx->privct, ctx->connreq);
+        ctx->ct = ctx->privct;
+    }
+    return 0;
+}
+
+static void se_conn_menu_layout(struct ui_view *view, struct ui_app *app,
+        struct ui_rect area)
+{
+    struct se_conn_menu_ctx *ctx = view->ctx;
+    struct stat_event_conn *con = ctx->con;
+    char *str = NULL;
+    int maxy = 0, maxx = 0;
+
+    (void)app;
+    (void)area;
+    getmaxyx(stdscr, maxy, maxx);
+    if (ctx->have_geometry && ctx->last_maxy == maxy &&
+            ctx->last_maxx == maxx && ctx->win != NULL && ctx->menu != NULL)
+        return;
+
+    se_menu_capture(ctx->menu, &ctx->sel_index, &ctx->has_sel);
+    se_widgets_cleanup(&ctx->win, &ctx->menu);
+    ctx->last_maxy = maxy;
+    ctx->last_maxx = maxx;
+    ctx->have_geometry = true;
+
+    /* create the window and put it in the middle of the screen */
+    ctx->win = VrNewWin(ctx->menu_items + 2, ctx->width, 0, 0, vccnf.color_win);
+    vrmr_fatal_if_null(ctx->win);
+    VrWinSetTitle(ctx->win, ctx->title);
+
+    ctx->menu = VrNewMenu(ctx->menu_items, ctx->width - 2, 1, 1,
+            ctx->menu_items, vccnf.color_win, vccnf.color_win_rev);
+    vrmr_fatal_if_null(ctx->menu);
+    VrMenuSetDescFreeFunc(ctx->menu, free);
+    VrMenuSetupNameList(ctx->menu);
+    VrMenuSetupDescList(ctx->menu);
+
+    /* setup menu items */
+    if (con->cnt == 1)
+        str = vrmr_get_string(gettext("Kill this connection"));
+    else
+        str = vrmr_get_string(gettext("Kill all %u connections with this "
+                                      "service/source/destination"),
+                con->cnt);
+    VrMenuAddItem(ctx->menu, "1", str);
+
+    str = vrmr_get_string("--- %s ---", gettext("Kill options"));
+    VrMenuAddSepItem(ctx->menu, str);
+    str = vrmr_get_string(
+            gettext("Kill all connections with source %s"), con->src_ip);
+    VrMenuAddItem(ctx->menu, "2", str);
+    str = vrmr_get_string(
+            gettext("Kill all connections with destination %s"), con->dst_ip);
+    VrMenuAddItem(ctx->menu, "3", str);
+    str = vrmr_get_string(gettext("Kill all connections of %s"), con->src_ip);
+    VrMenuAddItem(ctx->menu, "4", str);
+    str = vrmr_get_string(gettext("Kill all connections of %s"), con->dst_ip);
+    VrMenuAddItem(ctx->menu, "5", str);
+    str = vrmr_get_string("--- %s ---", gettext("BlockList options"));
+    VrMenuAddSepItem(ctx->menu, str);
+    str = vrmr_get_string(gettext("Add source %s to BlockList"), con->src_ip);
+    VrMenuAddItem(ctx->menu, "6", str);
+    str = vrmr_get_string(
+            gettext("Add destination %s to BlockList"), con->dst_ip);
+    VrMenuAddItem(ctx->menu, "7", str);
+    str = vrmr_get_string(
+            gettext("Add both source and destination to BlockList"));
+    VrMenuAddItem(ctx->menu, "8", str);
+    VrMenuConnectToWin(ctx->menu, ctx->win);
+    VrMenuPost(ctx->menu);
+    se_menu_restore(ctx->menu, ctx->sel_index, ctx->has_sel);
+}
+
+static void se_conn_menu_draw(struct ui_view *view, struct ui_app *app)
+{
+    struct se_conn_menu_ctx *ctx = view->ctx;
+
+    if (ctx->win != NULL)
+        se_draw_legacy_topbar(app, &ctx->topbar);
+}
+
+static int se_conn_menu_key(struct ui_view *view, struct ui_app *app, int ch)
+{
+    struct se_conn_menu_ctx *ctx = view->ctx;
+    struct stat_event_conn *con = ctx->con;
+
+    switch (ch) {
+        case 27:
+        case 'q':
+        case 'Q':
+        case KEY_F(10):
+            view->result = 0;
+            view->done = true;
+            break;
+
+        case 10: {
+            if (ctx->menu == NULL || ctx->menu->m == NULL)
+                break;
+            ITEM *cur = current_item(ctx->menu->m);
+            vrmr_fatal_if_null(cur);
+            int act = atoi((char *)item_name(cur));
+            switch (act) {
+                case 1: /* kill */
+                {
+                    /* check if the conntrack tool is set */
+                    if (con->cnt == 1) {
+                        if (confirm(gettext("Kill connection"),
+                                    gettext("Are you sure?"),
+                                    vccnf.color_win_note,
+                                    vccnf.color_win_note_rev | A_BOLD,
+                                    1) == 1) {
+                            const char *dip = con->orig_dst_ip[0] != '\0'
+                                    ? con->orig_dst_ip
+                                    : con->dst_ip;
+                            int dport = con->orig_dst_port
+                                    ? con->orig_dst_port
+                                    : con->dst_port;
+                            kill_connection(con->src_ip, dip, con->protocol,
+                                    con->src_port, dport);
+                        }
+                    } else {
+                        vrmr_debug(NONE,
+                                "cnt %d, src %s srcip %s dst %s dstip %s "
+                                "ser %s",
+                                con->cnt, con->src, con->src_ip, con->dst,
+                                con->dst_ip, con->ser);
+
+                        if (confirm(gettext("Kill connections"),
+                                    gettext("Are you sure?"),
+                                    vccnf.color_win_note,
+                                    vccnf.color_win_note_rev | A_BOLD,
+                                    1) == 1) {
+                            kill_connections(ctx->connreq, ctx->ct, con);
+                        }
+                    }
+                    break;
+                }
+
+                case 2: /* kill all src ip */
+                    /* check if the conntrack tool is set */
+                    if (confirm(gettext("Kill connections"),
+                                gettext("Are you sure?"),
+                                vccnf.color_win_note,
+                                vccnf.color_win_note_rev | A_BOLD, 1) == 1) {
+                        kill_connections_by_ip(ctx->ct, con->src_ip, NULL, NULL,
+                                VRMR_CONN_UNUSED);
+                    }
+                    break;
+
+                case 3: /* kill all dst ip */
+                    if (confirm(gettext("Kill connections"),
+                                gettext("Are you sure?"),
+                                vccnf.color_win_note,
+                                vccnf.color_win_note_rev | A_BOLD, 1) == 1) {
+                        kill_connections_by_ip(ctx->ct, NULL, con->dst_ip, NULL,
+                                VRMR_CONN_UNUSED);
+                    }
+                    break;
+
+                case 4:
+                    /* check if the conntrack tool is set */
+                    if (confirm(gettext("Kill connections"),
+                                gettext("Are you sure?"),
+                                vccnf.color_win_note,
+                                vccnf.color_win_note_rev | A_BOLD, 1) == 1) {
+                        kill_connections_by_ip(
+                                ctx->ct, NULL, con->src_ip, NULL,
+                                VRMR_CONN_UNUSED);
+                        kill_connections_by_ip(
+                                ctx->ct, con->src_ip, NULL, NULL,
+                                VRMR_CONN_UNUSED);
+                    }
+                    break;
+
+                case 5:
+                    /* check if the conntrack tool is set */
+                    if (confirm(gettext("Kill connections"),
+                                gettext("Are you sure?"),
+                                vccnf.color_win_note,
+                                vccnf.color_win_note_rev | A_BOLD, 1) == 1) {
+                        kill_connections_by_ip(
+                                ctx->ct, NULL, con->dst_ip, NULL,
+                                VRMR_CONN_UNUSED);
+                        kill_connections_by_ip(
+                                ctx->ct, con->dst_ip, NULL, NULL,
+                                VRMR_CONN_UNUSED);
+                    }
+                    break;
+
+                case 6:
+                    if (confirm(gettext("Add to BlockList and Apply "
+                                        "Changes"),
+                                gettext("Are you sure?"),
+                                vccnf.color_win_note,
+                                vccnf.color_win_note_rev | A_BOLD, 1) == 1) {
+                        block_and_kill(ctx->vctx, ctx->ct, ctx->zones,
+                                ctx->blocklist, ctx->interfaces, con->src_ip);
+                    }
+                    break;
+
+                case 7:
+                    if (confirm(gettext("Add to BlockList and Apply "
+                                        "Changes"),
+                                gettext("Are you sure?"),
+                                vccnf.color_win_note,
+                                vccnf.color_win_note_rev | A_BOLD, 1) == 1) {
+                        block_and_kill(ctx->vctx, ctx->ct, ctx->zones,
+                                ctx->blocklist, ctx->interfaces, con->dst_ip);
+                    }
+                    break;
+
+                case 8:
+                    if (confirm(gettext("Add to BlockList and Apply "
+                                        "Changes"),
+                                gettext("Are you sure?"),
+                                vccnf.color_win_note,
+                                vccnf.color_win_note_rev | A_BOLD, 1) == 1) {
+                        block_and_kill(ctx->vctx, ctx->ct, ctx->zones,
+                                ctx->blocklist, ctx->interfaces, con->src_ip);
+                        block_and_kill(ctx->vctx, ctx->ct, ctx->zones,
+                                ctx->blocklist, ctx->interfaces, con->dst_ip);
+                    }
+                    break;
+
+                default:
+                    break;
+            }
+            break;
+        }
+        case KEY_F(12):
+        case 'h':
+        case 'H':
+        case '?':
+            print_help(ctx->ctl->help_actions);
+            break;
+
+        default:
+            if (ctx->menu != NULL)
+                (void)VrMenuDefaultNavigation(ctx->menu, ch);
+            break;
+    }
+    (void)app;
+    return 0;
+}
+
+static const struct ui_topbar *se_conn_menu_topbar(struct ui_view *view)
+{
+    struct se_conn_menu_ctx *ctx = view->ctx;
+
+    return &ctx->topbar;
+}
+
+static WINDOW *se_conn_menu_focus_win(struct ui_view *view)
+{
+    struct se_conn_menu_ctx *ctx = view->ctx;
+
+    return ctx->win != NULL ? ctx->win->w : NULL;
+}
+
+static void se_conn_menu_destroy(struct ui_view *view)
+{
+    struct se_conn_menu_ctx *ctx = view->ctx;
+
+    se_conn_menu_cleanup(ctx);
+}
+
+static const struct ui_view_ops se_conn_menu_ops = {
+    .name = "statevent-conn-menu",
+    .enter = se_conn_menu_enter,
+    .layout = se_conn_menu_layout,
+    .draw = se_conn_menu_draw,
+    .key = se_conn_menu_key,
+    .topbar = se_conn_menu_topbar,
+    .focus_win = se_conn_menu_focus_win,
+    .destroy = se_conn_menu_destroy,
+};
+
 /*  Display the menu that allows the user to act
     on a connection.
 
@@ -416,271 +873,370 @@ static void statevent_interactivemenu_conn(struct vrmr_ctx *vctx,
         struct vrmr_interfaces *interfaces, struct vrmr_services *services,
         struct stat_event_generic *gen_ptr)
 {
-    struct vrmr_gui_win *win = NULL;
-    struct vrmr_gui_menu *menu = NULL;
-    int ch = 0;
-    int menu_items = 10;
-    const char *str = NULL;
-    const int width = 70;
-    /* top menu */
-    const char *key_choices[] = {"F12", "F10"};
-    int key_choices_n = 2;
-    const char *cmd_choices[] = {gettext("help"), gettext("back")};
-    int cmd_choices_n = 2;
-    struct stat_event_conn *con = (struct stat_event_conn *)gen_ptr;
-    struct conntrack *privct = NULL;
-    char ungroup_conns = FALSE;
-    struct vrmr_list_node *zone_tail_before = NULL;
-    const char *title = gettext("Manage Connection");
+    struct ui_app *app = ui_app_current();
+    struct se_conn_menu_ctx ctx;
+    struct ui_view *view = NULL;
 
-    /* if needed get our own private ungrouped ct */
-    if (connreq->group_conns == TRUE) {
-        ungroup_conns = TRUE; /* we are ungrouping the list */
-        connreq->group_conns = FALSE;
+    if (app == NULL || !app->initialized)
+        return;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.vctx = vctx;
+    ctx.cnf = cnf;
+    ctx.ctl = ctl;
+    ctx.ct = ct;
+    ctx.connreq = connreq;
+    ctx.zones = zones;
+    ctx.blocklist = blocklist;
+    ctx.interfaces = interfaces;
+    ctx.services = services;
+    ctx.con = (struct stat_event_conn *)gen_ptr;
+    view = ui_view_new(&se_conn_menu_ops, &ctx, UI_LAYER_MODAL);
+    (void)ui_app_modal_run(app, view);
+    se_conn_menu_cleanup(&ctx);
+}
 
-        zone_tail_before = zones->list.bot;
-        privct = conn_init_ct(zones, interfaces, services);
-        vrmr_fatal_if_null(privct);
+struct se_log_menu_ctx {
+    struct vrmr_ctx *vctx;
+    struct vrmr_config *cnf;
+    struct stat_event_ctx *ctl;
+    struct vrmr_zones *zones;
+    struct vrmr_blocklist *blocklist;
+    struct vrmr_interfaces *interfaces;
+    struct vrmr_services *services;
+    struct stat_event_log *log;
 
-        conn_ct_get_connections(cnf, privct, connreq);
-        ct = privct;
+    struct vrmr_gui_win *win;
+    struct vrmr_gui_menu *menu;
+    int action;
+    int menu_items;
+    int width;
+    const char *title;
+    int sel_index;
+    bool has_sel;
+    bool have_geometry;
+    int last_maxy;
+    int last_maxx;
+
+    struct conntrack *ctr;
+    struct vrmr_conntrack_request connreq;
+    bool connreq_ready;
+    bool busy_shown;
+
+    struct ui_topbar topbar;
+    const char *key_choices[2];
+    const char *cmd_choices[2];
+};
+
+static void se_log_menu_cleanup(struct se_log_menu_ctx *ctx)
+{
+    if (ctx == NULL)
+        return;
+    se_widgets_cleanup(&ctx->win, &ctx->menu);
+    if (ctx->connreq_ready) {
+        vrmr_connreq_cleanup(&ctx->connreq);
+        ctx->connreq_ready = false;
     }
-
-    /* create the window and put it in the middle of the screen */
-    win = VrNewWin(menu_items + 2, width, 0, 0, vccnf.color_win);
-    vrmr_fatal_if_null(win);
-    VrWinSetTitle(win, title);
-
-    menu = VrNewMenu(menu_items, width - 2, 1, 1, menu_items, vccnf.color_win,
-            vccnf.color_win_rev);
-    vrmr_fatal_if_null(menu);
-    VrMenuSetDescFreeFunc(menu, free);
-    VrMenuSetupNameList(menu);
-    VrMenuSetupDescList(menu);
-
-    /* setup menu items */
-    if (con->cnt == 1)
-        str = vrmr_get_string(gettext("Kill this connection"));
-    else
-        str = vrmr_get_string(gettext("Kill all %u connections with this "
-                                      "service/source/destination"),
-                con->cnt);
-    VrMenuAddItem(menu, "1", str);
-
-    str = vrmr_get_string("--- %s ---", gettext("Kill options"));
-    VrMenuAddSepItem(menu, str);
-    str = vrmr_get_string(
-            gettext("Kill all connections with source %s"), con->src_ip);
-    VrMenuAddItem(menu, "2", str);
-    str = vrmr_get_string(
-            gettext("Kill all connections with destination %s"), con->dst_ip);
-    VrMenuAddItem(menu, "3", str);
-    str = vrmr_get_string(gettext("Kill all connections of %s"), con->src_ip);
-    VrMenuAddItem(menu, "4", str);
-    str = vrmr_get_string(gettext("Kill all connections of %s"), con->dst_ip);
-    VrMenuAddItem(menu, "5", str);
-    str = vrmr_get_string("--- %s ---", gettext("BlockList options"));
-    VrMenuAddSepItem(menu, str);
-    str = vrmr_get_string(gettext("Add source %s to BlockList"), con->src_ip);
-    VrMenuAddItem(menu, "6", str);
-    str = vrmr_get_string(
-            gettext("Add destination %s to BlockList"), con->dst_ip);
-    VrMenuAddItem(menu, "7", str);
-    str = vrmr_get_string(
-            gettext("Add both source and destination to BlockList"));
-    VrMenuAddItem(menu, "8", str);
-    VrMenuConnectToWin(menu, win);
-    VrMenuPost(menu);
-
-    draw_top_menu(top_win, title, key_choices_n, key_choices, cmd_choices_n,
-            cmd_choices);
-    update_panels();
-    doupdate();
-
-    /* user input */
-    char quit = FALSE;
-    while (quit == FALSE) {
-        ch = VrWinGetch(win);
-
-        switch (ch) {
-            case 27:
-            case 'q':
-            case 'Q':
-            case KEY_F(10):
-                quit = TRUE;
-                break;
-
-            case 10: {
-                ITEM *cur = current_item(menu->m);
-                vrmr_fatal_if_null(cur);
-                int act = atoi((char *)item_name(cur));
-                switch (act) {
-                    case 1: /* kill */
-                    {
-                        /* check if the conntrack tool is set */
-                        if (con->cnt == 1) {
-                            if (confirm(gettext("Kill connection"),
-                                        gettext("Are you sure?"),
-                                        vccnf.color_win_note,
-                                        vccnf.color_win_note_rev | A_BOLD,
-                                        1) == 1) {
-                                const char *dip =
-                                        con->orig_dst_ip[0] != '\0'
-                                        ? con->orig_dst_ip
-                                        : con->dst_ip;
-                                int dport = con->orig_dst_port
-                                        ? con->orig_dst_port
-                                        : con->dst_port;
-                                kill_connection(con->src_ip, dip,
-                                        con->protocol, con->src_port, dport);
-                            }
-                        } else {
-                            vrmr_debug(NONE,
-                                    "cnt %d, src %s srcip %s dst %s dstip %s "
-                                    "ser %s",
-                                    con->cnt, con->src, con->src_ip, con->dst,
-                                    con->dst_ip, con->ser);
-
-                            if (confirm(gettext("Kill connections"),
-                                        gettext("Are you sure?"),
-                                        vccnf.color_win_note,
-                                        vccnf.color_win_note_rev | A_BOLD,
-                                        1) == 1) {
-                                kill_connections(connreq, ct, con);
-                            }
-                        }
-                        break;
-                    }
-
-                    case 2: /* kill all src ip */
-                        /* check if the conntrack tool is set */
-                        if (confirm(gettext("Kill connections"),
-                                    gettext("Are you sure?"),
-                                    vccnf.color_win_note,
-                                    vccnf.color_win_note_rev | A_BOLD,
-                                    1) == 1) {
-                            kill_connections_by_ip(ct, con->src_ip, NULL, NULL,
-                                    VRMR_CONN_UNUSED);
-                        }
-                        break;
-
-                    case 3: /* kill all dst ip */
-                        if (confirm(gettext("Kill connections"),
-                                    gettext("Are you sure?"),
-                                    vccnf.color_win_note,
-                                    vccnf.color_win_note_rev | A_BOLD,
-                                    1) == 1) {
-                            kill_connections_by_ip(ct, NULL, con->dst_ip, NULL,
-                                    VRMR_CONN_UNUSED);
-                        }
-                        break;
-
-                    case 4:
-                        /* check if the conntrack tool is set */
-                        if (confirm(gettext("Kill connections"),
-                                    gettext("Are you sure?"),
-                                    vccnf.color_win_note,
-                                    vccnf.color_win_note_rev | A_BOLD,
-                                    1) == 1) {
-                            kill_connections_by_ip(ct, NULL, con->src_ip, NULL,
-                                    VRMR_CONN_UNUSED);
-                            kill_connections_by_ip(ct, con->src_ip, NULL, NULL,
-                                    VRMR_CONN_UNUSED);
-                        }
-                        break;
-
-                    case 5:
-                        /* check if the conntrack tool is set */
-                        if (confirm(gettext("Kill connections"),
-                                    gettext("Are you sure?"),
-                                    vccnf.color_win_note,
-                                    vccnf.color_win_note_rev | A_BOLD,
-                                    1) == 1) {
-                            kill_connections_by_ip(ct, NULL, con->dst_ip, NULL,
-                                    VRMR_CONN_UNUSED);
-                            kill_connections_by_ip(ct, con->dst_ip, NULL, NULL,
-                                    VRMR_CONN_UNUSED);
-                        }
-                        break;
-
-                    case 6:
-                        if (confirm(gettext("Add to BlockList and Apply "
-                                            "Changes"),
-                                    gettext("Are you sure?"),
-                                    vccnf.color_win_note,
-                                    vccnf.color_win_note_rev | A_BOLD,
-                                    1) == 1) {
-                            block_and_kill(vctx, ct, zones, blocklist,
-                                    interfaces, con->src_ip);
-                        }
-                        break;
-
-                    case 7:
-                        if (confirm(gettext("Add to BlockList and Apply "
-                                            "Changes"),
-                                    gettext("Are you sure?"),
-                                    vccnf.color_win_note,
-                                    vccnf.color_win_note_rev | A_BOLD,
-                                    1) == 1) {
-                            block_and_kill(vctx, ct, zones, blocklist,
-                                    interfaces, con->dst_ip);
-                        }
-                        break;
-
-                    case 8:
-                        if (confirm(gettext("Add to BlockList and Apply "
-                                            "Changes"),
-                                    gettext("Are you sure?"),
-                                    vccnf.color_win_note,
-                                    vccnf.color_win_note_rev | A_BOLD,
-                                    1) == 1) {
-                            block_and_kill(vctx, ct, zones, blocklist,
-                                    interfaces, con->src_ip);
-                            block_and_kill(vctx, ct, zones, blocklist,
-                                    interfaces, con->dst_ip);
-                        }
-                        break;
-
-                    default:
-                        break;
-                }
-                break;
-            }
-            case KEY_F(12):
-            case 'h':
-            case 'H':
-            case '?':
-                print_help(ctl->help_actions);
-                break;
-
-            default:
-                (void)VrMenuDefaultNavigation(menu, ch);
-                break;
-        }
+    if (ctx->ctr != NULL) {
+        conn_ct_clear_connections(ctx->ctr);
+        conn_free_ct(&ctx->ctr, ctx->zones);
+        ctx->ctr = NULL;
     }
-
-    VrDelMenu(menu);
-    VrDelWin(win);
-    update_panels();
-    doupdate();
-
-    /* we have ungrouped the list, clean up here. */
-    if (ungroup_conns == TRUE) {
-        connreq->group_conns = TRUE;
-        conn_ct_clear_connections(privct);
-        conn_free_ct(&privct, NULL);
-        /* remove only the temporary firewall/broadcast zones this private
-         * conntrack appended; outer zones remain valid for its own hash */
-        while (zones->list.bot != zone_tail_before &&
-                zones->list.bot != NULL) {
-            struct vrmr_list_node *n = zones->list.bot;
-            struct vrmr_zone *z = n->data;
-            if (vrmr_list_remove_node(&zones->list, n) < 0)
-                break;
-            vrmr_zone_free(z);
-        }
+    if (ctx->busy_shown) {
+        VrBusyWinHide();
+        ctx->busy_shown = false;
     }
 }
+
+static int se_log_menu_enter(struct ui_view *view, struct ui_app *app)
+{
+    struct se_log_menu_ctx *ctx = view->ctx;
+
+    (void)app;
+    ctx->key_choices[0] = "F12";
+    ctx->key_choices[1] = "F10";
+    ctx->cmd_choices[0] = gettext("help");
+    ctx->cmd_choices[1] = gettext("back");
+    ctx->title = gettext("Manage Log");
+    ctx->topbar.title = ctx->title;
+    ctx->topbar.keys = (const char **)ctx->key_choices;
+    ctx->topbar.cmds = (const char **)ctx->cmd_choices;
+    ctx->topbar.n = 2;
+    ctx->width = 70;
+    ctx->menu_items = 10;
+
+    VrBusyWinShow();
+    ctx->busy_shown = true;
+
+    /* init filter */
+    vrmr_connreq_setup(&ctx->connreq);
+    ctx->connreq_ready = true;
+    ctx->connreq.group_conns = TRUE;
+    ctx->connreq.unknown_ip_as_net = TRUE;
+    /* sorting, relevant for grouping */
+    ctx->connreq.sort_in_out_fwd = FALSE;
+    ctx->connreq.sort_conn_status = FALSE;
+    /* drawing */
+    ctx->connreq.draw_acc_data = TRUE;
+    ctx->connreq.draw_details = TRUE;
+
+    /* get the connections for killing them later if the user chooses to */
+    ctx->ctr = conn_init_ct(ctx->zones, ctx->interfaces, ctx->services);
+    conn_ct_get_connections(ctx->cnf, ctx->ctr, &ctx->connreq);
+
+    ctx->action = vrmr_rules_actiontoi(ctx->log->action);
+    if (ctx->action == VRMR_AT_DROP || ctx->action == VRMR_AT_REJECT)
+        ctx->menu_items--;
+    return 0;
+}
+
+static void se_log_menu_layout(struct ui_view *view, struct ui_app *app,
+        struct ui_rect area)
+{
+    struct se_log_menu_ctx *ctx = view->ctx;
+    struct stat_event_log *log = ctx->log;
+    char *str = NULL;
+    int maxy = 0, maxx = 0;
+
+    (void)app;
+    (void)area;
+    getmaxyx(stdscr, maxy, maxx);
+    if (ctx->have_geometry && ctx->last_maxy == maxy &&
+            ctx->last_maxx == maxx && ctx->win != NULL && ctx->menu != NULL)
+        return;
+
+    se_menu_capture(ctx->menu, &ctx->sel_index, &ctx->has_sel);
+    se_widgets_cleanup(&ctx->win, &ctx->menu);
+    ctx->last_maxy = maxy;
+    ctx->last_maxx = maxx;
+    ctx->have_geometry = true;
+
+    /* create the window and put it in the middle of the screen */
+    ctx->win = VrNewWin(ctx->menu_items + 2, ctx->width, 0, 0, vccnf.color_win);
+    vrmr_fatal_if_null(ctx->win);
+    VrWinSetTitle(ctx->win, ctx->title);
+
+    ctx->menu = VrNewMenu(ctx->menu_items, ctx->width - 2, 1, 1,
+            ctx->menu_items, vccnf.color_win, vccnf.color_win_rev);
+    vrmr_fatal_if_null(ctx->menu);
+    VrMenuSetDescFreeFunc(ctx->menu, free);
+    VrMenuSetupNameList(ctx->menu);
+    VrMenuSetupDescList(ctx->menu);
+
+    if (ctx->action != VRMR_AT_DROP && ctx->action != VRMR_AT_REJECT) {
+        /* setup menu items */
+        str = vrmr_get_string(gettext("Kill this connection"));
+        VrMenuAddItem(ctx->menu, "1", str);
+    }
+    str = vrmr_get_string("--- %s ---", gettext("Kill options"));
+    VrMenuAddSepItem(ctx->menu, str);
+    str = vrmr_get_string(
+            gettext("Kill all connections with source %s"), log->src_ip);
+    VrMenuAddItem(ctx->menu, "2", str);
+    str = vrmr_get_string(
+            gettext("Kill all connections with destination %s"), log->dst_ip);
+    VrMenuAddItem(ctx->menu, "3", str);
+    str = vrmr_get_string(gettext("Kill all connections of %s"), log->src_ip);
+    VrMenuAddItem(ctx->menu, "4", str);
+    str = vrmr_get_string(gettext("Kill all connections of %s"), log->dst_ip);
+    VrMenuAddItem(ctx->menu, "5", str);
+    str = vrmr_get_string("--- %s ---", gettext("BlockList options"));
+    VrMenuAddSepItem(ctx->menu, str);
+    str = vrmr_get_string(gettext("Add source %s to BlockList"), log->src_ip);
+    VrMenuAddItem(ctx->menu, "6", str);
+    str = vrmr_get_string(
+            gettext("Add destination %s to BlockList"), log->dst_ip);
+    VrMenuAddItem(ctx->menu, "7", str);
+    str = vrmr_get_string(
+            gettext("Add both source and destination to BlockList"));
+    VrMenuAddItem(ctx->menu, "8", str);
+    VrMenuConnectToWin(ctx->menu, ctx->win);
+    VrMenuPost(ctx->menu);
+    se_menu_restore(ctx->menu, ctx->sel_index, ctx->has_sel);
+}
+
+static void se_log_menu_draw(struct ui_view *view, struct ui_app *app)
+{
+    struct se_log_menu_ctx *ctx = view->ctx;
+
+    if (ctx->win != NULL)
+        se_draw_legacy_topbar(app, &ctx->topbar);
+    if (ctx->busy_shown) {
+        VrBusyWinHide();
+        ctx->busy_shown = false;
+    }
+}
+
+static int se_log_menu_key(struct ui_view *view, struct ui_app *app, int ch)
+{
+    struct se_log_menu_ctx *ctx = view->ctx;
+    struct stat_event_log *log = ctx->log;
+
+    switch (ch) {
+        case 27:
+        case 'q':
+        case 'Q':
+        case KEY_F(10):
+            view->result = 0;
+            view->done = true;
+            break;
+
+        case 10: {
+            if (ctx->menu == NULL || ctx->menu->m == NULL)
+                break;
+            ITEM *cur = current_item(ctx->menu->m);
+            vrmr_fatal_if_null(cur);
+            int act = atoi((char *)item_name(cur));
+            switch (act) {
+                case 1: /* kill */
+                {
+                    if (confirm(gettext("Kill connections"),
+                                gettext("Are you sure?"),
+                                vccnf.color_win_note,
+                                vccnf.color_win_note_rev | A_BOLD, 1) == 1) {
+                        if (log->src_ip[0] != '\0' && log->dst_ip[0] != '\0' &&
+                                log->protocol != 0) {
+                            kill_connection(log->src_ip, log->dst_ip,
+                                    log->protocol, log->src_port,
+                                    log->dst_port);
+                        } else {
+                            kill_connections_by_ip(ctx->ctr, log->src_ip,
+                                    log->dst_ip, log->ser, VRMR_CONN_UNUSED);
+                        }
+                    }
+                    break;
+                }
+
+                case 2: /* kill all src ip */
+                    if (confirm(gettext("Kill connections"),
+                                gettext("Are you sure?"),
+                                vccnf.color_win_note,
+                                vccnf.color_win_note_rev | A_BOLD, 1) == 1) {
+                        kill_connections_by_ip(ctx->ctr, log->src_ip, NULL,
+                                NULL, VRMR_CONN_UNUSED);
+                    }
+                    break;
+
+                case 3: /* kill all dst ip */
+                    if (confirm(gettext("Kill connections"),
+                                gettext("Are you sure?"),
+                                vccnf.color_win_note,
+                                vccnf.color_win_note_rev | A_BOLD, 1) == 1) {
+                        kill_connections_by_ip(ctx->ctr, NULL, log->dst_ip,
+                                NULL, VRMR_CONN_UNUSED);
+                    }
+                    break;
+
+                case 4:
+                    if (confirm(gettext("Kill connections"),
+                                gettext("Are you sure?"),
+                                vccnf.color_win_note,
+                                vccnf.color_win_note_rev | A_BOLD, 1) == 1) {
+                        kill_connections_by_ip(ctx->ctr, NULL, log->src_ip,
+                                NULL, VRMR_CONN_UNUSED);
+                        kill_connections_by_ip(ctx->ctr, log->src_ip, NULL,
+                                NULL, VRMR_CONN_UNUSED);
+                    }
+                    break;
+
+                case 5:
+                    if (confirm(gettext("Kill connections"),
+                                gettext("Are you sure?"),
+                                vccnf.color_win_note,
+                                vccnf.color_win_note_rev | A_BOLD, 1) == 1) {
+                        kill_connections_by_ip(ctx->ctr, NULL, log->dst_ip,
+                                NULL, VRMR_CONN_UNUSED);
+                        kill_connections_by_ip(ctx->ctr, log->dst_ip, NULL,
+                                NULL, VRMR_CONN_UNUSED);
+                    }
+                    break;
+
+                case 6:
+                    if (confirm(gettext("Add to BlockList and Apply "
+                                        "Changes"),
+                                gettext("Are you sure?"),
+                                vccnf.color_win_note,
+                                vccnf.color_win_note_rev | A_BOLD, 1) == 1) {
+                        block_and_kill(ctx->vctx, ctx->ctr, ctx->zones,
+                                ctx->blocklist, ctx->interfaces, log->src_ip);
+                    }
+                    break;
+
+                case 7:
+                    if (confirm(gettext("Add to BlockList and Apply "
+                                        "Changes"),
+                                gettext("Are you sure?"),
+                                vccnf.color_win_note,
+                                vccnf.color_win_note_rev | A_BOLD, 1) == 1) {
+                        block_and_kill(ctx->vctx, ctx->ctr, ctx->zones,
+                                ctx->blocklist, ctx->interfaces, log->dst_ip);
+                    }
+                    break;
+
+                case 8:
+                    if (confirm(gettext("Add to BlockList and Apply "
+                                        "Changes"),
+                                gettext("Are you sure?"),
+                                vccnf.color_win_note,
+                                vccnf.color_win_note_rev | A_BOLD, 1) == 1) {
+                        block_and_kill(ctx->vctx, ctx->ctr, ctx->zones,
+                                ctx->blocklist, ctx->interfaces, log->src_ip);
+                        block_and_kill(ctx->vctx, ctx->ctr, ctx->zones,
+                                ctx->blocklist, ctx->interfaces, log->dst_ip);
+                    }
+                    break;
+
+                default:
+                    break;
+            }
+            break;
+        }
+        case KEY_F(12):
+        case 'h':
+        case 'H':
+        case '?':
+            print_help(ctx->ctl->help_actions);
+            break;
+
+        default:
+            if (ctx->menu != NULL)
+                (void)VrMenuDefaultNavigation(ctx->menu, ch);
+            break;
+    }
+    (void)app;
+    return 0;
+}
+
+static const struct ui_topbar *se_log_menu_topbar(struct ui_view *view)
+{
+    struct se_log_menu_ctx *ctx = view->ctx;
+
+    return &ctx->topbar;
+}
+
+static WINDOW *se_log_menu_focus_win(struct ui_view *view)
+{
+    struct se_log_menu_ctx *ctx = view->ctx;
+
+    return ctx->win != NULL ? ctx->win->w : NULL;
+}
+
+static void se_log_menu_destroy(struct ui_view *view)
+{
+    struct se_log_menu_ctx *ctx = view->ctx;
+
+    se_log_menu_cleanup(ctx);
+}
+
+static const struct ui_view_ops se_log_menu_ops = {
+    .name = "statevent-log-menu",
+    .enter = se_log_menu_enter,
+    .layout = se_log_menu_layout,
+    .draw = se_log_menu_draw,
+    .key = se_log_menu_key,
+    .topbar = se_log_menu_topbar,
+    .focus_win = se_log_menu_focus_win,
+    .destroy = se_log_menu_destroy,
+};
 
 /*  Display the menu that allows the user to act
     on a connection.
@@ -694,246 +1250,24 @@ static void statevent_interactivemenu_log(struct vrmr_ctx *vctx,
         struct vrmr_interfaces *interfaces, struct vrmr_services *services,
         struct stat_event_generic *gen_ptr)
 {
-    struct vrmr_gui_win *win = NULL;
-    struct vrmr_gui_menu *menu = NULL;
-    int ch = 0;
-    int menu_items = 10;
-    char *str = NULL;
-    const int width = 70;
-    /* top menu */
-    const char *key_choices[] = {"F12", "F10"};
-    int key_choices_n = 2;
-    const char *cmd_choices[] = {gettext("help"), gettext("back")};
-    int cmd_choices_n = 2;
-    struct stat_event_log *log = (struct stat_event_log *)gen_ptr;
+    struct ui_app *app = ui_app_current();
+    struct se_log_menu_ctx ctx;
+    struct ui_view *view = NULL;
 
-    struct conntrack *ctr = NULL;
-    struct vrmr_conntrack_request connreq;
-    const char *title = gettext("Manage Log");
-
-    /* number labels: the number is what the switch below acts on, so it has to
-     * belong to the action and not to the position in the menu */
-    int action = 0;
-
-    VrBusyWinShow();
-
-    /* init filter */
-    vrmr_connreq_setup(&connreq);
-    connreq.group_conns = TRUE;
-    connreq.unknown_ip_as_net = TRUE;
-    /* sorting, relevant for grouping */
-    connreq.sort_in_out_fwd = FALSE;
-    connreq.sort_conn_status = FALSE;
-    /* drawing */
-    connreq.draw_acc_data = TRUE;
-    connreq.draw_details = TRUE;
-
-    /* get the connections for killing them later if the user chooses to */
-    ctr = conn_init_ct(zones, interfaces, services);
-    conn_ct_get_connections(cnf, ctr, &connreq);
-
-    action = vrmr_rules_actiontoi(log->action);
-    if (action == VRMR_AT_DROP || action == VRMR_AT_REJECT)
-        menu_items--;
-
-    /* create the window and put it in the middle of the screen */
-    win = VrNewWin(menu_items + 2, width, 0, 0, vccnf.color_win);
-    vrmr_fatal_if_null(win);
-    VrWinSetTitle(win, title);
-
-    menu = VrNewMenu(menu_items, width - 2, 1, 1, menu_items, vccnf.color_win,
-            vccnf.color_win_rev);
-    vrmr_fatal_if_null(menu);
-    VrMenuSetDescFreeFunc(menu, free);
-    VrMenuSetupNameList(menu);
-    VrMenuSetupDescList(menu);
-
-    if (action != VRMR_AT_DROP && action != VRMR_AT_REJECT) {
-        /* setup menu items */
-        str = vrmr_get_string(gettext("Kill this connection"));
-        VrMenuAddItem(menu, "1", str);
-    }
-    str = vrmr_get_string("--- %s ---", gettext("Kill options"));
-    VrMenuAddSepItem(menu, str);
-    str = vrmr_get_string(
-            gettext("Kill all connections with source %s"), log->src_ip);
-    VrMenuAddItem(menu, "2", str);
-    str = vrmr_get_string(
-            gettext("Kill all connections with destination %s"), log->dst_ip);
-    VrMenuAddItem(menu, "3", str);
-    str = vrmr_get_string(gettext("Kill all connections of %s"), log->src_ip);
-    VrMenuAddItem(menu, "4", str);
-    str = vrmr_get_string(gettext("Kill all connections of %s"), log->dst_ip);
-    VrMenuAddItem(menu, "5", str);
-    str = vrmr_get_string("--- %s ---", gettext("BlockList options"));
-    VrMenuAddSepItem(menu, str);
-    str = vrmr_get_string(gettext("Add source %s to BlockList"), log->src_ip);
-    VrMenuAddItem(menu, "6", str);
-    str = vrmr_get_string(
-            gettext("Add destination %s to BlockList"), log->dst_ip);
-    VrMenuAddItem(menu, "7", str);
-    str = vrmr_get_string(
-            gettext("Add both source and destination to BlockList"));
-    VrMenuAddItem(menu, "8", str);
-    VrMenuConnectToWin(menu, win);
-    VrMenuPost(menu);
-
-    draw_top_menu(top_win, title, key_choices_n, key_choices, cmd_choices_n,
-            cmd_choices);
-    update_panels();
-    doupdate();
-    VrBusyWinHide();
-
-    /* user input */
-    char quit = FALSE;
-    while (quit == FALSE) {
-        ch = VrWinGetch(win);
-        switch (ch) {
-            case 27:
-            case 'q':
-            case 'Q':
-            case KEY_F(10):
-                quit = TRUE;
-                break;
-
-            case 10: {
-                ITEM *cur = current_item(menu->m);
-                vrmr_fatal_if_null(cur);
-                int act = atoi((char *)item_name(cur));
-                switch (act) {
-                    case 1: /* kill */
-                    {
-                        if (confirm(gettext("Kill connections"),
-                                    gettext("Are you sure?"),
-                                    vccnf.color_win_note,
-                                    vccnf.color_win_note_rev | A_BOLD,
-                                    1) == 1) {
-                            if (log->src_ip[0] != '\0' &&
-                                    log->dst_ip[0] != '\0' &&
-                                    log->protocol != 0) {
-                                kill_connection(log->src_ip, log->dst_ip,
-                                        log->protocol, log->src_port,
-                                        log->dst_port);
-                            } else {
-                                kill_connections_by_ip(ctr, log->src_ip,
-                                        log->dst_ip, log->ser,
-                                        VRMR_CONN_UNUSED);
-                            }
-                        }
-                        break;
-                    }
-
-                    case 2: /* kill all src ip */
-                        if (confirm(gettext("Kill connections"),
-                                    gettext("Are you sure?"),
-                                    vccnf.color_win_note,
-                                    vccnf.color_win_note_rev | A_BOLD,
-                                    1) == 1) {
-                            kill_connections_by_ip(ctr, log->src_ip, NULL, NULL,
-                                    VRMR_CONN_UNUSED);
-                        }
-                        break;
-
-                    case 3: /* kill all dst ip */
-                        if (confirm(gettext("Kill connections"),
-                                    gettext("Are you sure?"),
-                                    vccnf.color_win_note,
-                                    vccnf.color_win_note_rev | A_BOLD,
-                                    1) == 1) {
-                            kill_connections_by_ip(ctr, NULL, log->dst_ip, NULL,
-                                    VRMR_CONN_UNUSED);
-                        }
-                        break;
-
-                    case 4:
-                        if (confirm(gettext("Kill connections"),
-                                    gettext("Are you sure?"),
-                                    vccnf.color_win_note,
-                                    vccnf.color_win_note_rev | A_BOLD,
-                                    1) == 1) {
-                            kill_connections_by_ip(ctr, NULL, log->src_ip, NULL,
-                                    VRMR_CONN_UNUSED);
-                            kill_connections_by_ip(ctr, log->src_ip, NULL, NULL,
-                                    VRMR_CONN_UNUSED);
-                        }
-                        break;
-
-                    case 5:
-                        if (confirm(gettext("Kill connections"),
-                                    gettext("Are you sure?"),
-                                    vccnf.color_win_note,
-                                    vccnf.color_win_note_rev | A_BOLD,
-                                    1) == 1) {
-                            kill_connections_by_ip(ctr, NULL, log->dst_ip, NULL,
-                                    VRMR_CONN_UNUSED);
-                            kill_connections_by_ip(ctr, log->dst_ip, NULL, NULL,
-                                    VRMR_CONN_UNUSED);
-                        }
-                        break;
-
-                    case 6:
-                        if (confirm(gettext("Add to BlockList and Apply "
-                                            "Changes"),
-                                    gettext("Are you sure?"),
-                                    vccnf.color_win_note,
-                                    vccnf.color_win_note_rev | A_BOLD,
-                                    1) == 1) {
-                            block_and_kill(vctx, ctr, zones, blocklist,
-                                    interfaces, log->src_ip);
-                        }
-                        break;
-
-                    case 7:
-                        if (confirm(gettext("Add to BlockList and Apply "
-                                            "Changes"),
-                                    gettext("Are you sure?"),
-                                    vccnf.color_win_note,
-                                    vccnf.color_win_note_rev | A_BOLD,
-                                    1) == 1) {
-                            block_and_kill(vctx, ctr, zones, blocklist,
-                                    interfaces, log->dst_ip);
-                        }
-                        break;
-
-                    case 8:
-                        if (confirm(gettext("Add to BlockList and Apply "
-                                            "Changes"),
-                                    gettext("Are you sure?"),
-                                    vccnf.color_win_note,
-                                    vccnf.color_win_note_rev | A_BOLD,
-                                    1) == 1) {
-                            block_and_kill(vctx, ctr, zones, blocklist,
-                                    interfaces, log->src_ip);
-                            block_and_kill(vctx, ctr, zones, blocklist,
-                                    interfaces, log->dst_ip);
-                        }
-                        break;
-
-                    default:
-                        break;
-                }
-                break;
-            }
-            case KEY_F(12):
-            case 'h':
-            case 'H':
-            case '?':
-                print_help(ctl->help_actions);
-                break;
-
-            default:
-                (void)VrMenuDefaultNavigation(menu, ch);
-                break;
-        }
-    }
-
-    conn_ct_clear_connections(ctr);
-    conn_free_ct(&ctr, zones);
-
-    VrDelMenu(menu);
-    VrDelWin(win);
-    update_panels();
-    doupdate();
+    if (app == NULL || !app->initialized)
+        return;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.vctx = vctx;
+    ctx.cnf = cnf;
+    ctx.ctl = ctl;
+    ctx.zones = zones;
+    ctx.blocklist = blocklist;
+    ctx.interfaces = interfaces;
+    ctx.services = services;
+    ctx.log = (struct stat_event_log *)gen_ptr;
+    view = ui_view_new(&se_log_menu_ops, &ctx, UI_LAYER_MODAL);
+    (void)ui_app_modal_run(app, view);
+    se_log_menu_cleanup(&ctx);
 }
 
 static struct stat_event_ctx *ATTR_RETURNS_NONNULL statevent_init_ctl(int type)
@@ -978,46 +1312,92 @@ static void statevent_free_ctl(struct stat_event_ctx **ctl)
     *ctl = NULL;
 }
 
-static int statevent_menu(struct vrmr_ctx *vctx, struct vrmr_config *cnf,
-        struct stat_event_ctx *ctl, struct conntrack *ct,
-        struct vrmr_conntrack_request *connreq, struct vrmr_zones *zones,
-        struct vrmr_blocklist *blocklist, struct vrmr_interfaces *interfaces,
-        struct vrmr_services *services)
+struct se_list_ctx {
+    struct vrmr_ctx *vctx;
+    struct vrmr_config *cnf;
+    struct stat_event_ctx *ctl;
+    struct conntrack *ct;
+    struct vrmr_conntrack_request *connreq;
+    struct vrmr_zones *zones;
+    struct vrmr_blocklist *blocklist;
+    struct vrmr_interfaces *interfaces;
+    struct vrmr_services *services;
+
+    struct vrmr_gui_win *win;
+    struct vrmr_gui_menu *menu;
+    int sel_index;
+    bool has_sel;
+    bool have_geometry;
+    int last_maxy;
+    int last_maxx;
+    bool busy_shown;
+
+    struct ui_topbar topbar;
+    const char *key_choices[3];
+    const char *cmd_choices[3];
+};
+
+static void se_list_cleanup(struct se_list_ctx *ctx)
 {
-    struct vrmr_gui_win *win = NULL;
-    struct vrmr_gui_menu *menu = NULL;
-    int ch = 0;
+    if (ctx == NULL)
+        return;
+    se_widgets_cleanup(&ctx->win, &ctx->menu);
+}
+
+static int se_list_enter(struct ui_view *view, struct ui_app *app)
+{
+    struct se_list_ctx *ctx = view->ctx;
+
+    (void)app;
+    ctx->key_choices[0] = "F12";
+    ctx->key_choices[1] = "enter";
+    ctx->key_choices[2] = "F10";
+    ctx->cmd_choices[0] = gettext("help");
+    ctx->cmd_choices[1] = ctx->ctl->options_str;
+    ctx->cmd_choices[2] = gettext("back");
+    ctx->topbar.title = ctx->ctl->title_str;
+    ctx->topbar.keys = (const char **)ctx->key_choices;
+    ctx->topbar.cmds = (const char **)ctx->cmd_choices;
+    ctx->topbar.n = 3;
+    ctx->busy_shown = true;
+    return 0;
+}
+
+static void se_list_layout(struct ui_view *view, struct ui_app *app,
+        struct ui_rect area)
+{
+    struct se_list_ctx *ctx = view->ctx;
+    struct stat_event_ctx *ctl = ctx->ctl;
     struct vrmr_list_node *d_node = NULL;
     struct stat_event_generic *gen_ptr = NULL;
-
-    /* top menu */
-    const char *key_choices[] = {"F12", "enter", "F10"};
-    int key_choices_n = 3;
-    const char *cmd_choices[] = {
-            gettext("help"), ctl->options_str, gettext("back")};
-    int cmd_choices_n = 3;
-
-    /* print a warning if we have no data */
-    if (ctl->list.len == 0) {
-        vrmr_warning(VR_WARN, "%s", ctl->warn_no_data_str);
-        return (0);
-    }
-
-    win = VrNewWin(LINES - 6, COLS - 2, 3, 1, vccnf.color_win_rev);
-    vrmr_fatal_if_null(win);
-    VrWinSetTitle(win, ctl->title_str);
-    draw_top_menu(top_win, ctl->title_str, key_choices_n, key_choices,
-            cmd_choices_n, cmd_choices);
-
-    menu = VrNewMenu(LINES - 8, COLS - 4, 1, 1, ctl->list.len,
-            vccnf.color_win_rev, vccnf.color_win);
-    vrmr_fatal_if_null(menu);
-    VrMenuSetNameFreeFunc(menu, free);
-    VrMenuSetDescFreeFunc(menu, free);
-    VrMenuSetupNameList(menu);
-    VrMenuSetupDescList(menu);
-
     unsigned int num = 1;
+    int maxy = 0, maxx = 0;
+
+    (void)app;
+    (void)area;
+    getmaxyx(stdscr, maxy, maxx);
+    if (ctx->have_geometry && ctx->last_maxy == maxy &&
+            ctx->last_maxx == maxx && ctx->win != NULL && ctx->menu != NULL)
+        return;
+
+    se_menu_capture(ctx->menu, &ctx->sel_index, &ctx->has_sel);
+    se_widgets_cleanup(&ctx->win, &ctx->menu);
+    ctx->last_maxy = maxy;
+    ctx->last_maxx = maxx;
+    ctx->have_geometry = true;
+
+    ctx->win = VrNewWin(maxy - 6, maxx - 2, 3, 1, vccnf.color_win_rev);
+    vrmr_fatal_if_null(ctx->win);
+    VrWinSetTitle(ctx->win, ctl->title_str);
+
+    ctx->menu = VrNewMenu(maxy - 8, maxx - 4, 1, 1, ctl->list.len,
+            vccnf.color_win_rev, vccnf.color_win);
+    vrmr_fatal_if_null(ctx->menu);
+    VrMenuSetNameFreeFunc(ctx->menu, free);
+    VrMenuSetDescFreeFunc(ctx->menu, free);
+    VrMenuSetupNameList(ctx->menu);
+    VrMenuSetupDescList(ctx->menu);
+
     for (d_node = ctl->list.top; d_node; d_node = d_node->next) {
         vrmr_fatal_if_null(d_node->data);
         gen_ptr = d_node->data;
@@ -1051,100 +1431,177 @@ static int statevent_menu(struct vrmr_ctx *vctx, struct vrmr_config *cnf,
             strlcpy(name_str, strtmp, name_len);
 
             /* get the str that will form the desc */
-            desc_len = win->width - 2 - name_len;
+            desc_len = ctx->win->width - 2 - name_len;
             desc_str = ctl->print2str(gen_ptr, desc_len);
             vrmr_fatal_if_null(desc_str);
 
             num++;
 
             /* add the item to the menu */
-            VrMenuAddItem(menu, name_str, desc_str);
+            VrMenuAddItem(ctx->menu, name_str, desc_str);
         }
     }
-    /* check if we didn't add any item (if all was filtered) */
-    if (num == 1) {
+
+    VrMenuConnectToWin(ctx->menu, ctx->win);
+    VrMenuPost(ctx->menu);
+    se_menu_restore(ctx->menu, ctx->sel_index, ctx->has_sel);
+}
+
+static void se_list_draw(struct ui_view *view, struct ui_app *app)
+{
+    struct se_list_ctx *ctx = view->ctx;
+
+    if (ctx->win != NULL)
+        se_draw_legacy_topbar(app, &ctx->topbar);
+    if (ctx->busy_shown) {
+        VrBusyWinHide();
+        ctx->busy_shown = false;
+    }
+}
+
+static int se_list_key(struct ui_view *view, struct ui_app *app, int ch)
+{
+    struct se_list_ctx *ctx = view->ctx;
+    struct stat_event_ctx *ctl = ctx->ctl;
+
+    switch (ch) {
+        case 27:
+        case 'q':
+        case 'Q':
+        case KEY_F(10):
+            view->result = 0;
+            view->done = true;
+            break;
+
+        case 10: {
+            if (ctx->menu == NULL || ctx->menu->m == NULL)
+                break;
+            ITEM *cur = current_item(ctx->menu->m);
+            vrmr_fatal_if_null(cur);
+            int i = atoi((char *)item_name(cur));
+            unsigned int u = 1;
+            struct stat_event_generic *gen_ptr = NULL;
+            struct vrmr_list_node *d_node = NULL;
+
+            /* get the current event: handle
+             * filtered events as well
+             */
+            for (d_node = ctl->list.top; d_node; d_node = d_node->next, u++) {
+                vrmr_fatal_if_null(d_node->data);
+                gen_ptr = d_node->data;
+
+                if (!gen_ptr->filtered) {
+                    if (u == (unsigned int)i)
+                        break;
+                } else {
+                    u--;
+                }
+
+                gen_ptr = NULL;
+            }
+            if (gen_ptr != NULL) {
+                /* call the interactive menu function */
+                ctl->menu(ctx->vctx, ctx->cnf, ctl, ctx->ct, ctx->connreq,
+                        ctx->zones, ctx->blocklist, ctx->interfaces,
+                        ctx->services, gen_ptr);
+
+                /* when done, restore the title and options */
+                ui_app_mark_dirty(app);
+            }
+            break;
+        }
+        case KEY_F(12):
+        case 'h':
+        case 'H':
+        case '?':
+            print_help(ctl->help_overview);
+            break;
+
+        default:
+            if (ctx->menu != NULL)
+                (void)VrMenuDefaultNavigation(ctx->menu, ch);
+            break;
+    }
+    return 0;
+}
+
+static const struct ui_topbar *se_list_topbar(struct ui_view *view)
+{
+    struct se_list_ctx *ctx = view->ctx;
+
+    return &ctx->topbar;
+}
+
+static WINDOW *se_list_focus_win(struct ui_view *view)
+{
+    struct se_list_ctx *ctx = view->ctx;
+
+    return ctx->win != NULL ? ctx->win->w : NULL;
+}
+
+static void se_list_destroy(struct ui_view *view)
+{
+    struct se_list_ctx *ctx = view->ctx;
+
+    se_list_cleanup(ctx);
+}
+
+static const struct ui_view_ops se_list_ops = {
+    .name = "statevent-list",
+    .enter = se_list_enter,
+    .layout = se_list_layout,
+    .draw = se_list_draw,
+    .key = se_list_key,
+    .topbar = se_list_topbar,
+    .focus_win = se_list_focus_win,
+    .destroy = se_list_destroy,
+};
+
+static int statevent_menu(struct vrmr_ctx *vctx, struct vrmr_config *cnf,
+        struct stat_event_ctx *ctl, struct conntrack *ct,
+        struct vrmr_conntrack_request *connreq, struct vrmr_zones *zones,
+        struct vrmr_blocklist *blocklist, struct vrmr_interfaces *interfaces,
+        struct vrmr_services *services)
+{
+    struct ui_app *app = ui_app_current();
+    struct se_list_ctx ctx;
+    struct ui_view *view = NULL;
+    struct vrmr_list_node *d_node = NULL;
+    bool has_visible = false;
+
+    /* print a warning if we have no data */
+    if (ctl->list.len == 0) {
         vrmr_warning(VR_WARN, "%s", ctl->warn_no_data_str);
-        VrDelMenu(menu);
-        VrDelWin(win);
-        update_panels();
-        doupdate();
+        return (0);
+    }
+    for (d_node = ctl->list.top; d_node; d_node = d_node->next) {
+        struct stat_event_generic *gen_ptr = d_node->data;
+        if (gen_ptr != NULL && gen_ptr->filtered == 0) {
+            has_visible = true;
+            break;
+        }
+    }
+    if (!has_visible) {
+        vrmr_warning(VR_WARN, "%s", ctl->warn_no_data_str);
         return (0);
     }
 
-    VrMenuConnectToWin(menu, win);
-    VrMenuPost(menu);
-    VrBusyWinHide();
-    update_panels();
-    doupdate();
+    if (app == NULL || !app->initialized)
+        return (0);
 
-    /* user input */
-    char quit = FALSE;
-    while (quit == FALSE) {
-        ch = VrWinGetch(win);
-
-        switch (ch) {
-            case 27:
-            case 'q':
-            case 'Q':
-            case KEY_F(10):
-                quit = TRUE;
-                break;
-
-            case 10: {
-                ITEM *cur = current_item(menu->m);
-                vrmr_fatal_if_null(cur);
-                int i = atoi((char *)item_name(cur));
-                unsigned int u = 1;
-                gen_ptr = NULL;
-
-                /* get the current event: handle
-                 * filtered events as well
-                 */
-                for (d_node = ctl->list.top; d_node;
-                        d_node = d_node->next, u++) {
-                    vrmr_fatal_if_null(d_node->data);
-                    gen_ptr = d_node->data;
-
-                    if (!gen_ptr->filtered) {
-                        if (u == (unsigned int)i)
-                            break;
-                    } else {
-                        u--;
-                    }
-
-                    gen_ptr = NULL;
-                }
-                if (gen_ptr != NULL) {
-                    /* call the interactive menu
-                       function */
-                    ctl->menu(vctx, cnf, ctl, ct, connreq, zones, blocklist,
-                            interfaces, services, gen_ptr);
-
-                    /* when done, restore the title
-                       and options */
-                    draw_top_menu(top_win, ctl->title_str, key_choices_n,
-                            key_choices, cmd_choices_n, cmd_choices);
-                }
-                break;
-            }
-            case KEY_F(12):
-            case 'h':
-            case 'H':
-            case '?':
-                print_help(ctl->help_overview);
-                break;
-
-            default:
-                (void)VrMenuDefaultNavigation(menu, ch);
-                break;
-        }
-    }
-
-    VrDelMenu(menu);
-    VrDelWin(win);
-    update_panels();
-    doupdate();
-
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.vctx = vctx;
+    ctx.cnf = cnf;
+    ctx.ctl = ctl;
+    ctx.ct = ct;
+    ctx.connreq = connreq;
+    ctx.zones = zones;
+    ctx.blocklist = blocklist;
+    ctx.interfaces = interfaces;
+    ctx.services = services;
+    view = ui_view_new(&se_list_ops, &ctx, UI_LAYER_MODAL);
+    (void)ui_app_modal_run(app, view);
+    se_list_cleanup(&ctx);
     return (0);
 }
 
