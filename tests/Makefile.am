@@ -53,6 +53,12 @@ unit_linkedlist_LDADD = $(LIBVUURMUUR_LDADD)
 
 check_PROGRAMS += unit/linkedlist
 
+unit_conntrack_SOURCES = unit/conntrack.c lib/tap.c lib/tap.h \
+	lib/vrmr_test.c lib/vrmr_test.h
+unit_conntrack_LDADD = $(LIBVUURMUUR_LDADD)
+
+check_PROGRAMS += unit/conntrack
+
 # tier 1: drives the split-out engine over a fixture tree
 gen_ruleset_SOURCES = lib/tap.c lib/tap.h lib/vrmr_test.c lib/vrmr_test.h \
 	lib/sandbox.c lib/sandbox.h gen/ruleset.c
@@ -127,7 +133,8 @@ AM_TESTS_ENVIRONMENT = abs_srcdir="$(abs_srcdir)"; export abs_srcdir; \
 TESTS = unit/rules-parse unit/rules-options unit/lineread unit/ifstats \
 	unit/markers unit/exec-status unit/configfile unit/env unit/port-range \
 	unit/devicename unit/ipaddr unit/blocklist-read unit/logrecord \
-	unit/lognames unit/linkedlist tui/conf-smoke tui/conf-windows \
+	unit/lognames unit/linkedlist unit/conntrack tui/conf-smoke \
+	tui/conf-windows \
 	gen/ruleset.sh gen/help-coverage.sh
 
 EXTRA_DIST = DESIGN.md unit/README tui/README gen/ruleset.sh gen/help-coverage.sh \

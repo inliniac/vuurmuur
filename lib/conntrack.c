@@ -81,8 +81,8 @@ unsigned int vrmr_conn_hash_name(const void *key)
     char *name = (char *)key;
 
     size_t len = strlen(name);
-    while (len) {
-        hash = hash + name[len];
+    while (len > 0) {
+        hash = hash + (unsigned char)name[len - 1];
         len--;
     }
 
