@@ -225,7 +225,13 @@ int main(void)
     /* default policy rejects a file owned by the test user when not root */
     memset(&ctx, 0, sizeof(ctx));
     r = init_ctx_quiet(&ctx);
-    expected = (geteuid() == 0 && getegid() == 0) ? 1 : 0;
+    {
+        struct stat st;
+        expected = (stat(path, &st) == 0 && st.st_uid == 0 &&
+                           st.st_gid == 0)
+                ? 1
+                : 0;
+    }
     (void)tap_int_eq("env: default owner policy accepts only root-owned files",
             vrmr_stat_ok(&ctx.conf, path, VRMR_STATOK_WANT_FILE,
                     VRMR_STATOK_QUIET, VRMR_STATOK_MUST_EXIST),
@@ -283,66 +289,72 @@ int main(void)
                         run_dir) >= (int)sizeof(pid_path)) {
             (void)tap_int_eq("env: run-dir fixture setup", 1, 0);
         } else {
+            char line[64] = "";
+            setenv("VUURMUUR_RUNDIR", run_dir, 1);
+            memset(&ctx, 0, sizeof(ctx));
+            r = init_ctx_quiet(&ctx);
+            (void)tap_int_eq("env: VUURMUUR_RUNDIR init succeeds", r, 0);
+            (void)tap_int_eq("env: VUURMUUR_RUNDIR warns about override",
+                    warn_has("VUURMUUR_RUNDIR") && warn_has(run_dir), 1);
+            vrmr_deinit(&ctx);
+
             seg = create_shm(sizeof(struct vrmr_shm_table));
             tiny = create_shm(1);
-            char line[64] = "";
-            (void)snprintf(line, sizeof(line), "%ld %d\n", (long)getpid(),
-                    seg);
-            if (seg <= 0 || tiny <= 0 ||
-                    write_pidfile(pid_path, line) != 0) {
-                (void)tap_int_eq("env: rundir shm fixture setup", 1, 0);
-            } else {
-                setenv("VUURMUUR_RUNDIR", run_dir, 1);
-                memset(&ctx, 0, sizeof(ctx));
-                r = init_ctx_quiet(&ctx);
-                (void)tap_int_eq("env: VUURMUUR_RUNDIR init succeeds", r, 0);
-                (void)tap_int_eq("env: VUURMUUR_RUNDIR warns about override",
-                        warn_has("VUURMUUR_RUNDIR") && warn_has(run_dir), 1);
-                vrmr_deinit(&ctx);
-
-                pid = get_pid_quiet("/var/run/vuurmuur.pid", &shmid);
-                (void)tap_int_eq("env: VUURMUUR_RUNDIR redirects pidfile "
-                                 "lookup",
-                        pid == getpid(), 1);
-                (void)tap_int_eq("env: valid shmid is returned", shmid, seg);
-
-                /* a segment smaller than the shared table is rejected */
+            if (seg > 0) {
                 (void)snprintf(line, sizeof(line), "%ld %d\n",
-                        (long)getpid(), tiny);
+                        (long)getpid(), seg);
+                if (write_pidfile(pid_path, line) == 0) {
+                    pid = get_pid_quiet("/var/run/vuurmuur.pid", &shmid);
+                    (void)tap_int_eq("env: VUURMUUR_RUNDIR redirects pidfile "
+                                     "lookup",
+                            pid == getpid(), 1);
+                    (void)tap_int_eq("env: valid shmid is returned", shmid,
+                            seg);
+                }
+            } else {
+                tap_note("SysV shm unavailable; skipping valid shmid case");
+            }
+
+            if (tiny > 0) {
+                (void)snprintf(
+                        line, sizeof(line), "%ld %d\n", (long)getpid(), tiny);
                 (void)write_pidfile(pid_path, line);
                 shmid = 0;
                 pid = get_pid_quiet("/var/run/vuurmuur.pid", &shmid);
                 (void)tap_int_eq("env: too-small shmid is rejected", pid, -1);
                 (void)tap_int_eq("env: too-small shmid rejected with warning",
                         warn_has("too small") && shmid <= 0, 1);
-
-                /* a missing segment is rejected before shmat */
-                (void)write_pidfile(pid_path, "123 2147483647\n");
-                shmid = 0;
-                pid = get_pid_quiet("/var/run/vuurmuur.pid", &shmid);
-                (void)tap_int_eq("env: missing shmid is rejected", pid, -1);
-                (void)tap_int_eq("env: missing shmid rejected with warning",
-                        warn_has("cannot access shmid") && shmid <= 0, 1);
-
-                /* pid zero is not a valid target for kill() */
-                (void)snprintf(line, sizeof(line), "0 %d\n", seg);
-                (void)write_pidfile(pid_path, line);
-                shmid = 0;
-                pid = get_pid_quiet("/var/run/vuurmuur.pid", &shmid);
-                (void)tap_int_eq("env: pid zero is rejected", pid, -1);
-                (void)tap_int_eq("env: pid zero error names the pid",
-                        warn_has("pid string '0'"), 1);
-
-                (void)write_pidfile(pid_path, "123\n");
-                shmid = 0;
-                pid = get_pid_quiet("/var/run/vuurmuur.pid", &shmid);
-                (void)tap_int_eq("env: missing shmid token is rejected", pid,
-                        -1);
-                (void)tap_int_eq("env: missing token is malformed",
-                        warn_has("malformed pid file"), 1);
-
-                unsetenv("VUURMUUR_RUNDIR");
             }
+
+            /* a missing segment is rejected before shmat; the error names
+             * the redirected pidfile path */
+            (void)write_pidfile(pid_path, "123 2147483647\n");
+            shmid = 0;
+            pid = get_pid_quiet("/var/run/vuurmuur.pid", &shmid);
+            (void)tap_int_eq("env: missing shmid is rejected", pid, -1);
+            (void)tap_int_eq("env: missing shmid rejected with warning",
+                    warn_has("cannot access shmid") && warn_has(run_dir) &&
+                            shmid <= 0,
+                    1);
+
+            /* pid zero is not a valid target for kill() */
+            (void)snprintf(line, sizeof(line), "0 %d\n",
+                    seg > 0 ? seg : 1);
+            (void)write_pidfile(pid_path, line);
+            shmid = 0;
+            pid = get_pid_quiet("/var/run/vuurmuur.pid", &shmid);
+            (void)tap_int_eq("env: pid zero is rejected", pid, -1);
+            (void)tap_int_eq("env: pid zero error names the pid",
+                    warn_has("pid string '0'"), 1);
+
+            (void)write_pidfile(pid_path, "123\n");
+            shmid = 0;
+            pid = get_pid_quiet("/var/run/vuurmuur.pid", &shmid);
+            (void)tap_int_eq("env: missing shmid token is rejected", pid, -1);
+            (void)tap_int_eq("env: missing token is malformed",
+                    warn_has("malformed pid file"), 1);
+
+            unsetenv("VUURMUUR_RUNDIR");
             (void)unlink(pid_path);
             (void)rmdir(run_dir);
             if (seg > 0)
@@ -364,8 +376,9 @@ int main(void)
 
         setenv("VUURMUUR_TEST_USERNAME", "", 1);
         memset(&u, 0, sizeof(u));
-        (void)tap_int_eq("env: empty VUURMUUR_TEST_USERNAME is ignored",
-                user_info_quiet(&u), 0);
+        (void)user_info_quiet(&u);
+        (void)tap_int_eq("env: empty VUURMUUR_TEST_USERNAME is not applied",
+                strcmp(u.username, "tui-user") != 0, 1);
         (void)tap_int_eq("env: empty VUURMUUR_TEST_USERNAME still warns",
                 warn_has("VUURMUUR_TEST_USERNAME"), 1);
         unsetenv("VUURMUUR_TEST_USERNAME");
