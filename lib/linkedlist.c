@@ -105,6 +105,12 @@ int vrmr_list_remove_node(struct vrmr_list *list, struct vrmr_list_node *d_node)
 int vrmr_list_remove_top(struct vrmr_list *list)
 {
     assert(list);
+
+    if (list->len == 0) {
+        vrmr_error(-1, "Internal Error", "cannot remove from an empty list");
+        return (-1);
+    }
+
 #ifdef CPPCHECK
     return (vrmr_list_remove_node(list, list->top));
 #else
@@ -123,6 +129,12 @@ int vrmr_list_remove_top(struct vrmr_list *list)
 int vrmr_list_remove_bot(struct vrmr_list *list)
 {
     assert(list);
+
+    if (list->len == 0) {
+        vrmr_error(-1, "Internal Error", "cannot remove from an empty list");
+        return (-1);
+    }
+
 #ifdef CPPCHECK
     return (vrmr_list_remove_node(list, list->bot));
 #else

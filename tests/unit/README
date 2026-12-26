@@ -16,10 +16,13 @@ port-range       vrmr_process_portrange: ports and ranges as rules write them
 devicename       vrmr_validate_devicename: what an interface may call its device
 ipaddr           vrmr_check_ipv4address, ipv6address and ipv6cidr: address shapes
 blocklist-read   the blocklist file reader, including a read that fails halfway
+linkedlist       vrmr_list_remove_top/bot on an empty list: the -1 error, not an
+                 assert abort
 
-The list is the TESTS entries minus gen/ruleset.sh, which is a shell driver over
-the gen/ruleset check_PROGRAM: 13 programs and a driver, so `# TOTAL: 14` is not
-program-count evidence in either direction.
+The list is the TESTS entries minus gen/ruleset.sh, a shell driver over the
+gen/ruleset check_PROGRAM, and gen/help-coverage.sh: 14 programs and two
+shell drivers, so `# TOTAL: 16` is not program-count evidence in either
+direction.
 
 Each is a check_PROGRAM and runs under `make check` with no root, no
 iptables, no /etc/vuurmuur and no network. They link libvuurmuur directly, so

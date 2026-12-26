@@ -80,6 +80,7 @@ tests/unit/lognames
 tests/unit/env
 tests/tui/conf-smoke
 tests/tui/conf-windows
+tests/unit/linkedlist
 
 # automake stamp files in build directories
 .dirstamp
