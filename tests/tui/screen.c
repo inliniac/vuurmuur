@@ -504,6 +504,10 @@ void tui_screen_feed(struct tui_screen *s, const char *data, size_t len)
                         s->x = s->cols - 1;
                 } else if (c == '\a') {
                     /* ignore */
+                } else if (uc == 0x80) {
+                    /* ncurses 6.2 terminates a REP run of blanks with this
+                     * high-bit blank sentinel in C locale */
+                    put_char(s, ' ');
                 } else if (uc >= 0x20 && uc < 0x7f) {
                     put_char(s, c);
                 }

@@ -102,7 +102,8 @@ static void case_logview(struct tui_session *s, const char *tests_dir,
     tui_session_send(s, "f");
     (void)tui_session_expect(s, "Enter filter", "log filter dialog opens");
     tui_session_send(s, "DROP");
-    tui_session_quiet(s);
+    (void)tui_session_expect(
+            s, "> DROP", "log filter shows the example string");
     SNAP("log-filter");
     tui_session_send(s, "\r\r");
     (void)tui_session_expect(s, "Active filter", "log filter applies");
