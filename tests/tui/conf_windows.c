@@ -185,11 +185,16 @@ static void case_config(struct tui_session *s, const char *tests_dir,
         }
     }
     (void)tui_session_expect(s, "Tables", "capabilities view opens");
-    SNAP("config-caps");
+    (void)tui_session_expect(s, "Targets", "capabilities targets column");
+    (void)tui_session_expect(s, "Matches", "capabilities matches column");
+    (void)tui_session_expect(s, "conntrack", "capabilities conntrack row");
     tui_session_send(s, TUI_F5);
     (void)tui_session_expect(
             s, "Probe Capabilities", "capabilities probe confirm opens");
-    SNAP("config-probe-confirm");
+    (void)tui_session_expect(s, "Try to determine capabities?",
+            "capabilities probe confirm text");
+    (void)tui_session_expect(s, "Yes", "capabilities probe yes choice");
+    (void)tui_session_expect(s, "No", "capabilities probe no choice");
 }
 
 static void case_zones(struct tui_session *s, const char *tests_dir, int update)
@@ -676,10 +681,10 @@ static void case_connections(struct tui_session *s, const char *tests_dir,
     (void)tests_dir;
     tui_session_send(s, "c");
     (void)tui_session_expect(s, "Connections", "connections section opens");
-    (void)tui_session_expect(s, "Press any key to continue...",
-            "connections conntrack error popup opens");
+    /* Conntrack access is environment-dependent: some hosts show an error
+     * popup before the panel, others render the empty panel directly. */
     for (int k = 0; k < 3; k++) {
-        if (!tui_session_wait(s, "Press any key to continue...", 700))
+        if (!tui_session_wait(s, "Press any key to continue...", 500))
             break;
         tui_session_send(s, TUI_ENTER);
         (void)tui_session_wait_absent(

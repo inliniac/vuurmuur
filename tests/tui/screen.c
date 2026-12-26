@@ -132,8 +132,14 @@ static void put_mapped(struct tui_screen *s, char c)
             s->x = s->cols - 1;
         }
     }
-    if (s->y >= 0 && s->y < s->rows && s->x >= 0 && s->x < s->cols)
+    if (s->y >= 0 && s->y < s->rows && s->x >= 0 && s->x < s->cols) {
+        if (s->insert_mode && s->x + 1 < s->cols) {
+            memmove(&s->cells[s->y][s->x + 1],
+                    &s->cells[s->y][s->x],
+                    (size_t)(s->cols - s->x - 1));
+        }
         s->cells[s->y][s->x] = c;
+    }
     s->x++;
     s->last_ch = c;
     s->has_last = 1;
@@ -197,6 +203,8 @@ static void handle_csi(struct tui_screen *s, const char *csi, char final)
         for (int i = 0; i < n; i++) {
             if (vals[i] == 7)
                 s->autowrap = (final == 'h');
+            else if (vals[i] == 4)
+                s->insert_mode = (final == 'h');
             else if (final == 'h' &&
                     (vals[i] == 1049 || vals[i] == 1047 || vals[i] == 47))
                 screen_clear_all(s);
@@ -368,6 +376,13 @@ static void handle_csi(struct tui_screen *s, const char *csi, char final)
             }
             break;
         }
+        case 'h':
+        case 'l':
+            for (int i = 0; i < n; i++) {
+                if (vals[i] == 4)
+                    s->insert_mode = (final == 'h');
+            }
+            break;
         case 'r': {
             int top = param_or(vals, n, 0, 1) - 1;
             int bot = param_or(vals, n, 1, s->rows) - 1;

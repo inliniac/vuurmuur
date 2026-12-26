@@ -12,7 +12,8 @@ snapshot plus TAP assertions for the action it exercises:
   logview       traffic log, filter dialog, filtered view, manage logging,
                 manage log actions, log chooser, plain log view
   config        Vuurmuur_conf settings, config menu, all config forms,
-                capabilities view and its probe confirm dialog
+                capabilities view and probe confirm dialog (assertions; the
+                capability matrix depends on the host kernel/iptables)
   zones         zones list, new/rename/edit/delete-zone dialogs, networks
                 list, open chooser, new/rename/edit/delete-network dialogs,
                 network edit and interface manager/add chooser
@@ -33,7 +34,7 @@ snapshot plus TAP assertions for the action it exercises:
   status        status section labels (no snapshot: hostname, kernel, load,
                 memory and statistics are environment-dependent)
   traffic-volume traffic volume table rows
-  connections   conntrack error popup (assertions) and empty panel
+  connections   optional conntrack error popup (assertions) and empty panel
   apply-error   apply changes daemon error dialog (assertions; error text
                 embeds the build-time source path, so it is not snapshotted)
 

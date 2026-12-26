@@ -54,6 +54,9 @@ struct tui_session {
     int cols;
     int rows;
     char prefix[96];
+    unsigned char *raw;
+    size_t raw_len;
+    size_t raw_cap;
 };
 
 int tui_session_start(struct tui_session *s, const char *tests_dir,

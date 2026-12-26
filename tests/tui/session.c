@@ -41,6 +41,37 @@ static long now_ms(void)
     return (long)ts.tv_sec * 1000L + (long)(ts.tv_nsec / 1000000L);
 }
 
+static void raw_append(struct tui_session *s, const char *buf, size_t n)
+{
+    if (s->raw_len + n > s->raw_cap) {
+        size_t cap = s->raw_cap == 0 ? 8192 : s->raw_cap;
+        while (cap < s->raw_len + n)
+            cap *= 2;
+        unsigned char *p = realloc(s->raw, cap);
+        if (p == NULL)
+            return;
+        s->raw = p;
+        s->raw_cap = cap;
+    }
+    memcpy(s->raw + s->raw_len, buf, n);
+    s->raw_len += n;
+}
+
+static void raw_dump(const struct tui_session *s)
+{
+    if (s->raw == NULL || s->raw_len == 0)
+        return;
+    (void)fprintf(stderr, "# raw-output-hex begin (%zu bytes)\n", s->raw_len);
+    for (size_t i = 0; i < s->raw_len; i += 96) {
+        size_t end = i + 96 < s->raw_len ? i + 96 : s->raw_len;
+        (void)fprintf(stderr, "# RAWHEX ");
+        for (size_t j = i; j < end; j++)
+            (void)fprintf(stderr, "%02x", s->raw[j]);
+        (void)fprintf(stderr, "\n");
+    }
+    (void)fprintf(stderr, "# raw-output-hex end\n");
+}
+
 int tui_session_start(struct tui_session *s, const char *tests_dir,
         const char *bin, int cols, int rows, const char *prefix)
 {
@@ -78,6 +109,10 @@ void tui_session_close(struct tui_session *s)
     tui_pty_close(&s->pty);
     tui_screen_free(&s->scr);
     tui_fixture_destroy(&s->fx);
+    free(s->raw);
+    s->raw = NULL;
+    s->raw_len = 0;
+    s->raw_cap = 0;
 }
 
 int tui_session_wait(struct tui_session *s, const char *needle, int timeout_ms)
@@ -90,6 +125,7 @@ int tui_session_wait(struct tui_session *s, const char *needle, int timeout_ms)
             return 1;
         ssize_t n = tui_pty_read(&s->pty, buf, sizeof(buf), 25);
         if (n > 0) {
+            raw_append(s, buf, (size_t)n);
             tui_screen_feed(&s->scr, buf, (size_t)n);
         } else if (n < 0) {
             break;
@@ -104,9 +140,10 @@ void tui_session_quiet(struct tui_session *s)
 
     for (int i = 0; i < 10000; i++) {
         ssize_t n = tui_pty_read(&s->pty, buf, sizeof(buf), 120);
-        if (n > 0)
+        if (n > 0) {
+            raw_append(s, buf, (size_t)n);
             tui_screen_feed(&s->scr, buf, (size_t)n);
-        else
+        } else
             break;
     }
 }
@@ -126,9 +163,10 @@ int tui_session_wait_absent(
         if (!tui_screen_contains(&s->scr, needle))
             return 1;
         ssize_t n = tui_pty_read(&s->pty, buf, sizeof(buf), 25);
-        if (n > 0)
+        if (n > 0) {
+            raw_append(s, buf, (size_t)n);
             tui_screen_feed(&s->scr, buf, (size_t)n);
-        else if (n < 0)
+        } else if (n < 0)
             break;
     }
     return !tui_screen_contains(&s->scr, needle);
@@ -330,6 +368,7 @@ int tui_session_expect_snapshot(struct tui_session *s, const char *tests_dir,
         (void)tap_ok(0, msg);
         report_snapshot_diff(want, got);
         tui_screen_dump(&s->scr, "actual");
+        raw_dump(s);
     }
     free(want);
     free(got);
