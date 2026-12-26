@@ -19,6 +19,9 @@
  ***************************************************************************/
 
 #include "main.h"
+#include <langinfo.h>
+#include <setjmp.h>
+#include <signal.h>
 
 /* vuurmuur */
 int vuurmuur_shmid;
@@ -63,7 +66,12 @@ static int exec_wizard(char *path)
     int retval = 0;
     char *args[2] = {path, NULL};
 
+    fflush(stdout);
+    fflush(stderr);
     pid_t pid = fork();
+    if (pid < 0) {
+        return (-1);
+    }
     if (pid == 0) {
         /* actually exec the command */
         execv(path, args);
@@ -73,16 +81,18 @@ static int exec_wizard(char *path)
         exit(127);
     }
 
-    int status;
+    int status = 0;
     pid_t rpid;
     do {
         rpid = waitpid(pid, &status, 0);
     } while (rpid == -1 && errno == EINTR);
 
-    if (pid != -1 && WIFEXITED(status) && WEXITSTATUS(status)) {
-        retval = WEXITSTATUS(status);
-    } else if (rpid == -1)
+    if (rpid == -1)
         retval = -1;
+    else if (WIFEXITED(status) && WEXITSTATUS(status) != 0)
+        retval = WEXITSTATUS(status);
+    else if (WIFSIGNALED(status))
+        retval = 128 + WTERMSIG(status);
 
     return retval;
 }
@@ -111,6 +121,7 @@ void setup_colors()
     init_pair(CP_WIN_GREEN, COLOR_GREEN, vccnf.win_back);
     init_pair(CP_WIN_GREEN_REV, vccnf.win_back, COLOR_GREEN);
     init_pair(CP_WIN_YELLOW, COLOR_YELLOW, vccnf.win_back);
+    init_pair(CP_WIN_REV_YELLOW, COLOR_YELLOW, vccnf.win_fore);
     init_pair(CP_WIN_MAGENTA, COLOR_MAGENTA, vccnf.win_back);
     init_pair(CP_WIN_CYAN, COLOR_CYAN, vccnf.win_back);
 
@@ -138,6 +149,7 @@ void setup_colors()
     vccnf.color_win_green = (chtype)COLOR_PAIR(CP_WIN_GREEN);
     vccnf.color_win_green_rev = (chtype)COLOR_PAIR(CP_WIN_GREEN_REV);
     vccnf.color_win_yellow = (chtype)COLOR_PAIR(CP_WIN_YELLOW);
+    vccnf.color_win_rev_yellow = (chtype)COLOR_PAIR(CP_WIN_REV_YELLOW);
     vccnf.color_win_magenta = (chtype)COLOR_PAIR(CP_WIN_MAGENTA);
     vccnf.color_win_cyan = (chtype)COLOR_PAIR(CP_WIN_CYAN);
 
@@ -158,11 +170,36 @@ void setup_colors()
     vccnf.color_rule_bar = (chtype)COLOR_PAIR(CP_RULE_BAR);
 }
 
+static volatile sig_atomic_t tui_got_signal = 0;
+static volatile sig_atomic_t tui_sigjmp_active = 0;
+static sigjmp_buf tui_sigjmp_env;
+
+static void tui_signal_handler(int sig)
+{
+    tui_got_signal = sig;
+    if (tui_sigjmp_active)
+        siglongjmp(tui_sigjmp_env, sig);
+}
+
+static void tui_setup_signal_handlers(void)
+{
+    struct sigaction action;
+    const int sigs[] = {SIGINT, SIGTERM, SIGHUP};
+
+    memset(&action, 0, sizeof(action));
+    action.sa_handler = tui_signal_handler;
+    sigemptyset(&action.sa_mask);
+    action.sa_flags = 0;
+    for (size_t i = 0; i < sizeof(sigs) / sizeof(sigs[0]); i++)
+        (void)sigaction(sigs[i], &action, NULL);
+}
+
 int main(int argc, char *argv[])
 {
     struct vrmr_ctx vctx;
 
-    int retval = 0, optch = 0;
+    volatile int retval = 0;
+    int optch = 0;
 
     static char optstring[] = "c:d:hVW";
     struct option long_options[] = {
@@ -177,7 +214,6 @@ int main(int argc, char *argv[])
 
     int debug_level = NONE;
     PANEL *main_panels[5];
-    char *s = NULL;
 
     /* some defaults */
     vuurmuur_semid = -1;
@@ -227,12 +263,29 @@ int main(int argc, char *argv[])
 
     /* check if we are in utf-8 mode */
     utf8_mode = 0;
-
-    if ((s = getenv("LC_ALL")) || (s = getenv("LC_CTYPE")) ||
-            (s = getenv("LANG"))) {
-        if (strstr(s, "UTF-8"))
+#ifdef ENABLE_NLS
+    {
+        const char *codeset = nl_langinfo(CODESET);
+        if (codeset != NULL && (strcasecmp(codeset, "UTF-8") == 0 ||
+                                       strcasecmp(codeset, "UTF8") == 0))
             utf8_mode = 1;
     }
+#else
+    {
+        const char *s = NULL;
+        static const char *const vars[] = {"LC_ALL", "LC_CTYPE", "LANG"};
+        for (size_t vi = 0; vi < sizeof(vars) / sizeof(vars[0]); vi++) {
+            s = getenv(vars[vi]);
+            if (s != NULL && s[0] != '\0')
+                break;
+        }
+        if (s != NULL) {
+            if (strcasestr(s, "UTF-8") != NULL ||
+                    strcasestr(s, "UTF8") != NULL)
+                utf8_mode = 1;
+        }
+    }
+#endif
 
 #ifdef ENABLE_NLS
     bindtextdomain("vuurmuur", xstr(VRMR_LOCALEDIR));
@@ -288,8 +341,9 @@ int main(int argc, char *argv[])
                 snprintf(wizard_path, sizeof(wizard_path),
                         "%s/scripts/vuurmuur-wizard.sh", vctx.conf.datadir);
                 printf("Running %s...\n", wizard_path);
-                exec_wizard(wizard_path);
-                exit(EXIT_SUCCESS);
+                fflush(stdout);
+                int wizresult = exec_wizard(wizard_path);
+                exit(wizresult == 0 ? EXIT_SUCCESS : EXIT_FAILURE);
             }
             default:
 
@@ -315,6 +369,7 @@ int main(int argc, char *argv[])
     (void)keypad(stdscr, (bool)TRUE);
 
     setup_colors();
+    tui_setup_signal_handlers();
 
     /* create the three main windows */
     if (!(status_frame_win = create_newwin(
@@ -395,10 +450,17 @@ int main(int argc, char *argv[])
 
     mm_status_checkall(&vctx, NULL, &vctx.rules, &vctx.zones, &vctx.interfaces,
             &vctx.services);
-    /* main menu loop */
-    while (main_menu(&vctx, &vctx.rules, &vctx.zones, &vctx.interfaces,
-                   &vctx.services, &vctx.blocklist, &vctx.reg) == 1)
-        ;
+    /* main menu loop; signals unwind here so cleanup runs normally */
+    if (sigsetjmp(tui_sigjmp_env, 1) == 0) {
+        tui_sigjmp_active = 1;
+        while (tui_got_signal == 0 &&
+                main_menu(&vctx, &vctx.rules, &vctx.zones, &vctx.interfaces,
+                        &vctx.services, &vctx.blocklist, &vctx.reg) == 1)
+            ;
+        tui_sigjmp_active = 0;
+    } else {
+        tui_sigjmp_active = 0;
+    }
     /* clean up the status list */
     vrmr_list_cleanup(&vuurmuur_status.StatusList);
 
@@ -461,6 +523,8 @@ int main(int argc, char *argv[])
     (void)vrmr_rules_cleanup_list(&vctx.rules);
     (void)vrmr_destroy_interfaceslist(&vctx.interfaces);
     vrmr_deinit(&vctx);
+    if (tui_got_signal != 0)
+        retval = 128 + (int)tui_got_signal;
     return (retval);
 }
 
@@ -502,8 +566,23 @@ WINDOW *create_newwin(int height, int width, int starty, int startx,
     WINDOW *local_win = NULL;
     size_t memsize = 0, screensize = 0;
     char *title_ptr = NULL;
+    int maxy = 0, maxx = 0;
 
-    vrmr_fatal_if(height <= 0 || width <= 0 || starty < 0 || startx < 0);
+    getmaxyx(stdscr, maxy, maxx);
+    if (maxy <= 0 || maxx <= 0 || height <= 0 || width <= 0)
+        return (NULL);
+    if (height > maxy)
+        height = maxy;
+    if (width > maxx)
+        width = maxx;
+    if (starty < 0)
+        starty = 0;
+    if (startx < 0)
+        startx = 0;
+    if (starty + height > maxy)
+        starty = maxy - height;
+    if (startx + width > maxx)
+        startx = maxx - width;
 
     /* create the window */
     if (!(local_win = newwin(height, width, starty, startx)))
@@ -572,13 +651,33 @@ int startup_screen(struct vrmr_ctx *vctx, struct vrmr_rules *rules,
 
     // get screensize and set windowlocation
     getmaxyx(stdscr, maxy, maxx);
+    if (width > maxx)
+        width = maxx;
+    if (heigth > maxy)
+        heigth = maxy;
+    if (width < 1 || heigth < 1)
+        return (-1);
     y = (maxy - heigth) / 2;
     x = (maxx - width) / 2;
+    if (y < 0)
+        y = 0;
+    if (x < 0)
+        x = 0;
 
     // create the windows and panels
     startup_win = create_newwin(heigth, width, y, x, "Vuurmuur_conf",
             vccnf.color_win_init | A_BOLD);
+    if (startup_win == NULL)
+        return (-1);
+    if (print_pan_width > width - 2)
+        print_pan_width = width - 2;
+    if (print_pan_width < 1)
+        print_pan_width = 1;
     startup_print_win = newwin(1, print_pan_width, y + heigth - 3, x + 5);
+    if (startup_print_win == NULL) {
+        destroy_win(startup_win);
+        return (-1);
+    }
     wbkgd(startup_print_win, vccnf.color_win_init | A_BOLD);
     startup_panel[0] = new_panel(startup_win);
     startup_panel[1] = new_panel(startup_print_win);
@@ -836,6 +935,8 @@ int startup_screen(struct vrmr_ctx *vctx, struct vrmr_rules *rules,
         wprintw(startup_print_win, "%s... %s", STR_INIT_RULES, STR_CFAILED);
         update_panels();
         doupdate();
+        vrmr_error(-1, VR_ERR, gettext("initializing the rules failed."));
+        return (-1);
     } else {
         /* TRANSLATORS: max 40 characters */
         werase(startup_print_win);
@@ -860,6 +961,8 @@ int startup_screen(struct vrmr_ctx *vctx, struct vrmr_rules *rules,
         wprintw(startup_print_win, "%s... %s", STR_INIT_BLOCKLIST, STR_CFAILED);
         update_panels();
         doupdate();
+        vrmr_error(-1, VR_ERR, gettext("initializing the blocklist failed."));
+        return (-1);
     } else {
         /* TRANSLATORS: max 40 characters */
         werase(startup_print_win);
@@ -1057,4 +1160,59 @@ void copy_field2buf(char *buf, char *fieldbuf, size_t bufsize)
         buf[i] = fieldbuf[i];
     }
     buf[i] = '\0';
+}
+
+/*  field_buffer_trimmed
+
+    Copy a (possibly multi-line) ncurses field buffer into dst, trimming the
+    trailing space padding from every row and joining non-empty rows with a
+    single space. Used for comment fields, which are padded to rows*cols bytes.
+*/
+int field_buffer_trimmed(FIELD *field, char *dst, size_t dstlen)
+{
+    int rows = 0, cols = 0, frow = 0, fcol = 0, nrow = 0, nbuf = 0;
+    const char *buf = NULL;
+
+    if (field == NULL || dst == NULL || dstlen == 0)
+        return (-1);
+    dst[0] = '\0';
+
+    buf = field_buffer(field, 0);
+    if (buf == NULL)
+        return (-1);
+
+    if (field_info(field, &rows, &cols, &frow, &fcol, &nrow, &nbuf) == E_OK &&
+            rows > 0 && cols > 0 && (size_t)rows * (size_t)cols <= 1024) {
+        size_t out = 0;
+        int any = 0;
+
+        for (int r = 0; r < rows; r++) {
+            const char *row = buf + (size_t)r * (size_t)cols;
+            size_t rowlen = (size_t)cols;
+
+            while (rowlen > 0 && (row[rowlen - 1] == ' ' ||
+                                         row[rowlen - 1] == '\0'))
+                rowlen--;
+            if (rowlen == 0)
+                continue;
+            if (any && out + 1 < dstlen)
+                dst[out++] = ' ';
+            if (out + 1 < dstlen) {
+                size_t copy = rowlen;
+                if (copy > dstlen - out - 1)
+                    copy = dstlen - out - 1;
+                memcpy(dst + out, row, copy);
+                out += copy;
+            }
+            any = 1;
+        }
+        dst[out] = '\0';
+    } else {
+        size_t len = strnlen(buf, dstlen - 1);
+        memcpy(dst, buf, len);
+        dst[len] = '\0';
+        while (len > 0 && dst[len - 1] == ' ')
+            dst[--len] = '\0';
+    }
+    return (0);
 }

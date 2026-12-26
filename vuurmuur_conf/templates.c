@@ -61,8 +61,20 @@ int confirm(const char *title, const char *text, chtype forecolor,
     if (width - 6 < (int)StrLen(title))
         width = (int)StrLen(title) + 6;
     getmaxyx(stdscr, max_y, max_x);
+    if (max_x < 1 || max_y < 1)
+        return (retval);
+    if (width > max_x)
+        width = max_x;
+    if (height > max_y)
+        height = max_y;
+    if (height < 4)
+        height = (max_y < 4) ? max_y : 4;
     startx = (max_x - width) / 2;
     starty = (max_y - height) / 2;
+    if (startx < 0)
+        startx = 0;
+    if (starty < 0)
+        starty = 0;
 
     print_title = malloc(StrMemLen(title) + 3);
     vrmr_fatal_alloc("malloc", print_title);
@@ -77,12 +89,36 @@ int confirm(const char *title, const char *text, chtype forecolor,
     confirm_menu = new_menu((ITEM **)menu_items);
     vrmr_fatal_if_null(confirm_menu);
     confirm_win = newwin(height, width, starty, startx);
+    if (confirm_win == NULL) {
+        free(print_title);
+        free_menu(confirm_menu);
+        for (i = 0; i < n_choices; ++i)
+            free_item(menu_items[i]);
+        free(menu_items);
+        return (retval);
+    }
     wbkgd(confirm_win, backcolor);
     keypad(confirm_win, TRUE);
     wrefresh(confirm_win);
     my_panels[0] = new_panel(confirm_win);
     set_menu_win(confirm_menu, confirm_win);
-    dw = derwin(confirm_win, height - 4, 10, 4, (width) / 2 - 5);
+    int dw_h = height - 4, dw_w = 10, dw_y = 4, dw_x = (width) / 2 - 5;
+    if (dw_h < 1) dw_h = 1;
+    if (dw_y + dw_h > height) dw_y = height > dw_h ? height - dw_h : 0;
+    if (dw_x < 0) dw_x = 0;
+    if (dw_x + dw_w > width) dw_w = width - dw_x;
+    if (dw_w < 1) dw_w = 1;
+    dw = derwin(confirm_win, dw_h, dw_w, dw_y, dw_x);
+    if (dw == NULL) {
+        del_panel(my_panels[0]);
+        destroy_win(confirm_win);
+        free_menu(confirm_menu);
+        for (i = 0; i < n_choices; ++i)
+            free_item(menu_items[i]);
+        free(menu_items);
+        free(print_title);
+        return (retval);
+    }
     set_menu_sub(confirm_menu, dw);
     set_menu_format(confirm_menu, height - 4, 2);
     box(confirm_win, 0, 0);
@@ -161,6 +197,8 @@ int confirm(const char *title, const char *text, chtype forecolor,
     return (retval);
 }
 
+int input_box_cancelled = 0;
+
 char *input_box(size_t length, const char *title, const char *description)
 {
     WINDOW *ib_win = NULL;
@@ -169,7 +207,10 @@ char *input_box(size_t length, const char *title, const char *description)
     FORM *my_form = NULL;
     int height, width, startx, starty, max_height, max_width, ch = 0, rows,
                                                               cols, quit = 0, i;
+    int cancelled = 0;
     char *result_ptr = NULL, *temp_ptr = NULL;
+
+    input_box_cancelled = 1;
 
     /* create a buffer with the size of 'length' */
     if (!(temp_ptr = malloc(length))) {
@@ -179,12 +220,15 @@ char *input_box(size_t length, const char *title, const char *description)
 
     // set the window size
     getmaxyx(stdscr, max_height, max_width);
-    height = 8;
-    if (length < 16) {
-        width = 37; // minimum TODO: why 37?
-    } else if ((int)length + 8 > max_width) {
+    if (max_height < 4 || max_width < 4) {
         free(temp_ptr);
         return NULL;
+    }
+    height = 8;
+    if (height > max_height)
+        height = max_height;
+    if (length < 16) {
+        width = 37; // minimum TODO: why 37?
     } else {
         width = (int)length + 8;
         if ((int)StrLen(title) + 8 > width)
@@ -192,18 +236,41 @@ char *input_box(size_t length, const char *title, const char *description)
         if ((int)StrLen(description) + 8 > width)
             width = (int)StrLen(description) + 8;
     }
+    if (width > max_width)
+        width = max_width;
+    if (width < 4)
+        width = 4;
     // print on the centre of the screen
     starty = (max_height - height) / 2;
     startx = (max_width - width) / 2;
+    if (starty < 0)
+        starty = 0;
+    if (startx < 0)
+        startx = 0;
 
     // create window
     ib_win = create_newwin(
             height, width, starty, startx, title, vccnf.color_win);
+    if (ib_win == NULL) {
+        free(temp_ptr);
+        return NULL;
+    }
     my_panels[0] = new_panel(ib_win);
     fields = (FIELD **)calloc(1 + 1, sizeof(FIELD *));
     vrmr_fatal_alloc("calloc", fields);
-    fields[0] = new_field_wrap(
-            1, (int)length - 1, 3, (int)(((width - length) / 2) - 2), 0, 0);
+    int field_w = (int)length - 1;
+    int field_x = (int)(((width - (int)length) / 2) - 2);
+    if (field_w > width - 6)
+        field_w = width - 6;
+    if (field_w < 1)
+        field_w = 1;
+    if (field_x < 1)
+        field_x = 1;
+    if (field_x + field_w > width - 2)
+        field_x = width - 2 - field_w;
+    if (field_x < 1)
+        field_x = 1;
+    fields[0] = new_field_wrap(1, field_w, 3, field_x, 0, 0);
     set_field_back(fields[0], vccnf.color_win_rev);
     field_opts_off(fields[0], O_AUTOSKIP);
     set_field_status(fields[0], FALSE);
@@ -214,8 +281,10 @@ char *input_box(size_t length, const char *title, const char *description)
     set_form_sub(my_form, derwin(ib_win, rows, cols, 1, 2));
     post_form(my_form);
 
-    mvwprintw(ib_win, 2, 4, "%s", description);
-    mvwprintw(ib_win, 6, 4, gettext("Note: whitespaces not allowed."));
+    if (height > 3)
+        mvwprintw(ib_win, 2, 4 < width ? 4 : 0, "%.*s", width - 5 < 0 ? 0 : width - 5, description);
+    if (height > 6)
+        mvwprintw(ib_win, 6, 4 < width ? 4 : 0, "%.*s", width - 5 < 0 ? 0 : width - 5, gettext("Note: whitespaces not allowed."));
 
     update_panels();
     doupdate();
@@ -225,6 +294,9 @@ char *input_box(size_t length, const char *title, const char *description)
         switch (ch) {
             case 27:
             case KEY_F(10):
+                cancelled = 1;
+                quit = 1;
+                break;
             case 10: // enter
                 // Go to next field
                 form_driver_wrap(my_form, REQ_NEXT_FIELD);
@@ -233,14 +305,11 @@ char *input_box(size_t length, const char *title, const char *description)
                 break;
             case KEY_BACKSPACE:
             case 127:
-                form_driver_wrap(my_form, REQ_PREV_CHAR);
-                form_driver_wrap(my_form, REQ_DEL_CHAR);
-                form_driver_wrap(my_form, REQ_END_LINE);
+                if (form_driver_wrap(my_form, REQ_PREV_CHAR) == E_OK)
+                    form_driver_wrap(my_form, REQ_DEL_CHAR);
                 break;
             case KEY_DC:
-                form_driver_wrap(my_form, REQ_PREV_CHAR);
                 form_driver_wrap(my_form, REQ_DEL_CHAR);
-                form_driver_wrap(my_form, REQ_END_LINE);
                 break;
             default:
                 // If this is a normal character, it gets printed
@@ -251,6 +320,9 @@ char *input_box(size_t length, const char *title, const char *description)
 
     // status_print(status_win, "data: '%s' (%d)", field_buffer(fields[0], 0),
     // length);
+    if (cancelled)
+        goto end;
+    input_box_cancelled = 0;
     (void)strlcpy(temp_ptr, field_buffer(fields[0], 0), length);
 
     // get the length of the entry
@@ -301,16 +373,42 @@ int vuumuurconf_print_warning(const char *title, char *fmt, ...)
 
     getmaxyx(stdscr, max_height, max_width);
     width = (int)StrLen(long_str) + 15;
-    if (width > max_width) {
-        width = max_width - 10;
-    }
+    if (width > max_width - 4)
+        width = max_width - 4;
+    if (width < 12)
+        width = 12;
+    if (width > max_width)
+        width = max_width;
+    if (height > max_height)
+        height = max_height;
+    if (height < 5)
+        height = 5;
+    if (max_height < 5 || max_width < 10)
+        return (0);
     starty = (max_height - height) / 2;
     startx = (max_width - width) / 2;
+    if (startx < 0)
+        startx = 0;
+    if (starty < 0)
+        starty = 0;
     err_win = create_newwin(
             height, width, starty, startx, title, vccnf.color_win);
-    assert(err_win);
-    print_err_win = newwin(height - 4, width - 6, starty + 2, startx + 3);
-    assert(print_err_win);
+    if (err_win == NULL)
+        return (0);
+    int pew_h = height - 4, pew_w = width - 6;
+    if (pew_h < 1) pew_h = 1;
+    if (pew_w < 1) pew_w = 1;
+    int pew_y = starty + 2;
+    int pew_x = startx + 3;
+    if (pew_y + pew_h > max_height) pew_y = max_height - pew_h;
+    if (pew_x + pew_w > max_width) pew_x = max_width - pew_w;
+    if (pew_y < 0) pew_y = 0;
+    if (pew_x < 0) pew_x = 0;
+    print_err_win = newwin(pew_h, pew_w, pew_y, pew_x);
+    if (print_err_win == NULL) {
+        destroy_win(err_win);
+        return (0);
+    }
     wbkgd(print_err_win, vccnf.color_win);
     my_panels[0] = new_panel(err_win);
     keypad(err_win, TRUE);
@@ -344,16 +442,42 @@ int vuumuurconf_print_error(int error_no, const char *title, char *fmt, ...)
 
     getmaxyx(stdscr, max_height, max_width);
     width = (int)StrLen(long_str) + 13;
-    if (width > max_width) {
-        width = max_width - 10;
-    }
+    if (width > max_width - 4)
+        width = max_width - 4;
+    if (width < 12)
+        width = 12;
+    if (width > max_width)
+        width = max_width;
+    if (height > max_height)
+        height = max_height;
+    if (height < 5)
+        height = 5;
+    if (max_height < 5 || max_width < 10)
+        return (0);
     starty = (max_height - height) / 2;
     startx = (max_width - width) / 2;
+    if (startx < 0)
+        startx = 0;
+    if (starty < 0)
+        starty = 0;
     err_win = create_newwin(height, width, starty, startx, title,
             vccnf.color_win_warn | A_BOLD);
-    assert(err_win);
-    print_err_win = newwin(height - 4, width - 6, starty + 2, startx + 3);
-    assert(print_err_win);
+    if (err_win == NULL)
+        return (0);
+    int pew_h = height - 4, pew_w = width - 6;
+    if (pew_h < 1) pew_h = 1;
+    if (pew_w < 1) pew_w = 1;
+    int pew_y = starty + 2;
+    int pew_x = startx + 3;
+    if (pew_y + pew_h > max_height) pew_y = max_height - pew_h;
+    if (pew_x + pew_w > max_width) pew_x = max_width - pew_w;
+    if (pew_y < 0) pew_y = 0;
+    if (pew_x < 0) pew_x = 0;
+    print_err_win = newwin(pew_h, pew_w, pew_y, pew_x);
+    if (print_err_win == NULL) {
+        destroy_win(err_win);
+        return (0);
+    }
     wbkgd(print_err_win, vccnf.color_win_warn | A_BOLD);
     my_panels[0] = new_panel(err_win);
     keypad(err_win, TRUE);
@@ -427,6 +551,8 @@ char *selectbox(const char *title, const char *text, size_t n_choices,
     vrmr_fatal_if(cols == 0);
 
     getmaxyx(stdscr, max_height, max_width);
+    if (max_height < 5 || max_width < 10)
+        return NULL;
     len = StrLen(title);
     if (StrLen(text) > len)
         len = StrLen(text);
@@ -448,11 +574,27 @@ char *selectbox(const char *title, const char *text, size_t n_choices,
     if (width < (int)min_len)
         width = (int)min_len;
     height = 6 + (n_choices / cols);
-    if (height > max_height - 8) {
+    if (height > max_height - 8 && max_height > 10) {
         height = max_height - 8;
     }
+    if (height > max_height - 2)
+        height = max_height - 2;
+    if (height < 5)
+        height = 5;
+    if (height > max_height)
+        height = max_height;
+    if (width > max_width - 2 && max_width > 4)
+        width = max_width - 2;
+    if (width < 10)
+        width = 10;
+    if (width > max_width)
+        width = max_width;
     starty = (max_height - height) / 2;
     startx = (max_width - width) / 2;
+    if (starty < 0)
+        starty = 0;
+    if (startx < 0)
+        startx = 0;
 
     print_title = malloc(StrMemLen(title) + 3);
     vrmr_fatal_alloc("malloc", print_title);
@@ -481,14 +623,38 @@ char *selectbox(const char *title, const char *text, size_t n_choices,
 
     confirm_menu = new_menu((ITEM **)menu_items);
     confirm_win = newwin(height, width, starty, startx);
+    if (confirm_win == NULL) {
+        free(print_title);
+        free_menu(confirm_menu);
+        for (i = 0; i < n_choices; ++i)
+            free_item(menu_items[i]);
+        free(menu_items);
+        return NULL;
+    }
     wbkgd(confirm_win, vccnf.color_win);
     keypad(confirm_win, TRUE);
     wrefresh(confirm_win);
     my_panels[0] = new_panel(confirm_win);
     set_menu_win(confirm_menu, confirm_win);
-    set_menu_sub(
-            confirm_menu, derwin(confirm_win, height - 5, width - 3, 4, 2));
-    set_menu_format(confirm_menu, height - 5, (int)cols);
+    int sub_h = height - 5;
+    int sub_w = width - 3;
+    if (sub_h < 1)
+        sub_h = 1;
+    if (sub_w < 1)
+        sub_w = 1;
+    WINDOW *sub = derwin(confirm_win, sub_h, sub_w, 4, 2);
+    if (sub == NULL) {
+        del_panel(my_panels[0]);
+        destroy_win(confirm_win);
+        free(print_title);
+        free_menu(confirm_menu);
+        for (i = 0; i < n_choices; ++i)
+            free_item(menu_items[i]);
+        free(menu_items);
+        return NULL;
+    }
+    set_menu_sub(confirm_menu, sub);
+    set_menu_format(confirm_menu, sub_h, (int)cols);
     box(confirm_win, 0, 0);
     print_in_middle(confirm_win, 0, 0, width, print_title, vccnf.color_win);
     print_in_middle(confirm_win, 2, 0, width, text, vccnf.color_win);
@@ -735,8 +901,10 @@ void set_field_buffer_wrap(FIELD *field, int bufnum, const char *value)
 
     wcstombs(buffer, wbuffer, sizeof(buffer));
 #else
-    /* get the size of the string */
-    value_size = StrLen(value);
+    /* narrow build pads bytes, so use the byte length */
+    value_size = StrMemLen(value);
+    if (value_size >= sizeof(buffer))
+        value_size = sizeof(buffer) - 1;
 
     vrmr_debug(HIGH, "value_size: '%d'.", (int)value_size);
 

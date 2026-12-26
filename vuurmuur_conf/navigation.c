@@ -86,8 +86,8 @@ int nav_field_comment(FORM *form, int key)
             break;
         case 127: // backspace
         case KEY_BACKSPACE:
-            form_driver_wrap(form, REQ_PREV_CHAR);
-            form_driver_wrap(form, REQ_DEL_CHAR);
+            if (form_driver_wrap(form, REQ_PREV_CHAR) == E_OK)
+                form_driver_wrap(form, REQ_DEL_CHAR);
             break;
         case KEY_DC: // delete
             form_driver_wrap(form, REQ_DEL_CHAR);
@@ -153,8 +153,8 @@ int nav_field_simpletext(FORM *form, int key)
 
         case 127: // backspace
         case KEY_BACKSPACE:
-            form_driver_wrap(form, REQ_PREV_CHAR);
-            form_driver_wrap(form, REQ_DEL_CHAR);
+            if (form_driver_wrap(form, REQ_PREV_CHAR) == E_OK)
+                form_driver_wrap(form, REQ_DEL_CHAR);
             break;
         case KEY_DC:
             form_driver_wrap(form, REQ_DEL_CHAR);
@@ -250,6 +250,12 @@ int nav_field_toggleX(FORM *form, int key)
 int validate_commentfield(char *fieldbuffer, regex_t *reg_ex ATTR_UNUSED)
 {
     vrmr_fatal_if_null(fieldbuffer);
+
+    if (StrLen(fieldbuffer) == (size_t)-1) {
+        vrmr_error(-1, VR_ERR,
+                gettext("commentfield contains invalid characters."));
+        return (-1);
+    }
 
     /* run the regex */
     /*

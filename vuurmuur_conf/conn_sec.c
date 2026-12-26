@@ -739,18 +739,24 @@ int connections_section(struct vrmr_ctx *vctx, struct vrmr_config *cnf,
             if (control.print) {
                 /* print the seperators */
                 if (connreq.sort_conn_status) {
+                    int rval_x = (max_width <= 80) ? max_width - 6 : 78;
+                    int rlabel_x = (max_width <= 80) ? rval_x - 12 : 64;
+                    int rin_x = (max_width <= 80) ? rlabel_x - 5 : 58;
+
                     wattron(conn_win, vccnf.color_bgd_green | A_BOLD);
                     mvwprintw(conn_win, 0, 4, "%s:", gettext("Connections"));
                     mvwprintw(conn_win, 0, 20, "%s:", gettext("Total"));
                     mvwprintw(conn_win, 0, 40, "%s:", gettext("Incoming"));
-                    mvwprintw(conn_win, 0, 64, "%s:", gettext("Forwarding"));
+                    mvwprintw(conn_win, 0, rlabel_x, "%s:",
+                            gettext("Forwarding"));
                     mvwprintw(conn_win, 1, 40, "%s:", gettext("Outgoing"));
 
                     mvwprintw(
                             conn_win, 0, 34, "%4d", ct->conn_stats.conn_total);
-                    mvwprintw(conn_win, 0, 58, "%4d", ct->conn_stats.conn_in);
-                    mvwprintw(conn_win, 0, 78, "%4d", ct->conn_stats.conn_fw);
-                    mvwprintw(conn_win, 1, 58, "%4d", ct->conn_stats.conn_out);
+                    mvwprintw(conn_win, 0, rin_x, "%4d", ct->conn_stats.conn_in);
+                    mvwprintw(
+                            conn_win, 0, rval_x, "%4d", ct->conn_stats.conn_fw);
+                    mvwprintw(conn_win, 1, rin_x, "%4d", ct->conn_stats.conn_out);
 
                     wattroff(conn_win, vccnf.color_bgd_green | A_BOLD);
 
@@ -787,20 +793,25 @@ int connections_section(struct vrmr_ctx *vctx, struct vrmr_config *cnf,
                 }
 
                 if (connreq.sort_in_out_fwd) {
+                    int rval_x = (max_width <= 80) ? max_width - 6 : 78;
+                    int rlabel_x = (max_width <= 80) ? rval_x - 12 : 64;
+                    int rin_x = (max_width <= 80) ? rlabel_x - 5 : 58;
+
                     wattron(conn_win, vccnf.color_bgd_green | A_BOLD);
                     mvwprintw(conn_win, 0, 4, "%s:", gettext("Connections"));
                     mvwprintw(conn_win, 0, 20, "%s:", gettext("Total"));
                     mvwprintw(conn_win, 0, 40, "%s:", gettext("Connecting"));
-                    mvwprintw(conn_win, 0, 64, "%s:", gettext("Established"));
+                    mvwprintw(conn_win, 0, rlabel_x, "%s:",
+                            gettext("Established"));
                     mvwprintw(conn_win, 1, 40, "%s:", gettext("Disconnecting"));
 
                     mvwprintw(
                             conn_win, 0, 34, "%4d", ct->conn_stats.conn_total);
-                    mvwprintw(conn_win, 0, 58, "%4d",
+                    mvwprintw(conn_win, 0, rin_x, "%4d",
                             ct->conn_stats.stat_connect);
-                    mvwprintw(
-                            conn_win, 0, 78, "%4d", ct->conn_stats.stat_estab);
-                    mvwprintw(conn_win, 1, 58, "%4d",
+                    mvwprintw(conn_win, 0, rval_x, "%4d",
+                            ct->conn_stats.stat_estab);
+                    mvwprintw(conn_win, 1, rin_x, "%4d",
                             ct->conn_stats.stat_closing);
                     wattroff(conn_win, vccnf.color_bgd_green | A_BOLD);
 
@@ -1057,13 +1068,15 @@ int kill_connections_by_name(struct conntrack *ct, char *srcname, char *dstname,
                    orig_dst_ip */
                 const char *dip = cd_ptr->orig_dst_ip[0] ? cd_ptr->orig_dst_ip
                                                          : cd_ptr->dst_ip;
+                int dport = cd_ptr->orig_dst_port ? cd_ptr->orig_dst_port
+                                                  : cd_ptr->dst_port;
 
                 if (sername == NULL || strcmp(sername, cd_ptr->sername) == 0) {
                     if (connect_status == VRMR_CONN_UNUSED ||
                             connect_status == cd_ptr->connect_status) {
                         if (kill_connection(cd_ptr->src_ip, dip,
                                     cd_ptr->protocol, cd_ptr->src_port,
-                                    cd_ptr->dst_port) == -1) {
+                                    dport) == -1) {
                             failed++;
                         }
 
@@ -1101,21 +1114,21 @@ int kill_connections_by_ip(struct conntrack *ct, char *srcip, char *dstip,
         struct vrmr_conntrack_entry *cd_ptr = d_node->data;
 
         if (srcip == NULL || strcmp(srcip, cd_ptr->src_ip) == 0) {
-            if (dstip == NULL ||
-                    (cd_ptr->orig_dst_ip[0] == '\0' &&
-                            strcmp(dstip, cd_ptr->dst_ip) == 0) ||
+            if (dstip == NULL || strcmp(dstip, cd_ptr->dst_ip) == 0 ||
                     (cd_ptr->orig_dst_ip[0] != '\0' &&
                             strcmp(dstip, cd_ptr->orig_dst_ip) == 0)) {
                 /* for DNATted connections we use the orig_dst_ip */
                 const char *dip = cd_ptr->orig_dst_ip[0] ? cd_ptr->orig_dst_ip
                                                          : cd_ptr->dst_ip;
+                int dport = cd_ptr->orig_dst_port ? cd_ptr->orig_dst_port
+                                                  : cd_ptr->dst_port;
 
                 if (sername == NULL || strcmp(sername, cd_ptr->sername) == 0) {
                     if (connect_status == VRMR_CONN_UNUSED ||
                             connect_status == cd_ptr->connect_status) {
                         if (kill_connection(cd_ptr->src_ip, dip,
                                     cd_ptr->protocol, cd_ptr->src_port,
-                                    cd_ptr->dst_port) == -1) {
+                                    dport) == -1) {
                             failed++;
                         }
 
@@ -1161,6 +1174,13 @@ int block_and_kill(struct vrmr_ctx *vctx, struct conntrack *ct,
 
     VrBusyWinShow();
 
+    if (vrmr_check_ipv4address(NULL, NULL, ip, 1) != 1 &&
+            vrmr_check_ipv6address(NULL, NULL, ip, 1) != 1) {
+        vrmr_error(-1, VR_ERR, gettext("'%s' is not a valid ipaddress."), ip);
+        VrBusyWinHide();
+        return (-1);
+    }
+
     iface_ptr = vrmr_search_interface_by_ip(interfaces, ip);
     if (iface_ptr != NULL) {
         vrmr_error(-1, VR_ERR,
@@ -1168,6 +1188,12 @@ int block_and_kill(struct vrmr_ctx *vctx, struct conntrack *ct,
                         "interface '%s'. It will not be added to the "
                         "blocklist."),
                 iface_ptr->name);
+        VrBusyWinHide();
+        return (-1);
+    }
+
+    /* merge backend changes made by other tools before editing */
+    if (zones_blocklist_reload(vctx, blocklist, zones) < 0) {
         VrBusyWinHide();
         return (-1);
     }
@@ -1183,6 +1209,7 @@ int block_and_kill(struct vrmr_ctx *vctx, struct conntrack *ct,
     /* save the list */
     if (vrmr_blocklist_save_list(vctx, &vctx->conf, blocklist) < 0) {
         vrmr_error(-1, VR_INTERR, "blocklist_save_list() failed");
+        (void)vrmr_blocklist_rem_one(zones, blocklist, ip);
         VrBusyWinHide();
         return (-1);
     }

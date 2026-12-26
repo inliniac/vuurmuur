@@ -348,54 +348,52 @@ static void set_lines(struct vrmr_list *help_list, size_t width)
 
                 /* middle in sentence, so we add a space to the word */
                 if (next_hw->word != NULL && next_hw->newline == 0) {
+                    size_t wlen = StrLen(hw->word) + 1;
                     /* don't add this on the current line */
-                    if ((StrLen(hw->word) + 1) >= (width - line_width)) {
-                        /* set line_width to the size of this word */
-                        line_width = StrLen(hw->word) + 1;
+                    if (line_width > 0 &&
+                            (line_width > width ||
+                                    wlen >= width - line_width)) {
+                        line_width = wlen;
                         line_num++;
-                        hw->line_num = line_num;
+                    } else {
+                        line_width = line_width + wlen;
                     }
-                    /* this word fits on the current line */
-                    else {
-                        /* add this word to the line_width */
-                        line_width = line_width + StrLen(hw->word) + 1;
-                        hw->line_num = line_num;
-                    }
+                    if (line_width > width)
+                        line_width = width;
+                    hw->line_num = line_num;
                 }
                 /* end of sentence, so no trailing space */
                 else if (next_hw->word == NULL && next_hw->newline == 1) {
+                    size_t wlen = StrLen(hw->word);
                     /* don't add this on the current line */
-                    if (StrLen(hw->word) >= (width - line_width)) {
-                        /* set line_width to the size of this word */
-                        line_width = StrLen(hw->word);
+                    if (line_width > 0 &&
+                            (line_width > width ||
+                                    wlen >= width - line_width)) {
+                        line_width = wlen;
                         line_num++;
-                        hw->line_num = line_num;
+                    } else {
+                        line_width = line_width + wlen;
                     }
-                    /* this word fits on the current line */
-                    else {
-                        /* add this word to the line_width */
-                        line_width = line_width + StrLen(hw->word);
-                        hw->line_num = line_num;
-                    }
+                    if (line_width > width)
+                        line_width = width;
+                    hw->line_num = line_num;
                 } else {
                     vrmr_fatal("undefined state");
                 }
             }
             /* end of text, doc has no trailing new-line */
             else {
-                /* don't add this on the current line */
-                if (StrLen(hw->word) >= (width - line_width)) {
-                    /* set line_width to the size of this word */
-                    line_width = StrLen(hw->word);
+                size_t wlen = StrLen(hw->word);
+                if (line_width > 0 &&
+                        (line_width > width || wlen >= width - line_width)) {
+                    line_width = wlen;
                     line_num++;
-                    hw->line_num = line_num;
+                } else {
+                    line_width = line_width + wlen;
                 }
-                /* this word fits on the current line */
-                else {
-                    /* add this word to the line_width */
-                    line_width = line_width + StrLen(hw->word);
-                    hw->line_num = line_num;
-                }
+                if (line_width > width)
+                    line_width = width;
+                hw->line_num = line_num;
             }
         } else if (hw->word == NULL && hw->newline) {
             hw->line_num = line_num;
@@ -429,54 +427,48 @@ static void set_wide_lines(struct vrmr_list *help_list, int width)
 
                 /* middle in sentence, so we add a space to the word */
                 if (next_hw->word != NULL && next_hw->newline == 0) {
-                    /* don't add this on the current line */
-                    if ((int)(wcslen(hw->word) + 1) >= (width - line_width)) {
-                        /* set line_width to the size of this word */
-                        line_width = wcslen(hw->word) + 1;
+                    int wlen = (int)wcslen(hw->word) + 1;
+                    if (line_width > 0 &&
+                            (line_width > width || wlen >= width - line_width)) {
+                        line_width = wlen;
                         line_num++;
-                        hw->line_num = line_num;
+                    } else {
+                        line_width = line_width + wlen;
                     }
-                    /* this word fits on the current line */
-                    else {
-                        /* add this word to the line_width */
-                        line_width = line_width + wcslen(hw->word) + 1;
-                        hw->line_num = line_num;
-                    }
+                    if (line_width > width)
+                        line_width = width;
+                    hw->line_num = line_num;
                 }
                 /* end of sentence, so no trailing space */
                 else if (next_hw->word == NULL && next_hw->newline == 1) {
-                    /* don't add this on the current line */
-                    if ((int)wcslen(hw->word) >= (width - line_width)) {
-                        /* set line_width to the size of this word */
-                        line_width = wcslen(hw->word);
+                    int wlen = (int)wcslen(hw->word);
+                    if (line_width > 0 &&
+                            (line_width > width || wlen >= width - line_width)) {
+                        line_width = wlen;
                         line_num++;
-                        hw->line_num = line_num;
+                    } else {
+                        line_width = line_width + wlen;
                     }
-                    /* this word fits on the current line */
-                    else {
-                        /* add this word to the line_width */
-                        line_width = line_width + wcslen(hw->word);
-                        hw->line_num = line_num;
-                    }
+                    if (line_width > width)
+                        line_width = width;
+                    hw->line_num = line_num;
                 } else {
                     vrmr_fatal("undefined state");
                 }
             }
             /* end of text, doc has no trailing new-line */
             else {
-                /* don't add this on the current line */
-                if ((int)wcslen(hw->word) >= (width - line_width)) {
-                    /* set line_width to the size of this word */
-                    line_width = wcslen(hw->word);
+                int wlen = (int)wcslen(hw->word);
+                if (line_width > 0 &&
+                        (line_width > width || wlen >= width - line_width)) {
+                    line_width = wlen;
                     line_num++;
-                    hw->line_num = line_num;
+                } else {
+                    line_width = line_width + wlen;
                 }
-                /* this word fits on the current line */
-                else {
-                    /* add this word to the line_width */
-                    line_width = line_width + wcslen(hw->word);
-                    hw->line_num = line_num;
-                }
+                if (line_width > width)
+                    line_width = width;
+                hw->line_num = line_num;
             }
         } else if (hw->word == NULL && hw->newline) {
             hw->line_num = line_num;
@@ -584,6 +576,34 @@ static void do_wide_print(WINDOW *printwin, struct vrmr_list *list,
 }
 #endif /* USE_WIDEC */
 
+static int help_clamp_geom(int max_height, int max_width, int *height,
+        int *width, int *starty, int *startx)
+{
+    if (max_height < 5 || max_width < 8)
+        return (-1);
+    if (*height < 5)
+        *height = 5;
+    if (*height > max_height)
+        *height = max_height;
+    if (*width < 8)
+        *width = 8;
+    if (*width > max_width - 2 && max_width > 10)
+        *width = max_width - 2;
+    if (*width > max_width)
+        *width = max_width;
+    if (*starty < 0)
+        *starty = 0;
+    if (*starty + *height > max_height)
+        *starty = max_height - *height;
+    if (*startx < 0)
+        *startx = 0;
+    if (*startx + *width > max_width)
+        *startx = max_width - *width;
+    if (*startx < 0)
+        *startx = 0;
+    return (0);
+}
+
 static void print_list(struct vrmr_list *list, const char *title, int height,
         int width, int starty, int startx, char utf8 ATTR_UNUSED)
 {
@@ -594,7 +614,6 @@ static void print_list(struct vrmr_list *list, const char *title, int height,
     struct helpword *hw = NULL;
     size_t start_print = 1, end_print = 1;
     char done = 0;
-    int i = 0;
     size_t size = 0;
 
     end_print = (size_t)height - 2;
@@ -662,29 +681,33 @@ static void print_list(struct vrmr_list *list, const char *title, int height,
             case KEY_PPAGE:
 
                 if (list->len > 0) {
-                    i = (height - 2) / 3;
+                    size_t up = (size_t)((height - 2) / 3);
 
-                    while ((start_print - i) < 1)
-                        i--;
-
-                    start_print = start_print - i;
-                    end_print = end_print - i;
+                    if (start_print > 1) {
+                        size_t max_up = start_print - 1;
+                        if (up > max_up)
+                            up = max_up;
+                        start_print -= up;
+                        end_print -= up;
+                    }
                 }
                 break;
 
             case KEY_NPAGE:
 
                 if (list->len > 0) {
-                    i = (height - 2) / 3;
+                    size_t down = (size_t)((height - 2) / 3);
 
                     hw = list->bot->data;
                     vrmr_fatal_if_null(hw);
 
-                    while ((end_print + i) > hw->line_num)
-                        i--;
-
-                    start_print = start_print + i;
-                    end_print = end_print + i;
+                    if (end_print < hw->line_num) {
+                        size_t max_down = (size_t)hw->line_num - end_print;
+                        if (down > max_down)
+                            down = max_down;
+                        start_print += down;
+                        end_print += down;
+                    }
                 }
 
                 break;
@@ -718,6 +741,9 @@ void print_help(const char *part)
     height = max_height - 6;
     startx = max_width - width - 5;
     starty = 3;
+    if (help_clamp_geom(max_height, max_width, &height, &width, &starty,
+                &startx) < 0)
+        return;
 
 #ifdef USE_WIDEC
     if (utf8_mode == FALSE) {
@@ -770,6 +796,9 @@ void print_status(void)
     height = max_height - 6;
     startx = (max_width - width) / 2;
     starty = 3;
+    if (help_clamp_geom(max_height, max_width, &height, &width, &starty,
+                &startx) < 0)
+        return;
 
     /* should not happen */
     if (vuurmuur_status.StatusList.len == 0) {
@@ -831,6 +860,9 @@ void print_about(void)
     height = max_height - 8;
     startx = (max_width - width) / 2;
     starty = 4;
+    if (help_clamp_geom(max_height, max_width, &height, &width, &starty,
+                &startx) < 0)
+        return;
 
     vrmr_list_setup(&about_list, free_helpword);
 

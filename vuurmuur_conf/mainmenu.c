@@ -1292,20 +1292,55 @@ int main_menu(struct vrmr_ctx *vctx, struct vrmr_rules *rules,
     /* update the status */
     mm_update_overall_status();
 
+    getmaxyx(stdscr, maxy, maxx);
+    /* keep the window inside the main area: rows 3..LINES-4 */
+    int show_status = draw_status && maxy >= 20 && maxx >= 76;
+    if (!show_status)
+        draw_status = FALSE;
     /* main menu width */
-    if (vccnf.draw_status)
+    if (draw_status)
         x = 74;
     else
         x = 50;
-    getmaxyx(stdscr, maxy, maxx);
     /* main menu height */
     if (maxy == 24)
         y = (int)n_choices + 5;
     else
         y = (int)n_choices + 6;
+    if (maxy >= 14 && y > maxy - 6)
+        y = maxy - 6;
+    if (y > maxy - 2 && maxy > 2)
+        y = maxy - 2;
+    if (y < 8)
+        y = (maxy < 8) ? maxy : 8;
+    if (x > maxx - 2 && maxx > 2)
+        x = maxx - 2;
+    if (x < 14)
+        x = (maxx < 14) ? maxx : 14;
     /* set the position of the window centered */
     startx = (maxx - x) / 2;
     starty = (maxy - y) / 2;
+    if (maxy >= 14) {
+        if (starty < 3 && maxy - y >= 3)
+            starty = 3;
+    }
+    if (startx < 0)
+        startx = 0;
+    if (starty < 0)
+        starty = 0;
+    int sub_y = (y < 20) ? 3 : 5;
+    int sub_h = y - sub_y - 1;
+    if (sub_h < 1)
+        sub_h = 1;
+    int sub_x = (x < 22) ? 1 : 5;
+    int sub_w = x - sub_x - 7;
+    if (sub_w < 1)
+        sub_w = (x > 2) ? x - 2 : 1;
+    if (sub_x + sub_w > x - 1)
+        sub_w = x - 1 - sub_x;
+    if (sub_w < 1)
+        sub_w = 1;
+    int sy_off = (y < 20) ? -2 : 0;
 
     /* alloc the items */
     menu_items = (ITEM **)calloc(n_choices + 1, sizeof(ITEM *));
@@ -1326,15 +1361,16 @@ int main_menu(struct vrmr_ctx *vctx, struct vrmr_rules *rules,
     mm_panels[0] = new_panel(mainmenu_win);
     /* menu settings */
     set_menu_win(main_menu, mainmenu_win);
-    set_menu_sub(main_menu, derwin(mainmenu_win, y - 6, x - 12, 5, 5));
+    set_menu_sub(main_menu, derwin(mainmenu_win, sub_h, sub_w, sub_y, sub_x));
 
-    set_menu_format(main_menu, y - 4, 1);
+    set_menu_format(
+            main_menu, (y < 20) ? sub_h : y - 4, 1);
     set_menu_back(main_menu, vccnf.color_win);
     set_menu_fore(main_menu, vccnf.color_win_rev);
     post_menu(main_menu);
 
     /* the form for the status */
-    if (vccnf.draw_status) {
+    if (draw_status) {
         size_t field_num = 0;
         StatusFlds.n_fields = 6;
         StatusFlds.fields =
@@ -1342,27 +1378,27 @@ int main_menu(struct vrmr_ctx *vctx, struct vrmr_rules *rules,
 
         /* overall */
         StatusFlds.overallfld = (StatusFlds.fields[field_num] =
-                                         new_field_wrap(1, 6, 5, 0, 0, 0));
+                                         new_field_wrap(1, 6, 5 + sy_off, 0, 0, 0));
         field_num++;
         /* backend */
         StatusFlds.backendfld = (StatusFlds.fields[field_num] =
-                                         new_field_wrap(1, 6, 8, 0, 0, 0));
+                                         new_field_wrap(1, 6, 8 + sy_off, 0, 0, 0));
         field_num++;
         /* config */
         StatusFlds.configfld = (StatusFlds.fields[field_num] =
-                                        new_field_wrap(1, 6, 9, 0, 0, 0));
+                                        new_field_wrap(1, 6, 9 + sy_off, 0, 0, 0));
         field_num++;
         /* settings */
         StatusFlds.settingsfld = (StatusFlds.fields[field_num] =
-                                          new_field_wrap(1, 6, 10, 0, 0, 0));
+                                          new_field_wrap(1, 6, 10 + sy_off, 0, 0, 0));
         field_num++;
         /* shm */
         StatusFlds.shmfld = (StatusFlds.fields[field_num] =
-                                     new_field_wrap(1, 6, 12, 0, 0, 0));
+                                     new_field_wrap(1, 6, 12 + sy_off, 0, 0, 0));
         field_num++;
         /* system */
         StatusFlds.systemfld = (StatusFlds.fields[field_num] =
-                                        new_field_wrap(1, 6, 14, 0, 0, 0));
+                                        new_field_wrap(1, 6, 14 + sy_off, 0, 0, 0));
         field_num++;
         /* terminate */
         StatusFlds.fields[field_num] = NULL;
@@ -1373,43 +1409,56 @@ int main_menu(struct vrmr_ctx *vctx, struct vrmr_rules *rules,
         StatusFlds.form = new_form(StatusFlds.fields);
         scale_form(StatusFlds.form, &rows, &cols);
         set_form_win(StatusFlds.form, mainmenu_win);
-        set_form_sub(StatusFlds.form, derwin(mainmenu_win, rows, cols, 1, 60));
+        int fw_sub_w = cols;
+        if (60 + fw_sub_w > x - 1)
+            fw_sub_w = x - 60 - 1;
+        if (fw_sub_w < 1)
+            fw_sub_w = 1;
+        int fw_sub_h = rows;
+        if (fw_sub_h > y - 1)
+            fw_sub_h = y - 1;
+        if (fw_sub_h < 1)
+            fw_sub_h = 1;
+        set_form_sub(StatusFlds.form,
+                derwin(mainmenu_win, fw_sub_h, fw_sub_w, 1, 60));
 
         /* welcome message */
         mvwprintw(mainmenu_win, 2, 19, gettext("Welcome to Vuurmuur_conf %s"),
                 VUURMUURCONF_VERSION);
 
-        mvwprintw(mainmenu_win, 6, 45, gettext("Overall"));
-        mvwprintw(mainmenu_win, 6, 59, "[      ]");
+        mvwprintw(mainmenu_win, 6 + sy_off, 45, gettext("Overall"));
+        mvwprintw(mainmenu_win, 6 + sy_off, 59, "[      ]");
 
-        mvwprintw(mainmenu_win, 9, 45, gettext("Backend"));
-        mvwprintw(mainmenu_win, 9, 59, "[      ]");
-        mvwprintw(mainmenu_win, 10, 45, gettext("Config"));
-        mvwprintw(mainmenu_win, 10, 59, "[      ]");
-        mvwprintw(mainmenu_win, 11, 45, gettext("Settings"));
-        mvwprintw(mainmenu_win, 11, 59, "[      ]");
+        mvwprintw(mainmenu_win, 9 + sy_off, 45, gettext("Backend"));
+        mvwprintw(mainmenu_win, 9 + sy_off, 59, "[      ]");
+        mvwprintw(mainmenu_win, 10 + sy_off, 45, gettext("Config"));
+        mvwprintw(mainmenu_win, 10 + sy_off, 59, "[      ]");
+        mvwprintw(mainmenu_win, 11 + sy_off, 45, gettext("Settings"));
+        mvwprintw(mainmenu_win, 11 + sy_off, 59, "[      ]");
 
-        mvwprintw(mainmenu_win, 13, 45, gettext("Daemons"));
-        mvwprintw(mainmenu_win, 13, 59, "[      ]");
+        mvwprintw(mainmenu_win, 13 + sy_off, 45, gettext("Daemons"));
+        mvwprintw(mainmenu_win, 13 + sy_off, 59, "[      ]");
 
-        mvwprintw(mainmenu_win, 15, 45, gettext("System"));
-        mvwprintw(mainmenu_win, 15, 59, "[      ]");
+        mvwprintw(mainmenu_win, 15 + sy_off, 45, gettext("System"));
+        mvwprintw(mainmenu_win, 15 + sy_off, 59, "[      ]");
 
         post_form(StatusFlds.form);
 
-        if (vuurmuur_status.overall != 1)
+        if (vuurmuur_status.overall != 1) {
             /* TRANSLATORS: max 27 chars. */
-            mvwprintw(mainmenu_win, 17, 45, gettext("Press F5 for details."));
+            mvwprintw(mainmenu_win, (y >= 20) ? 17 : 15, 45,
+                    gettext("Press F5 for details."));
+        }
 
         /* draw a nice box */
-        mvwhline(mainmenu_win, 5, 44, ACS_HLINE, 24);
-        mvwaddch(mainmenu_win, 5, 43, ACS_ULCORNER);
-        mvwaddch(mainmenu_win, 5, 67, ACS_URCORNER);
-        mvwvline(mainmenu_win, 6, 43, ACS_VLINE, 10);
-        mvwvline(mainmenu_win, 6, 67, ACS_VLINE, 10);
-        mvwhline(mainmenu_win, 16, 44, ACS_HLINE, 24);
-        mvwaddch(mainmenu_win, 16, 43, ACS_LLCORNER);
-        mvwaddch(mainmenu_win, 16, 67, ACS_LRCORNER);
+        mvwhline(mainmenu_win, 5 + sy_off, 44, ACS_HLINE, 24);
+        mvwaddch(mainmenu_win, 5 + sy_off, 43, ACS_ULCORNER);
+        mvwaddch(mainmenu_win, 5 + sy_off, 67, ACS_URCORNER);
+        mvwvline(mainmenu_win, 6 + sy_off, 43, ACS_VLINE, 10);
+        mvwvline(mainmenu_win, 6 + sy_off, 67, ACS_VLINE, 10);
+        mvwhline(mainmenu_win, 16 + sy_off, 44, ACS_HLINE, 24);
+        mvwaddch(mainmenu_win, 16 + sy_off, 43, ACS_LLCORNER);
+        mvwaddch(mainmenu_win, 16 + sy_off, 67, ACS_LRCORNER);
     } else /* dont print status */
     {
         mvwprintw(mainmenu_win, 2, 4, gettext("Welcome to Vuurmuur_conf %s"),
@@ -1438,6 +1487,11 @@ int main_menu(struct vrmr_ctx *vctx, struct vrmr_rules *rules,
             status_print(status_win, "ch: %d", ch);
 
         switch (ch) {
+            case KEY_RESIZE:
+                /* re-enter with fresh geometry */
+                retval = 1;
+                quit = 1;
+                break;
             // navigation
             case KEY_DOWN:
                 menu_driver(main_menu, REQ_DOWN_ITEM);

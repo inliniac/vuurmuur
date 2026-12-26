@@ -170,7 +170,7 @@
 #define STR_HAS_BEEN_ADDED_TO_THE_BLOCKLIST                                    \
     gettext("has been added to the blocklist")
 #define STR_HAS_BEEN_REMOVED_FROM_THE_BLOCKLIST                                \
-    gettext("has been added to the blocklist")
+    gettext("has been removed from the blocklist")
 
 /*
     GUI

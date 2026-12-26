@@ -302,15 +302,18 @@ static int edit_zone_host_save(struct vrmr_ctx *vctx,
         struct vrmr_zone *zone_ptr, struct vrmr_regex *reg)
 {
     int active = 0;
-    char ipaddress[16] = "", mac[19] = "";
+    char ipaddress[16] = "", mac[19] = "", comment[512] = "";
 #ifdef IPV6_ENABLED
     char ip6address[VRMR_MAX_IPV6_ADDR_LEN] = "";
 #endif
     size_t i = 0;
+    struct vrmr_zone tmp = *zone_ptr;
 
     /* safety */
     vrmr_fatal_if_null(zone_ptr);
     vrmr_fatal_if_null(reg);
+
+    config_audit_clear();
 
     /* check for changed fields */
     for (i = 0; i < zonessec_ctx.edit_zone.n_fields; i++) {
@@ -321,40 +324,41 @@ static int edit_zone_host_save(struct vrmr_ctx *vctx,
         /* active field */
         if (zonessec_ctx.edit_zone.fields[i] == HostSec.activefld) {
             /* for the log and incase something goes wrong */
-            active = zone_ptr->active;
+            active = tmp.active;
 
             if (strncasecmp(field_buffer(zonessec_ctx.edit_zone.fields[i], 0),
                         STR_YES, StrLen(STR_YES)) == 0)
-                zone_ptr->active = 1;
+                tmp.active = 1;
             else
-                zone_ptr->active = 0;
+                tmp.active = 0;
 
             /* save to the backend */
-            if (vctx->zf->tell(vctx->zone_backend, zone_ptr->name, "ACTIVE",
-                        zone_ptr->active ? "Yes" : "No", 1,
+            if (vctx->zf->tell(vctx->zone_backend, tmp.name, "ACTIVE",
+                        tmp.active ? "Yes" : "No", 1,
                         VRMR_TYPE_HOST) < 0) {
                 vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));
+                config_audit_clear();
                 return (-1);
             }
 
             /* for the log */
-            vrmr_audit("%s '%s' %s: %s %s '%s' (%s: '%s').", STR_HOST,
-                    zone_ptr->name, STR_HAS_BEEN_CHANGED, STR_ACTIVE,
-                    STR_IS_NOW_SET_TO, zone_ptr->active ? STR_YES : STR_NO,
+            config_audit_queue("%s '%s' %s: %s %s '%s' (%s: '%s').", STR_HOST,
+                    tmp.name, STR_HAS_BEEN_CHANGED, STR_ACTIVE,
+                    STR_IS_NOW_SET_TO, tmp.active ? STR_YES : STR_NO,
                     STR_WAS, active ? STR_YES : STR_NO);
 
-            zone_ptr->status = VRMR_ST_CHANGED;
+            tmp.status = VRMR_ST_CHANGED;
         }
 
         /* ipaddress field */
         else if (zonessec_ctx.edit_zone.fields[i] == HostSec.ipaddressfld) {
             /* for the log and incase something goes wrong */
             (void)strlcpy(
-                    ipaddress, zone_ptr->ipv4.ipaddress, sizeof(ipaddress));
+                    ipaddress, tmp.ipv4.ipaddress, sizeof(ipaddress));
 
-            copy_field2buf(zone_ptr->ipv4.ipaddress,
+            copy_field2buf(tmp.ipv4.ipaddress,
                     field_buffer(zonessec_ctx.edit_zone.fields[i], 0),
-                    sizeof(zone_ptr->ipv4.ipaddress));
+                    sizeof(tmp.ipv4.ipaddress));
 
             /*  we dont check for invalid ip
                 (check_ip == 0), because this is done
@@ -364,39 +368,41 @@ static int edit_zone_host_save(struct vrmr_ctx *vctx,
                 has the network address and netmask
                 set.
              */
-            if (zone_ptr->network_parent->ipv4.network[0] == '\0' ||
-                    zone_ptr->network_parent->ipv4.netmask[0] == '\0' ||
+            if (tmp.network_parent->ipv4.network[0] == '\0' ||
+                    tmp.network_parent->ipv4.netmask[0] == '\0' ||
                     vrmr_check_ipv4address(
-                            zone_ptr->network_parent->ipv4.network,
-                            zone_ptr->network_parent->ipv4.netmask,
-                            zone_ptr->ipv4.ipaddress, 0)) {
-                if (vctx->zf->tell(vctx->zone_backend, zone_ptr->name,
-                            "IPADDRESS", zone_ptr->ipv4.ipaddress, 1,
+                            tmp.network_parent->ipv4.network,
+                            tmp.network_parent->ipv4.netmask,
+                            tmp.ipv4.ipaddress, 0)) {
+                if (vctx->zf->tell(vctx->zone_backend, tmp.name,
+                            "IPADDRESS", tmp.ipv4.ipaddress, 1,
                             VRMR_TYPE_HOST) < 0) {
                     vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));
-                    return (-1);
+                    config_audit_clear();
+                return (-1);
                 }
 
                 /* audit log */
-                vrmr_audit("%s '%s' %s: %s %s '%s' (%s: '%s').", STR_HOST,
-                        zone_ptr->name, STR_HAS_BEEN_CHANGED, STR_IPADDRESS,
-                        STR_IS_NOW_SET_TO, zone_ptr->ipv4.ipaddress, STR_WAS,
+                config_audit_queue("%s '%s' %s: %s %s '%s' (%s: '%s').", STR_HOST,
+                        tmp.name, STR_HAS_BEEN_CHANGED, STR_IPADDRESS,
+                        STR_IS_NOW_SET_TO, tmp.ipv4.ipaddress, STR_WAS,
                         ipaddress);
 
-                zone_ptr->status = VRMR_ST_CHANGED;
+                tmp.status = VRMR_ST_CHANGED;
             } else {
                 vrmr_error(-1, VR_ERR,
                         gettext("ipaddress '%s' doesn't belong in the network "
                                 "%s/%s."),
-                        zone_ptr->ipv4.ipaddress,
-                        zone_ptr->network_parent->ipv4.network,
-                        zone_ptr->network_parent->ipv4.netmask);
+                        tmp.ipv4.ipaddress,
+                        tmp.network_parent->ipv4.network,
+                        tmp.network_parent->ipv4.netmask);
 
                 /* copy the old ipaddress back */
-                (void)strlcpy(zone_ptr->ipv4.ipaddress, ipaddress,
-                        sizeof(zone_ptr->ipv4.ipaddress));
+                (void)strlcpy(tmp.ipv4.ipaddress, ipaddress,
+                        sizeof(tmp.ipv4.ipaddress));
 
                 /* error so the user can edit this host again */
+                config_audit_clear();
                 return (-1);
             }
         }
@@ -405,109 +411,115 @@ static int edit_zone_host_save(struct vrmr_ctx *vctx,
         /* ip6address field */
         else if (zonessec_ctx.edit_zone.fields[i] == HostSec.ip6addressfld) {
             /* for the log and incase something goes wrong */
-            (void)strlcpy(ip6address, zone_ptr->ipv6.ip6, sizeof(ip6address));
+            (void)strlcpy(ip6address, tmp.ipv6.ip6, sizeof(ip6address));
 
-            copy_field2buf(zone_ptr->ipv6.ip6,
+            copy_field2buf(tmp.ipv6.ip6,
                     field_buffer(zonessec_ctx.edit_zone.fields[i], 0),
-                    sizeof(zone_ptr->ipv6.ip6));
+                    sizeof(tmp.ipv6.ip6));
 
             /* an empty field clears the address, anything else has to be one */
-            if (zone_ptr->ipv6.ip6[0] != '\0') {
+            if (tmp.ipv6.ip6[0] != '\0') {
                 char cidr[16] = "";
                 int check = 0;
 
-                if (zone_ptr->network_parent != NULL &&
-                        zone_ptr->network_parent->ipv6.net6[0] != '\0' &&
-                        zone_ptr->network_parent->ipv6.cidr6 >= 0) {
+                if (tmp.network_parent != NULL &&
+                        tmp.network_parent->ipv6.net6[0] != '\0' &&
+                        tmp.network_parent->ipv6.cidr6 >= 0) {
                     snprintf(cidr, sizeof(cidr), "%d",
-                            zone_ptr->network_parent->ipv6.cidr6);
+                            tmp.network_parent->ipv6.cidr6);
                     check = vrmr_check_ipv6address(
-                            zone_ptr->network_parent->ipv6.net6, cidr,
-                            zone_ptr->ipv6.ip6, 0);
+                            tmp.network_parent->ipv6.net6, cidr,
+                            tmp.ipv6.ip6, 0);
                 } else {
                     check = vrmr_check_ipv6address(
-                            NULL, NULL, zone_ptr->ipv6.ip6, 0);
+                            NULL, NULL, tmp.ipv6.ip6, 0);
                 }
 
                 if (check != 1) {
                     vrmr_error(-1, VR_ERR,
                             gettext("ipv6address '%s' is not a valid address "
                                     "for the network it is in."),
-                            zone_ptr->ipv6.ip6);
+                            tmp.ipv6.ip6);
 
-                    (void)strlcpy(zone_ptr->ipv6.ip6, ip6address,
-                            sizeof(zone_ptr->ipv6.ip6));
+                    (void)strlcpy(tmp.ipv6.ip6, ip6address,
+                            sizeof(tmp.ipv6.ip6));
 
                     /* error so the user can edit this host again */
-                    return (-1);
+                    config_audit_clear();
+                return (-1);
                 }
             }
 
-            if (vctx->zf->tell(vctx->zone_backend, zone_ptr->name,
-                        "IPV6ADDRESS", zone_ptr->ipv6.ip6, 1,
+            if (vctx->zf->tell(vctx->zone_backend, tmp.name,
+                        "IPV6ADDRESS", tmp.ipv6.ip6, 1,
                         VRMR_TYPE_HOST) < 0) {
                 vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));
+                config_audit_clear();
                 return (-1);
             }
 
             /* audit log */
-            vrmr_audit("%s '%s' %s: %s %s '%s' (%s: '%s').", STR_HOST,
-                    zone_ptr->name, STR_HAS_BEEN_CHANGED, STR_IP6ADDRESS,
-                    STR_IS_NOW_SET_TO, zone_ptr->ipv6.ip6, STR_WAS, ip6address);
+            config_audit_queue("%s '%s' %s: %s %s '%s' (%s: '%s').", STR_HOST,
+                    tmp.name, STR_HAS_BEEN_CHANGED, STR_IP6ADDRESS,
+                    STR_IS_NOW_SET_TO, tmp.ipv6.ip6, STR_WAS, ip6address);
 
-            zone_ptr->status = VRMR_ST_CHANGED;
+            tmp.status = VRMR_ST_CHANGED;
         }
 #endif
         /* MAC field */
         else if (zonessec_ctx.edit_zone.fields[i] == HostSec.macaddressfld) {
             /* for the log and incase something goes wrong */
-            (void)strlcpy(mac, zone_ptr->mac, sizeof(mac));
+            (void)strlcpy(mac, tmp.mac, sizeof(mac));
 
-            copy_field2buf(zone_ptr->mac,
+            copy_field2buf(tmp.mac,
                     field_buffer(zonessec_ctx.edit_zone.fields[i], 0),
-                    sizeof(zone_ptr->mac));
+                    sizeof(tmp.mac));
 
-            if (zone_ptr->mac[0] != '\0') {
+            if (tmp.mac[0] != '\0') {
                 /* test against the regex */
-                if (regexec(reg->macaddr, zone_ptr->mac, 0, NULL, 0) != 0) {
+                if (regexec(reg->macaddr, tmp.mac, 0, NULL, 0) != 0) {
                     vrmr_error(-1, VR_ERR,
                             gettext("MAC Address '%s' is invalid."),
-                            zone_ptr->mac);
+                            tmp.mac);
 
                     /* for the log and incase something goes wrong */
-                    (void)strlcpy(zone_ptr->mac, mac, sizeof(zone_ptr->mac));
+                    (void)strlcpy(tmp.mac, mac, sizeof(tmp.mac));
                     /* error so the user can edit this host again */
-                    return (-1);
+                    config_audit_clear();
+                return (-1);
                 }
             }
 
             /* save to backend */
-            if (vctx->zf->tell(vctx->zone_backend, zone_ptr->name, "MAC",
-                        zone_ptr->mac, 1, VRMR_TYPE_HOST) < 0) {
+            if (vctx->zf->tell(vctx->zone_backend, tmp.name, "MAC",
+                        tmp.mac, 1, VRMR_TYPE_HOST) < 0) {
                 vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));
+                config_audit_clear();
                 return (-1);
             }
 
             /* audit log */
-            vrmr_audit("%s '%s' %s: %s %s '%s' (%s: '%s').", STR_HOST,
-                    zone_ptr->name, STR_HAS_BEEN_CHANGED, STR_MACADDRESS,
-                    STR_IS_NOW_SET_TO, zone_ptr->mac, STR_WAS, mac);
+            config_audit_queue("%s '%s' %s: %s %s '%s' (%s: '%s').", STR_HOST,
+                    tmp.name, STR_HAS_BEEN_CHANGED, STR_MACADDRESS,
+                    STR_IS_NOW_SET_TO, tmp.mac, STR_WAS, mac);
 
-            zone_ptr->status = VRMR_ST_CHANGED;
+            tmp.status = VRMR_ST_CHANGED;
         }
 
         /* comment field */
         else if (zonessec_ctx.edit_zone.fields[i] == HostSec.commentfld) {
-            if (vctx->zf->tell(vctx->zone_backend, zone_ptr->name, "COMMENT",
-                        field_buffer(zonessec_ctx.edit_zone.fields[i], 0), 1,
-                        VRMR_TYPE_HOST) < 0) {
+            (void)field_buffer_trimmed(
+                    zonessec_ctx.edit_zone.fields[i], comment, sizeof(comment));
+            if (vctx->zf->tell(vctx->zone_backend, tmp.name, "COMMENT",
+                        comment, 1, VRMR_TYPE_HOST) < 0) {
                 vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));
+                config_audit_clear();
                 return (-1);
             }
 
             /* example: "host 'pc1.local.lan' has been changed: the comment was
              * changed." */
-            vrmr_audit("%s '%s' %s: %s.", STR_HOST, zone_ptr->name,
+            config_audit_queue("%s '%s' %s: %s.", STR_HOST, tmp.name,
                     STR_HAS_BEEN_CHANGED, STR_COMMENT_CHANGED);
 
         } else {
@@ -515,11 +527,13 @@ static int edit_zone_host_save(struct vrmr_ctx *vctx,
         }
     }
 
-    if (zone_ptr->ipv4.ipaddress[0] == '\0') {
+    if (tmp.ipv4.ipaddress[0] == '\0') {
         vrmr_warning(VR_WARN, gettext("empty IP address. No rules will be "
                                       "created for this host."));
     }
 
+    *zone_ptr = tmp;
+    config_audit_commit();
     return (0);
 }
 
@@ -843,21 +857,93 @@ static void zones_section_menu_hosts_destroy(void)
 }
 
 /* rename a host or a group */
+
+struct bl_rename_change {
+    struct vrmr_list_node *node;
+    char *old_item;
+};
+
+static int blocklist_record_change(struct bl_rename_change **changes,
+        size_t *count, struct vrmr_list_node *node, const char *new_name)
+{
+    struct bl_rename_change *tmp = NULL;
+    char *new_item = NULL;
+
+    new_item = strdup(new_name);
+    if (new_item == NULL)
+        return (-1);
+    tmp = realloc(*changes, (*count + 1) * sizeof(*tmp));
+    if (tmp == NULL) {
+        free(new_item);
+        return (-1);
+    }
+    *changes = tmp;
+    (*changes)[*count].node = node;
+    (*changes)[*count].old_item = node->data;
+    (*count)++;
+    node->data = new_item;
+    return (0);
+}
+
+static void blocklist_changes_free(struct bl_rename_change *changes,
+        size_t count)
+{
+    for (size_t i = 0; i < count; i++)
+        free(changes[i].old_item);
+    free(changes);
+}
+
+static void blocklist_changes_restore(struct bl_rename_change *changes,
+        size_t count)
+{
+    for (size_t i = 0; i < count; i++) {
+        free(changes[i].node->data);
+        changes[i].node->data = changes[i].old_item;
+        changes[i].old_item = NULL;
+    }
+}
+
+static int zone_name_format(const struct vrmr_zone *z, int type,
+        const char *new_net, const char *new_zone, char *buf, size_t buflen)
+{
+    int n = 0;
+
+    if (type == VRMR_TYPE_NETWORK) {
+        if (z->type == VRMR_TYPE_HOST || z->type == VRMR_TYPE_GROUP)
+            n = snprintf(buf, buflen, "%s.%s.%s", z->host_name, new_net,
+                    z->zone_name);
+        else if (z->type == VRMR_TYPE_NETWORK)
+            n = snprintf(buf, buflen, "%s.%s", new_net, z->zone_name);
+        else
+            n = snprintf(buf, buflen, "%s", z->zone_name);
+    } else {
+        if (z->type == VRMR_TYPE_HOST || z->type == VRMR_TYPE_GROUP)
+            n = snprintf(buf, buflen, "%s.%s.%s", z->host_name,
+                    z->network_name, new_zone);
+        else if (z->type == VRMR_TYPE_NETWORK)
+            n = snprintf(buf, buflen, "%s.%s", z->network_name, new_zone);
+        else
+            n = snprintf(buf, buflen, "%s", new_zone);
+    }
+    return ((size_t)n >= buflen) ? -1 : 0;
+}
+
 static int zones_rename_host_group(struct vrmr_ctx *vctx,
         struct vrmr_zones *zones, struct vrmr_rules *rules,
         struct vrmr_blocklist *blocklist, char *cur_name_ptr,
         char *new_name_ptr, int type, struct vrmr_regex *reg)
 {
     int result = 0;
-    struct vrmr_zone *zone_ptr = NULL, *member_ptr = NULL;
+    struct vrmr_zone *target_ptr = NULL, *zone_ptr = NULL, *member_ptr = NULL;
     struct vrmr_rule *rule_ptr = NULL;
     struct vrmr_list_node *d_node = NULL, *grp_d_node = NULL;
     char rules_changed = 0, blocklist_changed = 0, group_changed = 0;
-    char old_host_name[VRMR_MAX_HOST_NET_ZONE] = "",
-         new_host[VRMR_MAX_HOST] = "", new_net[VRMR_MAX_NETWORK] = "",
+    char old_host_name[VRMR_MAX_HOST_NET_ZONE] = "";
+    char old_host_part[VRMR_MAX_HOST] = "";
+    char new_host[VRMR_MAX_HOST] = "", new_net[VRMR_MAX_NETWORK] = "",
          vrmr_new_zone[VRMR_MAX_ZONE] = "";
-    char *blocklist_item = NULL, *new_blocklist_item = NULL;
-    size_t size = 0;
+    struct bl_rename_change *bl_changes = NULL;
+    size_t bl_count = 0;
 
     /* safety */
     vrmr_fatal_if_null(cur_name_ptr);
@@ -874,102 +960,85 @@ static int zones_rename_host_group(struct vrmr_ctx *vctx,
         vrmr_error(-1, VR_ERR, "invalid name '%s'", new_name_ptr);
         return (-1);
     }
-    vrmr_debug(HIGH,
-            "new_name_ptr: '%s': host/group '%s', net '%s', zone '%s'.",
-            new_name_ptr, new_host, new_net, vrmr_new_zone);
 
-    /* store the old name */
     (void)strlcpy(old_host_name, cur_name_ptr, sizeof(old_host_name));
-    vrmr_debug(HIGH,
-            "going to rename host/group old_host_name:'%s' to "
-            "new_name_ptr:'%s'.",
-            old_host_name, new_name_ptr);
+    if (strcmp(old_host_name, new_name_ptr) == 0 ||
+            vrmr_search_zonedata(zones, new_name_ptr) != NULL) {
+        vrmr_error(-1, VR_ERR, gettext("zone '%s' already exists."),
+                new_name_ptr);
+        return (-1);
+    }
+
+    target_ptr = vrmr_search_zonedata(zones, old_host_name);
+    if (target_ptr == NULL) {
+        vrmr_error(-1, VR_INTERR, "zone not found");
+        return (-1);
+    }
+    (void)strlcpy(
+            old_host_part, target_ptr->host_name, sizeof(old_host_part));
 
     /* rename in the backend */
     result = vctx->zf->rename(
             vctx->zone_backend, old_host_name, new_name_ptr, type);
-    if (result != 0) {
+    if (result != 0)
         return (-1);
-    }
 
-    /* search the zone in the list */
-    zone_ptr = vrmr_search_zonedata(zones, old_host_name);
-    vrmr_fatal_if_null(zone_ptr);
-
-    (void)strlcpy(zone_ptr->name, new_name_ptr, sizeof(zone_ptr->name));
-    (void)strlcpy(zone_ptr->host_name, new_host, sizeof(zone_ptr->host_name));
-    zone_ptr = NULL;
+    (void)strlcpy(target_ptr->name, new_name_ptr, sizeof(target_ptr->name));
+    (void)strlcpy(target_ptr->host_name, new_host,
+            sizeof(target_ptr->host_name));
 
     /* update rules */
     for (d_node = rules->list.top; d_node; d_node = d_node->next) {
         vrmr_fatal_if_null(d_node->data);
         rule_ptr = d_node->data;
-        vrmr_debug(HIGH, "from: '%s', to: '%s'.", rule_ptr->from, rule_ptr->to);
 
-        /* check the fromname */
         if (strcmp(rule_ptr->from, old_host_name) == 0) {
-            vrmr_debug(HIGH,
-                    "found in a rule (was looking for old_host_name:'%s', "
-                    "found rule_ptr->from:'%s').",
-                    old_host_name, rule_ptr->from);
-
-            /* set the new name to the rules */
-            (void)strlcpy(rule_ptr->from, new_name_ptr, sizeof(rule_ptr->from));
+            (void)strlcpy(
+                    rule_ptr->from, new_name_ptr, sizeof(rule_ptr->from));
             rules_changed = 1;
         }
-        /* do the same thing for to */
         if (strcmp(rule_ptr->to, old_host_name) == 0) {
-            vrmr_debug(HIGH,
-                    "found in a rule (was looking for old_host_name:'%s', "
-                    "found rule_ptr->to:'%s').",
-                    old_host_name, rule_ptr->to);
-
-            /* set the new name to the rules */
             (void)strlcpy(rule_ptr->to, new_name_ptr, sizeof(rule_ptr->to));
             rules_changed = 1;
         }
     }
-    /* if we have made changes we write the rulesfile */
     if (rules_changed == 1) {
         if (vrmr_rules_save_list(vctx, rules, &vctx->conf) < 0) {
             vrmr_error(-1, VR_ERR, gettext("saving rules failed."));
-            return (-1);
+            goto rollback;
         }
     }
 
-    /* check the blocklist */
+    /* check the blocklist, remembering old pointers for rollback */
     for (d_node = blocklist->list.top; d_node; d_node = d_node->next) {
         vrmr_fatal_if_null(d_node->data);
-        blocklist_item = d_node->data;
+        char *blocklist_item = d_node->data;
 
         if (strcmp(blocklist_item, old_host_name) == 0) {
-            size = StrMemLen(new_name_ptr) + 1;
-            if (size > 0) {
-                new_blocklist_item = malloc(size);
-                vrmr_fatal_alloc("malloc", new_blocklist_item);
-                strlcpy(new_blocklist_item, new_name_ptr, size);
-                /* swap the items */
-                free(blocklist_item);
-                d_node->data = new_blocklist_item;
+            if (blocklist_record_change(&bl_changes, &bl_count, d_node,
+                        new_name_ptr) < 0) {
+                vrmr_error(-1, VR_INTERR, "malloc failed");
+                goto rollback;
             }
-
             blocklist_changed = 1;
         }
     }
-    /* if we have made changes we write the blocklistfile */
     if (blocklist_changed == 1) {
-        if (vrmr_blocklist_save_list(vctx, &vctx->conf, blocklist) < 0)
-            return (-1);
+        if (vrmr_blocklist_save_list(vctx, &vctx->conf, blocklist) < 0) {
+            vrmr_error(-1, VR_ERR,
+                    gettext("saving blocklist failed."));
+            goto rollback;
+        }
     }
 
-    /* group is done now */
     if (type == VRMR_TYPE_GROUP) {
+        blocklist_changes_free(bl_changes, bl_count);
         vrmr_audit("%s '%s' %s '%s'.", STR_GROUP, old_host_name,
                 STR_HAS_BEEN_RENAMED_TO, new_name_ptr);
         return (0);
     }
 
-    /* now check if we have a group that we are member of */
+    /* update group memberships referencing the renamed host */
     for (d_node = zones->list.top; d_node; d_node = d_node->next) {
         vrmr_fatal_if_null(d_node->data);
         zone_ptr = d_node->data;
@@ -979,30 +1048,86 @@ static int zones_rename_host_group(struct vrmr_ctx *vctx,
                     grp_d_node = grp_d_node->next) {
                 vrmr_fatal_if_null(grp_d_node->data);
                 member_ptr = grp_d_node->data;
-
-                /* the member->name is already changed, so we compare against
-                 * the new name */
-                if (strcmp(member_ptr->name, new_name_ptr) == 0) {
+                if (member_ptr == target_ptr) {
                     group_changed = 1;
+                    break;
                 }
             }
-
-            /* if the groups is changed, save it */
             if (group_changed == 1) {
                 if (vrmr_zones_group_save_members(vctx, zone_ptr) < 0) {
                     vrmr_error(-1, VR_ERR,
-                            gettext("saving changed group to backend failed."));
-                    return (-1);
+                            gettext("saving changed group to backend "
+                                    "failed."));
+                    goto rollback;
                 }
                 group_changed = 0;
             }
         }
     }
 
+    blocklist_changes_free(bl_changes, bl_count);
     vrmr_audit("%s '%s' %s '%s'.", STR_HOST, old_host_name,
             STR_HAS_BEEN_RENAMED_TO, new_name_ptr);
-
     return (0);
+
+rollback:
+    if (rules_changed == 1) {
+        int reverted = 0;
+
+        for (d_node = rules->list.top; d_node; d_node = d_node->next) {
+            rule_ptr = d_node->data;
+            if (rule_ptr == NULL)
+                continue;
+            if (strcmp(rule_ptr->from, new_name_ptr) == 0) {
+                (void)strlcpy(rule_ptr->from, old_host_name,
+                        sizeof(rule_ptr->from));
+                reverted = 1;
+            }
+            if (strcmp(rule_ptr->to, new_name_ptr) == 0) {
+                (void)strlcpy(rule_ptr->to, old_host_name,
+                        sizeof(rule_ptr->to));
+                reverted = 1;
+            }
+        }
+        if (reverted == 1 &&
+                vrmr_rules_save_list(vctx, rules, &vctx->conf) < 0) {
+            vrmr_error(-1, VR_ERR,
+                    gettext("rolling back rename in rules failed."));
+        }
+    }
+
+    if (blocklist_changed == 1) {
+        blocklist_changes_restore(bl_changes, bl_count);
+        if (vrmr_blocklist_save_list(vctx, &vctx->conf, blocklist) < 0) {
+            vrmr_error(-1, VR_ERR,
+                    gettext("rolling back rename in blocklist failed."));
+        }
+    }
+    blocklist_changes_free(bl_changes, bl_count);
+
+    (void)strlcpy(target_ptr->name, old_host_name, sizeof(target_ptr->name));
+    (void)strlcpy(
+            target_ptr->host_name, old_host_part, sizeof(target_ptr->host_name));
+    if (type == VRMR_TYPE_HOST) {
+        for (d_node = zones->list.top; d_node; d_node = d_node->next) {
+            zone_ptr = d_node->data;
+            if (zone_ptr == NULL || zone_ptr->type != VRMR_TYPE_GROUP)
+                continue;
+            for (grp_d_node = zone_ptr->GroupList.top; grp_d_node;
+                    grp_d_node = grp_d_node->next) {
+                if (grp_d_node->data == target_ptr) {
+                    (void)vrmr_zones_group_save_members(vctx, zone_ptr);
+                    break;
+                }
+            }
+        }
+    }
+
+    if (vctx->zf->rename(vctx->zone_backend, new_name_ptr, old_host_name,
+                type) != 0) {
+        vrmr_error(-1, VR_ERR, gettext("rolling back rename failed."));
+    }
+    return (-1);
 }
 
 static int zones_section_menu_hosts(struct vrmr_ctx *vctx,
@@ -1200,10 +1325,9 @@ static int zones_section_menu_hosts(struct vrmr_ctx *vctx,
                                     draw_top_menu(top_win, gettext("Hosts"),
                                             key_choices_n, key_choices,
                                             cmd_choices_n, cmd_choices);
+                                    /* we have a new host, so reload the menu */
+                                    reload = 1;
                                 }
-
-                                /* we have a new host, so reload the menu */
-                                reload = 1;
                             }
                             free(temp_ptr);
                         }
@@ -1857,10 +1981,14 @@ static int edit_zone_group_save(
         struct vrmr_ctx *vctx, struct vrmr_zone *group_ptr)
 {
     int retval = 0, active = 0;
+    char comment[512] = "";
     size_t i = 0;
+    struct vrmr_zone tmp = *group_ptr;
 
     /* safety */
     vrmr_fatal_if_null(group_ptr);
+
+    config_audit_clear();
 
     /* check for changed fields */
     for (i = 0; i < zonessec_ctx.edit_zone.n_fields; i++) {
@@ -1869,44 +1997,45 @@ static int edit_zone_group_save(
 
         /* active field */
         if (zonessec_ctx.edit_zone.fields[i] == GroupSec.activefld) {
-            group_ptr->status = VRMR_ST_CHANGED;
+            tmp.status = VRMR_ST_CHANGED;
 
-            active = group_ptr->active;
+            active = tmp.active;
 
             if (strncasecmp(field_buffer(zonessec_ctx.edit_zone.fields[i], 0),
                         STR_YES, StrLen(STR_YES)) == 0) {
-                group_ptr->active = 1;
+                tmp.active = 1;
             } else if (strncasecmp(field_buffer(
                                            zonessec_ctx.edit_zone.fields[i], 0),
                                STR_NO, StrLen(STR_NO)) == 0) {
-                group_ptr->active = 0;
+                tmp.active = 0;
             } else {
-                group_ptr->active = -1;
+                tmp.active = -1;
             }
 
-            if (vctx->zf->tell(vctx->zone_backend, group_ptr->name, "ACTIVE",
-                        group_ptr->active ? "Yes" : "No", 1,
+            if (vctx->zf->tell(vctx->zone_backend, tmp.name, "ACTIVE",
+                        tmp.active ? "Yes" : "No", 1,
                         VRMR_TYPE_GROUP) < 0) {
                 vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));
                 retval = -1;
             }
 
             /* for the log */
-            vrmr_audit("%s '%s' %s: %s %s '%s' (%s: '%s').", STR_GROUP,
-                    group_ptr->name, STR_HAS_BEEN_CHANGED, STR_ACTIVE,
-                    STR_IS_NOW_SET_TO, group_ptr->active ? STR_YES : STR_NO,
+            config_audit_queue("%s '%s' %s: %s %s '%s' (%s: '%s').", STR_GROUP,
+                    tmp.name, STR_HAS_BEEN_CHANGED, STR_ACTIVE,
+                    STR_IS_NOW_SET_TO, tmp.active ? STR_YES : STR_NO,
                     STR_WAS, active ? STR_YES : STR_NO);
         } else if (zonessec_ctx.edit_zone.fields[i] == GroupSec.commentfld) {
-            if (vctx->zf->tell(vctx->zone_backend, group_ptr->name, "COMMENT",
-                        field_buffer(zonessec_ctx.edit_zone.fields[i], 0), 1,
-                        VRMR_TYPE_GROUP) < 0) {
+            (void)field_buffer_trimmed(
+                    zonessec_ctx.edit_zone.fields[i], comment, sizeof(comment));
+            if (vctx->zf->tell(vctx->zone_backend, tmp.name, "COMMENT",
+                        comment, 1, VRMR_TYPE_GROUP) < 0) {
                 vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));
                 retval = -1;
             }
 
             /* example: "group 'it-dept.local.lan' has been changed: the comment
              * was changed." */
-            vrmr_audit("%s '%s' %s: %s.", STR_GROUP, group_ptr->name,
+            config_audit_queue("%s '%s' %s: %s.", STR_GROUP, tmp.name,
                     STR_HAS_BEEN_CHANGED, STR_COMMENT_CHANGED);
         } else if (zonessec_ctx.edit_zone.fields[i] == GroupSec.warningfld) {
             /* do nothing */
@@ -1915,6 +2044,12 @@ static int edit_zone_group_save(
         }
     }
 
+    if (retval == 0) {
+        *group_ptr = tmp;
+        config_audit_commit();
+    } else {
+        config_audit_clear();
+    }
     return (retval);
 }
 
@@ -2451,13 +2586,12 @@ static void zones_section_menu_groups(struct vrmr_ctx *vctx,
                                     draw_top_menu(top_win, gettext("Groups"),
                                             key_choices_n, key_choices,
                                             cmd_choices_n, cmd_choices);
+                                    reload = 1;
                                 } else {
                                     vrmr_error(-1, VR_ERR,
                                             gettext("failed to create new "
                                                     "group."));
                                 }
-
-                                reload = 1;
                             } else {
                                 vrmr_warning(VR_WARN,
                                         gettext("groupname '%s' is invalid."),
@@ -2607,17 +2741,20 @@ static int zones_rename_network_zone(struct vrmr_ctx *vctx,
         char *new_name_ptr, int type, struct vrmr_regex *reg)
 {
     int result = 0;
-    struct vrmr_zone *zone_ptr = NULL;
+    struct vrmr_zone *target_ptr = NULL, *zone_ptr = NULL;
     struct vrmr_rule *rule_ptr = NULL;
     struct vrmr_list_node *d_node = NULL;
-    char rules_changed = 0, blocklist_changed = 0;
     char old_name[VRMR_MAX_NET_ZONE] = "", new_host[VRMR_MAX_HOST] = "",
          new_net[VRMR_MAX_NETWORK] = "", vrmr_new_zone[VRMR_MAX_ZONE] = "",
-         rule_host[VRMR_MAX_HOST] = "", rule_net[VRMR_MAX_NETWORK] = "",
-         rule_zone[VRMR_MAX_ZONE] = "", old_host[VRMR_MAX_HOST] = "",
-         old_net[VRMR_MAX_NETWORK] = "", old_zone[VRMR_MAX_ZONE] = "";
-    char *blocklist_item = NULL, *new_blocklist_item = NULL;
-    size_t size = 0;
+         old_host[VRMR_MAX_HOST] = "", old_net[VRMR_MAX_NETWORK] = "",
+         old_zone[VRMR_MAX_ZONE] = "";
+    char target_old_name[VRMR_MAX_HOST_NET_ZONE] = "";
+    char target_old_host_name[VRMR_MAX_HOST] = "";
+    char target_old_network_name[VRMR_MAX_NETWORK] = "";
+    char target_old_zone_name[VRMR_MAX_ZONE] = "";
+    struct bl_rename_change *bl_changes = NULL;
+    size_t bl_count = 0;
+    int blocklist_changed = 0, rules_changed = 0;
 
     /* safety */
     vrmr_fatal_if_null(cur_name_ptr);
@@ -2626,7 +2763,6 @@ static int zones_rename_network_zone(struct vrmr_ctx *vctx,
     vrmr_fatal_if_null(rules);
     vrmr_fatal_if_null(reg);
     vrmr_fatal_if_null(blocklist);
-
     vrmr_fatal_if(type != VRMR_TYPE_NETWORK && type != VRMR_TYPE_ZONE);
 
     /* validate and split the new name */
@@ -2635,9 +2771,6 @@ static int zones_rename_network_zone(struct vrmr_ctx *vctx,
         vrmr_error(-1, VR_INTERR, "invalid name '%s'", new_name_ptr);
         return (-1);
     }
-    vrmr_debug(HIGH,
-            "new_name_ptr: '%s': host/group '%s', net '%s', zone '%s'.",
-            new_name_ptr, new_host, new_net, vrmr_new_zone);
 
     /* validate and split the old name */
     if (vrmr_validate_zonename(cur_name_ptr, 0, old_zone, old_net, old_host,
@@ -2645,120 +2778,156 @@ static int zones_rename_network_zone(struct vrmr_ctx *vctx,
         vrmr_error(-1, VR_INTERR, "invalid name '%s'", cur_name_ptr);
         return (-1);
     }
-    vrmr_debug(HIGH,
-            "cur_name_ptr: '%s': host/group '%s', net '%s', zone '%s'.",
-            cur_name_ptr, old_host, old_net, old_zone);
 
-    /* store the old name */
     (void)strlcpy(old_name, cur_name_ptr, sizeof(old_name));
-    vrmr_debug(HIGH,
-            "going to rename network/zone old_name:'%s' to new_name_ptr:'%s'.",
-            old_name, new_name_ptr);
-
-    /* rename in the backend */
-    result = vctx->zf->rename(vctx->zone_backend, old_name, new_name_ptr, type);
-    if (result != 0) {
+    if (strcmp(old_name, new_name_ptr) == 0 ||
+            vrmr_search_zonedata(zones, new_name_ptr) != NULL) {
+        vrmr_error(-1, VR_ERR, gettext("zone '%s' already exists."),
+                new_name_ptr);
         return (-1);
     }
 
-    /* search the zone in the list */
-    zone_ptr = vrmr_search_zonedata(zones, old_name);
-    vrmr_fatal_if_null(zone_ptr);
-
-    (void)strlcpy(zone_ptr->name, new_name_ptr, sizeof(zone_ptr->name));
-
-    if (type == VRMR_TYPE_ZONE) {
-        (void)strlcpy(zone_ptr->zone_name, vrmr_new_zone,
-                sizeof(zone_ptr->zone_name));
-    } else {
-        (void)strlcpy(zone_ptr->network_name, new_net,
-                sizeof(zone_ptr->network_name));
+    target_ptr = vrmr_search_zonedata(zones, old_name);
+    if (target_ptr == NULL) {
+        vrmr_error(-1, VR_INTERR, "zone not found");
+        return (-1);
     }
-    zone_ptr = NULL;
+    (void)strlcpy(target_old_name, target_ptr->name,
+            sizeof(target_old_name));
+    (void)strlcpy(target_old_host_name, target_ptr->host_name,
+            sizeof(target_old_host_name));
+    (void)strlcpy(target_old_network_name, target_ptr->network_name,
+            sizeof(target_old_network_name));
+    (void)strlcpy(target_old_zone_name, target_ptr->zone_name,
+            sizeof(target_old_zone_name));
+
+    /* remember old names/rules for rollback */
+    struct zone_snapshot {
+        struct vrmr_zone *zone;
+        char name[VRMR_MAX_HOST_NET_ZONE];
+        char host_name[VRMR_MAX_HOST];
+        char network_name[VRMR_MAX_NETWORK];
+        char zone_name[VRMR_MAX_ZONE];
+    } *zsnaps = NULL;
+    size_t zsnap_count = 0;
+    struct rule_snapshot {
+        struct vrmr_rule *rule;
+        char from[VRMR_MAX_RULE_LENGTH];
+        char to[VRMR_MAX_RULE_LENGTH];
+    } *rsnaps = NULL;
+    size_t rsnap_count = 0;
+
+    /* rename in the backend */
+    result = vctx->zf->rename(vctx->zone_backend, old_name, new_name_ptr, type);
+    if (result != 0)
+        return (-1);
+
+    (void)strlcpy(target_ptr->name, new_name_ptr, sizeof(target_ptr->name));
+    if (type == VRMR_TYPE_ZONE) {
+        (void)strlcpy(target_ptr->zone_name, vrmr_new_zone,
+                sizeof(target_ptr->zone_name));
+    } else {
+        (void)strlcpy(target_ptr->network_name, new_net,
+                sizeof(target_ptr->network_name));
+    }
 
     /* check the blocklist */
     for (d_node = blocklist->list.top; d_node; d_node = d_node->next) {
         vrmr_fatal_if_null(d_node->data);
-        blocklist_item = d_node->data;
+        char *blocklist_item = d_node->data;
 
-        /* call vrmr_check_ipv4address with the quiet flag */
         if (vrmr_check_ipv4address(NULL, NULL, blocklist_item, 1) != 1) {
-            /* search for the name in the zones list */
-            if ((zone_ptr = vrmr_search_zonedata(zones, blocklist_item))) {
-                if ((type == VRMR_TYPE_NETWORK &&
-                            strcmp(zone_ptr->network_name, old_net) == 0) ||
-                        (type == VRMR_TYPE_ZONE &&
-                                strcmp(zone_ptr->zone_name, old_zone) == 0)) {
-                    if (type == VRMR_TYPE_NETWORK)
-                        size = StrMemLen(zone_ptr->host_name) + 1 +
-                               StrMemLen(new_net) + 1 +
-                               StrMemLen(zone_ptr->zone_name) + 1;
-                    else
-                        size = StrMemLen(zone_ptr->host_name) + 1 +
-                               StrMemLen(zone_ptr->network_name) + 1 +
-                               StrMemLen(vrmr_new_zone) + 1;
+            zone_ptr = vrmr_search_zonedata(zones, blocklist_item);
+            if (zone_ptr != NULL) {
+                int match = 0;
 
-                    new_blocklist_item = malloc(size);
-                    vrmr_fatal_alloc("malloc", new_blocklist_item);
+                if (type == VRMR_TYPE_NETWORK) {
+                    match = (strcmp(zone_ptr->network_name, old_net) == 0 &&
+                            strcmp(zone_ptr->zone_name, old_zone) == 0);
+                } else {
+                    match = (strcmp(zone_ptr->zone_name, old_zone) == 0);
+                }
+                if (match) {
+                    char new_item[VRMR_MAX_HOST_NET_ZONE] = "";
 
-                    if (type == VRMR_TYPE_NETWORK) {
-                        snprintf(new_blocklist_item, size, "%s.%s.%s",
-                                zone_ptr->host_name, new_net,
-                                zone_ptr->zone_name);
-                    } else {
-                        snprintf(new_blocklist_item, size, "%s.%s.%s",
-                                zone_ptr->host_name, zone_ptr->network_name,
-                                vrmr_new_zone);
+                    if (zone_name_format(zone_ptr, type, new_net,
+                                vrmr_new_zone, new_item, sizeof(new_item)) <
+                            0) {
+                        vrmr_error(-1, VR_INTERR, "buffer overflow");
+                        goto rollback;
                     }
-
-                    /* swap the items */
-                    free(blocklist_item);
-                    d_node->data = new_blocklist_item;
-
+                    if (blocklist_record_change(&bl_changes, &bl_count, d_node,
+                                new_item) < 0) {
+                        vrmr_error(-1, VR_INTERR, "malloc failed");
+                        goto rollback;
+                    }
                     blocklist_changed = 1;
                 }
             }
         }
     }
-    /* if we have made changes we write the blocklistfile */
     if (blocklist_changed == 1) {
-        if (vrmr_blocklist_save_list(vctx, &vctx->conf, blocklist) < 0)
-            return (-1);
+        if (vrmr_blocklist_save_list(vctx, &vctx->conf, blocklist) < 0) {
+            vrmr_error(-1, VR_ERR, gettext("saving blocklist failed."));
+            goto rollback;
+        }
     }
 
     /* update all hosts, groups, networks */
     for (d_node = zones->list.top; d_node; d_node = d_node->next) {
         vrmr_fatal_if_null(d_node->data);
         zone_ptr = d_node->data;
+        int affected = 0;
 
-        /* change full name and the network or zonename */
         if (type == VRMR_TYPE_ZONE) {
-            if (strcmp(old_zone, zone_ptr->zone_name) == 0) {
-                if (zone_ptr->type == VRMR_TYPE_HOST ||
-                        zone_ptr->type == VRMR_TYPE_GROUP) {
-                    (void)strlcpy(zone_ptr->zone_name, vrmr_new_zone,
-                            sizeof(zone_ptr->zone_name));
-                    snprintf(zone_ptr->name, sizeof(zone_ptr->name), "%s.%s.%s",
-                            zone_ptr->host_name, zone_ptr->network_name,
-                            zone_ptr->zone_name);
-                } else if (zone_ptr->type == VRMR_TYPE_NETWORK) {
-                    (void)strlcpy(zone_ptr->zone_name, vrmr_new_zone,
-                            sizeof(zone_ptr->zone_name));
-                    snprintf(zone_ptr->name, sizeof(zone_ptr->name), "%s.%s",
-                            zone_ptr->network_name, zone_ptr->zone_name);
-                }
-            }
-        } else if (type == VRMR_TYPE_NETWORK) {
-            if (strcmp(old_net, zone_ptr->network_name) == 0) {
-                if (zone_ptr->type == VRMR_TYPE_HOST ||
-                        zone_ptr->type == VRMR_TYPE_GROUP) {
-                    (void)strlcpy(zone_ptr->network_name, new_net,
-                            sizeof(zone_ptr->network_name));
-                    snprintf(zone_ptr->name, sizeof(zone_ptr->name), "%s.%s.%s",
-                            zone_ptr->host_name, zone_ptr->network_name,
-                            zone_ptr->zone_name);
-                }
-            }
+            if ((zone_ptr->type == VRMR_TYPE_HOST ||
+                        zone_ptr->type == VRMR_TYPE_GROUP ||
+                        zone_ptr->type == VRMR_TYPE_NETWORK) &&
+                    strcmp(old_zone, zone_ptr->zone_name) == 0)
+                affected = 1;
+        } else {
+            if ((zone_ptr->type == VRMR_TYPE_HOST ||
+                        zone_ptr->type == VRMR_TYPE_GROUP) &&
+                    strcmp(old_net, zone_ptr->network_name) == 0 &&
+                    strcmp(old_zone, zone_ptr->zone_name) == 0)
+                affected = 1;
+        }
+        if (!affected || zone_ptr == target_ptr)
+            continue;
+
+        struct zone_snapshot *zt = realloc(
+                zsnaps, (zsnap_count + 1) * sizeof(*zsnaps));
+        if (zt == NULL) {
+            vrmr_error(-1, VR_INTERR, "malloc failed");
+            goto rollback;
+        }
+        zsnaps = zt;
+        zsnaps[zsnap_count].zone = zone_ptr;
+        (void)strlcpy(zsnaps[zsnap_count].name, zone_ptr->name,
+                sizeof(zsnaps[0].name));
+        (void)strlcpy(zsnaps[zsnap_count].host_name, zone_ptr->host_name,
+                sizeof(zsnaps[0].host_name));
+        (void)strlcpy(zsnaps[zsnap_count].network_name,
+                zone_ptr->network_name, sizeof(zsnaps[0].network_name));
+        (void)strlcpy(zsnaps[zsnap_count].zone_name, zone_ptr->zone_name,
+                sizeof(zsnaps[0].zone_name));
+        zsnap_count++;
+
+        if (type == VRMR_TYPE_ZONE) {
+            (void)strlcpy(zone_ptr->zone_name, vrmr_new_zone,
+                    sizeof(zone_ptr->zone_name));
+        } else {
+            (void)strlcpy(zone_ptr->network_name, new_net,
+                    sizeof(zone_ptr->network_name));
+        }
+        if (zone_ptr->type == VRMR_TYPE_HOST ||
+                zone_ptr->type == VRMR_TYPE_GROUP) {
+            snprintf(zone_ptr->name, sizeof(zone_ptr->name), "%s.%s.%s",
+                    zone_ptr->host_name, zone_ptr->network_name,
+                    zone_ptr->zone_name);
+        } else if (zone_ptr->type == VRMR_TYPE_NETWORK) {
+            snprintf(zone_ptr->name, sizeof(zone_ptr->name), "%s.%s",
+                    zone_ptr->network_name, zone_ptr->zone_name);
         }
     }
 
@@ -2766,103 +2935,160 @@ static int zones_rename_network_zone(struct vrmr_ctx *vctx,
     for (d_node = rules->list.top; d_node; d_node = d_node->next) {
         vrmr_fatal_if_null(d_node->data);
         rule_ptr = d_node->data;
-        vrmr_debug(HIGH, "from: '%s', to: '%s'.", rule_ptr->from, rule_ptr->to);
 
-        /* check for firewall and empty field */
+        int from_bcast = (strstr(rule_ptr->from, "(broadcast)") != NULL);
+        int to_bcast = (strstr(rule_ptr->to, "(broadcast)") != NULL);
+        int from_match = 0, to_match = 0;
+        char from_host[VRMR_MAX_HOST] = "", from_net[VRMR_MAX_NETWORK] = "",
+             from_zone[VRMR_MAX_ZONE] = "";
+        char to_host[VRMR_MAX_HOST] = "", to_net[VRMR_MAX_NETWORK] = "",
+             to_zone[VRMR_MAX_ZONE] = "";
+
         if (strncasecmp(rule_ptr->from, "firewall", 8) != 0 &&
                 strcmp(rule_ptr->from, "") != 0) {
-            /* check the fromname */
-            if (vrmr_validate_zonename(rule_ptr->from, 0, rule_zone, rule_net,
-                        rule_host, reg->zonename, VRMR_VERBOSE) != 0) {
+            if (vrmr_validate_zonename(rule_ptr->from, 0, from_zone, from_net,
+                        from_host, reg->zonename, VRMR_VERBOSE) != 0) {
                 vrmr_error(-1, VR_INTERR, "invalid name '%s'", rule_ptr->from);
-                return (-1);
+                goto rollback;
             }
-            vrmr_debug(HIGH,
-                    "rule_ptr->from: '%s': host/group '%s', net '%s', zone "
-                    "'%s'.",
-                    rule_ptr->from, rule_host, rule_net, rule_zone);
-
-            if ((type == VRMR_TYPE_NETWORK && strcmp(rule_net, old_net) == 0 &&
-                        strcmp(rule_zone, old_zone) == 0) ||
+            if ((type == VRMR_TYPE_NETWORK &&
+                        strcmp(from_net, old_net) == 0 &&
+                        strcmp(from_zone, old_zone) == 0) ||
                     (type == VRMR_TYPE_ZONE &&
-                            strcmp(rule_zone, old_zone) == 0)) {
-                if (type == VRMR_TYPE_NETWORK) {
-                    if (rule_host[0] == '\0') {
-                        snprintf(rule_ptr->from, sizeof(rule_ptr->to), "%s.%s",
-                                new_net, rule_zone);
-                    } else {
-                        snprintf(rule_ptr->from, sizeof(rule_ptr->from),
-                                "%s.%s.%s", rule_host, new_net, rule_zone);
-                    }
-                } else {
-                    if (rule_host[0] == '\0') {
-                        snprintf(rule_ptr->from, sizeof(rule_ptr->to), "%s.%s",
-                                rule_net, vrmr_new_zone);
-                    } else {
-                        snprintf(rule_ptr->from, sizeof(rule_ptr->from),
-                                "%s.%s.%s", rule_host, rule_net, vrmr_new_zone);
-                    }
-                }
-
-                rules_changed = 1;
-            } /* end if firewall */
+                            strcmp(from_zone, old_zone) == 0))
+                from_match = 1;
         }
-
-        /* check for firewall and empty field */
         if (strncasecmp(rule_ptr->to, "firewall", 8) != 0 &&
                 strcmp(rule_ptr->to, "") != 0) {
-            /* check the toname */
-            if (vrmr_validate_zonename(rule_ptr->to, 0, rule_zone, rule_net,
-                        rule_host, reg->zonename, VRMR_VERBOSE) != 0) {
+            if (vrmr_validate_zonename(rule_ptr->to, 0, to_zone, to_net,
+                        to_host, reg->zonename, VRMR_VERBOSE) != 0) {
                 vrmr_error(-1, VR_INTERR, "invalid name '%s'", rule_ptr->to);
-                return (-1);
+                goto rollback;
             }
-            vrmr_debug(HIGH,
-                    "rule_ptr->to: '%s': host/group '%s', net '%s', zone '%s'.",
-                    rule_ptr->to, rule_host, rule_net, rule_zone);
-
-            if ((type == VRMR_TYPE_NETWORK && strcmp(rule_net, old_net) == 0 &&
-                        strcmp(rule_zone, old_zone) == 0) ||
+            if ((type == VRMR_TYPE_NETWORK &&
+                        strcmp(to_net, old_net) == 0 &&
+                        strcmp(to_zone, old_zone) == 0) ||
                     (type == VRMR_TYPE_ZONE &&
-                            strcmp(rule_zone, old_zone) == 0)) {
-                if (type == VRMR_TYPE_NETWORK) {
-                    if (rule_host[0] == '\0') {
-                        snprintf(rule_ptr->to, sizeof(rule_ptr->to), "%s.%s",
-                                new_net, rule_zone);
-                    } else {
-                        snprintf(rule_ptr->to, sizeof(rule_ptr->to), "%s.%s.%s",
-                                rule_host, new_net, rule_zone);
-                    }
-                } else {
-                    if (rule_host[0] == '\0') {
-                        snprintf(rule_ptr->to, sizeof(rule_ptr->to), "%s.%s",
-                                rule_net, vrmr_new_zone);
-                    } else {
-                        snprintf(rule_ptr->to, sizeof(rule_ptr->to), "%s.%s.%s",
-                                rule_host, rule_net, vrmr_new_zone);
-                    }
-                }
+                            strcmp(to_zone, old_zone) == 0))
+                to_match = 1;
+        }
+        if (!from_match && !to_match)
+            continue;
 
-                rules_changed = 1;
+        struct rule_snapshot *rs = realloc(
+                rsnaps, (rsnap_count + 1) * sizeof(*rsnaps));
+        if (rs == NULL) {
+            vrmr_error(-1, VR_INTERR, "malloc failed");
+            goto rollback;
+        }
+        rsnaps = rs;
+        rsnaps[rsnap_count].rule = rule_ptr;
+        (void)strlcpy(rsnaps[rsnap_count].from, rule_ptr->from,
+                sizeof(rsnaps[0].from));
+        (void)strlcpy(rsnaps[rsnap_count].to, rule_ptr->to,
+                sizeof(rsnaps[0].to));
+        rsnap_count++;
+
+        char *fields[2] = {rule_ptr->from, rule_ptr->to};
+        size_t fsz[2] = {sizeof(rule_ptr->from), sizeof(rule_ptr->to)};
+        for (int f = 0; f < 2; f++) {
+            if ((f == 0 && !from_match) || (f == 1 && !to_match))
+                continue;
+            const char *rhost = (f == 0) ? from_host : to_host;
+            const char *rnet = (f == 0) ? from_net : to_net;
+            const char *rzone = (f == 0) ? from_zone : to_zone;
+            int bcast = (f == 0) ? from_bcast : to_bcast;
+            char tmp[VRMR_MAX_RULE_LENGTH] = "";
+            int n = 0;
+
+            if (type == VRMR_TYPE_NETWORK) {
+                if (rhost[0] == '\0')
+                    n = snprintf(tmp, sizeof(tmp), "%s.%s%s", new_net, rzone,
+                            bcast ? "(broadcast)" : "");
+                else
+                    n = snprintf(tmp, sizeof(tmp), "%s.%s.%s%s", rhost,
+                            new_net, rzone, bcast ? "(broadcast)" : "");
+            } else {
+                if (rhost[0] == '\0')
+                    n = snprintf(tmp, sizeof(tmp), "%s.%s%s", rnet,
+                            vrmr_new_zone, bcast ? "(broadcast)" : "");
+                else
+                    n = snprintf(tmp, sizeof(tmp), "%s.%s.%s%s", rhost, rnet,
+                            vrmr_new_zone, bcast ? "(broadcast)" : "");
             }
+            if (n < 0 || (size_t)n >= sizeof(tmp)) {
+                vrmr_error(-1, VR_INTERR, "buffer overflow");
+                goto rollback;
+            }
+            (void)strlcpy(fields[f], tmp, fsz[f]);
+            rules_changed = 1;
         }
     }
-    /* if we have made changes we write the rulesfile */
     if (rules_changed == 1) {
         if (vrmr_rules_save_list(vctx, rules, &vctx->conf) < 0) {
             vrmr_error(-1, VR_ERR, gettext("saving rules failed."));
-            return (-1);
+            goto rollback;
         }
     }
 
+    free(zsnaps);
+    free(rsnaps);
+    blocklist_changes_free(bl_changes, bl_count);
     if (type == VRMR_TYPE_ZONE)
         vrmr_audit("%s '%s' %s '%s'.", STR_ZONE, old_name,
                 STR_HAS_BEEN_RENAMED_TO, new_name_ptr);
     else
         vrmr_audit("%s '%s' %s '%s'.", STR_NETWORK, old_name,
                 STR_HAS_BEEN_RENAMED_TO, new_name_ptr);
-
     return (0);
+
+rollback:
+    if (rules_changed == 1) {
+        for (size_t i = 0; i < rsnap_count; i++) {
+            (void)strlcpy(rsnaps[i].rule->from, rsnaps[i].from,
+                    sizeof(rsnaps[i].rule->from));
+            (void)strlcpy(rsnaps[i].rule->to, rsnaps[i].to,
+                    sizeof(rsnaps[i].rule->to));
+        }
+        if (vrmr_rules_save_list(vctx, rules, &vctx->conf) < 0) {
+            vrmr_error(-1, VR_ERR,
+                    gettext("rolling back rename in rules failed."));
+        }
+    }
+    for (size_t i = 0; i < zsnap_count; i++) {
+        (void)strlcpy(zsnaps[i].zone->name, zsnaps[i].name,
+                sizeof(zsnaps[i].zone->name));
+        (void)strlcpy(zsnaps[i].zone->host_name, zsnaps[i].host_name,
+                sizeof(zsnaps[i].zone->host_name));
+        (void)strlcpy(zsnaps[i].zone->network_name,
+                zsnaps[i].network_name,
+                sizeof(zsnaps[i].zone->network_name));
+        (void)strlcpy(zsnaps[i].zone->zone_name, zsnaps[i].zone_name,
+                sizeof(zsnaps[i].zone->zone_name));
+    }
+    (void)strlcpy(target_ptr->name, target_old_name, sizeof(target_ptr->name));
+    (void)strlcpy(target_ptr->host_name, target_old_host_name,
+            sizeof(target_ptr->host_name));
+    (void)strlcpy(target_ptr->network_name, target_old_network_name,
+            sizeof(target_ptr->network_name));
+    (void)strlcpy(target_ptr->zone_name, target_old_zone_name,
+            sizeof(target_ptr->zone_name));
+    if (blocklist_changed == 1) {
+        blocklist_changes_restore(bl_changes, bl_count);
+        if (vrmr_blocklist_save_list(vctx, &vctx->conf, blocklist) < 0) {
+            vrmr_error(-1, VR_ERR,
+                    gettext("rolling back rename in blocklist failed."));
+        }
+    }
+    blocklist_changes_free(bl_changes, bl_count);
+    free(zsnaps);
+    free(rsnaps);
+
+    if (vctx->zf->rename(vctx->zone_backend, new_name_ptr, old_name,
+                type) != 0) {
+        vrmr_error(-1, VR_ERR, gettext("rolling back rename failed."));
+    }
+    return (-1);
 }
 
 static int edit_zone_network_interfaces_newiface(struct vrmr_ctx *vctx,
@@ -2921,6 +3147,7 @@ static int edit_zone_network_interfaces_newiface(struct vrmr_ctx *vctx,
     /* save the new interface list */
     if (vrmr_zones_network_save_interfaces(vctx, zone_ptr) < 0) {
         vrmr_error(-1, VR_ERR, gettext("saving the interfaces failed."));
+        free(choice_ptr);
         return (-1);
     }
 
@@ -3054,6 +3281,8 @@ static void edit_zone_network_interfaces_destroy(void)
     del_panel(zonessec_ctx.edit_iface.panel[0]);
     del_panel(zonessec_ctx.edit_iface.panel_top[0]);
     del_panel(zonessec_ctx.edit_iface.panel_bot[0]);
+    destroy_win(zonessec_ctx.edit_iface.win_top);
+    destroy_win(zonessec_ctx.edit_iface.win_bot);
     destroy_win(zonessec_ctx.edit_iface.win);
 }
 
@@ -3494,7 +3723,7 @@ static void edit_zone_network_init(struct vrmr_ctx *vctx,
     NetworkSec.cidr6fld = (zonessec_ctx.edit_zone.fields[field_num++] =
                                    new_field_wrap(1, 3, 12, 1, 0, 0));
 #ifdef IPV6_ENABLED
-    char cidr[3] = "";
+    char cidr[8] = "";
     snprintf(cidr, sizeof(cidr), "%d", zone_ptr->ipv6.cidr6);
     set_field_buffer_wrap(NetworkSec.cidr6fld, 0, cidr);
 #endif
@@ -3908,185 +4137,131 @@ static void edit_zone_network_init(struct vrmr_ctx *vctx,
          0: ok, no changes
         -1: error
 */
+static int validate_network_pair(const char *network, const char *netmask)
+{
+    struct in_addr naddr, maddr;
+    uint32_t n = 0, m = 0, inv = 0;
+
+    if (network == NULL || netmask == NULL || network[0] == '\0' ||
+            netmask[0] == '\0')
+        return (-1);
+    if (inet_pton(AF_INET, network, &naddr) != 1 ||
+            inet_pton(AF_INET, netmask, &maddr) != 1)
+        return (-1);
+    n = ntohl(naddr.s_addr);
+    m = ntohl(maddr.s_addr);
+    inv = ~m;
+    if ((inv & (inv + 1)) != 0)
+        return (-1);
+    if ((n & m) != n)
+        return (-1);
+    return (0);
+}
+
 static int edit_zone_network_save(
         struct vrmr_ctx *vctx, struct vrmr_zone *zone_ptr)
 {
     int retval = 0;
-    char network[16] = "", netmask[16] = "";
-    char rules_changed = FALSE;
+    char old_network[16] = "", old_netmask[16] = "";
+    char old_network6[VRMR_MAX_IPV6_ADDR_LEN] = "";
+    char comment[512] = "", cidrstr[16] = "";
+    int old_cidr = 0;
     struct vrmr_rule *rule_ptr = NULL;
     struct vrmr_list_node *d_node = NULL;
+    struct vrmr_zone tmp = *zone_ptr;
     int active = 0;
     size_t i = 0;
+    int ch_active = 0, ch_network = 0, ch_netmask = 0, ch_network6 = 0;
+    int ch_cidr = 0, ch_comment = 0, rules_changed = 0;
+    vrmr_fatal_if_null(zone_ptr);
+    config_audit_clear();
+    vrmr_list_setup(&tmp.ProtectList, free);
+    old_network[0] = '\0';
+    old_netmask[0] = '\0';
+    old_network6[0] = '\0';
+    old_cidr = tmp.ipv6.cidr6;
+    active = tmp.active;
 
-    /* check for changed fields */
+    /* first pass: collect and validate edited fields on the draft */
     for (i = 0; i < zonessec_ctx.edit_zone.n_fields; i++) {
         if (field_status(zonessec_ctx.edit_zone.fields[i]) == FALSE)
             continue;
 
-        retval = 1;
-
         if (zonessec_ctx.edit_zone.fields[i] == NetworkSec.activefld) {
-            /* active */
-            zone_ptr->status = VRMR_ST_CHANGED;
-
-            active = zone_ptr->active;
-
+            ch_active = 1;
+            retval = 1;
             if (strncasecmp(field_buffer(zonessec_ctx.edit_zone.fields[i], 0),
                         STR_YES, StrLen(STR_YES)) == 0) {
-                zone_ptr->active = 1;
+                tmp.active = 1;
             } else {
-                zone_ptr->active = 0;
+                tmp.active = 0;
             }
-
-            if (vctx->zf->tell(vctx->zone_backend, zone_ptr->name, "ACTIVE",
-                        zone_ptr->active ? "Yes" : "No", 1,
-                        VRMR_TYPE_NETWORK) < 0) {
-                vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));
-                return (-1);
-            }
-
-            /* for the log */
-            vrmr_audit("%s '%s' %s: %s %s '%s' (%s: '%s').", STR_NETWORK,
-                    zone_ptr->name, STR_HAS_BEEN_CHANGED, STR_ACTIVE,
-                    STR_IS_NOW_SET_TO, zone_ptr->active ? STR_YES : STR_NO,
-                    STR_WAS, active ? STR_YES : STR_NO);
         } else if (zonessec_ctx.edit_zone.fields[i] == NetworkSec.networkfld) {
-            /* network */
-            zone_ptr->status = VRMR_ST_CHANGED;
-
-            (void)strlcpy(network, zone_ptr->ipv4.network, sizeof(network));
-
-            copy_field2buf(zone_ptr->ipv4.network,
+            ch_network = 1;
+            retval = 1;
+            (void)strlcpy(old_network, tmp.ipv4.network,
+                    sizeof(old_network));
+            copy_field2buf(tmp.ipv4.network,
                     field_buffer(zonessec_ctx.edit_zone.fields[i], 0),
-                    sizeof(zone_ptr->ipv4.network));
-
-            if (vctx->zf->tell(vctx->zone_backend, zone_ptr->name, "NETWORK",
-                        zone_ptr->ipv4.network, 1, VRMR_TYPE_NETWORK) < 0) {
-                vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));
-                return (-1);
-            }
-
-            /* for the log */
-            vrmr_audit("%s '%s' %s: %s %s '%s' (%s: '%s').", STR_NETWORK,
-                    zone_ptr->name, STR_HAS_BEEN_CHANGED, STR_NETADDR,
-                    STR_IS_NOW_SET_TO, zone_ptr->ipv4.network, STR_WAS,
-                    network);
+                    sizeof(tmp.ipv4.network));
         } else if (zonessec_ctx.edit_zone.fields[i] == NetworkSec.netmaskfld) {
-            /* netmask */
-            zone_ptr->status = VRMR_ST_CHANGED;
-
-            (void)strlcpy(network, zone_ptr->ipv4.network, sizeof(network));
-
-            copy_field2buf(zone_ptr->ipv4.netmask,
+            ch_netmask = 1;
+            retval = 1;
+            (void)strlcpy(old_netmask, tmp.ipv4.netmask,
+                    sizeof(old_netmask));
+            copy_field2buf(tmp.ipv4.netmask,
                     field_buffer(zonessec_ctx.edit_zone.fields[i], 0),
-                    sizeof(zone_ptr->ipv4.netmask));
-
-            if (vctx->zf->tell(vctx->zone_backend, zone_ptr->name, "NETMASK",
-                        zone_ptr->ipv4.netmask, 1, VRMR_TYPE_NETWORK) < 0) {
-                vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));
-                return (-1);
-            }
-
-            /* for the log */
-            vrmr_audit("%s '%s' %s: %s %s '%s' (%s: '%s').", STR_NETWORK,
-                    zone_ptr->name, STR_HAS_BEEN_CHANGED, STR_NETMASK,
-                    STR_IS_NOW_SET_TO, zone_ptr->ipv4.netmask, STR_WAS,
-                    netmask);
+                    sizeof(tmp.ipv4.netmask));
         } else if (zonessec_ctx.edit_zone.fields[i] == NetworkSec.network6fld) {
 #ifdef IPV6_ENABLED
-            char network6[VRMR_MAX_IPV6_ADDR_LEN] = "";
-
-            /* network */
-            zone_ptr->status = VRMR_ST_CHANGED;
-
-            (void)strlcpy(network6, zone_ptr->ipv6.net6, sizeof(network6));
-
-            copy_field2buf(zone_ptr->ipv6.net6,
+            ch_network6 = 1;
+            retval = 1;
+            (void)strlcpy(old_network6, tmp.ipv6.net6, sizeof(old_network6));
+            copy_field2buf(tmp.ipv6.net6,
                     field_buffer(zonessec_ctx.edit_zone.fields[i], 0),
-                    sizeof(zone_ptr->ipv6.net6));
-
-            if (zone_ptr->ipv6.net6[0] != '\0' &&
-                    vrmr_check_ipv6address(
-                            NULL, NULL, zone_ptr->ipv6.net6, 0) != 1) {
+                    sizeof(tmp.ipv6.net6));
+            if (tmp.ipv6.net6[0] != '\0' &&
+                    vrmr_check_ipv6address(NULL, NULL, tmp.ipv6.net6, 0) !=
+                            1) {
                 vrmr_error(-1, VR_ERR,
                         gettext("network address '%s' is not a valid ipv6 "
                                 "address."),
-                        zone_ptr->ipv6.net6);
-
-                (void)strlcpy(zone_ptr->ipv6.net6, network6,
-                        sizeof(zone_ptr->ipv6.net6));
-
+                        tmp.ipv6.net6);
+                config_audit_clear();
+                vrmr_list_cleanup(&tmp.ProtectList);
                 return (-1);
             }
-
-            if (vctx->zf->tell(vctx->zone_backend, zone_ptr->name,
-                        "IPV6NETWORK", zone_ptr->ipv6.net6, 1,
-                        VRMR_TYPE_NETWORK) < 0) {
-                vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));
-                return (-1);
-            }
-
-            /* for the log */
-            vrmr_audit("%s '%s' %s: %s %s '%s' (%s: '%s').", STR_IP6NETWORK,
-                    zone_ptr->name, STR_HAS_BEEN_CHANGED, STR_NETADDR,
-                    STR_IS_NOW_SET_TO, zone_ptr->ipv6.net6, STR_WAS, network6);
 #endif
         } else if (zonessec_ctx.edit_zone.fields[i] == NetworkSec.cidr6fld) {
 #ifdef IPV6_ENABLED
-            char cidrstr[8] = "";
-            int cidr = zone_ptr->ipv6.cidr6;
-
+            ch_cidr = 1;
+            retval = 1;
             copy_field2buf(cidrstr,
                     field_buffer(zonessec_ctx.edit_zone.fields[i], 0),
                     sizeof(cidrstr));
-
-            /* an empty field clears it, anything else has to be a prefix */
             if (cidrstr[0] != '\0') {
                 char *end = NULL;
                 long v = 0;
 
                 if (vrmr_check_ipv6cidr(cidrstr) < 0) {
                     vrmr_error(-1, VR_ERR,
-                            gettext("'%s' is not a valid ipv6 cidr."), cidrstr);
+                            gettext("'%s' is not a valid ipv6 cidr."),
+                            cidrstr);
+                    config_audit_clear();
+                    vrmr_list_cleanup(&tmp.ProtectList);
                     return (-1);
                 }
-
                 v = strtol(cidrstr, &end, 10);
-                zone_ptr->ipv6.cidr6 = (int)v;
+                tmp.ipv6.cidr6 = (int)v;
             } else {
-                cidrstr[0] = '\0';
-                zone_ptr->ipv6.cidr6 = -1;
+                tmp.ipv6.cidr6 = -1;
             }
-
-            /* netmask */
-            zone_ptr->status = VRMR_ST_CHANGED;
-
-            if (vctx->zf->tell(vctx->zone_backend, zone_ptr->name, "IPV6CIDR",
-                        cidrstr, 1, VRMR_TYPE_NETWORK) < 0) {
-                vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));
-                return (-1);
-            }
-
-            /* for the log */
-            vrmr_audit("%s '%s' %s: %s %s '%d' (%s: '%d').", STR_IP6CIDR,
-                    zone_ptr->name, STR_HAS_BEEN_CHANGED, STR_NETMASK,
-                    STR_IS_NOW_SET_TO, zone_ptr->ipv6.cidr6, STR_WAS, cidr);
 #endif
-        }
-        /* save the comment to the backend */
-        else if (zonessec_ctx.edit_zone.fields[i] == NetworkSec.commentfld) {
-            if (vctx->zf->tell(vctx->zone_backend, zone_ptr->name, "COMMENT",
-                        field_buffer(zonessec_ctx.edit_zone.fields[i], 0), 1,
-                        VRMR_TYPE_NETWORK) < 0) {
-                vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));
-                return (-1);
-            }
-
-            /* example: "network 'local.lan' has been changed: the comment was
-             * changed." */
-            vrmr_audit("%s '%s' %s: %s.", STR_NETWORK, zone_ptr->name,
-                    STR_HAS_BEEN_CHANGED, STR_COMMENT_CHANGED);
+        } else if (zonessec_ctx.edit_zone.fields[i] == NetworkSec.commentfld) {
+            ch_comment = 1;
+            retval = 1;
+            (void)field_buffer_trimmed(
+                    zonessec_ctx.edit_zone.fields[i], comment, sizeof(comment));
         } else if (zonessec_ctx.edit_zone.fields[i] == NetworkSec.loopbackfld ||
                    zonessec_ctx.edit_zone.fields[i] == NetworkSec.classafld ||
                    zonessec_ctx.edit_zone.fields[i] == NetworkSec.classbfld ||
@@ -4094,55 +4269,150 @@ static int edit_zone_network_save(
                    zonessec_ctx.edit_zone.fields[i] == NetworkSec.classdfld ||
                    zonessec_ctx.edit_zone.fields[i] == NetworkSec.classefld ||
                    zonessec_ctx.edit_zone.fields[i] == NetworkSec.testnetfld ||
-
                    zonessec_ctx.edit_zone.fields[i] ==
                            NetworkSec.lnklocnetfld ||
                    zonessec_ctx.edit_zone.fields[i] == NetworkSec.iana08fld ||
                    zonessec_ctx.edit_zone.fields[i] == NetworkSec.brdsrcfld ||
                    zonessec_ctx.edit_zone.fields[i] == NetworkSec.brddstfld ||
-
                    zonessec_ctx.edit_zone.fields[i] == NetworkSec.dhcpsrvfld ||
                    zonessec_ctx.edit_zone.fields[i] == NetworkSec.dhcpclifld) {
-            if (edit_zone_network_save_protectrules(vctx, zone_ptr) < 0) {
-                return (-1);
-            }
-
-            rules_changed = TRUE;
+            retval = 1;
+            rules_changed = 1;
         }
     }
 
-    /* audit print list */
-    if (rules_changed == TRUE) {
-        /* example: "network 'local.lan' has been changed: rules are changed:
-         * number of rules: 5 (listed below)." */
-        vrmr_audit("%s '%s' %s: %s: %s: %u (%s).", STR_NETWORK, zone_ptr->name,
-                STR_HAS_BEEN_CHANGED, STR_RULES_ARE_CHANGED,
-                STR_NUMBER_OF_RULES, zone_ptr->ProtectList.len,
-                STR_LISTED_BELOW);
+    if ((ch_network || ch_netmask) &&
+            validate_network_pair(tmp.ipv4.network, tmp.ipv4.netmask) < 0) {
+        vrmr_error(-1, VR_ERR,
+                gettext("network '%s' is not valid for netmask '%s'."),
+                tmp.ipv4.network, tmp.ipv4.netmask);
+        config_audit_clear();
+        vrmr_list_cleanup(&tmp.ProtectList);
+        return (-1);
+    }
 
-        for (i = 1, d_node = zone_ptr->ProtectList.top; d_node;
+    /* second pass: write all validated fields to the backend */
+    if (ch_active) {
+        if (vctx->zf->tell(vctx->zone_backend, tmp.name, "ACTIVE",
+                    tmp.active ? "Yes" : "No", 1, VRMR_TYPE_NETWORK) < 0) {
+            vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));
+            goto fail;
+        }
+        tmp.status = VRMR_ST_CHANGED;
+        config_audit_queue("%s '%s' %s: %s %s '%s' (%s: '%s').", STR_NETWORK,
+                tmp.name, STR_HAS_BEEN_CHANGED, STR_ACTIVE,
+                STR_IS_NOW_SET_TO, tmp.active ? STR_YES : STR_NO, STR_WAS,
+                active ? STR_YES : STR_NO);
+    }
+    if (ch_network) {
+        if (vctx->zf->tell(vctx->zone_backend, tmp.name, "NETWORK",
+                    tmp.ipv4.network, 1, VRMR_TYPE_NETWORK) < 0) {
+            vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));
+            goto fail;
+        }
+        tmp.status = VRMR_ST_CHANGED;
+        config_audit_queue("%s '%s' %s: %s %s '%s' (%s: '%s').", STR_NETWORK,
+                tmp.name, STR_HAS_BEEN_CHANGED, STR_NETADDR, STR_IS_NOW_SET_TO,
+                tmp.ipv4.network, STR_WAS, old_network);
+    }
+    if (ch_netmask) {
+        if (vctx->zf->tell(vctx->zone_backend, tmp.name, "NETMASK",
+                    tmp.ipv4.netmask, 1, VRMR_TYPE_NETWORK) < 0) {
+            vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));
+            goto fail;
+        }
+        tmp.status = VRMR_ST_CHANGED;
+        config_audit_queue("%s '%s' %s: %s %s '%s' (%s: '%s').", STR_NETWORK,
+                tmp.name, STR_HAS_BEEN_CHANGED, STR_NETMASK, STR_IS_NOW_SET_TO,
+                tmp.ipv4.netmask, STR_WAS, old_netmask);
+    }
+#ifdef IPV6_ENABLED
+    if (ch_network6) {
+        if (vctx->zf->tell(vctx->zone_backend, tmp.name, "IPV6NETWORK",
+                    tmp.ipv6.net6, 1, VRMR_TYPE_NETWORK) < 0) {
+            vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));
+            goto fail;
+        }
+        tmp.status = VRMR_ST_CHANGED;
+        config_audit_queue("%s '%s' %s: %s %s '%s' (%s: '%s').",
+                STR_IP6NETWORK, tmp.name, STR_HAS_BEEN_CHANGED, STR_NETADDR,
+                STR_IS_NOW_SET_TO, tmp.ipv6.net6, STR_WAS, old_network6);
+    }
+    if (ch_cidr) {
+        if (vctx->zf->tell(vctx->zone_backend, tmp.name, "IPV6CIDR", cidrstr,
+                    1, VRMR_TYPE_NETWORK) < 0) {
+            vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));
+            goto fail;
+        }
+        tmp.status = VRMR_ST_CHANGED;
+        config_audit_queue("%s '%s' %s: %s %s '%d' (%s: '%d').", STR_IP6CIDR,
+                tmp.name, STR_HAS_BEEN_CHANGED, STR_NETMASK, STR_IS_NOW_SET_TO,
+                tmp.ipv6.cidr6, STR_WAS, old_cidr);
+    }
+#else
+    (void)old_network6;
+    (void)ch_network6;
+    (void)cidrstr;
+    (void)old_cidr;
+    (void)ch_cidr;
+#endif
+    if (ch_comment) {
+        if (vctx->zf->tell(vctx->zone_backend, tmp.name, "COMMENT", comment,
+                    1, VRMR_TYPE_NETWORK) < 0) {
+            vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));
+            goto fail;
+        }
+        config_audit_queue("%s '%s' %s: %s.", STR_NETWORK, tmp.name,
+                STR_HAS_BEEN_CHANGED, STR_COMMENT_CHANGED);
+    }
+    if (rules_changed == 1) {
+        if (edit_zone_network_save_protectrules(vctx, &tmp) < 0)
+            goto fail;
+        tmp.status = VRMR_ST_CHANGED;
+        config_audit_queue("%s '%s' %s: %s: %s: %u (%s).", STR_NETWORK,
+                tmp.name, STR_HAS_BEEN_CHANGED, STR_RULES_ARE_CHANGED,
+                STR_NUMBER_OF_RULES, tmp.ProtectList.len, STR_LISTED_BELOW);
+        for (i = 1, d_node = tmp.ProtectList.top; d_node;
                 d_node = d_node->next, i++) {
             vrmr_fatal_if_null(d_node->data);
             rule_ptr = d_node->data;
-
             if (rule_ptr->action == VRMR_AT_PROTECT) {
                 if (rule_ptr->source[0] != '\0')
-                    vrmr_audit("%2d: %s against %s from %s", (int)i,
+                    config_audit_queue("%2d: %s against %s from %s", (int)i,
                             vrmr_rules_itoaction(rule_ptr->action),
                             rule_ptr->danger, rule_ptr->source);
                 else
-                    vrmr_audit("%2d: %s against %s", (int)i,
+                    config_audit_queue("%2d: %s against %s", (int)i,
                             vrmr_rules_itoaction(rule_ptr->action),
                             rule_ptr->danger);
             } else {
-                vrmr_audit("%2d: %s %s", (int)i,
+                config_audit_queue("%2d: %s %s", (int)i,
                         vrmr_rules_itoaction(rule_ptr->action),
                         rule_ptr->service);
             }
         }
     }
 
+    if (rules_changed == 1) {
+        struct vrmr_list new_prot = tmp.ProtectList;
+
+        vrmr_list_cleanup(&zone_ptr->ProtectList);
+        *zone_ptr = tmp;
+        zone_ptr->ProtectList = new_prot;
+    } else {
+        struct vrmr_list old_prot = zone_ptr->ProtectList;
+
+        *zone_ptr = tmp;
+        zone_ptr->ProtectList = old_prot;
+    }
+    vrmr_list_setup(&tmp.ProtectList, free);
+    config_audit_commit();
     return (retval);
+
+fail:
+    config_audit_clear();
+    vrmr_list_cleanup(&tmp.ProtectList);
+    return (-1);
 }
 
 static void edit_zone_network_destroy(void)
@@ -4741,15 +5011,16 @@ static void zones_section_menu_networks(struct vrmr_ctx *vctx,
 
                                 result = vrmr_delete_zone(vctx, zones,
                                         zonename_ptr, VRMR_TYPE_NETWORK);
-                                if (result < 0)
+                                if (result < 0) {
                                     vrmr_error(result, VR_ERR,
                                             gettext("deleting network "
                                                     "failed."));
-                                else
+                                } else {
+                                    vrmr_audit("%s '%s' %s.", STR_NETWORK,
+                                            zonename_ptr,
+                                            STR_HAS_BEEN_DELETED);
                                     reload = 1;
-
-                                vrmr_audit("%s '%s' %s.", STR_NETWORK,
-                                        zonename_ptr, STR_HAS_BEEN_DELETED);
+                                }
 
                                 free(zonename_ptr);
                             }
@@ -5012,10 +5283,14 @@ static int edit_zone_zone_save(
         struct vrmr_ctx *vctx, struct vrmr_zone *zone_ptr)
 {
     int retval = 0, active = 0;
+    char comment[512] = "";
     size_t i = 0;
+    struct vrmr_zone tmp = *zone_ptr;
 
     /* safety */
     vrmr_fatal_if_null(zone_ptr);
+
+    config_audit_clear();
 
     /* check for changed fields */
     for (i = 0; i < zonessec_ctx.edit_zone.n_fields; i++) {
@@ -5025,48 +5300,55 @@ static int edit_zone_zone_save(
 
         /* active */
         if (zonessec_ctx.edit_zone.fields[i] == ZoneSec.activefld) {
-            zone_ptr->status = VRMR_ST_CHANGED;
+            tmp.status = VRMR_ST_CHANGED;
 
-            active = zone_ptr->active;
+            active = tmp.active;
 
             if (strncasecmp(field_buffer(zonessec_ctx.edit_zone.fields[i], 0),
                         STR_YES, StrLen(STR_YES)) == 0) {
-                zone_ptr->active = TRUE;
+                tmp.active = TRUE;
             } else {
-                zone_ptr->active = FALSE;
+                tmp.active = FALSE;
             }
 
             /* save to backend */
-            if (vctx->zf->tell(vctx->zone_backend, zone_ptr->name, "ACTIVE",
-                        zone_ptr->active ? "Yes" : "No", 1,
+            if (vctx->zf->tell(vctx->zone_backend, tmp.name, "ACTIVE",
+                        tmp.active ? "Yes" : "No", 1,
                         VRMR_TYPE_ZONE) < 0) {
                 vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));
                 retval = -1;
             }
 
             /* for the log */
-            vrmr_audit("%s '%s' %s: %s %s '%s' (%s: '%s').", STR_ZONE,
-                    zone_ptr->name, STR_HAS_BEEN_CHANGED, STR_ACTIVE,
-                    STR_IS_NOW_SET_TO, zone_ptr->active ? STR_YES : STR_NO,
+            config_audit_queue("%s '%s' %s: %s %s '%s' (%s: '%s').", STR_ZONE,
+                    tmp.name, STR_HAS_BEEN_CHANGED, STR_ACTIVE,
+                    STR_IS_NOW_SET_TO, tmp.active ? STR_YES : STR_NO,
                     STR_WAS, active ? STR_YES : STR_NO);
         }
         /* comment */
         else if (zonessec_ctx.edit_zone.fields[i] == ZoneSec.commentfld) {
             /* save the comment field to the backend */
-            if (vctx->zf->tell(vctx->zone_backend, zone_ptr->name, "COMMENT",
-                        field_buffer(zonessec_ctx.edit_zone.fields[i], 0), 1,
-                        VRMR_TYPE_ZONE) < 0) {
+            (void)field_buffer_trimmed(
+                    zonessec_ctx.edit_zone.fields[i], comment, sizeof(comment));
+            if (vctx->zf->tell(vctx->zone_backend, tmp.name, "COMMENT",
+                        comment, 1, VRMR_TYPE_ZONE) < 0) {
                 vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));
                 retval = -1;
             }
 
             /* example: "network 'ext' has been changed: the comment was
              * changed." */
-            vrmr_audit("%s '%s' %s: %s.", STR_ZONE, zone_ptr->name,
+            config_audit_queue("%s '%s' %s: %s.", STR_ZONE, tmp.name,
                     STR_HAS_BEEN_CHANGED, STR_COMMENT_CHANGED);
         } else {
             vrmr_fatal("unknown field");
         }
+    }
+    if (retval == 0) {
+        *zone_ptr = tmp;
+        config_audit_commit();
+    } else {
+        config_audit_clear();
     }
     return (retval);
 }
@@ -5445,20 +5727,17 @@ int zones_section(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
                                         vrmr_new_zone_ptr,
                                         STR_HAS_BEEN_CREATED);
 
-                                if (edit_zone_zone(vctx, zones,
-                                            vrmr_new_zone_ptr) < 0) {
-                                    retval = -1;
-                                    quit = 1;
-                                }
+                                (void)edit_zone_zone(
+                                        vctx, zones, vrmr_new_zone_ptr);
 
                                 draw_top_menu(top_win, gettext("Zones"),
                                         key_choices_n, key_choices,
                                         cmd_choices_n, cmd_choices);
+                                reload = 1;
                             }
                         }
                         free(vrmr_new_zone_ptr);
                     }
-                    reload = 1;
                     break;
 
                 case KEY_DC: // delete
@@ -5537,11 +5816,8 @@ int zones_section(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
 
                     cur = current_item(zonessec_ctx.menu);
                     if (cur) {
-                        if (edit_zone_zone(
-                                    vctx, zones, (char *)item_name(cur)) < 0) {
-                            retval = -1;
-                            quit = 1;
-                        }
+                        (void)edit_zone_zone(
+                                vctx, zones, (char *)item_name(cur));
 
                         draw_top_menu(top_win, gettext("Zones"), key_choices_n,
                                 key_choices, cmd_choices_n, cmd_choices);
@@ -5713,19 +5989,21 @@ static void zones_blocklist_destroy(void)
     destroy_win(zonessec_ctx.h_win_bot);
 }
 
-int zones_blocklist_add_one(
+int zones_blocklist_add_one(struct vrmr_ctx *vctx,
         struct vrmr_blocklist *blocklist, struct vrmr_zones *zones)
 {
     char *new_ipaddress = NULL, *choice_ptr = NULL, choice_type = 0;
     const char *choices[] = {
             gettext("IPAddress"), gettext("Host"), gettext("Group")};
-    const char **zone_choices;
+    const char **zone_choices = NULL;
+    char *hostgroup = NULL;
     size_t i = 0;
-    char changes = TRUE;
+    char changes = FALSE;
     struct vrmr_zone *zone_ptr = NULL;
     struct vrmr_list_node *d_node = NULL;
 
     /* safety */
+    vrmr_fatal_if_null(vctx);
     vrmr_fatal_if_null(blocklist);
     vrmr_fatal_if_null(zones);
 
@@ -5736,36 +6014,42 @@ int zones_blocklist_add_one(
             new_ipaddress = input_box(16, gettext("New IPAddress"),
                     gettext("Enter the IPAddress to be blocked"));
             if (new_ipaddress != NULL) {
-                /* validate ip */
                 if (vrmr_check_ipv4address(NULL, NULL, new_ipaddress, 1) != 1) {
                     vrmr_warning(VR_WARN,
                             gettext("'%s' is not a valid ipaddress."),
                             new_ipaddress);
-
-                    free(new_ipaddress);
-                    new_ipaddress = NULL;
                 } else {
-                    /* add to list */
                     if (vrmr_blocklist_add_one(zones, blocklist,
                                 /*load_ips*/ FALSE, /*no_refcnt*/ FALSE,
                                 new_ipaddress) < 0) {
                         vrmr_error(-1, VR_INTERR, "blocklist_add_one() failed");
+                        free(new_ipaddress);
+                        free(choice_ptr);
+                        return (-1);
+                    }
+
+                    if (vrmr_blocklist_save_list(
+                                vctx, &vctx->conf, blocklist) < 0) {
+                        vrmr_error(-1, VR_ERR,
+                                gettext("saving the blocklist failed."));
+                        (void)vrmr_blocklist_rem_one(
+                                zones, blocklist, new_ipaddress);
+                        free(new_ipaddress);
+                        free(choice_ptr);
                         return (-1);
                     }
 
                     vrmr_audit("%s '%s' %s.", STR_IPADDRESS, new_ipaddress,
                             STR_HAS_BEEN_ADDED_TO_THE_BLOCKLIST);
-
                     changes = TRUE;
-                    free(new_ipaddress);
-                    new_ipaddress = NULL;
                 }
+                free(new_ipaddress);
+                new_ipaddress = NULL;
             }
         } else if (strcasecmp(choice_ptr, gettext("Host")) == 0 ||
                    strcasecmp(choice_ptr, gettext("Group")) == 0) {
             (void)vrmr_list_setup(&zonessec_ctx.group_desc_list, free);
 
-            /* get the type */
             if (strcasecmp(choice_ptr, gettext("Host")) == 0)
                 choice_type = VRMR_TYPE_HOST;
             else
@@ -5776,14 +6060,14 @@ int zones_blocklist_add_one(
                 vrmr_fatal_if_null(d_node->data);
                 zone_ptr = d_node->data;
 
-                if (zone_ptr->type == choice_type) {
+                if (zone_ptr->type == choice_type)
                     i++;
-                }
             }
 
             if (i == 0) {
                 vrmr_warning(VR_WARN, gettext("please create one or more "
                                               "hosts/groups first."));
+                free(choice_ptr);
                 return (0);
             }
 
@@ -5802,16 +6086,29 @@ int zones_blocklist_add_one(
             }
             zone_choices[i] = NULL;
 
-            /* get the zone */
-            char *hostgroup = NULL;
             if ((hostgroup = selectbox(gettext("Select"),
                          gettext("Select a host or group to block"), i,
                          zone_choices, 2, NULL))) {
-                /* add to list */
-                if (vrmr_blocklist_add_one(zones, blocklist, /*load_ips*/ FALSE,
-                            /*no_refcnt*/ FALSE, hostgroup) < 0) {
+                if (vrmr_blocklist_add_one(zones, blocklist,
+                            /*load_ips*/ FALSE, /*no_refcnt*/ FALSE,
+                            hostgroup) < 0) {
                     vrmr_error(-1, VR_ERR,
                             gettext("adding host/group to list failed"));
+                    free(hostgroup);
+                    free(zone_choices);
+                    free(choice_ptr);
+                    return (-1);
+                }
+
+                if (vrmr_blocklist_save_list(
+                            vctx, &vctx->conf, blocklist) < 0) {
+                    vrmr_error(-1, VR_ERR,
+                            gettext("saving the blocklist failed."));
+                    (void)vrmr_blocklist_rem_one(
+                            zones, blocklist, hostgroup);
+                    free(hostgroup);
+                    free(zone_choices);
+                    free(choice_ptr);
                     return (-1);
                 }
 
@@ -5822,8 +6119,8 @@ int zones_blocklist_add_one(
                     vrmr_audit("%s '%s' %s.", STR_GROUP, hostgroup,
                             STR_HAS_BEEN_ADDED_TO_THE_BLOCKLIST);
 
-                free(hostgroup);
                 changes = TRUE;
+                free(hostgroup);
             }
 
             free(zone_choices);
@@ -5832,14 +6129,36 @@ int zones_blocklist_add_one(
         free(choice_ptr);
     }
 
-    return (changes);
+    return (changes ? 1 : 0);
+}
+
+int zones_blocklist_reload(struct vrmr_ctx *vctx,
+        struct vrmr_blocklist *blocklist, struct vrmr_zones *zones)
+{
+    while (blocklist->list.len > 0) {
+        char item[VRMR_MAX_HOST_NET_ZONE] = "";
+        char *top_item = blocklist->list.top->data;
+
+        if (top_item == NULL)
+            break;
+        (void)strlcpy(item, top_item, sizeof(item));
+        if (vrmr_blocklist_rem_one(zones, blocklist, item) < 0)
+            break;
+    }
+    vrmr_list_cleanup(&blocklist->list);
+    if (vrmr_blocklist_init_list(vctx, &vctx->conf, zones, blocklist,
+                /*load_ips*/ FALSE, /*no_refcnt*/ FALSE) < 0) {
+        vrmr_error(-1, VR_ERR,
+                gettext("reloading the blocklist failed."));
+        return (-1);
+    }
+    return (0);
 }
 
 int zones_blocklist(struct vrmr_ctx *vctx, struct vrmr_blocklist *blocklist,
         struct vrmr_zones *zones, struct vrmr_regex *reg)
 {
     int ch = 0, quit = 0, reload = 0, retval = 0;
-    char changes = 0;
     char saveitemname[VRMR_MAX_HOST_NET_ZONE] = "";
     ITEM *cur = NULL;
     /* top menu */
@@ -5853,6 +6172,10 @@ int zones_blocklist(struct vrmr_ctx *vctx, struct vrmr_blocklist *blocklist,
     vrmr_fatal_if_null(blocklist);
     vrmr_fatal_if_null(zones);
     vrmr_fatal_if_null(reg);
+
+    /* refresh from backend so concurrent script --block updates are kept */
+    if (zones_blocklist_reload(vctx, blocklist, zones) < 0)
+        return (-1);
 
     /* setup */
     zones_blocklist_init(blocklist);
@@ -5905,9 +6228,16 @@ int zones_blocklist(struct vrmr_ctx *vctx, struct vrmr_blocklist *blocklist,
                 case 'i':
                 case 'I':
 
-                    if (zones_blocklist_add_one(blocklist, zones) == 1) {
-                        changes = 1;
-                        reload = 1;
+                    if (zones_blocklist_reload(vctx, blocklist, zones) < 0) {
+                        vrmr_error(-1, VR_ERR,
+                                gettext("reloading the blocklist failed."));
+                        quit = 1;
+                    } else {
+                        zones_blocklist_destroy();
+                        zones_blocklist_init(blocklist);
+                        if (zones_blocklist_add_one(vctx, blocklist, zones) ==
+                                1)
+                            reload = 1;
                     }
 
                     break;
@@ -5939,13 +6269,28 @@ int zones_blocklist(struct vrmr_ctx *vctx, struct vrmr_blocklist *blocklist,
                             (void)strlcpy(saveitemname, itemname,
                                     sizeof(saveitemname));
 
-                            if (vrmr_blocklist_rem_one(
-                                        zones, blocklist, itemname) == 0) {
-                                vrmr_audit("'%s' %s.", saveitemname,
-                                        STR_HAS_BEEN_REMOVED_FROM_THE_BLOCKLIST);
-                                changes = 1;
-                                reload = 1;
+                            if (zones_blocklist_reload(
+                                        vctx, blocklist, zones) < 0) {
+                                vrmr_error(-1, VR_ERR,
+                                        gettext("reloading the blocklist "
+                                                "failed."));
+                                quit = 1;
+                            } else if (vrmr_blocklist_rem_one(zones, blocklist,
+                                               saveitemname) == 0) {
+                                if (vrmr_blocklist_save_list(vctx, &vctx->conf,
+                                            blocklist) < 0) {
+                                    vrmr_error(-1, VR_ERR,
+                                            gettext("saving the blocklist "
+                                                    "failed."));
+                                    (void)vrmr_blocklist_add_one(zones,
+                                            blocklist, FALSE, FALSE,
+                                            saveitemname);
+                                } else {
+                                    vrmr_audit("'%s' %s.", saveitemname,
+                                            STR_HAS_BEEN_REMOVED_FROM_THE_BLOCKLIST);
+                                }
                             }
+                            reload = 1;
                         }
                     }
                     break;
@@ -5987,13 +6332,6 @@ int zones_blocklist(struct vrmr_ctx *vctx, struct vrmr_blocklist *blocklist,
                     break;
             }
         }
-    }
-
-    if (changes) {
-        vrmr_debug(HIGH, "changes and retval == 0 so save the list to disk.");
-
-        if (vrmr_blocklist_save_list(vctx, &vctx->conf, blocklist) < 0)
-            retval = -1;
     }
 
     zones_blocklist_destroy();

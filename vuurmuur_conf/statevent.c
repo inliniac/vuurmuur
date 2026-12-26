@@ -58,8 +58,10 @@ struct stat_event_conn {
 
     char src_ip[46];
     char dst_ip[46];
+    char orig_dst_ip[46];
     int protocol;
     int dst_port;
+    int orig_dst_port;
     int src_port;
 
     /* specifics for connections */
@@ -195,9 +197,14 @@ static char statevent_convert_conn(struct stat_event_ctx *ctl)
         strlcpy(conn->dst, cd_ptr->toname, sizeof(conn->dst));
         strlcpy(conn->src_ip, cd_ptr->src_ip, sizeof(conn->src_ip));
         strlcpy(conn->dst_ip, cd_ptr->dst_ip, sizeof(conn->dst_ip));
+        strlcpy(conn->orig_dst_ip, cd_ptr->orig_dst_ip,
+                sizeof(conn->orig_dst_ip));
         conn->protocol = cd_ptr->protocol;
         conn->src_port = cd_ptr->src_port;
         conn->dst_port = cd_ptr->dst_port;
+        conn->orig_dst_port = cd_ptr->orig_dst_port
+                ? cd_ptr->orig_dst_port
+                : cd_ptr->dst_port;
         conn->cnt = cd_ptr->cnt;
 
         vrmr_fatal_if(vrmr_list_append(&ctl->list, conn) == NULL);
@@ -206,37 +213,53 @@ static char statevent_convert_conn(struct stat_event_ctx *ctl)
     return (TRUE);
 }
 
-static char parse_log_srcdst(const char *str_in, char *ret_ip, size_t ip_size,
-        char *ret_mac, size_t mac_size, int *ret_port)
+static char parse_log_srcdst(const char *str_in, int has_ports, char *ret_ip,
+        size_t ip_size, char *ret_mac, size_t mac_size, int *ret_port)
 {
+    char str[256] = "";
+    char *s = str;
+
     vrmr_debug(MEDIUM, "str_in '%s'", str_in);
+    if (str_in == NULL || ret_ip == NULL || ip_size == 0)
+        return FALSE;
 
-    char str[256];
     strlcpy(str, str_in, sizeof(str));
+    while (*s == '(')
+        s++;
+    size_t slen = strlen(s);
+    while (slen > 0 && (s[slen - 1] == ')' || s[slen - 1] == '\n'))
+        s[--slen] = '\0';
+    ret_ip[0] = '\0';
+    if (ret_mac != NULL && mac_size > 0)
+        ret_mac[0] = '\0';
+    if (ret_port != NULL)
+        *ret_port = 0;
+    if (*s == '\0')
+        return FALSE;
 
-    /* find last : that separates the port, but make sure we're not
-     * already inside the mac address */
-    char *mac = strrchr(str, ')');
-    char *port = strrchr(str, ':');
-    if (port != NULL && port > mac) {
-        *port = '\0';
-        port++;
-        *ret_port = atoi(port);
+    if (has_ports) {
+        char *mac = strrchr(s, ')');
+        char *port = strrchr(s, ':');
+        if (port != NULL && (mac == NULL || port > mac)) {
+            *port = '\0';
+            port++;
+            if (ret_port != NULL)
+                *ret_port = atoi(port);
+        }
     }
 
-    char *mac_start = strchr(str, '(');
+    char *mac_start = strchr(s, '(');
     if (mac_start != NULL) {
         *mac_start = '\0';
         mac_start++;
-
         char *mac_end = strchr(mac_start, ')');
-        if (mac_end == NULL) {
+        if (mac_end == NULL)
             return FALSE;
-        }
         *mac_end = '\0';
-        strlcpy(ret_mac, mac_start, mac_size);
+        if (ret_mac != NULL && mac_size > 0)
+            strlcpy(ret_mac, mac_start, mac_size);
     }
-    strlcpy(ret_ip, str, ip_size);
+    strlcpy(ret_ip, s, ip_size);
     return TRUE;
 }
 
@@ -266,104 +289,101 @@ static char statevent_convert_log(struct stat_event_ctx *ctl)
 
         log->filtered = log_record->filtered;
 
-        /* parse the details :-S */
-        // vrprint.error(-1, "Details", "%s", log_record->details);
+        /* normalize leading/trailing parentheses and split into tokens */
+        char details_norm[sizeof(log->details)] = "";
+        strlcpy(details_norm, log_record->details, sizeof(details_norm));
+        char *dstart = details_norm;
+        while (*dstart == '(')
+            dstart++;
+        size_t dlen = strlen(dstart);
+        while (dlen > 0 && (dstart[dlen - 1] == ')' ||
+                                   dstart[dlen - 1] == '\n'))
+            dstart[--dlen] = '\0';
 
-        /*  TCP, UDP, ICMP, GRE examples
-
-            (in: eth1 192.168.2.1:138 -> 192.168.2.255:138 UDP len:211 ttl:64)
-            (in: eth0 out: ppp0 192.168.1.2:41719 -> 64.156.11.200:80 TCP flags:
-           ****S* len:60 ttl:63) (in: eth0 out: ppp0 192.168.1.2 ->
-           194.109.21.51 ICMP type 8 code 0 len:84 ttl:63) (in: ppp0 out: eth0
-           194.109.5.241 -> 192.168.1.64 (41) len:76 ttl:26)
-        */
-        const char *s = log_record->details;
 #define MAX_TOK 32
 #define MAX_TOK_LEN 128
         char store[MAX_TOK][MAX_TOK_LEN];
         memset(&store, 0, sizeof(store));
-
-        /* split the tokens */
-        for (int x = 0, y = 0, z = 0; x < (int)strlen(s); x++) {
-            const bool is_separator = (s[x] == ' ');
-            /* copy char if we have space */
-            if (z < MAX_TOK_LEN - 1) {
-                if (is_separator)
-                    store[y][z] = '\0';
-                else
-                    store[y][z] = s[x];
-            } else {
-                store[y][MAX_TOK_LEN - 1] = '\0';
+        int ntok = 0;
+        for (int x = 0, z = 0;; x++) {
+            char c = dstart[x];
+            if (c == ' ' || c == '\0') {
+                if (z > 0) {
+                    store[ntok][z] = '\0';
+                    ntok++;
+                    z = 0;
+                    if (ntok >= MAX_TOK)
+                        break;
+                }
+                if (c == '\0')
+                    break;
+            } else if (z < MAX_TOK_LEN - 1) {
+                store[ntok][z++] = c;
             }
-            if (is_separator) {
-                y++;
-                z = 0;
-            } else {
-                z++;
+        }
+
+        int idx = 0;
+        while (idx < ntok) {
+            if (strcmp(store[idx], "in:") == 0 ||
+                    strcmp(store[idx], "out:") == 0) {
+                idx++;
+                if (idx < ntok)
+                    idx++;
+                continue;
             }
-            if (y == MAX_TOK)
-                break;
+            const char *tok = store[idx];
+            size_t toklen = strlen(tok);
+            if (idx + 2 < ntok && toklen > 0 &&
+                    (strchr(tok, '>') != NULL ||
+                            (tok[toklen - 1] == 's' &&
+                                    isdigit((unsigned char)tok[0])))) {
+                idx++;
+                continue;
+            }
+            break;
         }
 
-        int next = 0;
+        if (idx + 3 < ntok) {
+            char *src = store[idx++];
+            char *dst = NULL;
 
-        if (strcmp(store[0], "(in:") == 0) {
-            next = 2;
-        } else if (strcmp(store[0], "(out:") == 0) {
-            next = 2;
-        }
-        if (strcmp(store[next], "out:") == 0) {
-            next += 2;
-        }
+            if (strcmp(store[idx], "->") == 0)
+                idx++;
+            if (idx < ntok)
+                dst = store[idx++];
+            if (dst == NULL) {
+                vrmr_fatal_if(vrmr_list_append(&ctl->list, log) == NULL);
+                continue;
+            }
+            const char *ptok = store[idx];
+            int proto = 0;
+            if (strcmp(ptok, "TCP") == 0)
+                proto = 6;
+            else if (strcmp(ptok, "UDP") == 0)
+                proto = 17;
+            else if (strcmp(ptok, "ICMP") == 0)
+                proto = 1;
+            else if (strcmp(ptok, "ICMPv6") == 0)
+                proto = 58;
+            else if (strcmp(ptok, "GRE") == 0)
+                proto = 47;
+            else if (strcmp(ptok, "ESP") == 0)
+                proto = 50;
+            else if (strcmp(ptok, "AH") == 0)
+                proto = 51;
+            else if (strcmp(ptok, "PROTO") == 0 && idx + 1 < ntok)
+                proto = atoi(store[idx + 1]);
 
-        /* ip or ip+port */
-        char *src = store[next];
-        next++;
+            log->protocol = proto;
+            int has_ports = (proto == 6 || proto == 17);
+            char mac[18] = "";
 
-        /* arrow */
-        next++;
-
-        /* ip or ip+port */
-        char *dst = store[next];
-        next++;
-
-        /*  parse src and dst
-
-            TCP/UDP:
-            193.93.236.7:47974
-            193.93.236.7(00:05:5f:54:8f:fc):47974
-
-            REST:
-            193.93.236.7
-            193.93.236.7(00:05:5f:54:8f:fc)
-
-
-        */
-        char mac[18] = "";
-
-        parse_log_srcdst(src, log->src_ip, sizeof(log->src_ip), mac,
-                sizeof(mac), &log->src_port);
-
-        parse_log_srcdst(dst, log->dst_ip, sizeof(log->dst_ip), mac,
-                sizeof(mac), &log->dst_port);
-
-        if (strcmp(store[next], "TCP") == 0) {
-            log->protocol = 6;
-        } else if (strcmp(store[next], "UDP") == 0) {
-            log->protocol = 17;
-        } else if (strcmp(store[next], "ICMP") == 0) {
-            log->protocol = 1;
-        } else if (strcmp(store[next], "GRE") == 0) {
-            log->protocol = 47;
-        } else if (strcmp(store[next], "ESP") == 0) {
-            log->protocol = 50;
-        } else if (strcmp(store[next], "AH") == 0) {
-            log->protocol = 51;
-        } else if (strcmp(store[next], "PROTO") == 0) {
-            log->protocol = atoi(store[next + 1]);
-            next++;
-        } else {
-            vrmr_debug(NONE, "no match '%s'", store[next]);
+            (void)parse_log_srcdst(
+                    src, has_ports, log->src_ip, sizeof(log->src_ip), mac,
+                    sizeof(mac), &log->src_port);
+            (void)parse_log_srcdst(
+                    dst, has_ports, log->dst_ip, sizeof(log->dst_ip), mac,
+                    sizeof(mac), &log->dst_port);
         }
 
         vrmr_fatal_if(vrmr_list_append(&ctl->list, log) == NULL);
@@ -410,6 +430,7 @@ static void statevent_interactivemenu_conn(struct vrmr_ctx *vctx,
     struct stat_event_conn *con = (struct stat_event_conn *)gen_ptr;
     struct conntrack *privct = NULL;
     char ungroup_conns = FALSE;
+    struct vrmr_list_node *zone_tail_before = NULL;
     const char *title = gettext("Manage Connection");
 
     /* if needed get our own private ungrouped ct */
@@ -417,6 +438,7 @@ static void statevent_interactivemenu_conn(struct vrmr_ctx *vctx,
         ungroup_conns = TRUE; /* we are ungrouping the list */
         connreq->group_conns = FALSE;
 
+        zone_tail_before = zones->list.bot;
         privct = conn_init_ct(zones, interfaces, services);
         vrmr_fatal_if_null(privct);
 
@@ -502,9 +524,15 @@ static void statevent_interactivemenu_conn(struct vrmr_ctx *vctx,
                                         vccnf.color_win_note,
                                         vccnf.color_win_note_rev | A_BOLD,
                                         1) == 1) {
-                                kill_connection(con->src_ip, con->dst_ip,
-                                        con->protocol, con->src_port,
-                                        con->dst_port);
+                                const char *dip =
+                                        con->orig_dst_ip[0] != '\0'
+                                        ? con->orig_dst_ip
+                                        : con->dst_ip;
+                                int dport = con->orig_dst_port
+                                        ? con->orig_dst_port
+                                        : con->dst_port;
+                                kill_connection(con->src_ip, dip,
+                                        con->protocol, con->src_port, dport);
                             }
                         } else {
                             vrmr_debug(NONE,
@@ -641,6 +669,16 @@ static void statevent_interactivemenu_conn(struct vrmr_ctx *vctx,
         connreq->group_conns = TRUE;
         conn_ct_clear_connections(privct);
         conn_free_ct(&privct, NULL);
+        /* remove only the temporary firewall/broadcast zones this private
+         * conntrack appended; outer zones remain valid for its own hash */
+        while (zones->list.bot != zone_tail_before &&
+                zones->list.bot != NULL) {
+            struct vrmr_list_node *n = zones->list.bot;
+            struct vrmr_zone *z = n->data;
+            if (vrmr_list_remove_node(&zones->list, n) < 0)
+                break;
+            vrmr_zone_free(z);
+        }
     }
 }
 
@@ -770,8 +808,17 @@ static void statevent_interactivemenu_log(struct vrmr_ctx *vctx,
                                     vccnf.color_win_note,
                                     vccnf.color_win_note_rev | A_BOLD,
                                     1) == 1) {
-                            kill_connections_by_ip(ctr, log->src_ip,
-                                    log->dst_ip, log->ser, VRMR_CONN_UNUSED);
+                            if (log->src_ip[0] != '\0' &&
+                                    log->dst_ip[0] != '\0' &&
+                                    log->protocol != 0) {
+                                kill_connection(log->src_ip, log->dst_ip,
+                                        log->protocol, log->src_port,
+                                        log->dst_port);
+                            } else {
+                                kill_connections_by_ip(ctr, log->src_ip,
+                                        log->dst_ip, log->ser,
+                                        VRMR_CONN_UNUSED);
+                            }
                         }
                         break;
                     }

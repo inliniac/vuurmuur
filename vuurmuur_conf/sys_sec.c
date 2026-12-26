@@ -112,7 +112,7 @@ static int edit_sysopt_save(struct vrmr_config *conf)
                 else
                     conf->protect_syncookie = 0;
 
-                vrmr_audit("'protect against synflood' %s '%s'.",
+                config_audit_queue("'protect against synflood' %s '%s'.",
                         STR_IS_NOW_SET_TO,
                         conf->protect_syncookie ? STR_YES : STR_NO);
 
@@ -124,7 +124,7 @@ static int edit_sysopt_save(struct vrmr_config *conf)
                 else
                     conf->protect_echobroadcast = 0;
 
-                vrmr_audit("'protect against echo broadcast' %s '%s'.",
+                config_audit_queue("'protect against echo broadcast' %s '%s'.",
                         STR_IS_NOW_SET_TO,
                         conf->protect_echobroadcast ? STR_YES : STR_NO);
 
@@ -156,6 +156,7 @@ static int edit_sysopt_destroy(void)
 
 int edit_sysopt(struct vrmr_config *conf)
 {
+    struct vrmr_config draft = *conf;
     int ch, retval = 0, quit = 0;
     int height, width, startx, starty, max_height, max_width;
     FIELD *cur = NULL, *prev = NULL;
@@ -208,15 +209,12 @@ int edit_sysopt(struct vrmr_config *conf)
 
             case 127:
             case KEY_BACKSPACE:
-                form_driver_wrap(syssec_ctx.form, REQ_PREV_CHAR);
-                form_driver_wrap(syssec_ctx.form, REQ_DEL_CHAR);
-                form_driver_wrap(syssec_ctx.form, REQ_END_LINE);
+                if (form_driver_wrap(syssec_ctx.form, REQ_PREV_CHAR) == E_OK)
+                    form_driver_wrap(syssec_ctx.form, REQ_DEL_CHAR);
                 break;
 
             case KEY_DC:
-                form_driver_wrap(syssec_ctx.form, REQ_PREV_CHAR);
                 form_driver_wrap(syssec_ctx.form, REQ_DEL_CHAR);
-                form_driver_wrap(syssec_ctx.form, REQ_END_LINE);
                 break;
 
             case 32: {
@@ -245,16 +243,21 @@ int edit_sysopt(struct vrmr_config *conf)
         cur = current_field(syssec_ctx.form);
     }
 
-    // save the field to the conf struct
-    if (edit_sysopt_save(conf) < 0)
+    // save the field to a draft config; apply only after a successful write
+    if (edit_sysopt_save(&draft) < 0) {
+        config_audit_clear();
         retval = -1;
-
-    /* write configfile */
-    if (retval == 0) {
-        if (vrmr_write_configfile(conf->configfile, conf) < 0) {
+    } else if (memcmp(&draft, conf, sizeof(draft)) != 0) {
+        if (vrmr_write_configfile(draft.configfile, &draft) < 0) {
             vrmr_error(-1, VR_ERR, gettext("writing configfile failed."));
+            config_audit_clear();
             retval = -1;
+        } else {
+            *conf = draft;
+            config_audit_commit();
         }
+    } else {
+        config_audit_clear();
     }
 
     // cleanup

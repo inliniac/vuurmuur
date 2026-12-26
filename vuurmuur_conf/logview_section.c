@@ -34,56 +34,59 @@ struct plain_log_record {
 */
 static void logline2logrule(const char *logline, struct log_record *logrule)
 {
+    const char *details_start = NULL;
+    const char *prefix_start = NULL;
+    size_t len = 0;
+
     vrmr_fatal_if_null(logline);
     vrmr_fatal_if_null(logrule);
 
+    memset(logrule, 0, sizeof(*logrule));
+
     /* scan the line. Note: 'time' has a ':' as last char, and 'to' has a comma
      * as last char. */
-    sscanf(logline, "%3s %2s %9s %15s service %31s from %95s to %95s",
+    (void)sscanf(logline, "%3s %2s %9s %15s service %31s from %95s to %95s",
             logrule->month, logrule->date, logrule->time, logrule->action,
             logrule->service, logrule->from, logrule->to);
 
     /* remove the semicolon from time */
-    logrule->time[StrMemLen(logrule->time) - 1] = '\0';
+    len = StrMemLen(logrule->time);
+    if (len > 0)
+        logrule->time[len - 1] = '\0';
 
     /* remove the comma from 'to' */
-    if (logrule->to[StrMemLen(logrule->to) - 1] == ',')
-        logrule->to[StrMemLen(logrule->to) - 1] = '\0';
+    len = StrMemLen(logrule->to);
+    if (len > 0 && logrule->to[len - 1] == ',')
+        logrule->to[len - 1] = '\0';
 
-    const char *details_start;
-    const char *prefix_start = strstr(logline, "prefix: \"");
-    if (prefix_start && strlen(prefix_start) > 9) {
-        const char *prefix_end = strchr(prefix_start + 9, '"');
-        if (prefix_end == NULL)
-            return;
-
+    prefix_start = strstr(logline, "prefix: \"");
+    if (prefix_start != NULL) {
         prefix_start += 9;
-        if ((prefix_end - prefix_start) == 1) // 'prefix: ""' case
-            return;
-        if ((prefix_end - prefix_start) >= (int)sizeof(logrule->prefix))
-            return;
-        size_t copy =
-                MIN((prefix_end - prefix_start), (int)sizeof(logrule->prefix));
-        strlcpy(logrule->prefix, prefix_start, copy);
+        const char *prefix_end = strchr(prefix_start, '"');
 
-        /* terminate the string. If the last char is a white-space remove it. */
-        if (copy && logrule->prefix[copy - 1] == ' ')
-            logrule->prefix[copy - 1] = '\0';
-        else
-            logrule->prefix[copy] = '\0';
+        if (prefix_end != NULL) {
+            size_t plen = (size_t)(prefix_end - prefix_start);
 
-        details_start = strchr(prefix_end, '(');
+            if (plen >= sizeof(logrule->prefix))
+                plen = sizeof(logrule->prefix) - 1;
+            if (plen > 0) {
+                memcpy(logrule->prefix, prefix_start, plen);
+                logrule->prefix[plen] = '\0';
+                if (logrule->prefix[plen - 1] == ' ')
+                    logrule->prefix[plen - 1] = '\0';
+            }
+            details_start = strchr(prefix_end, '(');
+        }
     } else {
-        logrule->prefix[0] = '\0';
         details_start = strrchr(logline, '(');
     }
     if (details_start == NULL)
         return;
 
     strlcpy(logrule->details, details_start, sizeof(logrule->details));
-    size_t details_len = strlen(logrule->details);
-    if (logrule->details[details_len - 1] == '\n')
-        logrule->details[details_len - 1] = '\0';
+    len = StrMemLen(logrule->details);
+    if (len > 0 && logrule->details[len - 1] == '\n')
+        logrule->details[len - 1] = '\0';
 }
 
 static void logline2plainlogrule(
@@ -474,37 +477,55 @@ static void print_logrule(WINDOW *log_win, struct log_record *log_record,
 static void print_plainlogrule(WINDOW *log_win, char *line,
         size_t max_logrule_length, size_t cur_logrule_length)
 {
-    size_t memlen = StrMemLen(line) + 2;
+    size_t room = 0;
+
+    if (line == NULL) {
+        wprintw(log_win, "\n");
+        return;
+    }
+    if (max_logrule_length > cur_logrule_length)
+        room = max_logrule_length - cur_logrule_length;
+
+    size_t rawlen = StrMemLen(line);
+    if (rawlen == 0 || room < 2) {
+        wprintw(log_win, "\n");
+        return;
+    }
+
 #ifdef USE_WIDEC
-    size_t scrlen = StrLen(line) + 2;
-    if (memlen != scrlen) { /* this only happens with utf-8 strings */
-        wchar_t wprint_str[scrlen];
+    size_t chars = StrLen(line);
+    if (chars != (size_t)-1 && chars != rawlen) {
+        wchar_t wprint_str[512] = L"";
+        size_t nconv = room - 1;
+        size_t conv = 0;
 
-        if (cur_logrule_length + scrlen >= max_logrule_length)
-            scrlen = max_logrule_length - cur_logrule_length;
-        if (scrlen > sizeof(wprint_str))
-            scrlen = sizeof(wprint_str);
-
-        mbstowcs(wprint_str, line, scrlen - 1);
-        if (wprint_str[wcslen(wprint_str) - 1] == L'\n') {
-            wprint_str[wcslen(wprint_str) - 1] = L'\0';
+        if (nconv >= sizeof(wprint_str) / sizeof(wprint_str[0]))
+            nconv = sizeof(wprint_str) / sizeof(wprint_str[0]) - 1;
+        conv = mbstowcs(wprint_str, line, nconv);
+        if (conv != (size_t)-1) {
+            wprint_str[conv] = L'\0';
+            if (conv > 0 && wprint_str[conv - 1] == L'\n')
+                wprint_str[conv - 1] = L'\0';
+            wprintw(log_win, "%ls\n", wprint_str);
+            return;
         }
-        wprintw(log_win, "%ls\n", wprint_str);
-    } else
+    }
 #endif /* USE_WIDEC */
     {
-        char print_str[512];
+        char print_str[512] = "";
+        size_t copy_len = rawlen;
 
-        if (cur_logrule_length + memlen >= max_logrule_length)
-            memlen = max_logrule_length - cur_logrule_length;
-        if (memlen > sizeof(print_str))
-            memlen = sizeof(print_str);
-
-        snprintf(print_str, memlen, "%s", line);
-        if (print_str[StrMemLen(print_str) - 1] == '\n') {
-            print_str[StrMemLen(print_str) - 1] = '\0';
+        if (copy_len > room - 1)
+            copy_len = room - 1;
+        if (copy_len >= sizeof(print_str))
+            copy_len = sizeof(print_str) - 1;
+        memcpy(print_str, line, copy_len);
+        print_str[copy_len] = '\0';
+        while (copy_len > 0 &&
+                (print_str[copy_len - 1] == '\n' ||
+                        print_str[copy_len - 1] == '\r')) {
+            print_str[--copy_len] = '\0';
         }
-
         wprintw(log_win, "%s\n", print_str);
     }
 }
@@ -537,6 +558,29 @@ struct logview_control {
 };
 
 #define READLINE_LEN 512
+
+static void logview_apply_filter(struct vrmr_list *list, bool traffic_log,
+        struct vrmr_filter *vfilter, bool use_filter)
+{
+    struct vrmr_list_node *d_node = NULL;
+
+    if (list == NULL)
+        return;
+    for (d_node = list->top; d_node; d_node = d_node->next) {
+        vrmr_fatal_if_null(d_node->data);
+        if (traffic_log) {
+            struct log_record *log_record = d_node->data;
+            log_record->filtered = use_filter
+                    ? logrule_filtered(log_record, vfilter)
+                    : 0;
+        } else {
+            struct plain_log_record *plainlog_record = d_node->data;
+            plainlog_record->filtered = use_filter
+                    ? plainlogrule_filtered(plainlog_record->line, vfilter)
+                    : 0;
+        }
+    }
+}
 
 static int read_log_line(FILE *fp, const bool traffic_log,
         struct vrmr_filter *vfilter, struct logview_control *ctl,
@@ -665,7 +709,7 @@ int logview_section(struct vrmr_ctx *vctx, struct vrmr_config *cnf,
 
     struct vrmr_filter vfilter;
 
-    int first_logline_done = 0, filtered_lines = 0;
+    int first_logline_done = 0, first_line_partial = 0, filtered_lines = 0;
 
     unsigned int run_count = 0;
     int delta = 0;
@@ -673,7 +717,7 @@ int logview_section(struct vrmr_ctx *vctx, struct vrmr_config *cnf,
     int drawn_lines = 0;
 
     off_t logfile_size = 0;
-    long logfile_fseek_offset = 0;
+    off_t logfile_fseek_offset = 0;
 
     char *search_ptr = NULL, search_string[PATH_MAX] = "";
 
@@ -774,9 +818,9 @@ int logview_section(struct vrmr_ctx *vctx, struct vrmr_config *cnf,
     }
 
     logfile_size = stat_buf.st_size;
-    logfile_fseek_offset = (int)max_buffer_size * READLINE_LEN * -1;
-    if (logfile_fseek_offset < (logfile_size * -1))
-        logfile_fseek_offset = logfile_size * -1;
+    logfile_fseek_offset = -((off_t)max_buffer_size * READLINE_LEN);
+    if (logfile_fseek_offset < -logfile_size)
+        logfile_fseek_offset = -logfile_size;
 
     /* listen at the logfile_fseek_offset point in the file, so we start with a
      * populated buffer */
@@ -786,6 +830,7 @@ int logview_section(struct vrmr_ctx *vctx, struct vrmr_config *cnf,
         fclose(fp);
         return (-1);
     }
+    first_line_partial = (ftell(fp) > 0);
 
     status_print(status_win,
             gettext("Loading loglines into memory (trying to load %u "
@@ -826,9 +871,8 @@ int logview_section(struct vrmr_ctx *vctx, struct vrmr_config *cnf,
             break;
         }
 
-        /*  ignore the first line we read for it shall almost certainly be
-           broken because of fseek. */
-        if (!first_logline_done) {
+        /*  ignore the first line only when fseek landed in the middle of it */
+        if (first_line_partial && !first_logline_done) {
             first_logline_done = 1;
             free(line);
             continue;
@@ -839,7 +883,8 @@ int logview_section(struct vrmr_ctx *vctx, struct vrmr_config *cnf,
            again.
          */
         long linelen = (long)StrMemLen(line);
-        if (linelen < READLINE_LEN - 1 && line[linelen - 1] != '\n') {
+        if (linelen > 0 && linelen < READLINE_LEN - 1 &&
+                line[linelen - 1] != '\n') {
             (void)fseek(fp, -linelen, SEEK_CUR);
             free(line);
             /* done because we reached the end of the file which does not have a
@@ -944,6 +989,45 @@ int logview_section(struct vrmr_ctx *vctx, struct vrmr_config *cnf,
             r = read_log_line(fp, traffic_log, &vfilter, &control, buffer_ptr,
                     max_buffer_size);
         if (r == 0) {
+            /* detect log rotation or truncation while tailing */
+            if (!control.search_mode && fp != NULL && fp == traffic_fp &&
+                    logfile != NULL) {
+                struct stat path_stat;
+                struct stat fd_stat;
+
+                if (stat(logfile, &path_stat) == 0 &&
+                        fstat(fileno(fp), &fd_stat) == 0) {
+                    bool rotated = (path_stat.st_dev != fd_stat.st_dev ||
+                            path_stat.st_ino != fd_stat.st_ino);
+                    off_t pos = ftello(fp);
+                    bool truncated = (!rotated && pos >= 0 &&
+                            path_stat.st_size < pos);
+
+                    if (rotated) {
+                        (void)fclose(traffic_fp);
+                        traffic_fp = fopen(logfile, "r");
+                        if (traffic_fp != NULL) {
+                            fp = traffic_fp;
+                            status_print(status_win,
+                                    gettext("Logfile rotated, reopened."));
+                        } else {
+                            fp = NULL;
+                            status_print(status_win,
+                                    gettext("Reopening rotated logfile "
+                                            "failed."));
+                            quit = 1;
+                            break;
+                        }
+                    } else if (truncated) {
+                        if (fseeko(fp, 0, SEEK_SET) == 0) {
+                            clearerr(fp);
+                            status_print(status_win,
+                                    gettext("Logfile was truncated, "
+                                            "re-reading."));
+                        }
+                    }
+                }
+            }
             /* so we sleep, */
             control.sleep = true;
             /* unless we still have a queue! */
@@ -1099,29 +1183,11 @@ int logview_section(struct vrmr_ctx *vctx, struct vrmr_config *cnf,
                 update_panels();
                 doupdate();
 
-                for (d_node = buffer_ptr->top; d_node; d_node = d_node->next) {
-                    if (traffic_log) {
-                        vrmr_fatal_if_null(d_node->data);
-                        struct log_record *log_record = d_node->data;
-
-                        if (control.use_filter) {
-                            log_record->filtered =
-                                    logrule_filtered(log_record, &vfilter);
-                        } else {
-                            log_record->filtered = 0;
-                        }
-                    } else {
-                        vrmr_fatal_if_null(d_node->data);
-                        struct plain_log_record *plainlog_record = d_node->data;
-
-                        if (control.use_filter) {
-                            plainlog_record->filtered = plainlogrule_filtered(
-                                    plainlog_record->line, &vfilter);
-                        } else {
-                            plainlog_record->filtered = 0;
-                        }
-                    }
-                }
+                logview_apply_filter(buffer_ptr, traffic_log, &vfilter,
+                        control.use_filter);
+                if (buffer_ptr != &LogBufferList)
+                    logview_apply_filter(&LogBufferList, traffic_log, &vfilter,
+                            control.use_filter);
 
                 /* destroy the wait dialog */
                 del_panel(wait_panels[0]);
@@ -1172,6 +1238,8 @@ int logview_section(struct vrmr_ctx *vctx, struct vrmr_config *cnf,
 
                         /* restore buffer pointer */
                         buffer_ptr = &LogBufferList;
+                        logview_apply_filter(&LogBufferList, traffic_log,
+                                &vfilter, control.use_filter);
                         control.search_completed = false;
                         control.print = true;
                         control.pause = false;
@@ -1426,12 +1494,16 @@ int logview_section(struct vrmr_ctx *vctx, struct vrmr_config *cnf,
             case 'b':
             case 'B':
 
-                (void)zones_blocklist_add_one(blocklist, zones);
-                (void)vrmr_blocklist_save_list(vctx, &vctx->conf, blocklist);
+                if (zones_blocklist_reload(vctx, blocklist, zones) == 0)
+                    (void)zones_blocklist_add_one(vctx, blocklist, zones);
                 break;
 
             case 'm':
             case 'M':
+                if (traffic_log != 1) {
+                    vrmr_warning(VR_WARN, STR_LOGGING_OPTS_NOT_AVAIL);
+                    break;
+                }
                 statevent(vctx, cnf, STATEVENTTYPE_LOG, buffer_ptr,
                         /* no ct */ NULL,
                         /* no connreq*/ NULL, zones, blocklist, interfaces,

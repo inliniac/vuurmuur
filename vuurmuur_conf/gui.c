@@ -146,6 +146,16 @@ struct vrmr_gui_win *ATTR_RETURNS_NONNULL VrNewWin(
 
     /* max screen sizes */
     getmaxyx(stdscr, maxy, maxx);
+    if (maxy < 1 || maxx < 1)
+        return NULL;
+    if (h > maxy)
+        h = maxy;
+    if (w > maxx)
+        w = maxx;
+    if (h < 1)
+        h = 1;
+    if (w < 1)
+        w = 1;
 
     /*  if requested, place the window in the middle of the screen */
     if (y == 0) {
@@ -154,6 +164,14 @@ struct vrmr_gui_win *ATTR_RETURNS_NONNULL VrNewWin(
     if (x == 0) {
         x = (maxx - w) / 2;
     }
+    if (y < 0)
+        y = 0;
+    if (x < 0)
+        x = 0;
+    if (y + h > maxy)
+        y = maxy - h;
+    if (x + w > maxx)
+        x = maxx - w;
 
     win = malloc(sizeof(struct vrmr_gui_win));
     vrmr_fatal_alloc("malloc", win);
@@ -705,14 +723,11 @@ static char VrFormTextNavigation(struct vrmr_gui_form *form, int key)
     switch (key) {
         case 127:
         case KEY_BACKSPACE:
-            form_driver_wrap(form->f, REQ_PREV_CHAR);
-            form_driver_wrap(form->f, REQ_DEL_CHAR);
-            form_driver_wrap(form->f, REQ_END_LINE);
+            if (form_driver_wrap(form->f, REQ_PREV_CHAR) == E_OK)
+                form_driver_wrap(form->f, REQ_DEL_CHAR);
             break;
         case KEY_DC:
-            form_driver_wrap(form->f, REQ_PREV_CHAR);
             form_driver_wrap(form->f, REQ_DEL_CHAR);
-            form_driver_wrap(form->f, REQ_END_LINE);
             break;
         case KEY_RIGHT:
             form_driver_wrap(form->f, REQ_NEXT_CHAR);
@@ -928,6 +943,10 @@ static int VrFormGetFields(struct vrmr_gui_form *form, char *name, size_t nlen,
     field = form->fields[form->cur_field];
     form->cur_field++;
 
+    /* make sure ncurses commits the edited text before we read it */
+    if (set_current_field(form->f, field) == E_OK)
+        form_driver_wrap(form->f, REQ_VALIDATION);
+
     n = field_buffer(field, 1);
     copy_field2buf(name, n, nlen);
     v = field_buffer(field, 0);
@@ -950,10 +969,15 @@ int VrFormCheckOKCancel(struct vrmr_gui_form *form, int key)
     if (buf == NULL)
         return (-1);
 
-    if (key == 27 || key == KEY_F(10) ||
-            (key == 10 && strncmp(buf, "save", 4) == 0)) {
+    if (key == 27 || key == KEY_F(10))
+        return (2);
+
+    if (key == 10 && strncmp(buf, "save", 4) == 0) {
         if (form->save != NULL && form->save_ctx != NULL) {
             char name[32] = "", value[32] = "";
+
+            /* make sure the currently edited field is committed */
+            form_driver_wrap(form->f, REQ_VALIDATION);
 
             /* save */
             while ((VrFormGetFields(form, name, sizeof(name), value,
@@ -964,7 +988,7 @@ int VrFormCheckOKCancel(struct vrmr_gui_form *form, int key)
         return (1);
 
     } else if (key == 10 && strncmp(buf, "nosave", 6) == 0) {
-        return (1);
+        return (2);
     }
 
     return (0);

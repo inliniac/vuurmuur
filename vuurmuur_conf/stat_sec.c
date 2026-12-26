@@ -204,8 +204,13 @@ static int status_section_init(
     int maxy = getmaxy(stdscr);
     VrWinGetOffset(-1, -1, height, width, starty, startx, &starty, &startx);
 
-    if ((int)ifac_num > height - 14)
-        ifac_num = (unsigned int)height - 14;
+    {
+        int max_ifaces = height - 14;
+        if (max_ifaces < 0)
+            max_ifaces = 0;
+        if ((int)ifac_num > max_ifaces)
+            ifac_num = (unsigned int)max_ifaces;
+    }
 
     /* set the number of fields */
     statsec_ctx.n_fields = (size_t)(16 + (6 * ifac_num));
@@ -549,13 +554,13 @@ static void bytes_to_string(const uint64_t bytes, char *str, size_t size)
 #define B 1073741824ULL
 #define T 1099511627776ULL
     if ((bytes / B) >= 1000ULL) {
-        snprintf(str, size, "%7.2f T", (double)((double)bytes / (double)T));
+        snprintf(str, size, "%7.2f T", (double)bytes / (double)T);
     } else if ((bytes / M) >= 1000) {
-        snprintf(str, size, "%7.2f G", (double)((double)bytes / (double)B));
+        snprintf(str, size, "%7.2f G", (double)bytes / (double)B);
     } else if ((bytes / M) < 1) {
-        snprintf(str, size, "%7.2f K", (float)(bytes / 1024));
+        snprintf(str, size, "%7.2f K", (double)bytes / 1024.0);
     } else {
-        snprintf(str, size, "%7.2f M", (float)(bytes / M));
+        snprintf(str, size, "%7.2f M", (double)bytes / (double)M);
     }
 #undef T
 #undef B
@@ -570,12 +575,27 @@ static void bytes_to_string(const uint64_t bytes, char *str, size_t size)
         0: ok
         -1: error
 */
+static int status_quiet_error(
+        int errorlevel, const char *head, char *fmt, ...)
+{
+    va_list ap;
+    char msg[512] = "";
+
+    va_start(ap, fmt);
+    vsnprintf(msg, sizeof(msg), fmt, ap);
+    va_end(ap);
+    vrmr_debug(LOW, "status: %s (%d): %s", head ? head : "", errorlevel, msg);
+    return (0);
+}
+
 int status_section(struct vrmr_config *cnf, struct vrmr_interfaces *interfaces)
 {
     FIELD *cur = NULL;
     int quit = 0;
+    int retval = 0;
     int y = 0;
     unsigned int cur_interface = 0;
+    int (*saved_error)(int, const char *, char *, ...) = vrprint.error;
 
     uint32_t conntrack_conn_max = 0, conntrack_conn_total = 0,
              conntrack_conn_tcp = 0, conntrack_conn_udp = 0,
@@ -675,8 +695,10 @@ int status_section(struct vrmr_config *cnf, struct vrmr_interfaces *interfaces)
         height = maxy - 4;
     if (height > 15 + (int)interfaces->list.len)
         height = 15 + (int)interfaces->list.len;
-    if (status_section_init(height, 78, 4, 1, interfaces->list.len) < 0)
+    if (status_section_init(height, 78, 4, 1, interfaces->list.len) < 0) {
+        vrmr_list_cleanup(&shadow_list);
         return (-1);
+    }
 
     /* make sure wgetch doesn't block */
     nodelay(statsec_ctx.win, TRUE);
@@ -708,6 +730,10 @@ int status_section(struct vrmr_config *cnf, struct vrmr_interfaces *interfaces)
     update_panels();
     doupdate();
 
+    /* sampling failures are reflected in the displayed fallback values and
+     * must not open modal error windows */
+    vrprint.error = status_quiet_error;
+
     /* the main loop */
     while (quit == 0) {
         vrmr_debug(LOW, "slept_so_far: %d, update_interval: %d.", slept_so_far,
@@ -722,19 +748,22 @@ int status_section(struct vrmr_config *cnf, struct vrmr_interfaces *interfaces)
             /*  update the information */
             if (get_sys_load(&load_s, &load_m, &load_l) < 0) {
                 vrmr_error(-1, VR_INTERR, "get_sys_load() failed");
-                return (-1);
+                retval = -1;
+                goto status_end;
             }
 
             if (get_meminfo(&mem_total, &mem_free, &mem_cached, &mem_bufferd) <
                     0) {
                 vrmr_error(-1, VR_INTERR, "get_meminfo() failed");
-                return (-1);
+                retval = -1;
+                goto status_end;
             }
 
             if (get_system_uptime(upt_day, upt_hour, upt_minute, upt_second) <
                     0) {
                 vrmr_error(-1, VR_INTERR, "get_system_uptime() failed");
-                return (-1);
+                retval = -1;
+                goto status_end;
             }
 
             if (count_conntrack_conn(&conntrack_conn_total, &conntrack_conn_tcp,
@@ -1012,10 +1041,13 @@ int status_section(struct vrmr_config *cnf, struct vrmr_interfaces *interfaces)
         }
     }
 
+status_end:
+    vrprint.error = saved_error;
+
     /* destroy hashtables and the shadowlist */
     vrmr_list_cleanup(&shadow_list);
 
     /* destroy the window and form */
     status_section_destroy();
-    return (0);
+    return (retval);
 }

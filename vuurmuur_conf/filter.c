@@ -29,65 +29,53 @@ struct {
 static int filter_save(struct vrmr_filter *filter)
 {
     size_t i = 0;
-    char filter_str[48] = "";
+    char new_str[48] = "", new_neg = FALSE, have_fields = FALSE;
+    char filter_str[64] = "";
+    regex_t new_reg;
 
     /* safety */
     vrmr_fatal_if_null(filter);
 
-    /* check for changed fields */
+    /* collect the field values without modifying the live filter */
     for (i = 0; i < filter_fields.n_fields; i++) {
         if (filter_fields.fields[i] == filter_fields.check_fld) {
-            if (strncmp(field_buffer(filter_fields.fields[i], 0), "X", 1) == 0)
-                filter->neg = TRUE;
-            else
-                filter->neg = FALSE;
-
-            vrmr_debug(HIGH, "filter->neg is now %s.",
-                    filter->neg ? "TRUE" : "FALSE");
-        }
-        /* ipaddress field */
-        else if (filter_fields.fields[i] == filter_fields.string_fld) {
-            copy_field2buf(filter->str,
-                    field_buffer(filter_fields.fields[i], 0),
-                    sizeof(filter->str));
-
-            vrmr_debug(MEDIUM, "filter field changed: %s.", filter->str);
-
-            /* new str */
-            if (StrLen(filter->str) > 0) {
-                if (filter->reg_active == TRUE) {
-                    /* first remove old regex */
-                    regfree(&filter->reg);
-                    /* set reg_active to false */
-                    filter->reg_active = FALSE;
-                }
-
-                snprintf(filter_str, sizeof(filter_str), ".*%s.*", filter->str);
-
-                /* create the new regex */
-                if (regcomp(&filter->reg, filter_str, REG_EXTENDED) != 0) {
-                    vrmr_error(-1, VR_INTERR,
-                            "setting up the regular expression with regcomp "
-                            "failed. Disabling filter.");
-                    return (-1);
-                }
-
-                /* set reg_active to true */
-                filter->reg_active = TRUE;
-            }
-
-            /* empty field, remove regex */
-            if (StrLen(filter->str) == 0 && filter->reg_active == TRUE) {
-                /* first remove old regex */
-                regfree(&filter->reg);
-
-                /* set reg_active to false */
-                filter->reg_active = FALSE;
-            }
+            new_neg = strncmp(
+                              field_buffer(filter_fields.fields[i], 0), "X",
+                              1) == 0
+                    ? TRUE
+                    : FALSE;
+            have_fields = TRUE;
+        } else if (filter_fields.fields[i] == filter_fields.string_fld) {
+            copy_field2buf(new_str,
+                    field_buffer(filter_fields.fields[i], 0), sizeof(new_str));
+            have_fields = TRUE;
         } else {
             vrmr_fatal("unknown field");
         }
     }
+    if (!have_fields)
+        return (0);
+
+    if (StrMemLen(new_str) > 0) {
+        snprintf(filter_str, sizeof(filter_str), ".*%s.*", new_str);
+        if (regcomp(&new_reg, filter_str, REG_EXTENDED) != 0) {
+            vrmr_error(-1, VR_INTERR,
+                    "setting up the regular expression with regcomp failed. "
+                    "Keeping previous filter.");
+            return (-1);
+        }
+        if (filter->reg_active == TRUE)
+            regfree(&filter->reg);
+        filter->reg = new_reg;
+        filter->reg_active = TRUE;
+    } else {
+        if (filter->reg_active == TRUE) {
+            regfree(&filter->reg);
+            filter->reg_active = FALSE;
+        }
+    }
+    (void)strlcpy(filter->str, new_str, sizeof(filter->str));
+    filter->neg = new_neg;
     return (0);
 }
 
@@ -98,7 +86,7 @@ int filter_input_box(struct vrmr_filter *filter)
     FIELD *cur = NULL, *prev = NULL;
     FORM *my_form = NULL;
     int height = 0, width = 0, startx = 0, starty = 0, max_height = 0,
-        max_width = 0, rows = 0, cols = 0, quit = 0;
+        max_width = 0, rows = 0, cols = 0, quit = 0, accepted = 0;
     size_t i = 0;
 
     /* init fields */
@@ -194,6 +182,7 @@ int filter_input_box(struct vrmr_filter *filter)
                 case 10: // enter
 
                     if (cur == filter_fields.check_fld) {
+                        accepted = 1;
                         quit = 1;
                     } else {
                         form_driver_wrap(my_form, REQ_NEXT_FIELD);
@@ -221,8 +210,9 @@ int filter_input_box(struct vrmr_filter *filter)
         pos_form_cursor(my_form);
     }
 
-    /* save here: errors printed in filter_save() */
-    (void)filter_save(filter);
+    /* save only on accept; cancel leaves the current filter untouched */
+    if (accepted)
+        (void)filter_save(filter);
 
     unpost_form(my_form);
     free_form(my_form);

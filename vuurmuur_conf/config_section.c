@@ -22,6 +22,36 @@
 #include "gui.h"
 #include "config.h"
 #include <ctype.h>
+#include <stdarg.h>
+
+#define CONFIG_AUDIT_MAX 64
+static char config_audit_lines[CONFIG_AUDIT_MAX][512];
+static size_t config_audit_lines_n = 0;
+
+void config_audit_queue(const char *fmt, ...)
+{
+    va_list ap;
+
+    if (config_audit_lines_n >= CONFIG_AUDIT_MAX)
+        return;
+    va_start(ap, fmt);
+    vsnprintf(config_audit_lines[config_audit_lines_n],
+            sizeof(config_audit_lines[0]), fmt, ap);
+    va_end(ap);
+    config_audit_lines_n++;
+}
+
+void config_audit_commit(void)
+{
+    for (size_t i = 0; i < config_audit_lines_n; i++)
+        vrprint.audit("%s", config_audit_lines[i]);
+    config_audit_lines_n = 0;
+}
+
+void config_audit_clear(void)
+{
+    config_audit_lines_n = 0;
+}
 
 #define VROPT_GENERAL gettext("General")
 #define VROPT_CONNECTIONS gettext("Connections")
@@ -175,10 +205,10 @@ static void edit_genconfig_save(struct vrmr_config *conf)
                     field_buffer(config_section.fields[i], 0),
                     sizeof(conf->iptables_location));
 
-            vrmr_sanitize_path(
-                    conf->iptables_location, StrLen(conf->iptables_location));
+            vrmr_sanitize_path(conf->iptables_location,
+                    sizeof(conf->iptables_location));
 
-            vrmr_audit("'iptables location' %s '%s'.", STR_IS_NOW_SET_TO,
+            config_audit_queue("'iptables location' %s '%s'.", STR_IS_NOW_SET_TO,
                     conf->iptables_location);
         } else if (config_section.fields[i] ==
                    GenConfig.iptablesrestorelocfld) {
@@ -188,9 +218,9 @@ static void edit_genconfig_save(struct vrmr_config *conf)
                     sizeof(conf->iptablesrestore_location));
 
             vrmr_sanitize_path(conf->iptablesrestore_location,
-                    StrLen(conf->iptablesrestore_location));
+                    sizeof(conf->iptablesrestore_location));
 
-            vrmr_audit("'iptables-restore location' %s '%s'.",
+            config_audit_queue("'iptables-restore location' %s '%s'.",
                     STR_IS_NOW_SET_TO, conf->iptablesrestore_location);
         }
 #ifdef IPV6_ENABLED
@@ -200,10 +230,10 @@ static void edit_genconfig_save(struct vrmr_config *conf)
                     field_buffer(config_section.fields[i], 0),
                     sizeof(conf->ip6tables_location));
 
-            vrmr_sanitize_path(
-                    conf->ip6tables_location, StrLen(conf->ip6tables_location));
+            vrmr_sanitize_path(conf->ip6tables_location,
+                    sizeof(conf->ip6tables_location));
 
-            vrmr_audit("'ip6tables location' %s '%s'.", STR_IS_NOW_SET_TO,
+            config_audit_queue("'ip6tables location' %s '%s'.", STR_IS_NOW_SET_TO,
                     conf->ip6tables_location);
         } else if (config_section.fields[i] ==
                    GenConfig.ip6tablesrestorelocfld) {
@@ -213,9 +243,9 @@ static void edit_genconfig_save(struct vrmr_config *conf)
                     sizeof(conf->ip6tablesrestore_location));
 
             vrmr_sanitize_path(conf->ip6tablesrestore_location,
-                    StrLen(conf->ip6tablesrestore_location));
+                    sizeof(conf->ip6tablesrestore_location));
 
-            vrmr_audit("'ip6tables-restore location' %s '%s'.",
+            config_audit_queue("'ip6tables-restore location' %s '%s'.",
                     STR_IS_NOW_SET_TO, conf->ip6tablesrestore_location);
         }
 #endif
@@ -225,9 +255,10 @@ static void edit_genconfig_save(struct vrmr_config *conf)
                     field_buffer(config_section.fields[i], 0),
                     sizeof(conf->tc_location));
 
-            vrmr_sanitize_path(conf->tc_location, StrLen(conf->tc_location));
+            vrmr_sanitize_path(
+                    conf->tc_location, sizeof(conf->tc_location));
 
-            vrmr_audit("'tc location' %s '%s'.", STR_IS_NOW_SET_TO,
+            config_audit_queue("'tc location' %s '%s'.", STR_IS_NOW_SET_TO,
                     conf->tc_location);
         } else if (config_section.fields[i] == GenConfig.max_permission) {
             char buf[5];
@@ -246,7 +277,7 @@ static void edit_genconfig_save(struct vrmr_config *conf)
             if (endptr != buf && *endptr == '\0') {
                 conf->max_permission = newval;
 
-                vrmr_audit("'maximum permissions' %s '%o'.", STR_IS_NOW_SET_TO,
+                config_audit_queue("'maximum permissions' %s '%o'.", STR_IS_NOW_SET_TO,
                         conf->max_permission);
             }
         } else if (config_section.fields[i] == GenConfig.sysctllocfld) {
@@ -256,9 +287,9 @@ static void edit_genconfig_save(struct vrmr_config *conf)
                     sizeof(conf->sysctl_location));
 
             vrmr_sanitize_path(
-                    conf->sysctl_location, StrLen(conf->sysctl_location));
+                    conf->sysctl_location, sizeof(conf->sysctl_location));
 
-            vrmr_audit("'sysctl location' %s '%s'.", STR_IS_NOW_SET_TO,
+            config_audit_queue("'sysctl location' %s '%s'.", STR_IS_NOW_SET_TO,
                     conf->sysctl_location);
         } else {
             vrmr_fatal("unknown field");
@@ -268,6 +299,7 @@ static void edit_genconfig_save(struct vrmr_config *conf)
 
 int edit_genconfig(struct vrmr_config *conf)
 {
+    struct vrmr_config draft = *conf;
     int retval = 0, quit = 0;
     int height, width, startx, starty, max_height, max_width;
     FIELD *prev = NULL;
@@ -311,7 +343,7 @@ int edit_genconfig(struct vrmr_config *conf)
                 case 'q':
                 case 'Q':
 
-                    edit_genconfig_save(conf);
+                    edit_genconfig_save(&draft);
                     quit = 1;
                     break;
 
@@ -331,15 +363,12 @@ int edit_genconfig(struct vrmr_config *conf)
 
                 case 127:
                 case KEY_BACKSPACE:
-                    form_driver_wrap(config_section.form, REQ_PREV_CHAR);
-                    form_driver_wrap(config_section.form, REQ_DEL_CHAR);
-                    form_driver_wrap(config_section.form, REQ_END_LINE);
+                    if (form_driver_wrap(config_section.form, REQ_PREV_CHAR) == E_OK)
+                        form_driver_wrap(config_section.form, REQ_DEL_CHAR);
                     break;
 
                 case KEY_DC:
-                    form_driver_wrap(config_section.form, REQ_PREV_CHAR);
                     form_driver_wrap(config_section.form, REQ_DEL_CHAR);
-                    form_driver_wrap(config_section.form, REQ_END_LINE);
                     break;
 
                 case KEY_F(12):
@@ -361,10 +390,18 @@ int edit_genconfig(struct vrmr_config *conf)
         cur = current_field(config_section.form);
     }
 
-    /* write configfile */
-    if (vrmr_write_configfile(conf->configfile, conf) < 0) {
-        vrmr_error(-1, VR_ERR, gettext("writing configfile failed."));
-        retval = -1;
+    /* write configfile only when something changed and the write succeeds */
+    if (memcmp(&draft, conf, sizeof(draft)) != 0) {
+        if (vrmr_write_configfile(draft.configfile, &draft) < 0) {
+            vrmr_error(-1, VR_ERR, gettext("writing configfile failed."));
+            config_audit_clear();
+            retval = -1;
+        } else {
+            *conf = draft;
+            config_audit_commit();
+        }
+    } else {
+        config_audit_clear();
     }
 
     /* cleanup */
@@ -456,7 +493,7 @@ static void edit_intconfig_save(struct vrmr_config *conf)
             if (interval > 0) {
                 conf->dynamic_changes_interval = (unsigned int)interval;
 
-                vrmr_audit("'dynamic changes interval' %s '%u'.",
+                config_audit_queue("'dynamic changes interval' %s '%u'.",
                         STR_IS_NOW_SET_TO, conf->dynamic_changes_interval);
             }
         } else if (config_section.fields[i] == IntConfig.dynchkfld) {
@@ -465,7 +502,7 @@ static void edit_intconfig_save(struct vrmr_config *conf)
             else
                 conf->dynamic_changes_check = 0;
 
-            vrmr_audit("'check dynamic interfaces for changes' %s '%s'.",
+            config_audit_queue("'check dynamic interfaces for changes' %s '%s'.",
                     STR_IS_NOW_SET_TO,
                     conf->dynamic_changes_check ? STR_YES : STR_NO);
         } else {
@@ -476,6 +513,7 @@ static void edit_intconfig_save(struct vrmr_config *conf)
 
 static int edit_intconfig(struct vrmr_config *conf)
 {
+    struct vrmr_config draft = *conf;
     int retval = 0, quit = 0;
     int height, width, startx, starty, max_height, max_width;
     FIELD *cur = NULL, *prev = NULL;
@@ -512,7 +550,7 @@ static int edit_intconfig(struct vrmr_config *conf)
                 case 'q':
                 case 'Q':
                     /* save the field to the conf struct */
-                    edit_intconfig_save(conf);
+                    edit_intconfig_save(&draft);
                     quit = 1;
                     break;
 
@@ -532,15 +570,12 @@ static int edit_intconfig(struct vrmr_config *conf)
 
                 case 127:
                 case KEY_BACKSPACE:
-                    form_driver_wrap(config_section.form, REQ_PREV_CHAR);
-                    form_driver_wrap(config_section.form, REQ_DEL_CHAR);
-                    form_driver_wrap(config_section.form, REQ_END_LINE);
+                    if (form_driver_wrap(config_section.form, REQ_PREV_CHAR) == E_OK)
+                        form_driver_wrap(config_section.form, REQ_DEL_CHAR);
                     break;
 
                 case KEY_DC:
-                    form_driver_wrap(config_section.form, REQ_PREV_CHAR);
                     form_driver_wrap(config_section.form, REQ_DEL_CHAR);
-                    form_driver_wrap(config_section.form, REQ_END_LINE);
                     break;
 
                 case KEY_F(12):
@@ -561,10 +596,18 @@ static int edit_intconfig(struct vrmr_config *conf)
         cur = current_field(config_section.form);
     }
 
-    /* write configfile */
-    if (vrmr_write_configfile(conf->configfile, conf) < 0) {
-        vrmr_error(-1, VR_ERR, gettext("writing configfile failed."));
-        retval = -1;
+    /* write configfile only when something changed and the write succeeds */
+    if (memcmp(&draft, conf, sizeof(draft)) != 0) {
+        if (vrmr_write_configfile(draft.configfile, &draft) < 0) {
+            vrmr_error(-1, VR_ERR, gettext("writing configfile failed."));
+            config_audit_clear();
+            retval = -1;
+        } else {
+            *conf = draft;
+            config_audit_commit();
+        }
+    } else {
+        config_audit_clear();
     }
 
     /* cleanup */
@@ -658,9 +701,9 @@ static void edit_modconfig_save(struct vrmr_config *conf)
                     sizeof(conf->modprobe_location));
 
             vrmr_sanitize_path(
-                    conf->modprobe_location, StrLen(conf->modprobe_location));
+                    conf->modprobe_location, sizeof(conf->modprobe_location));
 
-            vrmr_audit("'modprobe location' %s '%s'.", STR_IS_NOW_SET_TO,
+            config_audit_queue("'modprobe location' %s '%s'.", STR_IS_NOW_SET_TO,
                     conf->modprobe_location);
         } else if (config_section.fields[i] == ModConfig.loadmodulesfld) {
             if (field_buffer(config_section.fields[i], 0)[0] == 'X')
@@ -668,7 +711,7 @@ static void edit_modconfig_save(struct vrmr_config *conf)
             else
                 conf->load_modules = 0;
 
-            vrmr_audit("'load modules' %s '%s'.", STR_IS_NOW_SET_TO,
+            config_audit_queue("'load modules' %s '%s'.", STR_IS_NOW_SET_TO,
                     conf->load_modules ? STR_YES : STR_NO);
         } else if (config_section.fields[i] == ModConfig.waittimefld) {
             /* synlimit */
@@ -680,7 +723,7 @@ static void edit_modconfig_save(struct vrmr_config *conf)
             if (interval >= 0) {
                 conf->modules_wait_time = (unsigned int)interval;
 
-                vrmr_audit("'modules wait time' %s '%u'.", STR_IS_NOW_SET_TO,
+                config_audit_queue("'modules wait time' %s '%u'.", STR_IS_NOW_SET_TO,
                         conf->modules_wait_time);
             }
         } else {
@@ -691,6 +734,7 @@ static void edit_modconfig_save(struct vrmr_config *conf)
 
 static int edit_modconfig(struct vrmr_config *conf)
 {
+    struct vrmr_config draft = *conf;
     int retval = 0, quit = 0;
     int height, width, startx, starty, max_height, max_width;
     FIELD *cur = NULL, *prev = NULL;
@@ -727,7 +771,7 @@ static int edit_modconfig(struct vrmr_config *conf)
                 case 'q':
                 case 'Q':
 
-                    edit_modconfig_save(conf);
+                    edit_modconfig_save(&draft);
                     quit = 1;
                     break;
 
@@ -747,15 +791,12 @@ static int edit_modconfig(struct vrmr_config *conf)
 
                 case 127:
                 case KEY_BACKSPACE:
-                    form_driver_wrap(config_section.form, REQ_PREV_CHAR);
-                    form_driver_wrap(config_section.form, REQ_DEL_CHAR);
-                    form_driver_wrap(config_section.form, REQ_END_LINE);
+                    if (form_driver_wrap(config_section.form, REQ_PREV_CHAR) == E_OK)
+                        form_driver_wrap(config_section.form, REQ_DEL_CHAR);
                     break;
 
                 case KEY_DC:
-                    form_driver_wrap(config_section.form, REQ_PREV_CHAR);
                     form_driver_wrap(config_section.form, REQ_DEL_CHAR);
-                    form_driver_wrap(config_section.form, REQ_END_LINE);
                     break;
 
                 case KEY_F(12):
@@ -777,10 +818,18 @@ static int edit_modconfig(struct vrmr_config *conf)
         cur = current_field(config_section.form);
     }
 
-    /* write configfile */
-    if (vrmr_write_configfile(conf->configfile, conf) < 0) {
-        vrmr_error(-1, VR_ERR, gettext("writing configfile failed."));
-        retval = -1;
+    /* write configfile only when something changed and the write succeeds */
+    if (memcmp(&draft, conf, sizeof(draft)) != 0) {
+        if (vrmr_write_configfile(draft.configfile, &draft) < 0) {
+            vrmr_error(-1, VR_ERR, gettext("writing configfile failed."));
+            config_audit_clear();
+            retval = -1;
+        } else {
+            *conf = draft;
+            config_audit_commit();
+        }
+    } else {
+        config_audit_clear();
     }
 
     /* cleanup */
@@ -864,7 +913,7 @@ static void edit_plugconfig_save(struct vrmr_config *conf)
                     field_buffer(config_section.fields[i], 0),
                     sizeof(conf->serv_backend_name));
 
-            vrmr_audit("'service backend name' %s '%s'.", STR_IS_NOW_SET_TO,
+            config_audit_queue("'service backend name' %s '%s'.", STR_IS_NOW_SET_TO,
                     conf->serv_backend_name);
         } else if (config_section.fields[i] == PlugConfig.zonebackfld) {
             /* zones backend */
@@ -872,7 +921,7 @@ static void edit_plugconfig_save(struct vrmr_config *conf)
                     field_buffer(config_section.fields[i], 0),
                     sizeof(conf->zone_backend_name));
 
-            vrmr_audit("'zone backend name' %s '%s'.", STR_IS_NOW_SET_TO,
+            config_audit_queue("'zone backend name' %s '%s'.", STR_IS_NOW_SET_TO,
                     conf->zone_backend_name);
         } else if (config_section.fields[i] == PlugConfig.ifacbackfld) {
             /* interfaces backend */
@@ -880,7 +929,7 @@ static void edit_plugconfig_save(struct vrmr_config *conf)
                     field_buffer(config_section.fields[i], 0),
                     sizeof(conf->ifac_backend_name));
 
-            vrmr_audit("'interface backend name' %s '%s'.", STR_IS_NOW_SET_TO,
+            config_audit_queue("'interface backend name' %s '%s'.", STR_IS_NOW_SET_TO,
                     conf->ifac_backend_name);
         } else if (config_section.fields[i] == PlugConfig.rulebackfld) {
             /* interfaces backend */
@@ -888,7 +937,7 @@ static void edit_plugconfig_save(struct vrmr_config *conf)
                     field_buffer(config_section.fields[i], 0),
                     sizeof(conf->rule_backend_name));
 
-            vrmr_audit("'rule backend name' %s '%s'.", STR_IS_NOW_SET_TO,
+            config_audit_queue("'rule backend name' %s '%s'.", STR_IS_NOW_SET_TO,
                     conf->rule_backend_name);
         } else {
             vrmr_fatal("unknown field");
@@ -898,6 +947,7 @@ static void edit_plugconfig_save(struct vrmr_config *conf)
 
 static int edit_plugconfig(struct vrmr_config *conf)
 {
+    struct vrmr_config draft = *conf;
     int retval = 0, quit = 0;
     int height, width, startx, starty, max_height, max_width;
     FIELD *cur = NULL, *prev = NULL;
@@ -934,7 +984,7 @@ static int edit_plugconfig(struct vrmr_config *conf)
                 case 'q':
                 case 'Q':
 
-                    edit_plugconfig_save(conf);
+                    edit_plugconfig_save(&draft);
                     quit = 1;
                     break;
 
@@ -954,15 +1004,12 @@ static int edit_plugconfig(struct vrmr_config *conf)
 
                 case 127:
                 case KEY_BACKSPACE:
-                    form_driver_wrap(config_section.form, REQ_PREV_CHAR);
-                    form_driver_wrap(config_section.form, REQ_DEL_CHAR);
-                    form_driver_wrap(config_section.form, REQ_END_LINE);
+                    if (form_driver_wrap(config_section.form, REQ_PREV_CHAR) == E_OK)
+                        form_driver_wrap(config_section.form, REQ_DEL_CHAR);
                     break;
 
                 case KEY_DC:
-                    form_driver_wrap(config_section.form, REQ_PREV_CHAR);
                     form_driver_wrap(config_section.form, REQ_DEL_CHAR);
-                    form_driver_wrap(config_section.form, REQ_END_LINE);
                     break;
 
                 case KEY_F(12):
@@ -984,10 +1031,18 @@ static int edit_plugconfig(struct vrmr_config *conf)
         cur = current_field(config_section.form);
     }
 
-    /* write configfile */
-    if (vrmr_write_configfile(conf->configfile, conf) < 0) {
-        vrmr_error(-1, VR_ERR, gettext("writing configfile failed."));
-        retval = -1;
+    /* write configfile only when something changed and the write succeeds */
+    if (memcmp(&draft, conf, sizeof(draft)) != 0) {
+        if (vrmr_write_configfile(draft.configfile, &draft) < 0) {
+            vrmr_error(-1, VR_ERR, gettext("writing configfile failed."));
+            config_audit_clear();
+            retval = -1;
+        } else {
+            *conf = draft;
+            config_audit_commit();
+        }
+    } else {
+        config_audit_clear();
     }
 
     /* cleanup */
@@ -1111,7 +1166,7 @@ static void edit_conconfig_save(struct vrmr_config *conf)
         if (config_section.fields[i] == ConConfig.usesynlimitfld) {
             /* log policy */
             conf->use_syn_limit = (field_buffer(config_section.fields[i], 0)[0] == 'X');
-            vrmr_audit("'use syn limit' %s '%s'.", STR_IS_NOW_SET_TO,
+            config_audit_queue("'use syn limit' %s '%s'.", STR_IS_NOW_SET_TO,
                     conf->use_syn_limit ? STR_YES : STR_NO);
         } else if (config_section.fields[i] == ConConfig.synlimitfld) {
             /* synlimit */
@@ -1123,7 +1178,7 @@ static void edit_conconfig_save(struct vrmr_config *conf)
             if (syn > 0) {
                 conf->syn_limit = (unsigned int)syn;
 
-                vrmr_audit("'syn limit' %s '%u'.", STR_IS_NOW_SET_TO,
+                config_audit_queue("'syn limit' %s '%u'.", STR_IS_NOW_SET_TO,
                         conf->syn_limit);
             }
         } else if (config_section.fields[i] == ConConfig.synburstfld) {
@@ -1136,14 +1191,14 @@ static void edit_conconfig_save(struct vrmr_config *conf)
             if (syn > 0) {
                 conf->syn_limit_burst = (unsigned int)syn;
 
-                vrmr_audit("'syn limit burst' %s '%u'.", STR_IS_NOW_SET_TO,
+                config_audit_queue("'syn limit burst' %s '%u'.", STR_IS_NOW_SET_TO,
                         conf->syn_limit_burst);
             }
         } else if (config_section.fields[i] == ConConfig.useudplimitfld) {
             /* log policy */
             conf->use_udp_limit =
                     (field_buffer(config_section.fields[i], 0)[0] == 'X');
-            vrmr_audit("'use udp limit' %s '%s'.", STR_IS_NOW_SET_TO,
+            config_audit_queue("'use udp limit' %s '%s'.", STR_IS_NOW_SET_TO,
                     conf->use_udp_limit ? STR_YES : STR_NO);
         } else if (config_section.fields[i] == ConConfig.udplimitfld) {
             /* udplimit */
@@ -1155,7 +1210,7 @@ static void edit_conconfig_save(struct vrmr_config *conf)
             if (udplimit > 0) {
                 conf->udp_limit = (unsigned int)udplimit;
 
-                vrmr_audit("'udp limit' %s '%u'.", STR_IS_NOW_SET_TO,
+                config_audit_queue("'udp limit' %s '%u'.", STR_IS_NOW_SET_TO,
                         conf->udp_limit);
             }
         } else if (config_section.fields[i] == ConConfig.udpburstfld) {
@@ -1168,7 +1223,7 @@ static void edit_conconfig_save(struct vrmr_config *conf)
             if (udplimit > 0) {
                 conf->udp_limit_burst = (unsigned int)udplimit;
 
-                vrmr_audit("'udp limit burst' %s '%u'.", STR_IS_NOW_SET_TO,
+                config_audit_queue("'udp limit burst' %s '%u'.", STR_IS_NOW_SET_TO,
                         conf->udp_limit_burst);
             }
         } else {
@@ -1179,6 +1234,7 @@ static void edit_conconfig_save(struct vrmr_config *conf)
 
 static int edit_conconfig(struct vrmr_config *conf)
 {
+    struct vrmr_config draft = *conf;
     int retval = 0, quit = 0;
     int height, width, startx, starty, max_height, max_width;
     FIELD *cur = NULL, *prev = NULL;
@@ -1257,15 +1313,12 @@ static int edit_conconfig(struct vrmr_config *conf)
 
                 case 127:
                 case KEY_BACKSPACE:
-                    form_driver_wrap(config_section.form, REQ_PREV_CHAR);
-                    form_driver_wrap(config_section.form, REQ_DEL_CHAR);
-                    form_driver_wrap(config_section.form, REQ_END_LINE);
+                    if (form_driver_wrap(config_section.form, REQ_PREV_CHAR) == E_OK)
+                        form_driver_wrap(config_section.form, REQ_DEL_CHAR);
                     break;
 
                 case KEY_DC:
-                    form_driver_wrap(config_section.form, REQ_PREV_CHAR);
                     form_driver_wrap(config_section.form, REQ_DEL_CHAR);
-                    form_driver_wrap(config_section.form, REQ_END_LINE);
                     break;
 
                 case KEY_F(12):
@@ -1287,10 +1340,18 @@ static int edit_conconfig(struct vrmr_config *conf)
         cur = current_field(config_section.form);
     }
 
-    edit_conconfig_save(conf);
-    if (vrmr_write_configfile(conf->configfile, conf) < 0) {
-        vrmr_error(-1, VR_ERR, gettext("writing configfile failed."));
-        retval = -1;
+    edit_conconfig_save(&draft);
+    if (memcmp(&draft, conf, sizeof(draft)) != 0) {
+        if (vrmr_write_configfile(draft.configfile, &draft) < 0) {
+            vrmr_error(-1, VR_ERR, gettext("writing configfile failed."));
+            config_audit_clear();
+            retval = -1;
+        } else {
+            *conf = draft;
+            config_audit_commit();
+        }
+    } else {
+        config_audit_clear();
     }
 
     /* cleanup */
@@ -1409,7 +1470,7 @@ static void edit_vcconfig_init(int height, int width, int starty, int startx)
             gettext("iptrafvol.pl location (full path)"));
 }
 
-static void edit_vcconfig_save(void)
+static void edit_vcconfig_save(struct vrmr_gui_conf *cnf)
 {
     size_t i = 0;
     int syn = 0;
@@ -1429,28 +1490,28 @@ static void edit_vcconfig_save(void)
 
             syn = atoi(VcConfig.number);
             if (syn > 0) {
-                vccnf.newrule_loglimit = (unsigned int)syn;
+                cnf->newrule_loglimit = (unsigned int)syn;
             }
         } else if (config_section.fields[i] == VcConfig.newrule_logfld) {
             if (field_buffer(config_section.fields[i], 0)[0] == 'X')
-                vccnf.newrule_log = 1;
+                cnf->newrule_log = 1;
             else
-                vccnf.newrule_log = 0;
+                cnf->newrule_log = 0;
         } else if (config_section.fields[i] == VcConfig.advancedmodefld) {
             if (field_buffer(config_section.fields[i], 0)[0] == 'X')
-                vccnf.advanced_mode = 1;
+                cnf->advanced_mode = 1;
             else
-                vccnf.advanced_mode = 0;
+                cnf->advanced_mode = 0;
         } else if (config_section.fields[i] == VcConfig.mainmenu_statusfld) {
             if (field_buffer(config_section.fields[i], 0)[0] == 'X')
-                vccnf.draw_status = 1;
+                cnf->draw_status = 1;
             else
-                vccnf.draw_status = 0;
+                cnf->draw_status = 0;
         } else if (config_section.fields[i] == VcConfig.backgroundfld) {
             if (field_buffer(config_section.fields[i], 0)[0] == 'X')
-                vccnf.background = 1;
+                cnf->background = 1;
             else
-                vccnf.background = 0;
+                cnf->background = 0;
         } else if (config_section.fields[i] == VcConfig.logview_bufsizefld) {
             /* bufsize */
             copy_field2buf(VcConfig.number,
@@ -1459,16 +1520,16 @@ static void edit_vcconfig_save(void)
 
             bufsize = atoi(VcConfig.number);
             if (bufsize > 0) {
-                vccnf.logview_bufsize = (unsigned int)bufsize;
+                cnf->logview_bufsize = (unsigned int)bufsize;
             }
         } else if (config_section.fields[i] == VcConfig.iptrafvollocfld) {
             /* synlimit */
-            copy_field2buf(vccnf.iptrafvol_location,
+            copy_field2buf(cnf->iptrafvol_location,
                     field_buffer(config_section.fields[i], 0),
-                    sizeof(vccnf.iptrafvol_location));
+                    sizeof(cnf->iptrafvol_location));
 
-            vrmr_sanitize_path(
-                    vccnf.iptrafvol_location, StrLen(vccnf.iptrafvol_location));
+            vrmr_sanitize_path(cnf->iptrafvol_location,
+                    sizeof(cnf->iptrafvol_location));
         } else {
             vrmr_fatal("unknown field");
         }
@@ -1477,6 +1538,7 @@ static void edit_vcconfig_save(void)
 
 int edit_vcconfig(void)
 {
+    struct vrmr_gui_conf draft = vccnf;
     int retval = 0, quit = 0;
     int height, width, startx, starty, max_height, max_width;
     FIELD *cur = NULL, *prev = NULL;
@@ -1519,16 +1581,7 @@ int edit_vcconfig(void)
                    cur == VcConfig.mainmenu_statusfld ||
                    cur == VcConfig.backgroundfld) {
             not_defined = !(nav_field_toggleX(config_section.form, ch));
-            if (!not_defined) {
-                /* hack to make color setting available instantly */
-                if (cur == VcConfig.backgroundfld) {
-                    if (field_buffer(cur, 0)[0] == 'X')
-                        vccnf.background = 1;
-                    else
-                        vccnf.background = 0;
-                    setup_colors();
-                }
-            }
+            /* background color preview is applied after a successful save */
         } else {
             not_defined = 1;
         }
@@ -1558,15 +1611,12 @@ int edit_vcconfig(void)
 
                 case 127:
                 case KEY_BACKSPACE:
-                    form_driver_wrap(config_section.form, REQ_PREV_CHAR);
-                    form_driver_wrap(config_section.form, REQ_DEL_CHAR);
-                    form_driver_wrap(config_section.form, REQ_END_LINE);
+                    if (form_driver_wrap(config_section.form, REQ_PREV_CHAR) == E_OK)
+                        form_driver_wrap(config_section.form, REQ_DEL_CHAR);
                     break;
 
                 case KEY_DC:
-                    form_driver_wrap(config_section.form, REQ_PREV_CHAR);
                     form_driver_wrap(config_section.form, REQ_DEL_CHAR);
-                    form_driver_wrap(config_section.form, REQ_END_LINE);
                     break;
 
                 case KEY_F(12):
@@ -1588,10 +1638,14 @@ int edit_vcconfig(void)
         cur = current_field(config_section.form);
     }
 
-    edit_vcconfig_save();
-    if (write_vcconfigfile(vccnf.configfile_location, &vccnf) < 0) {
-        vrmr_error(-1, VR_ERR, gettext("writing configfile failed."));
-        retval = -1;
+    edit_vcconfig_save(&draft);
+    if (memcmp(&draft, &vccnf, sizeof(draft)) != 0) {
+        if (write_vcconfigfile(draft.configfile_location, &draft) < 0) {
+            vrmr_error(-1, VR_ERR, gettext("writing configfile failed."));
+            retval = -1;
+        } else {
+            vccnf = draft;
+        }
     }
 
     /* cleanup */
@@ -1765,18 +1819,16 @@ static int edit_logconfig_save(struct vrmr_config *conf)
                     field_buffer(config_section.fields[i], 0),
                     sizeof(conf->vuurmuur_logdir_location));
 
-            if (StrLen(conf->vuurmuur_logdir_location) > 0) {
+            if (StrMemLen(conf->vuurmuur_logdir_location) > 0) {
                 /* cut of the trailing slash if we have any */
-                if (conf->vuurmuur_logdir_location
-                                [StrMemLen(conf->vuurmuur_logdir_location) -
-                                        1] == '/')
-                    conf->vuurmuur_logdir_location
-                            [StrMemLen(conf->vuurmuur_logdir_location) - 1] =
-                            '\0';
+                size_t logdir_len =
+                        StrMemLen(conf->vuurmuur_logdir_location);
+                if (conf->vuurmuur_logdir_location[logdir_len - 1] == '/')
+                    conf->vuurmuur_logdir_location[logdir_len - 1] = '\0';
             }
 
             vrmr_sanitize_path(conf->vuurmuur_logdir_location,
-                    StrLen(conf->vuurmuur_logdir_location));
+                    sizeof(conf->vuurmuur_logdir_location));
 
             if (vrmr_config_check_logdir(conf->vuurmuur_logdir_location) < 0) {
                 retval = -1;
@@ -1787,7 +1839,7 @@ static int edit_logconfig_save(struct vrmr_config *conf)
                         gettext("changing the logdir requires applying changes "
                                 "to get into effect in the logviewer."));
 
-                vrmr_audit("'logdir location' %s '%s'.", STR_IS_NOW_SET_TO,
+                config_audit_queue("'logdir location' %s '%s'.", STR_IS_NOW_SET_TO,
                         conf->vuurmuur_logdir_location);
             }
         } else if (config_section.fields[i] == LogConfig.nfgrpfld) {
@@ -1810,7 +1862,7 @@ static int edit_logconfig_save(struct vrmr_config *conf)
             } else {
                 conf->nfgrp = (uint16_t)result;
 
-                vrmr_audit("'nfgrp' %s '%u'.", STR_IS_NOW_SET_TO, conf->nfgrp);
+                config_audit_queue("'nfgrp' %s '%u'.", STR_IS_NOW_SET_TO, conf->nfgrp);
             }
         } else if (config_section.fields[i] == LogConfig.logpolicyfld) {
             /* log policy */
@@ -1819,7 +1871,7 @@ static int edit_logconfig_save(struct vrmr_config *conf)
             else
                 conf->log_policy = 0;
 
-            vrmr_audit("'log policy' %s '%s'.", STR_IS_NOW_SET_TO,
+            config_audit_queue("'log policy' %s '%s'.", STR_IS_NOW_SET_TO,
                     conf->log_policy ? STR_YES : STR_NO);
         } else if (config_section.fields[i] == LogConfig.logpolicylimitfld) {
             /* log policy limit */
@@ -1841,14 +1893,14 @@ static int edit_logconfig_save(struct vrmr_config *conf)
             } else {
                 conf->log_policy_limit = (unsigned int)result;
 
-                vrmr_audit("'log policy limit' %s '%u'.", STR_IS_NOW_SET_TO,
+                config_audit_queue("'log policy limit' %s '%u'.", STR_IS_NOW_SET_TO,
                         conf->log_policy_limit);
             }
         } else if (config_section.fields[i] == LogConfig.logblocklistfld) {
             /* log policy */
             conf->log_blocklist =
                     (field_buffer(config_section.fields[i], 0)[0] == 'X');
-            vrmr_audit("'log blocklist' %s '%s'.", STR_IS_NOW_SET_TO,
+            config_audit_queue("'log blocklist' %s '%s'.", STR_IS_NOW_SET_TO,
                     conf->log_blocklist ? STR_YES : STR_NO);
         } else if (config_section.fields[i] == LogConfig.loginvalidfld) {
             /* log policy */
@@ -1857,7 +1909,7 @@ static int edit_logconfig_save(struct vrmr_config *conf)
             else
                 conf->log_invalid = 0;
 
-            vrmr_audit("'log invalid' %s '%s'.", STR_IS_NOW_SET_TO,
+            config_audit_queue("'log invalid' %s '%s'.", STR_IS_NOW_SET_TO,
                     conf->log_invalid ? STR_YES : STR_NO);
         } else if (config_section.fields[i] == LogConfig.lognosynfld) {
             /* log policy */
@@ -1866,7 +1918,7 @@ static int edit_logconfig_save(struct vrmr_config *conf)
             else
                 conf->log_no_syn = 0;
 
-            vrmr_audit("'log New TCP no SYN flag' %s '%s'.", STR_IS_NOW_SET_TO,
+            config_audit_queue("'log New TCP no SYN flag' %s '%s'.", STR_IS_NOW_SET_TO,
                     conf->log_no_syn ? STR_YES : STR_NO);
         } else if (config_section.fields[i] == LogConfig.logprobesfld) {
             /* log policy */
@@ -1875,7 +1927,7 @@ static int edit_logconfig_save(struct vrmr_config *conf)
             else
                 conf->log_probes = 0;
 
-            vrmr_audit("'log SCAN Probes' %s '%s'.", STR_IS_NOW_SET_TO,
+            config_audit_queue("'log SCAN Probes' %s '%s'.", STR_IS_NOW_SET_TO,
                     conf->log_probes ? STR_YES : STR_NO);
         } else if (config_section.fields[i] == LogConfig.logfragfld) {
             /* log policy */
@@ -1884,7 +1936,7 @@ static int edit_logconfig_save(struct vrmr_config *conf)
             else
                 conf->log_frag = 0;
 
-            vrmr_audit("'log fragments' %s '%s'.", STR_IS_NOW_SET_TO,
+            config_audit_queue("'log fragments' %s '%s'.", STR_IS_NOW_SET_TO,
                     conf->log_frag ? STR_YES : STR_NO);
         } else {
             vrmr_fatal("unknown field");
@@ -1896,6 +1948,7 @@ static int edit_logconfig_save(struct vrmr_config *conf)
 
 int edit_logconfig(struct vrmr_config *conf)
 {
+    struct vrmr_config draft = *conf;
     int retval = 0, quit = 0;
     int height, width, startx, starty, max_height, max_width;
     FIELD *cur = NULL, *prev = NULL;
@@ -1960,15 +2013,12 @@ int edit_logconfig(struct vrmr_config *conf)
 
                 case 127:
                 case KEY_BACKSPACE:
-                    form_driver_wrap(config_section.form, REQ_PREV_CHAR);
-                    form_driver_wrap(config_section.form, REQ_DEL_CHAR);
-                    form_driver_wrap(config_section.form, REQ_END_LINE);
+                    if (form_driver_wrap(config_section.form, REQ_PREV_CHAR) == E_OK)
+                        form_driver_wrap(config_section.form, REQ_DEL_CHAR);
                     break;
 
                 case KEY_DC:
-                    form_driver_wrap(config_section.form, REQ_PREV_CHAR);
                     form_driver_wrap(config_section.form, REQ_DEL_CHAR);
-                    form_driver_wrap(config_section.form, REQ_END_LINE);
                     break;
 
                 case KEY_F(12):
@@ -1992,12 +2042,22 @@ int edit_logconfig(struct vrmr_config *conf)
     }
 
     /* write configfile */
-    retval = edit_logconfig_save(conf);
+    retval = edit_logconfig_save(&draft);
     if (retval == 0) {
-        if (vrmr_write_configfile(conf->configfile, conf) < 0) {
-            vrmr_error(-1, VR_ERR, gettext("writing configfile failed."));
-            retval = -1;
+        if (memcmp(&draft, conf, sizeof(draft)) != 0) {
+            if (vrmr_write_configfile(draft.configfile, &draft) < 0) {
+                vrmr_error(-1, VR_ERR, gettext("writing configfile failed."));
+                config_audit_clear();
+                retval = -1;
+            } else {
+                *conf = draft;
+                config_audit_commit();
+            }
+        } else {
+            config_audit_clear();
         }
+    } else {
+        config_audit_clear();
     }
 
     /* cleanup */
@@ -2027,45 +2087,38 @@ static int VrEditConntrackSetup(
 static int VrEditConntrackSave(void *ctx, char *name, char *value)
 {
     struct edit_conntrack_cnf *c = (struct edit_conntrack_cnf *)ctx;
-    int retval = 0;
 
     if (strcmp(name, "S") == 0) {
         bool enabled = (strcmp(value, "X") == 0);
         if (c->invalid_drop != enabled) {
+            c->invalid_drop = enabled;
             c->conf->conntrack_invalid_drop = enabled;
-            vrmr_audit("'drop INVALID packet flag' %s '%s'.", STR_IS_NOW_SET_TO,
+            config_audit_queue("'drop INVALID packet flag' %s '%s'.",
+                    STR_IS_NOW_SET_TO,
                     c->conf->conntrack_invalid_drop ? STR_YES : STR_NO);
-
-            if (vrmr_write_configfile(c->conf->configfile, c->conf) < 0) {
-                vrmr_error(-1, VR_ERR, gettext("writing configfile failed."));
-                retval = -1;
-            }
         }
     } else if (strcmp(name, "A") == 0) {
         bool enabled = (strcmp(value, "X") == 0);
         if (c->accounting != enabled) {
+            c->accounting = enabled;
             c->conf->conntrack_accounting = enabled;
-            vrmr_audit("'accounting' %s '%s'.", STR_IS_NOW_SET_TO,
+            config_audit_queue("'accounting' %s '%s'.", STR_IS_NOW_SET_TO,
                     c->conf->conntrack_accounting ? STR_YES : STR_NO);
-
-            if (vrmr_write_configfile(c->conf->configfile, c->conf) < 0) {
-                vrmr_error(-1, VR_ERR, gettext("writing configfile failed."));
-                retval = -1;
-            }
         }
     }
 
-    return (retval);
+    return (0);
 }
 
-static void VrEditConntrack(struct vrmr_config *conf)
+static int VrEditConntrack(struct vrmr_config *conf)
 {
     struct vrmr_gui_win *win = NULL;
     struct vrmr_gui_form *form = NULL;
-    int ch = 0, result = 0;
+    int ch = 0, result = 0, retval = 0;
+    struct vrmr_config draft = *conf;
     struct edit_conntrack_cnf config;
 
-    vrmr_fatal_if(VrEditConntrackSetup(&config, conf) < 0);
+    vrmr_fatal_if(VrEditConntrackSetup(&config, &draft) < 0);
 
     /* create the window and put it in the middle of the screen */
     win = VrNewWin(11, 51, 0, 0, vccnf.color_win);
@@ -2098,7 +2151,7 @@ static void VrEditConntrack(struct vrmr_config *conf)
 
         /* check OK/Cancel buttons */
         result = VrFormCheckOKCancel(form, ch);
-        if (result == -1 || result == 1) {
+        if (result != 0) {
             break;
         }
 
@@ -2125,11 +2178,25 @@ static void VrEditConntrack(struct vrmr_config *conf)
         }
     }
 
+    if (result == 1 && memcmp(&draft, conf, sizeof(draft)) != 0) {
+        if (vrmr_write_configfile(draft.configfile, &draft) < 0) {
+            vrmr_error(-1, VR_ERR, gettext("writing configfile failed."));
+            config_audit_clear();
+            retval = -1;
+        } else {
+            *conf = draft;
+            config_audit_commit();
+        }
+    } else {
+        config_audit_clear();
+    }
+
     VrFormUnPost(form);
     VrDelForm(form);
     VrDelWin(win);
     update_panels();
     doupdate();
+    return (retval);
 }
 
 static void view_caps_init(int height, int width, int starty, int startx,
@@ -2296,26 +2363,30 @@ static int view_caps(struct vrmr_config *conf)
             gettext("help"), gettext("probe"), gettext("back")};
     int cmd_choices_n = 3;
 
-    /* window dimentions */
-    getmaxyx(stdscr, max_height, max_width);
+    do {
+        reload = 0;
+        quit = 0;
 
-    height = 19;
-    width = 76;
-    startx = (max_width - width) / 2;
-    starty = (max_height - height) / 2;
+        /* window dimentions */
+        getmaxyx(stdscr, max_height, max_width);
 
-    draw_top_menu(top_win, gettext("Capabilities"), key_choices_n, key_choices,
-            cmd_choices_n, cmd_choices);
+        height = 19;
+        width = 76;
+        startx = (max_width - width) / 2;
+        starty = (max_height - height) / 2;
 
-    /* load iptcaps */
-    result = vrmr_load_iptcaps(conf, &iptcap, 0);
+        draw_top_menu(top_win, gettext("Capabilities"), key_choices_n,
+                key_choices, cmd_choices_n, cmd_choices);
+
+        /* load iptcaps */
+        result = vrmr_load_iptcaps(conf, &iptcap, 0);
 #ifdef IPV6_ENABLED
-    result |= vrmr_load_ip6tcaps(conf, &iptcap, 0);
+        result |= vrmr_load_ip6tcaps(conf, &iptcap, 0);
 #endif
-    if (result == -1) {
-        vrmr_error(-1, VR_ERR, gettext("checking capabilities failed."));
-        return (-1);
-    }
+        if (result == -1) {
+            vrmr_error(-1, VR_ERR, gettext("checking capabilities failed."));
+            return (-1);
+        }
 
     vrmr_debug(LOW,
             "iptcap.proc_net_names %d "
@@ -2361,11 +2432,12 @@ static int view_caps(struct vrmr_config *conf)
                     if (result == -1) {
                         vrmr_error(-1, VR_ERR,
                                 gettext("checking capabilities failed."));
-                        return (-1);
+                        retval = -1;
+                    } else {
+                        reload = 1;
                     }
+                    quit = 1;
                 }
-                reload = 1;
-                quit = 1;
                 break;
 
             case KEY_F(12):
@@ -2383,9 +2455,7 @@ static int view_caps(struct vrmr_config *conf)
     destroy_win(config_section.win);
     update_panels();
     doupdate();
-
-    if (reload == 1)
-        return (view_caps(conf));
+    } while (reload == 1);
 
     return (retval);
 }
@@ -2394,7 +2464,7 @@ int config_menu(struct vrmr_config *conf)
 {
     size_t n_choices = 10;
     size_t i = 0;
-    int quit = 0;
+    int quit = 0, menu_ret = 0;
     ITEM **menu_items = NULL;
     MENU *main_menu = NULL;
     WINDOW *mainmenu_win = NULL;
@@ -2490,23 +2560,32 @@ int config_menu(struct vrmr_config *conf)
             hide_panel(conf_panels[0]);
 
             if (strcmp(choice_ptr, VROPT_GENERAL) == 0) {
-                edit_genconfig(conf);
+                if (edit_genconfig(conf) < 0)
+                    menu_ret = -1;
             } else if (strcmp(choice_ptr, VROPT_CONNECTIONS) == 0) {
-                edit_conconfig(conf);
+                if (edit_conconfig(conf) < 0)
+                    menu_ret = -1;
             } else if (strcmp(choice_ptr, VROPT_INTERFACES) == 0) {
-                edit_intconfig(conf);
+                if (edit_intconfig(conf) < 0)
+                    menu_ret = -1;
             } else if (strcmp(choice_ptr, VROPT_SYSPROT) == 0) {
-                edit_sysopt(conf);
+                if (edit_sysopt(conf) < 0)
+                    menu_ret = -1;
             } else if (strcmp(choice_ptr, VROPT_CONNTRACK) == 0) {
-                VrEditConntrack(conf);
+                if (VrEditConntrack(conf) < 0)
+                    menu_ret = -1;
             } else if (strcmp(choice_ptr, VROPT_LOGGING) == 0) {
-                edit_logconfig(conf);
+                if (edit_logconfig(conf) < 0)
+                    menu_ret = -1;
             } else if (strcmp(choice_ptr, VROPT_MODULES) == 0) {
-                edit_modconfig(conf);
+                if (edit_modconfig(conf) < 0)
+                    menu_ret = -1;
             } else if (strcmp(choice_ptr, VROPT_PLUGINS) == 0) {
-                edit_plugconfig(conf);
+                if (edit_plugconfig(conf) < 0)
+                    menu_ret = -1;
             } else if (strcmp(choice_ptr, VROPT_CAPS) == 0) {
-                view_caps(conf);
+                if (view_caps(conf) < 0)
+                    menu_ret = -1;
             } else if (strncmp(choice_ptr, gettext("Back"),
                                StrLen(gettext("Back"))) == 0) {
                 quit = 1;
@@ -2527,5 +2606,5 @@ int config_menu(struct vrmr_config *conf)
     destroy_win(mainmenu_win);
     update_panels();
     doupdate();
-    return (0);
+    return (menu_ret);
 }

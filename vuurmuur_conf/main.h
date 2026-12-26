@@ -105,6 +105,7 @@
 #define CP_WIN_NOTE_REV 22
 
 #define CP_RULE_BAR 23
+#define CP_WIN_REV_YELLOW 24
 
 #ifndef MIN
 #define MIN(x, y) (((x) < (y)) ? (x) : (y))
@@ -276,6 +277,8 @@ int startup_screen(struct vrmr_ctx *, struct vrmr_rules *, struct vrmr_zones *,
 void draw_field_active_mark(const FIELD *cur, const FIELD *prev,
         WINDOW *formwin, FORM *form, chtype ch);
 void copy_field2buf(char *buf, char *fieldbuf, size_t bufsize);
+extern int input_box_cancelled;
+int field_buffer_trimmed(FIELD *field, char *dst, size_t dstlen);
 int protectrule_loaded(struct vrmr_list *, char *, char *, char *);
 void setup_colors(void);
 
@@ -300,7 +303,10 @@ int zones_section(struct vrmr_ctx *, struct vrmr_zones *,
         struct vrmr_regex *);
 int zones_blocklist(struct vrmr_ctx *, struct vrmr_blocklist *,
         struct vrmr_zones *, struct vrmr_regex *);
-int zones_blocklist_add_one(struct vrmr_blocklist *, struct vrmr_zones *);
+int zones_blocklist_add_one(struct vrmr_ctx *, struct vrmr_blocklist *,
+        struct vrmr_zones *);
+int zones_blocklist_reload(struct vrmr_ctx *, struct vrmr_blocklist *,
+        struct vrmr_zones *);
 
 /*
     rules_section
@@ -354,6 +360,10 @@ int edit_genconfig(struct vrmr_config *);
 int edit_logconfig(struct vrmr_config *);
 int config_menu(struct vrmr_config *);
 int edit_sysopt(struct vrmr_config *);
+void config_audit_queue(const char *fmt, ...)
+        __attribute__((format(printf, 1, 2)));
+void config_audit_commit(void);
+void config_audit_clear(void);
 
 /*
     logview section

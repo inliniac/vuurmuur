@@ -142,6 +142,7 @@ static int bandwidth_get_iface(struct vrmr_config *conf, char *device,
     if (fd == -1)
         return (-1);
     close(fd);
+    fd = -1;
 
     /* setup the list */
     vrmr_list_setup(list, free);
@@ -168,7 +169,8 @@ static int bandwidth_get_iface(struct vrmr_config *conf, char *device,
                 conf, vccnf.iptrafvol_location, args, outputs);
     }
     if (result != 0) {
-        return (-1);
+        retval = -1;
+        goto end;
     }
 
     /* open the file for reading */
@@ -176,7 +178,8 @@ static int bandwidth_get_iface(struct vrmr_config *conf, char *device,
     if (fd < 0) {
         vrmr_error(-1, VR_ERR, gettext("opening '%s' failed: %s"), tmpfile,
                 strerror(errno));
-        return (-1);
+        retval = -1;
+        goto end;
     }
 
     while (done == FALSE) {
@@ -329,7 +332,8 @@ static int bandwidth_get_iface(struct vrmr_config *conf, char *device,
     }
 end:
     /* close the file again */
-    (void)close(fd);
+    if (fd >= 0)
+        (void)close(fd);
 
     /* remove the file */
     if (unlink(tmpfile) == -1) {
