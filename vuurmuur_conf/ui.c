@@ -582,11 +582,8 @@ int ui_app_run(struct ui_app *app)
             continue;
         }
         if (app->too_small) {
-            if (ch == ERR)
-                continue;
-            if (ch == 'q' || ch == 'Q' || ch == 27 || ch == KEY_F(10)) {
-                ui_app_quit(app, 0);
-            }
+            /* Keep the view/modal stack and all state alive until the
+             * terminal grows back to at least the supported minimum. */
             continue;
         }
         if (ch == ERR) {
@@ -726,10 +723,8 @@ int ui_app_modal_run(struct ui_app *app, struct ui_view *dialog)
             continue;
         }
         if (app->too_small) {
-            if (ch == ERR)
-                continue;
-            if (ch == 'q' || ch == 'Q' || ch == 27 || ch == KEY_F(10))
-                ui_app_quit(app, 0);
+            /* Ignore input while the overlay is shown; a modal must not
+             * quit the whole application from behind the overlay. */
             continue;
         }
         if (ch == ERR) {

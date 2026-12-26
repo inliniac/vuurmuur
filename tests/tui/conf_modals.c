@@ -65,6 +65,14 @@ static void test_main_modals(const char *tests_dir, const char *bin, int update)
             tui_session_resize(&s, 24, 79), 0);
     (void)tui_session_expect(
             &s, "Terminal too small", "help shows too-small overlay");
+    tui_session_send(&s, TUI_F10);
+    tui_session_quiet(&s);
+    (void)tui_session_expect(&s, "Terminal too small",
+            "help ignores F10 during too-small overlay");
+    tui_session_send(&s, "q");
+    tui_session_quiet(&s);
+    (void)tui_session_expect(&s, "Terminal too small",
+            "help ignores q during too-small overlay");
     (void)tap_int_eq("help grow back to 80x24",
             tui_session_resize(&s, 24, 80), 0);
     (void)tui_session_expect(
