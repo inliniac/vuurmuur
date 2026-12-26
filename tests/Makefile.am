@@ -16,6 +16,14 @@ unit_rules_options_SOURCES = lib/tap.c lib/tap.h lib/vrmr_test.c lib/vrmr_test.h
 	unit/rules_options.c
 unit_rules_options_LDADD = $(LIBVUURMUUR_LDADD)
 
+# only literal firewall/firewall(any) are the pseudo-zone; a host named
+# firewall2.home.lan validates, resolves and checks ACTIVE normally
+unit_firewall_name_SOURCES = unit/firewall_name.c lib/tap.c lib/tap.h \
+	lib/vrmr_test.c lib/vrmr_test.h
+unit_firewall_name_LDADD = $(LIBVUURMUUR_LDADD)
+
+check_PROGRAMS += unit/firewall-name
+
 unit_ifstats_SOURCES = unit/ifstats.c lib/tap.c lib/tap.h lib/vrmr_test.c \
 	lib/vrmr_test.h lib/sandbox.c lib/sandbox.h
 unit_ifstats_LDADD = $(top_builddir)/vuurmuur/libvuurmuur_engine.la \
@@ -156,11 +164,11 @@ AM_TESTS_ENVIRONMENT = abs_srcdir="$(abs_srcdir)"; export abs_srcdir; \
 	VUURMUUR_SCRIPT_BIN="$(abs_top_builddir)/vuurmuur_script/vuurmuur_script"; export VUURMUUR_SCRIPT_BIN; \
 	UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1"; export UBSAN_OPTIONS;
 
-TESTS = unit/rules-parse unit/rules-options unit/lineread unit/ifstats \
-	unit/markers unit/exec-status unit/configfile unit/env unit/max-permission \
-	unit/port-range unit/devicename unit/ipaddr unit/range-strcpy \
-	unit/blocklist-read unit/proc unit/logrecord unit/lognames unit/linkedlist \
-	unit/conntrack \
+TESTS = unit/rules-parse unit/rules-options unit/firewall-name unit/lineread \
+	unit/ifstats unit/markers unit/exec-status unit/configfile unit/env \
+	unit/max-permission unit/port-range unit/devicename unit/ipaddr \
+	unit/range-strcpy unit/blocklist-read unit/proc unit/logrecord \
+	unit/lognames unit/linkedlist unit/conntrack \
 	tui/conf-smoke tui/conf-windows script/script-cli \
 	gen/ruleset.sh gen/help-coverage.sh
 

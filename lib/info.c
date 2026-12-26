@@ -470,9 +470,9 @@ int vrmr_check_active(struct vrmr_ctx *vctx, char *name, int type)
 
     vrmr_debug(MEDIUM, "type: %d, name = '%s'.", type, name);
 
-    /* fw active */
+    /* fw active: only the literal pseudo-zone names are the firewall */
     if (strcasecmp(name, "firewall") == 0 ||
-            strncasecmp(name, "firewall", 8) == 0) {
+            strcasecmp(name, "firewall(any)") == 0) {
         vrmr_debug(MEDIUM, "'firewall' is always active.");
         return (1);
     }

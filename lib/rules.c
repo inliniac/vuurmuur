@@ -26,6 +26,14 @@
 #include "vrmr_exec_priv.h"
 #include <ctype.h>
 
+/* Only the literal pseudo-zone names refer to the firewall itself. Any other
+ * name, such as firewall2.home.lan, is an ordinary object. */
+static int is_firewall_pseudo_zone(const char *name)
+{
+    return strcasecmp(name, "firewall") == 0 ||
+           strcasecmp(name, "firewall(any)") == 0;
+}
+
 /* - determine_action -
  * In this function we translate the 'accept' or 'drop' from the 'rules.conf'
  * file to the values that iptables understands, like 'ACCEPT, DROP, REJECT'.
@@ -242,7 +250,7 @@ int vrmr_rules_analyze_rule(struct vrmr_rule *rule_ptr,
         /*
             get 'from' if not firewall
         */
-        if (strncasecmp(rule_ptr->from, "firewall", 8) == 0) {
+        if (is_firewall_pseudo_zone(rule_ptr->from)) {
             /* we get the data later */
             create->from_firewall = TRUE;
 
@@ -261,7 +269,7 @@ int vrmr_rules_analyze_rule(struct vrmr_rule *rule_ptr,
         }
 
         /* normal network */
-        if (strncasecmp(rule_ptr->to, "firewall", 8) == 0) {
+        if (is_firewall_pseudo_zone(rule_ptr->to)) {
             /* first check if we don't have two firewalls */
             if (create->from_firewall == TRUE) {
                 vrmr_error(-1, "Error",
@@ -1019,7 +1027,7 @@ int vrmr_rules_parse_line(
                 return (-1);
             }
 
-            if (strncasecmp(rule_ptr->from, "firewall", 8) != 0) {
+            if (!is_firewall_pseudo_zone(rule_ptr->from)) {
                 /*
                     now validate the from-zone
                 */
@@ -1076,7 +1084,7 @@ int vrmr_rules_parse_line(
                 return (-1);
             }
 
-            if (strncasecmp(rule_ptr->to, "firewall", 8) != 0) {
+            if (!is_firewall_pseudo_zone(rule_ptr->to)) {
                 /*
                     now validate the to-zone
                 */
@@ -3002,17 +3010,17 @@ int vrmr_rules_determine_ruletype(struct vrmr_rule *rule_ptr)
     assert(rule_ptr);
 
     /* output: when source is firewall */
-    if (strncasecmp(rule_ptr->from, "firewall", 8) == 0) {
+    if (is_firewall_pseudo_zone(rule_ptr->from)) {
         ruletype = VRMR_RT_OUTPUT;
     }
     /* input: when dest is firewall, or when dest is broadcast
      * When src is firewall and dest broadcast it's output. */
-    else if (strncasecmp(rule_ptr->to, "firewall", 8) == 0) {
+    else if (is_firewall_pseudo_zone(rule_ptr->to)) {
         ruletype = VRMR_RT_INPUT;
     }
     /* forward */
-    else if ((strncasecmp(rule_ptr->to, "firewall", 8) != 0) &&
-             (strncasecmp(rule_ptr->from, "firewall", 8) != 0)) {
+    else if (!is_firewall_pseudo_zone(rule_ptr->to) &&
+             !is_firewall_pseudo_zone(rule_ptr->from)) {
         ruletype = VRMR_RT_FORWARD;
     } else {
         vrmr_error(
