@@ -1334,6 +1334,15 @@ int vrmr_init_config(struct vrmr_config *cnf)
     return (retval);
 }
 
+/* Test-only opt-in for the binaries' non-root gate. Kept in one place so
+ * vuurmuur and vuurmuur_script cannot disagree on what counts as enabled. */
+int vrmr_allow_unprivileged(void)
+{
+    const char *e = getenv("VUURMUUR_ALLOW_NONROOT");
+
+    return e != NULL && strcmp(e, "1") == 0;
+}
+
 static int vrmr_pre_init_config(struct vrmr_config *cnf)
 {
     assert(cnf);
@@ -1435,6 +1444,22 @@ static int vrmr_pre_init_config(struct vrmr_config *cnf)
                     "ignoring unknown VUURMUUR_TRUSTED_UID='%s' (expected "
                     "auto)",
                     trusted_uid_loc);
+        }
+    }
+
+    /* test-only: allow the tier 2 harness to run the real binaries as a
+     * normal user; any value other than "1" is ignored */
+    const char *allow_nonroot_loc = getenv("VUURMUUR_ALLOW_NONROOT");
+
+    if (allow_nonroot_loc != NULL) {
+        if (vrmr_allow_unprivileged()) {
+            vrmr_warning("Warning",
+                    "unprivileged operation allowed by "
+                    "VUURMUUR_ALLOW_NONROOT=1");
+        } else {
+            vrmr_warning("Warning",
+                    "ignoring unknown VUURMUUR_ALLOW_NONROOT='%s' (expected 1)",
+                    allow_nonroot_loc);
         }
     }
 

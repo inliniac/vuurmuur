@@ -164,6 +164,7 @@ int main(void)
     unsetenv("VUURMUUR_RUNDIR");
     unsetenv("VUURMUUR_TEST_USERNAME");
     unsetenv("VUURMUUR_CONNTRACK_FIXTURE");
+    unsetenv("VUURMUUR_ALLOW_NONROOT");
 
     /* default: compiled-in datadir, root-owned files only */
     memset(&ctx, 0, sizeof(ctx));
@@ -175,7 +176,32 @@ int main(void)
             vrmr_trusted_owner_ok(0, 0), 1);
     (void)tap_int_eq("env: defaults emit no override warnings",
             warn_has("VUURMUUR_"), 0);
+    (void)tap_int_eq("env: unprivileged opt-in is off by default",
+            vrmr_allow_unprivileged(), 0);
     vrmr_deinit(&ctx);
+
+    /* VUURMUUR_ALLOW_NONROOT=1 allows the non-root gate and warns */
+    setenv("VUURMUUR_ALLOW_NONROOT", "1", 1);
+    memset(&ctx, 0, sizeof(ctx));
+    r = init_ctx_quiet(&ctx);
+    (void)tap_int_eq("env: VUURMUUR_ALLOW_NONROOT=1 init succeeds", r, 0);
+    (void)tap_int_eq("env: VUURMUUR_ALLOW_NONROOT=1 enables the opt-in",
+            vrmr_allow_unprivileged(), 1);
+    (void)tap_int_eq("env: VUURMUUR_ALLOW_NONROOT=1 warns",
+            warn_has("VUURMUUR_ALLOW_NONROOT=1"), 1);
+    vrmr_deinit(&ctx);
+
+    /* any other value is ignored, leaving the gate closed */
+    setenv("VUURMUUR_ALLOW_NONROOT", "yes", 1);
+    memset(&ctx, 0, sizeof(ctx));
+    r = init_ctx_quiet(&ctx);
+    (void)tap_int_eq("env: unknown allow-nonroot value still inits", r, 0);
+    (void)tap_int_eq("env: unknown allow-nonroot value keeps opt-in off",
+            vrmr_allow_unprivileged(), 0);
+    (void)tap_int_eq("env: unknown allow-nonroot value warns",
+            warn_has("ignoring unknown VUURMUUR_ALLOW_NONROOT='yes'"), 1);
+    vrmr_deinit(&ctx);
+    unsetenv("VUURMUUR_ALLOW_NONROOT");
 
     /* VUURMUUR_DATADIR */
     if (snprintf(override, sizeof(override), "%s/vuurmuur-tui-data-XXXXXX",

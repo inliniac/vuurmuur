@@ -92,9 +92,10 @@ int main(int argc, char *argv[])
 
     vr_script.overwrite = TRUE;
 
-    /*  exit if the user is not root. */
+    /*  exit if the user is not root, unless the test harness opted in. */
     vrmr_user_get_info(&user_data);
-    if (user_data.user > 0 || user_data.group > 0) {
+    if ((user_data.user > 0 || user_data.group > 0) &&
+            !vrmr_allow_unprivileged()) {
         fprintf(stdout, "Error: you are not root! Exitting.\n");
         exit(VRS_ERR_COMMANDLINE);
     }

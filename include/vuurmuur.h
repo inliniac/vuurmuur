@@ -1790,6 +1790,7 @@ int vrmr_check_ip6tablesrestore_command(struct vrmr_config *, char *, char);
 int vrmr_check_tc_command(struct vrmr_config *, char *, char);
 int vrmr_init_config(struct vrmr_config *cnf);
 int vrmr_reload_config(struct vrmr_config *);
+int vrmr_allow_unprivileged(void);
 int vrmr_ask_configfile(const struct vrmr_config *, char *question,
         char *answer_ptr, char *file_location, size_t size);
 int vrmr_write_configfile(char *file_location, struct vrmr_config *cfg);
