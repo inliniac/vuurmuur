@@ -96,6 +96,11 @@ int vrmr_trusted_owner_ok(uid_t uid, gid_t gid)
     return uid == trusted_uid && gid == trusted_gid;
 }
 
+int vrmr_shmid_owner_ok(uid_t uid, uid_t cuid, uid_t euid)
+{
+    return uid == euid && cuid == euid;
+}
+
 void vrmr_set_iface_probe_config(int use_config)
 {
     iface_probe_config = use_config;
@@ -888,7 +893,8 @@ static bool sanitize_pid_string(char *s)
  * segment has to exist, belong to the invoking user and be large enough for
  * the shared table; a pidfile in a redirected rundir must not let a
  * privileged process write into an arbitrary segment. */
-static int validate_shmid(const char *shm_c, const char *pidfile, int *shmid)
+static int validate_shmid(
+        const char *shm_c, pid_t pid, const char *pidfile, int *shmid)
 {
     char *endptr = NULL;
     long value = 0;
@@ -906,11 +912,18 @@ static int validate_shmid(const char *shm_c, const char *pidfile, int *shmid)
                 pidfile, strerror(errno));
         return (-1);
     }
-    if (ds.shm_perm.uid != geteuid()) {
+    if (!vrmr_shmid_owner_ok(ds.shm_perm.uid, ds.shm_perm.cuid, geteuid())) {
         vrmr_error(-1, "Error",
-                "shmid %ld in '%s' is owned by uid %u, expected %u", value,
-                pidfile, (unsigned int)ds.shm_perm.uid,
-                (unsigned int)geteuid());
+                "shmid %ld in '%s' is owned by uid %u (creator %u), expected "
+                "%u",
+                value, pidfile, (unsigned int)ds.shm_perm.uid,
+                (unsigned int)ds.shm_perm.cuid, (unsigned int)geteuid());
+        return (-1);
+    }
+    if (ds.shm_cpid != pid) {
+        vrmr_error(-1, "Error",
+                "shmid %ld in '%s' was created by pid %ld, expected %ld",
+                value, pidfile, (long)ds.shm_cpid, (long)pid);
         return (-1);
     }
     if (ds.shm_segsz < sizeof(struct vrmr_shm_table)) {
@@ -983,7 +996,7 @@ pid_t get_vuurmuur_pid(char *vuurmuur_pidfile_location, int *shmid)
         }
         pid = (pid_t)r;
 
-        if (validate_shmid(shm_c, pidfile, &parsed_shmid) < 0) {
+        if (validate_shmid(shm_c, pid, pidfile, &parsed_shmid) < 0) {
             (void)fclose(fp);
             return (-1);
         }

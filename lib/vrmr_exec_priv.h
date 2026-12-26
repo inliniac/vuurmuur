@@ -62,6 +62,10 @@ void vrmr_set_trusted_owner(uid_t uid, gid_t gid);
 /* True when uid:gid is the trusted owner set above. */
 int vrmr_trusted_owner_ok(uid_t uid, gid_t gid);
 
+/* SysV shm ownership check: both mutable uid and immutable creator uid have
+ * to match the caller. Exposed for the harness to test synthetic fields. */
+int vrmr_shmid_owner_ok(uid_t uid, uid_t cuid, uid_t euid);
+
 /* Interface state normally comes from the kernel. Set to non-zero to take the
  * configured address as the actual one, which is what a fixture needs. */
 void vrmr_set_iface_probe_config(int use_config);

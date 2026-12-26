@@ -298,6 +298,13 @@ int main(void)
                     warn_has("VUURMUUR_RUNDIR") && warn_has(run_dir), 1);
             vrmr_deinit(&ctx);
 
+            (void)tap_int_eq("env: shmid owner accepts matching uid/cuid",
+                    vrmr_shmid_owner_ok(1000, 1000, 1000), 1);
+            (void)tap_int_eq("env: shmid owner rejects mutable uid spoof",
+                    vrmr_shmid_owner_ok(0, 1000, 1000), 0);
+            (void)tap_int_eq("env: shmid owner rejects other creator uid",
+                    vrmr_shmid_owner_ok(1000, 0, 1000), 0);
+
             seg = create_shm(sizeof(struct vrmr_shm_table));
             tiny = create_shm(1);
             if (seg > 0) {
@@ -310,6 +317,51 @@ int main(void)
                             pid == getpid(), 1);
                     (void)tap_int_eq("env: valid shmid is returned", shmid,
                             seg);
+
+                    /* the pid token has to match the segment creator */
+                    (void)snprintf(line, sizeof(line), "%ld %d\n",
+                            (long)(getpid() == 1 ? 2 : 1), seg);
+                    (void)write_pidfile(pid_path, line);
+                    shmid = 0;
+                    pid = get_pid_quiet("/var/run/vuurmuur.pid", &shmid);
+                    (void)tap_int_eq("env: pid/shm creator mismatch rejected",
+                            pid, -1);
+                    (void)tap_int_eq("env: pid/shm mismatch reported",
+                            warn_has("created by pid") && shmid <= 0, 1);
+                }
+
+                /* creator can spoof the mutable uid via IPC_SET; the
+                 * immutable cuid must still reject the segment */
+                {
+                    int spoof = create_shm(sizeof(struct vrmr_shm_table));
+                    if (spoof > 0) {
+                        struct shmid_ds ds;
+                        int set_ok = 0;
+                        if (shmctl(spoof, IPC_STAT, &ds) == 0) {
+                            ds.shm_perm.uid = (geteuid() == 0) ? 1 : 0;
+                            if (shmctl(spoof, IPC_SET, &ds) == 0)
+                                set_ok = 1;
+                        }
+                        if (set_ok) {
+                            (void)snprintf(line, sizeof(line), "%ld %d\n",
+                                    (long)getpid(), spoof);
+                            (void)write_pidfile(pid_path, line);
+                            shmid = 0;
+                            pid = get_pid_quiet(
+                                    "/var/run/vuurmuur.pid", &shmid);
+                            (void)tap_int_eq(
+                                    "env: IPC_SET uid spoof rejected", pid,
+                                    -1);
+                            (void)tap_int_eq(
+                                    "env: spoofed owner reported",
+                                    warn_has("owned by uid") && shmid <= 0, 1);
+                        } else {
+                            tap_note("IPC_SET spoof not permitted; skipped");
+                        }
+                        (void)shmctl(spoof, IPC_RMID, NULL);
+                    } else {
+                        tap_note("SysV shm unavailable; skipping spoof case");
+                    }
                 }
             } else {
                 tap_note("SysV shm unavailable; skipping valid shmid case");
