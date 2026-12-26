@@ -202,6 +202,17 @@ jobs:
               -format=lcov --ignore-filename-regex="$IGN" --skip-branches \
               2>/dev/null || true
           done > coverage.lcov
+          # The TUI and script tests drive the real binaries, which link lib
+          # objects the unit/gen binaries do not pull in (iptcap, textdir_tell,
+          # etc.). Export their profiles too, but ignore their own source trees
+          # so the denominator stays the library/test scope.
+          for b in vuurmuur_conf/vuurmuur_conf vuurmuur_script/vuurmuur_script; do
+            [ -x "$b" ] || continue
+            llvm-cov-22 export "$b" -instr-profile=/tmp/vm.profdata \
+              -format=lcov \
+              --ignore-filename-regex="$IGN|/vuurmuur_conf/|/vuurmuur_script/" \
+              --skip-branches 2>/dev/null || true
+          done >> coverage.lcov
       # an empty export must not read as green; the total is max-merged
       # over the duplicate SF sections (covered if any export hit the line)
       - run: |
