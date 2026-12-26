@@ -1988,12 +1988,12 @@ static int edit_service(
         pos_form_cursor(sersec_ctx.edit_service.form);
         cur = current_field(sersec_ctx.edit_service.form);
 
-        draw_top_menu(top_win, gettext("Edit Service"), key_choices_n,
-                key_choices, cmd_choices_n, cmd_choices);
-
         wrefresh(sersec_ctx.edit_service.win);
         update_panels();
         doupdate();
+
+        draw_top_menu(top_win, gettext("Edit Service"), key_choices_n,
+                key_choices, cmd_choices_n, cmd_choices);
 
         while (quit == 0) {
             int ch = wgetch(sersec_ctx.edit_service.win);
