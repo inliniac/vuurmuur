@@ -1064,14 +1064,14 @@ int vrmr_rem_iface_from_zonelist(struct vrmr_list *zonelist)
 int vrmr_get_iface_stats(const char *iface_name, uint32_t *recv_bytes,
         uint32_t *recv_packets, uint32_t *trans_bytes, uint32_t *trans_packets)
 {
-    char proc_net_dev[] = "/proc/net/dev";
+    char proc_net_dev[PATH_MAX] = "";
     char line[256] = "",
 
          /*
              NOTE: if you change the length of the interface, also change it in
              sscanf!!!!
          */
-            interface[64] = "";
+            interface[64] = "", device[64] = "";
 
     int found = 0; /* indicates that the interface was found */
 
@@ -1098,6 +1098,8 @@ int vrmr_get_iface_stats(const char *iface_name, uint32_t *recv_bytes,
     if (trans_packets != NULL)
         *trans_packets = 0;
 
+    vrmr_proc_resolve("/proc/net/dev", proc_net_dev, sizeof(proc_net_dev));
+
     /* open the proc entry */
     if (!(fp = fopen(proc_net_dev, "r"))) {
         vrmr_error(-1, "Internal Error", "unable to open '%s': %s",
@@ -1107,6 +1109,9 @@ int vrmr_get_iface_stats(const char *iface_name, uint32_t *recv_bytes,
 
     /* loop trough the file */
     while (fgets(line, (int)sizeof(line), fp) != NULL) {
+        size_t iface_len;
+        char *colon;
+
         if (strlen(line) == 0 || line[0] == '\n')
             continue;
 
@@ -1116,9 +1121,24 @@ int vrmr_get_iface_stats(const char *iface_name, uint32_t *recv_bytes,
             notice that with eth0 there is no space between the semicolon and
            the number. Thats where we test for.
         */
-        sscanf(line, "%63s", interface);
+        if (sscanf(line, "%63s", interface) != 1)
+            continue;
 
-        if (strncmp(interface, iface_name, strlen(iface_name)) == 0) {
+        /* The device token is 'name:' or, in the old glued format,
+         * 'name:bytes'. Compare the name itself, not a prefix of the token:
+         * eth1 must not match eth10:. */
+        iface_len = strlen(interface);
+        if (iface_len > 0 && interface[iface_len - 1] == ':') {
+            iface_len--;
+        } else if ((colon = strchr(interface, ':')) != NULL) {
+            iface_len = (size_t)(colon - interface);
+        }
+        if (iface_len >= sizeof(device))
+            iface_len = sizeof(device) - 1;
+        memcpy(device, interface, iface_len);
+        device[iface_len] = '\0';
+
+        if (strcmp(device, iface_name) == 0) {
             found = 1;
 
             /* if only want to know if the device is up break out now */
@@ -1178,6 +1198,10 @@ int vrmr_get_iface_stats(const char *iface_name, uint32_t *recv_bytes,
                 *recv_packets = recv.packets;
             if (trans_packets != NULL)
                 *trans_packets = trans.packets;
+
+            /* device names are unique in /proc/net/dev; stop at the exact
+             * match so a later line cannot overwrite the counters */
+            break;
         }
     }
 

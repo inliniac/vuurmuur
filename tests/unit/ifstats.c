@@ -1,6 +1,7 @@
 /*
  * vuurmuur - linux firewall management tool
  *
+ * vrmr_get_iface_stats() must match a /proc/net/dev device name exactly, and
  * vrmr_get_iface_stats_from_ipt(): the counters of the first rules in a chain
  * must be readable, and a listing that cannot be anchored must not read as
  * zero traffic.
@@ -11,16 +12,20 @@
 #include "config.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
 #include <inttypes.h>
 #include <limits.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include "vuurmuur.h"
 
 #include "../lib/tap.h"
 #include "../lib/vrmr_test.h"
 #include "../lib/sandbox.h"
+#include "../lib/vrmr_exec_priv.h"
 
 /* printf-style wrapper over tap_ok, as in the generation driver */
 static void t_ok(int cond, const char *fmt, ...)
@@ -52,6 +57,188 @@ static const char *fixtures_root(char *buf, size_t size)
     (void)snprintf(buf, size, "%s/unit/fixtures", src != NULL ? src : ".");
 
     return buf;
+}
+
+#define NETDEV_HEADER \
+    "Inter-|   Receive                                                |  Transmit\n" \
+    " face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed\n"
+
+struct netdev_fixture {
+    char root[PATH_MAX];
+    char net[PATH_MAX];
+    char dev[PATH_MAX];
+};
+
+static void netdev_fixture_cleanup(struct netdev_fixture *fx)
+{
+    vrmr_set_proc_prefix(NULL);
+
+    if (fx->dev[0] != '\0')
+        (void)unlink(fx->dev);
+    if (fx->net[0] != '\0')
+        (void)rmdir(fx->net);
+    if (fx->root[0] != '\0')
+        (void)rmdir(fx->root);
+
+    memset(fx, 0, sizeof(*fx));
+}
+
+static int netdev_fixture_setup(
+        struct netdev_fixture *fx, const char *content)
+{
+    const char *tmp = getenv("TMPDIR");
+    FILE *fp;
+    int n, write_failed;
+
+    memset(fx, 0, sizeof(*fx));
+    if (tmp == NULL)
+        tmp = "/tmp";
+
+    n = snprintf(fx->root, sizeof(fx->root), "%s/vuurmuur-ifstats-XXXXXX", tmp);
+    if (n < 0 || (size_t)n >= sizeof(fx->root) || mkdtemp(fx->root) == NULL) {
+        fx->root[0] = '\0';
+        return -1;
+    }
+
+    n = snprintf(fx->net, sizeof(fx->net), "%s/net", fx->root);
+    if (n < 0 || (size_t)n >= sizeof(fx->net) || mkdir(fx->net, 0700) != 0) {
+        fx->net[0] = '\0';
+        netdev_fixture_cleanup(fx);
+        return -1;
+    }
+
+    n = snprintf(fx->dev, sizeof(fx->dev), "%s/dev", fx->net);
+    if (n < 0 || (size_t)n >= sizeof(fx->dev) ||
+            (fp = fopen(fx->dev, "w")) == NULL) {
+        fx->dev[0] = '\0';
+        netdev_fixture_cleanup(fx);
+        return -1;
+    }
+
+    write_failed = fputs(content, fp) == EOF;
+    if (fclose(fp) != 0)
+        write_failed = 1;
+    if (write_failed) {
+        netdev_fixture_cleanup(fx);
+        return -1;
+    }
+
+    vrmr_set_proc_prefix(fx->root);
+    return 0;
+}
+
+struct iface_stats {
+    const char *name;
+    uint32_t recv_bytes;
+    uint32_t recv_packets;
+    uint32_t trans_bytes;
+    uint32_t trans_packets;
+};
+
+static const char netdev_prefix_shared[] = NETDEV_HEADER
+        "    lo: 1000 10 0 0 0 0 0 0 2000 20 0 0 0 0 0 0\n"
+        "  eth0: 555 55 0 0 0 0 0 0 666 66 0 0 0 0 0 0\n"
+        "  eth0.100: 777 77 0 0 0 0 0 0 888 88 0 0 0 0 0 0\n"
+        "  eth1: 111 11 0 0 0 0 0 0 222 22 0 0 0 0 0 0\n"
+        "  eth10: 333 33 0 0 0 0 0 0 444 44 0 0 0 0 0 0\n";
+
+static void test_proc_dev_prefix_stats(void)
+{
+    static const struct iface_stats cases[] = {
+        {"eth0", 555, 55, 666, 66},
+        {"eth0.100", 777, 77, 888, 88},
+        {"eth1", 111, 11, 222, 22},
+        {"eth10", 333, 33, 444, 44},
+    };
+    struct netdev_fixture fx;
+    size_t i;
+
+    if (netdev_fixture_setup(&fx, netdev_prefix_shared) != 0) {
+        t_ok(0, "/proc/net/dev fixture setup failed");
+        return;
+    }
+
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        uint32_t rx = 0, rxp = 0, tx = 0, txp = 0;
+        int r = vrmr_get_iface_stats(cases[i].name, &rx, &rxp, &tx, &txp);
+
+        t_ok(r == 0 && rx == cases[i].recv_bytes &&
+                rxp == cases[i].recv_packets &&
+                tx == cases[i].trans_bytes &&
+                txp == cases[i].trans_packets,
+                "%s: own counters (r=%d rx=%" PRIu32 "/%" PRIu32
+                " tx=%" PRIu32 "/%" PRIu32 ", want %" PRIu32 "/%" PRIu32
+                " %" PRIu32 "/%" PRIu32 ")",
+                cases[i].name, r, rx, rxp, tx, txp, cases[i].recv_bytes,
+                cases[i].recv_packets, cases[i].trans_bytes,
+                cases[i].trans_packets);
+
+        r = vrmr_get_iface_stats(cases[i].name, NULL, NULL, NULL, NULL);
+        t_ok(r == 0, "%s: probe sees it present (r=%d)", cases[i].name, r);
+    }
+
+    netdev_fixture_cleanup(&fx);
+}
+
+static void test_proc_dev_probe_absent(void)
+{
+    static const char netdev_longer_only[] = NETDEV_HEADER
+            "    lo: 1000 10 0 0 0 0 0 0 2000 20 0 0 0 0 0 0\n"
+            "  eth0.100: 777 77 0 0 0 0 0 0 888 88 0 0 0 0 0 0\n"
+            "  eth10: 333 33 0 0 0 0 0 0 444 44 0 0 0 0 0 0\n";
+    struct netdev_fixture fx;
+    uint32_t rx = 99, rxp = 99, tx = 99, txp = 99;
+    int r;
+
+    if (netdev_fixture_setup(&fx, netdev_longer_only) != 0) {
+        t_ok(0, "/proc/net/dev probe fixture setup failed");
+        return;
+    }
+
+    /* eth10 and eth0.100 share a prefix with the absent devices: neither the
+     * probe nor the counter lookup may fall back to the longer name */
+    r = vrmr_get_iface_stats("eth1", NULL, NULL, NULL, NULL);
+    t_ok(r == 1, "eth1: probe does not match eth10 (r=%d)", r);
+    r = vrmr_get_iface_stats("eth0", NULL, NULL, NULL, NULL);
+    t_ok(r == 1, "eth0: probe does not match eth0.100 (r=%d)", r);
+
+    r = vrmr_get_iface_stats("eth1", &rx, &rxp, &tx, &txp);
+    t_ok(r == 1 && rx == 0 && rxp == 0 && tx == 0 && txp == 0,
+            "eth1: absent counters report not-found, not eth10's "
+            "(r=%d rx=%" PRIu32 " tx=%" PRIu32 ")",
+            r, rx, tx);
+
+    r = vrmr_get_iface_stats("eth10", NULL, NULL, NULL, NULL);
+    t_ok(r == 0, "eth10: probe sees its own line (r=%d)", r);
+    r = vrmr_get_iface_stats("eth0.100", NULL, NULL, NULL, NULL);
+    t_ok(r == 0, "eth0.100: probe sees its own line (r=%d)", r);
+
+    netdev_fixture_cleanup(&fx);
+}
+
+static void test_proc_dev_legacy_line(void)
+{
+    static const char netdev_legacy[] = NETDEV_HEADER
+            "eth2:999 99 0 0 0 0 0 0 1000 10 0 0 0 0 0 0\n"
+            "  eth20: 333 33 0 0 0 0 0 0 444 44 0 0 0 0 0 0\n";
+    struct netdev_fixture fx;
+    uint32_t rx = 0, rxp = 0, tx = 0, txp = 0;
+    int r;
+
+    if (netdev_fixture_setup(&fx, netdev_legacy) != 0) {
+        t_ok(0, "/proc/net/dev legacy fixture setup failed");
+        return;
+    }
+
+    /* the old format glues the byte count to the colon; the device name is
+     * still everything before the first colon */
+    r = vrmr_get_iface_stats("eth2", &rx, &rxp, &tx, &txp);
+    t_ok(r == 0 && rx == 999 && rxp == 99 && tx == 1000 && txp == 10,
+            "eth2: legacy line counters (r=%d rx=%" PRIu32 "/%" PRIu32
+            " tx=%" PRIu32 "/%" PRIu32 ")",
+            r, rx, rxp, tx, txp);
+
+    netdev_fixture_cleanup(&fx);
 }
 
 static void test_forward_counters(void)
@@ -117,6 +304,9 @@ int main(void)
         return 1;
     }
 
+    test_proc_dev_prefix_stats();
+    test_proc_dev_probe_absent();
+    test_proc_dev_legacy_line();
     test_forward_counters();
     test_headerless_listing();
 
