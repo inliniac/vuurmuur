@@ -884,6 +884,45 @@ static bool sanitize_pid_string(char *s)
     return true;
 }
 
+/* Validate the shmid from a pidfile before a caller may shmat() it. The
+ * segment has to exist, belong to the invoking user and be large enough for
+ * the shared table; a pidfile in a redirected rundir must not let a
+ * privileged process write into an arbitrary segment. */
+static int validate_shmid(const char *shm_c, const char *pidfile, int *shmid)
+{
+    char *endptr = NULL;
+    long value = 0;
+    struct shmid_ds ds;
+
+    errno = 0;
+    value = strtol(shm_c, &endptr, 10);
+    if (errno == ERANGE || endptr == shm_c || endptr == NULL ||
+            *endptr != '\0' || value <= 0 || value > INT_MAX) {
+        vrmr_error(-1, "Error", "shmid string '%s' in '%s'", shm_c, pidfile);
+        return (-1);
+    }
+    if (shmctl((int)value, IPC_STAT, &ds) != 0) {
+        vrmr_error(-1, "Error", "cannot access shmid %ld in '%s': %s", value,
+                pidfile, strerror(errno));
+        return (-1);
+    }
+    if (ds.shm_perm.uid != geteuid()) {
+        vrmr_error(-1, "Error",
+                "shmid %ld in '%s' is owned by uid %u, expected %u", value,
+                pidfile, (unsigned int)ds.shm_perm.uid,
+                (unsigned int)geteuid());
+        return (-1);
+    }
+    if (ds.shm_segsz < sizeof(struct vrmr_shm_table)) {
+        vrmr_error(-1, "Error",
+                "shmid %ld in '%s' is too small (%zu bytes)", value, pidfile,
+                (size_t)ds.shm_segsz);
+        return (-1);
+    }
+    *shmid = (int)value;
+    return 0;
+}
+
 /*  get_vuurmuur_pid
 
     Gets the pid and shm_id from vuurmuur.
@@ -900,6 +939,10 @@ pid_t get_vuurmuur_pid(char *vuurmuur_pidfile_location, int *shmid)
     char resolved[PATH_MAX] = "";
     const char *pidfile = vuurmuur_pidfile_location;
     const char *rundir = getenv("VUURMUUR_RUNDIR");
+    int parsed_shmid = -1;
+
+    if (shmid != NULL)
+        *shmid = -1;
 
     if (rundir != NULL && rundir[0] != '\0' &&
             strncmp(vuurmuur_pidfile_location, "/var/run/", 9) == 0) {
@@ -915,7 +958,11 @@ pid_t get_vuurmuur_pid(char *vuurmuur_pidfile_location, int *shmid)
 
     /* read the first line */
     if (fgets(line, (int)sizeof(line), fp) != NULL) {
-        sscanf(line, "%15s %15s", pid_c, shm_c);
+        if (sscanf(line, "%15s %15s", pid_c, shm_c) != 2) {
+            vrmr_error(-1, "Error", "malformed pid file: '%s'", pidfile);
+            (void)fclose(fp);
+            return (-1);
+        }
 
         if (!sanitize_pid_string(pid_c)) {
             vrmr_error(-1, "Error", "invalid pid string '%s' in '%s'", pid_c,
@@ -926,26 +973,17 @@ pid_t get_vuurmuur_pid(char *vuurmuur_pidfile_location, int *shmid)
 
         char *endptr = NULL;
         errno = 0;
-        int64_t r = (pid_t)strtoll(pid_c, &endptr, 10);
-        if (errno == ERANGE || endptr == NULL || *endptr != '\0') {
+        int64_t r = strtoll(pid_c, &endptr, 10);
+        if (errno == ERANGE || endptr == NULL || endptr == pid_c ||
+                *endptr != '\0' || r <= 0 || r > INT_MAX) {
             vrmr_error(-1, "Error", "pid string '%s' in '%s'", pid_c,
-                    pidfile);
-            (void)fclose(fp);
-            return (-1);
-        }
-        if (!(r < (int64_t)LONG_MAX)) {
-            vrmr_error(-1, "Error", "pid invalid '%s' in '%s'", pid_c,
                     pidfile);
             (void)fclose(fp);
             return (-1);
         }
         pid = (pid_t)r;
 
-        endptr = NULL;
-        *shmid = (int)strtol(shm_c, &endptr, 10);
-        if (endptr == NULL || *endptr != '\0') {
-            vrmr_error(-1, "Error", "shmid string '%s' in '%s'", shm_c,
-                    pidfile);
+        if (validate_shmid(shm_c, pidfile, &parsed_shmid) < 0) {
             (void)fclose(fp);
             return (-1);
         }
@@ -959,6 +997,8 @@ pid_t get_vuurmuur_pid(char *vuurmuur_pidfile_location, int *shmid)
     if (fclose(fp) < 0)
         return (-1);
 
+    if (shmid != NULL)
+        *shmid = parsed_shmid;
     return (pid);
 }
 

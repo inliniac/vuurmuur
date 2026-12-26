@@ -56,6 +56,19 @@ struct {
     char hostname[60];
 } TopMenu;
 
+/* Called before curses starts so the warning goes to the terminal/log rather
+ * than opening a modal warning window on every top-menu redraw. */
+void topmenu_warn_hostname_env(void)
+{
+    const char *host_override = getenv("VUURMUUR_HOSTNAME");
+
+    if (host_override != NULL && host_override[0] != '\0') {
+        vrmr_warning("Warning",
+                "hostname taken from VUURMUUR_HOSTNAME ('%s')",
+                host_override);
+    }
+}
+
 static void setup_topmenu(WINDOW *local_win)
 {
     int max_width;

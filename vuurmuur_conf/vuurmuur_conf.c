@@ -194,6 +194,9 @@ int main(int argc, char *argv[])
     if (vrmr_init(&vctx, "vuurmuur_conf") < 0)
         exit(EXIT_FAILURE);
 
+    /* warn about the test-only hostname override before curses takes over */
+    topmenu_warn_hostname_env();
+
     /* settings file */
     memset(vccnf.configfile_location, 0, sizeof(vccnf.configfile_location));
     if (vctx.conf.etcdir[0] == '\0') {

@@ -52,6 +52,21 @@ static void dismiss_dialog(struct tui_session *s, const char *key)
 static void case_viewers(struct tui_session *s, const char *tests_dir,
         int update)
 {
+    (void)tui_session_raw_contains(
+            s, "VUURMUUR_SYSCONFDIR", "startup warns about sysconf override");
+    (void)tui_session_raw_contains(
+            s, "VUURMUUR_DATADIR", "startup warns about datadir override");
+    (void)tui_session_raw_contains(
+            s, "VUURMUUR_RUNDIR", "startup warns about rundir override");
+    (void)tui_session_raw_contains(
+            s, "VUURMUUR_TRUSTED_UID=auto",
+            "startup warns about trusted-uid override");
+    (void)tui_session_raw_contains(
+            s, "VUURMUUR_TEST_USERNAME",
+            "startup warns about username override");
+    (void)tui_session_raw_contains(s, "VUURMUUR_HOSTNAME",
+            "startup warns about hostname override");
+
     tui_session_send(s, TUI_F12);
     (void)tui_session_expect(s, "Help", "help window opens");
     SNAP("help");

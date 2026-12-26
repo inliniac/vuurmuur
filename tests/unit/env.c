@@ -18,9 +18,8 @@
  *   59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.             *
  ***************************************************************************/
 
-/* Test-only startup environment seams used by the TUI/review harness:
- * VUURMUUR_DATADIR and VUURMUUR_TRUSTED_UID=auto. Defaults must stay
- * untouched when neither is set. */
+/* Test-only startup environment seams used by the TUI/review harness. Defaults
+ * must stay untouched when unset, and every active override has to warn. */
 
 #include "config.h"
 #include "vuurmuur.h"
@@ -31,30 +30,117 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ipc.h>
+#include <sys/shm.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 #include "../lib/tap.h"
 #include "vrmr_exec_priv.h"
 
-/* vrmr_init() prints its env warnings through the default stdout printer;
- * keep stdout for TAP by sending those lines to stderr while it runs. */
-static int init_ctx_quiet(struct vrmr_ctx *ctx)
-{
-    int saved = dup(STDOUT_FILENO);
-    int r = -1;
+/* vrmr_init() and the pid/username helpers print warnings and errors through
+ * the default stdout printer; capture them so TAP output stays clean and the
+ * messages can be asserted on. */
+static char warn_buf[8192];
 
-    if (saved < 0)
+static int capture_begin(FILE **fp_out, int *saved_out)
+{
+    FILE *fp = tmpfile();
+
+    if (fp == NULL)
         return -1;
-    if (dup2(STDERR_FILENO, STDOUT_FILENO) < 0) {
-        close(saved);
+    fflush(stdout);
+    int saved = dup(STDOUT_FILENO);
+    if (saved < 0) {
+        fclose(fp);
         return -1;
     }
+    if (dup2(fileno(fp), STDOUT_FILENO) < 0) {
+        close(saved);
+        fclose(fp);
+        return -1;
+    }
+    *fp_out = fp;
+    *saved_out = saved;
+    return 0;
+}
 
-    r = vrmr_init(ctx, "unit");
-
+static void capture_end(FILE *fp, int saved)
+{
+    fflush(stdout);
     (void)dup2(saved, STDOUT_FILENO);
     close(saved);
+    rewind(fp);
+    size_t n = fread(warn_buf, 1, sizeof(warn_buf) - 1, fp);
+    warn_buf[n] = '\0';
+    fclose(fp);
+}
+
+static int warn_has(const char *needle)
+{
+    return strstr(warn_buf, needle) != NULL;
+}
+
+static int init_ctx_quiet(struct vrmr_ctx *ctx)
+{
+    FILE *fp = NULL;
+    int saved = -1;
+    int r;
+
+    if (capture_begin(&fp, &saved) < 0)
+        return -1;
+    r = vrmr_init(ctx, "unit");
+    capture_end(fp, saved);
+    return r;
+}
+
+static int user_info_quiet(struct vrmr_user *u)
+{
+    FILE *fp = NULL;
+    int saved = -1;
+    int r;
+
+    if (capture_begin(&fp, &saved) < 0)
+        return -1;
+    r = vrmr_user_get_info(u);
+    capture_end(fp, saved);
+    return r;
+}
+
+static pid_t get_pid_quiet(const char *pidfile, int *shmid)
+{
+    FILE *fp = NULL;
+    int saved = -1;
+    pid_t pid;
+
+    if (capture_begin(&fp, &saved) < 0)
+        return -1;
+    pid = get_vuurmuur_pid((char *)pidfile, shmid);
+    capture_end(fp, saved);
+    return pid;
+}
+
+static int create_shm(size_t size)
+{
+    int id = shmget(IPC_PRIVATE, size, IPC_CREAT | 0600);
+
+    for (int i = 0; i < 3 && id == 0; i++) {
+        (void)shmctl(id, IPC_RMID, NULL);
+        id = shmget(IPC_PRIVATE, size, IPC_CREAT | 0600);
+    }
+    return id;
+}
+
+static int write_pidfile(const char *path, const char *content)
+{
+    FILE *fp = fopen(path, "w");
+
+    if (fp == NULL)
+        return -1;
+    int r = fprintf(fp, "%s", content) < 0 ? -1 : 0;
+    if (fclose(fp) != 0)
+        r = -1;
+    (void)chmod(path, 0600);
     return r;
 }
 
@@ -86,6 +172,8 @@ int main(void)
             strcmp(ctx.conf.datadir, xstr(DATADIR)) == 0, 1);
     (void)tap_int_eq("env: default trusted owner is root:root",
             vrmr_trusted_owner_ok(0, 0), 1);
+    (void)tap_int_eq("env: defaults emit no override warnings",
+            warn_has("VUURMUUR_"), 0);
     vrmr_deinit(&ctx);
 
     /* VUURMUUR_DATADIR */
@@ -106,6 +194,8 @@ int main(void)
     (void)tap_int_eq("env: VUURMUUR_DATADIR init succeeds", r, 0);
     (void)tap_str_eq("env: VUURMUUR_DATADIR overrides datadir",
             ctx.conf.datadir, override);
+    (void)tap_int_eq("env: VUURMUUR_DATADIR warns about the override",
+            warn_has("VUURMUUR_DATADIR") && warn_has(override), 1);
     vrmr_deinit(&ctx);
     unsetenv("VUURMUUR_DATADIR");
     rmdir(override);
@@ -154,6 +244,10 @@ int main(void)
             vrmr_stat_ok(&ctx.conf, path, VRMR_STATOK_WANT_FILE,
                     VRMR_STATOK_QUIET, VRMR_STATOK_MUST_EXIST),
             1);
+    (void)tap_int_eq("env: VUURMUUR_TRUSTED_UID=auto warns",
+            warn_has("VUURMUUR_TRUSTED_UID=auto") &&
+                    warn_has("invoking user"),
+            1);
     vrmr_deinit(&ctx);
 
     /* any other value is ignored, leaving the default owner policy */
@@ -164,52 +258,116 @@ int main(void)
     (void)tap_int_eq("env: unsupported trusted-uid value still inits", r, 0);
     (void)tap_int_eq("env: unsupported trusted-uid value leaves root:root",
             vrmr_trusted_owner_ok(0, 0), 1);
+    (void)tap_int_eq("env: unsupported trusted-uid value warns",
+            warn_has("ignoring unknown VUURMUUR_TRUSTED_UID='123'"), 1);
     vrmr_deinit(&ctx);
 
     unsetenv("VUURMUUR_TRUSTED_UID");
     (void)unlink(path);
 
-    /* VUURMUUR_RUNDIR redirects pidfile lookups away from /var/run */
+    /* VUURMUUR_RUNDIR redirects pidfile lookups away from /var/run and the
+     * pidfile must point at a valid, caller-owned shared memory segment */
     {
         char run_dir[PATH_MAX] = "";
         char pid_path[PATH_MAX] = "";
         struct vrmr_user u;
         int shmid = 0;
         pid_t pid = -1;
+        int seg = -1;
+        int tiny = -1;
 
         if (snprintf(run_dir, sizeof(run_dir), "%s/vuurmuur-tui-run-XXXXXX",
                     tmp) >= (int)sizeof(run_dir) ||
-                mkdtemp(run_dir) == NULL) {
+                mkdtemp(run_dir) == NULL ||
+                snprintf(pid_path, sizeof(pid_path), "%s/vuurmuur.pid",
+                        run_dir) >= (int)sizeof(pid_path)) {
             (void)tap_int_eq("env: run-dir fixture setup", 1, 0);
         } else {
-            if (snprintf(pid_path, sizeof(pid_path), "%s/vuurmuur.pid",
-                        run_dir) < (int)sizeof(pid_path)) {
-                FILE *fp = fopen(pid_path, "w");
-                if (fp != NULL) {
-                    (void)fprintf(fp, "%ld 77\n", (long)getpid());
-                    (void)fclose(fp);
-                    (void)chmod(pid_path, 0600);
-                }
+            seg = create_shm(sizeof(struct vrmr_shm_table));
+            tiny = create_shm(1);
+            char line[64] = "";
+            (void)snprintf(line, sizeof(line), "%ld %d\n", (long)getpid(),
+                    seg);
+            if (seg <= 0 || tiny <= 0 ||
+                    write_pidfile(pid_path, line) != 0) {
+                (void)tap_int_eq("env: rundir shm fixture setup", 1, 0);
+            } else {
+                setenv("VUURMUUR_RUNDIR", run_dir, 1);
+                memset(&ctx, 0, sizeof(ctx));
+                r = init_ctx_quiet(&ctx);
+                (void)tap_int_eq("env: VUURMUUR_RUNDIR init succeeds", r, 0);
+                (void)tap_int_eq("env: VUURMUUR_RUNDIR warns about override",
+                        warn_has("VUURMUUR_RUNDIR") && warn_has(run_dir), 1);
+                vrmr_deinit(&ctx);
+
+                pid = get_pid_quiet("/var/run/vuurmuur.pid", &shmid);
+                (void)tap_int_eq("env: VUURMUUR_RUNDIR redirects pidfile "
+                                 "lookup",
+                        pid == getpid(), 1);
+                (void)tap_int_eq("env: valid shmid is returned", shmid, seg);
+
+                /* a segment smaller than the shared table is rejected */
+                (void)snprintf(line, sizeof(line), "%ld %d\n",
+                        (long)getpid(), tiny);
+                (void)write_pidfile(pid_path, line);
+                shmid = 0;
+                pid = get_pid_quiet("/var/run/vuurmuur.pid", &shmid);
+                (void)tap_int_eq("env: too-small shmid is rejected", pid, -1);
+                (void)tap_int_eq("env: too-small shmid rejected with warning",
+                        warn_has("too small") && shmid <= 0, 1);
+
+                /* a missing segment is rejected before shmat */
+                (void)write_pidfile(pid_path, "123 2147483647\n");
+                shmid = 0;
+                pid = get_pid_quiet("/var/run/vuurmuur.pid", &shmid);
+                (void)tap_int_eq("env: missing shmid is rejected", pid, -1);
+                (void)tap_int_eq("env: missing shmid rejected with warning",
+                        warn_has("cannot access shmid") && shmid <= 0, 1);
+
+                /* pid zero is not a valid target for kill() */
+                (void)snprintf(line, sizeof(line), "0 %d\n", seg);
+                (void)write_pidfile(pid_path, line);
+                shmid = 0;
+                pid = get_pid_quiet("/var/run/vuurmuur.pid", &shmid);
+                (void)tap_int_eq("env: pid zero is rejected", pid, -1);
+                (void)tap_int_eq("env: pid zero error names the pid",
+                        warn_has("pid string '0'"), 1);
+
+                (void)write_pidfile(pid_path, "123\n");
+                shmid = 0;
+                pid = get_pid_quiet("/var/run/vuurmuur.pid", &shmid);
+                (void)tap_int_eq("env: missing shmid token is rejected", pid,
+                        -1);
+                (void)tap_int_eq("env: missing token is malformed",
+                        warn_has("malformed pid file"), 1);
+
+                unsetenv("VUURMUUR_RUNDIR");
             }
-            setenv("VUURMUUR_RUNDIR", run_dir, 1);
-            pid = get_vuurmuur_pid("/var/run/vuurmuur.pid", &shmid);
-            (void)tap_int_eq("env: VUURMUUR_RUNDIR redirects pidfile lookup",
-                    pid == getpid(), 1);
-            (void)tap_int_eq("env: VUURMUUR_RUNDIR preserves shmid parse",
-                    shmid, 77);
-            unsetenv("VUURMUUR_RUNDIR");
             (void)unlink(pid_path);
             (void)rmdir(run_dir);
+            if (seg > 0)
+                (void)shmctl(seg, IPC_RMID, NULL);
+            if (tiny > 0)
+                (void)shmctl(tiny, IPC_RMID, NULL);
         }
 
         setenv("VUURMUUR_TEST_USERNAME", "tui-user", 1);
         memset(&u, 0, sizeof(u));
         (void)tap_int_eq("env: VUURMUUR_TEST_USERNAME returns success",
-                vrmr_user_get_info(&u), 0);
+                user_info_quiet(&u), 0);
         (void)tap_str_eq("env: VUURMUUR_TEST_USERNAME sets username",
                 u.username, "tui-user");
         (void)tap_str_eq("env: VUURMUUR_TEST_USERNAME sets realusername",
                 u.realusername, "tui-user");
+        (void)tap_int_eq("env: VUURMUUR_TEST_USERNAME warns about override",
+                warn_has("VUURMUUR_TEST_USERNAME") && warn_has("tui-user"), 1);
+
+        setenv("VUURMUUR_TEST_USERNAME", "", 1);
+        memset(&u, 0, sizeof(u));
+        (void)tap_int_eq("env: empty VUURMUUR_TEST_USERNAME is ignored",
+                user_info_quiet(&u), 0);
+        (void)tap_int_eq("env: empty VUURMUUR_TEST_USERNAME still warns",
+                warn_has("VUURMUUR_TEST_USERNAME"), 1);
         unsetenv("VUURMUUR_TEST_USERNAME");
     }
 

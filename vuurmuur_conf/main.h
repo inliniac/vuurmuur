@@ -282,6 +282,7 @@ void setup_colors(void);
 /*
     topmenu
 */
+void topmenu_warn_hostname_env(void);
 void draw_top_menu(
         WINDOW *, const char *, int, const char **, int, const char **);
 

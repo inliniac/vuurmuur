@@ -18,8 +18,9 @@
  *   59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.             *
  ***************************************************************************/
 
-/* Injection points for the test harness. Not installed, not public API:
- * production never calls these, so the real behaviour stays in force. */
+/* Injection points for the test harness. Not installed, not public API.
+ * Production paths use the defaults unless a test-only environment override
+ * is explicitly set; those overrides are announced with a warning. */
 
 #ifndef __VRMR_EXEC_PRIV_H__
 #define __VRMR_EXEC_PRIV_H__

@@ -1193,12 +1193,24 @@ int vrmr_user_get_info(struct vrmr_user *user)
     user->group = getgid();
 
     const char *test_user = getenv("VUURMUUR_TEST_USERNAME");
-    if (test_user != NULL && test_user[0] != '\0') {
-        (void)strlcpy(user->username, test_user, sizeof(user->username));
-        (void)strlcpy(user->realusername, test_user,
-                sizeof(user->realusername));
-        user->realuser = user->user;
-        return (0);
+    if (test_user != NULL) {
+        if (test_user[0] != '\0') {
+            if (vrprint.warning != NULL) {
+                vrmr_warning("Warning",
+                        "audit username overridden by "
+                        "VUURMUUR_TEST_USERNAME ('%s')",
+                        test_user);
+            }
+            (void)strlcpy(user->username, test_user, sizeof(user->username));
+            (void)strlcpy(user->realusername, test_user,
+                    sizeof(user->realusername));
+            user->realuser = user->user;
+            return (0);
+        }
+        if (vrprint.warning != NULL) {
+            vrmr_warning("Warning",
+                    "ignoring empty VUURMUUR_TEST_USERNAME");
+        }
     }
 
     pwd = getpwuid(user->user);

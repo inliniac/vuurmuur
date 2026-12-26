@@ -391,6 +391,28 @@ int tui_session_expect(struct tui_session *s, const char *needle,
     return ok;
 }
 
+int tui_session_raw_contains(
+        struct tui_session *s, const char *needle, const char *what)
+{
+    char msg[256] = "";
+    size_t nlen = strlen(needle);
+    int found = 0;
+
+    if (nlen > 0 && s->raw != NULL && s->raw_len >= nlen) {
+        for (size_t i = 0; i + nlen <= s->raw_len; i++) {
+            if (memcmp(s->raw + i, needle, nlen) == 0) {
+                found = 1;
+                break;
+            }
+        }
+    }
+    (void)snprintf(msg, sizeof(msg), "%s: %s", s->prefix, what);
+    (void)tap_ok(found, msg);
+    if (!found)
+        tap_note("raw output does not contain '%s'", needle);
+    return found;
+}
+
 int tui_session_absolutely_not_contains(
         struct tui_session *s, const char *needle, const char *what)
 {

@@ -1399,12 +1399,34 @@ static int vrmr_pre_init_config(struct vrmr_config *cnf)
         return (-1);
     }
 
+    /* test-only: pidfile lookups can be redirected away from /var/run; the
+     * production binaries all call get_vuurmuur_pid() with /var/run paths */
+    const char *rundir_loc = getenv("VUURMUUR_RUNDIR");
+
+    if (rundir_loc != NULL && rundir_loc[0] != '\0') {
+        vrmr_warning("Warning",
+                "pidfile directory taken from VUURMUUR_RUNDIR ('%s'), "
+                "not from /var/run",
+                rundir_loc);
+    }
+
     /* test-only: allow the harness's sandbox tree to be owned by the caller
      * instead of root; any value other than "auto" is ignored */
     const char *trusted_uid_loc = getenv("VUURMUUR_TRUSTED_UID");
 
-    if (trusted_uid_loc != NULL && strcmp(trusted_uid_loc, "auto") == 0) {
-        vrmr_set_trusted_owner(geteuid(), getegid());
+    if (trusted_uid_loc != NULL) {
+        if (strcmp(trusted_uid_loc, "auto") == 0) {
+            vrmr_set_trusted_owner(geteuid(), getegid());
+            vrmr_warning("Warning",
+                    "file ownership checks accept the invoking user "
+                    "(%u:%u) because VUURMUUR_TRUSTED_UID=auto",
+                    (unsigned int)geteuid(), (unsigned int)getegid());
+        } else {
+            vrmr_warning("Warning",
+                    "ignoring unknown VUURMUUR_TRUSTED_UID='%s' (expected "
+                    "auto)",
+                    trusted_uid_loc);
+        }
     }
 
     /* default to yes */

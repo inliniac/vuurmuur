@@ -45,7 +45,8 @@ tests/tui/cases/common/log, a sandbox datadir (help/vuurmuur.hlp and an empty
 scripts dir) and an empty run dir. Test-only seams keep it deterministic:
 VUURMUUR_SYSCONFDIR, VUURMUUR_DATADIR, VUURMUUR_TRUSTED_UID=auto,
 VUURMUUR_RUNDIR, VUURMUUR_HOSTNAME and VUURMUUR_TEST_USERNAME. The terminal
-uses TERM=xterm and LC_ALL=C. No root, firewall, or daemons are needed.
+uses TERM=xterm and LC_ALL=C. Every active test-only override emits a warning
+at startup. No root, firewall, or daemons are needed.
 
 Snapshots live in tests/tui/screens/<name>-<cols>x<rows>.screen as the rendered
 text grid: ACS line-drawing is mapped to +-|, colours/attributes are dropped,

@@ -67,6 +67,8 @@ int tui_session_wait(struct tui_session *s, const char *needle,
         int timeout_ms);
 void tui_session_quiet(struct tui_session *s);
 int tui_session_contains(struct tui_session *s, const char *needle);
+int tui_session_raw_contains(
+        struct tui_session *s, const char *needle, const char *what);
 int tui_session_wait_absent(
         struct tui_session *s, const char *needle, int timeout_ms);
 void tui_session_send(struct tui_session *s, const char *str);
