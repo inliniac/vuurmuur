@@ -150,7 +150,7 @@ static void check_prefix(const char *prefix, int *seen)
 
     /* a prefix the emitter wrote must never decode as unknown or external */
     t_ok(lr.action[0] != '\0' && strcmp(lr.action, "<unknown>") != 0 &&
-                    strcmp(lr.action, "<exteral>") != 0,
+                    strcmp(lr.action, "<external>") != 0,
             "prefix \"%s\" decodes to a real action, not \"%s\"", prefix,
             lr.action);
     t_ok(strcmp(lr.action, want_action) == 0, "prefix \"%s\" -> action \"%s\" "
@@ -459,27 +459,60 @@ static void edge_cases(void)
 {
     struct vrmr_log_record lr;
 
-    /* the fall-through cases are pinned as they behave today. "<exteral>" is
-     * a product typo in operator-visible text, not a design decision: it is
-     * pinned so a change is a deliberate edit here, never an accident
+    /* prefixes without the vuurmuur marker are external, whatever their
+     * length: NULL, empty, a short foreign tag, or another daemon's tag
      */
     memset(&lr, 0, sizeof(lr));
     vrmr_log_record_parse_prefix(&lr, NULL);
-    t_ok(strcmp(lr.action, "<exteral>") == 0 &&
+    t_ok(strcmp(lr.action, "<external>") == 0 &&
                     strcmp(lr.logprefix, "none") == 0,
             "a NULL prefix reads as external: \"%s\"/\"%s\"", lr.action,
             lr.logprefix);
 
     memset(&lr, 0, sizeof(lr));
-    vrmr_log_record_parse_prefix(&lr, "vrmr: ");
-    t_ok(strcmp(lr.action, "<exteral>") == 0,
-            "an empty vrmr prefix reads as external: \"%s\"", lr.action);
+    vrmr_log_record_parse_prefix(&lr, "");
+    t_ok(strcmp(lr.action, "<external>") == 0 &&
+                    strcmp(lr.logprefix, "none") == 0,
+            "an empty prefix reads as external: \"%s\"/\"%s\"", lr.action,
+            lr.logprefix);
+
+    memset(&lr, 0, sizeof(lr));
+    vrmr_log_record_parse_prefix(&lr, "abc");
+    t_ok(strcmp(lr.action, "<external>") == 0 &&
+                    strcmp(lr.logprefix, "none") == 0,
+            "a short external prefix reads as external: \"%s\"/\"%s\"",
+            lr.action, lr.logprefix);
 
     memset(&lr, 0, sizeof(lr));
     vrmr_log_record_parse_prefix(&lr, "kernel: something else");
+    t_ok(strcmp(lr.action, "<external>") == 0 &&
+                    strcmp(lr.logprefix, "none") == 0,
+            "a foreign prefix reads as external: \"%s\"/\"%s\"", lr.action,
+            lr.logprefix);
+
+    memset(&lr, 0, sizeof(lr));
+    vrmr_log_record_parse_prefix(&lr, "my-nflog-rule");
+    t_ok(strcmp(lr.action, "<external>") == 0 &&
+                    strcmp(lr.logprefix, "none") == 0,
+            "a non-vuurmuur nflog prefix reads as external: \"%s\"/\"%s\"",
+            lr.action, lr.logprefix);
+
+    /* the bare marker still belongs to vuurmuur: there is no action, so the
+     * action is unknown and the missing kind is none
+     */
+    memset(&lr, 0, sizeof(lr));
+    vrmr_log_record_parse_prefix(&lr, "vrmr: ");
     t_ok(strcmp(lr.action, "<unknown>") == 0 &&
                     strcmp(lr.logprefix, "none") == 0,
-            "a foreign prefix keeps the action unknown: \"%s\"/\"%s\"",
+            "the bare vrmr marker reads as unknown: \"%s\"/\"%s\"",
+            lr.action, lr.logprefix);
+
+    memset(&lr, 0, sizeof(lr));
+    vrmr_log_record_parse_prefix(&lr, "vrmr:  ");
+    t_ok(strcmp(lr.action, "<unknown>") == 0 &&
+                    strcmp(lr.logprefix, "none") == 0,
+            "the bare vrmr marker with a trailing space keeps none: "
+            "\"%s\"/\"%s\"",
             lr.action, lr.logprefix);
 
     memset(&lr, 0, sizeof(lr));
@@ -510,6 +543,15 @@ static void edge_cases(void)
     t_ok(strcmp(lr.action, "DROP") == 0 && strcmp(lr.logprefix, "none") == 0,
             "a prefix with no kind keeps none: \"%s\"/\"%s\"", lr.action,
             lr.logprefix);
+
+    /* the emitter writes "vrmr: <action> <kind> " so an unset logprefix leaves
+     * trailing spaces after the action; the kind must still read as none
+     */
+    memset(&lr, 0, sizeof(lr));
+    vrmr_log_record_parse_prefix(&lr, "vrmr: DROP  ");
+    t_ok(strcmp(lr.action, "DROP") == 0 && strcmp(lr.logprefix, "none") == 0,
+            "trailing spaces after the action keep none: \"%s\"/\"%s\"",
+            lr.action, lr.logprefix);
 
     /*
      * The emitter puts exactly one space between the action and the kind
