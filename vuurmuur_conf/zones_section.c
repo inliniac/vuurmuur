@@ -30,6 +30,7 @@ struct {
 
     /* zones */
     WINDOW *win;
+    WINDOW *z_sub;
     PANEL *panel[1];
     MENU *menu;
     ITEM **zoneitems;
@@ -46,6 +47,7 @@ struct {
 
     /* networks */
     WINDOW *n_win;
+    WINDOW *n_sub;
     PANEL *n_panel[1];
     MENU *n_menu;
     ITEM **networkitems;
@@ -83,6 +85,7 @@ struct {
     struct {
         PANEL *panel[1];
         WINDOW *win;
+        WINDOW *sub;
         FIELD **fields;
         FORM *form;
         size_t n_fields;
@@ -92,6 +95,7 @@ struct {
     struct {
         PANEL *panel[1];
         WINDOW *win;
+        WINDOW *sub;
         MENU *menu;
         ITEM **items;
         size_t n_items;
@@ -108,6 +112,7 @@ struct {
     struct {
         PANEL *panel[1];
         WINDOW *win;
+        WINDOW *sub;
         MENU *menu;
         ITEM **items;
         size_t n_items;
@@ -130,6 +135,155 @@ struct {
             *macaddresslabelfld, *commentfld, *commentlabelfld,
             *warningfld; /* field for the "warning no interfaces" message */
 } HostSec;
+
+#define ZONES_FORM_MAX_FIELDS 64
+
+struct zones_form_snapshot {
+    size_t n;
+    char *buf[ZONES_FORM_MAX_FIELDS];
+    bool status[ZONES_FORM_MAX_FIELDS];
+    int cur;
+};
+
+static int zones_modal_run(struct ui_app *app, struct ui_view *view)
+{
+    int result = ui_app_modal_run(app, view);
+
+    /* Legacy callers expect a screen/dialog key under the too-small overlay
+     * to close that screen, not to terminate the whole application. */
+    if (app != NULL && !app->running && app->too_small)
+        app->running = true;
+    return result;
+}
+
+static bool zones_top_is_screen(struct ui_app *app)
+{
+    struct ui_view *top = ui_app_top(app);
+
+    if (top == NULL || top->ops == NULL || top->ops->name == NULL)
+        return false;
+    return strncmp(top->ops->name, "zones-", 6) == 0;
+}
+
+static bool zones_layout_suppressed(struct ui_view *view, struct ui_app *app)
+{
+    if (app == NULL || app->legacy_depth <= 0)
+        return false;
+    if (ui_app_top(app) == view)
+        return false;
+    return !zones_top_is_screen(app);
+}
+
+static void zones_draw_chrome(struct ui_view *view, struct ui_app *app)
+{
+    const struct ui_topbar *tb = NULL;
+
+    if (view->ops != NULL && view->ops->topbar != NULL)
+        tb = view->ops->topbar(view);
+    if (app->legacy_depth <= 0)
+        return;
+    if (tb != NULL && top_win != NULL)
+        draw_top_menu_into(
+                top_win, tb->title, tb->n, tb->keys, tb->n, tb->cmds);
+}
+
+static void zones_set_status(struct ui_app *app, const char *text)
+{
+    if (app == NULL || text == NULL)
+        return;
+    ui_shell_set_status(app, "%s", text);
+    if (app->legacy_depth > 0 && status_win != NULL)
+        (void)status_print(status_win, "%s", text);
+}
+
+static int zones_menu_current_index(MENU *menu)
+{
+    ITEM *cur = NULL;
+
+    if (menu == NULL)
+        return -1;
+    cur = current_item(menu);
+    if (cur == NULL)
+        return -1;
+    return item_index(cur);
+}
+
+static void zones_menu_select_index(MENU *menu, ITEM **items, size_t n,
+        int index, int top)
+{
+    if (menu == NULL || items == NULL || n == 0)
+        return;
+    if (index < 0 || (size_t)index >= n)
+        index = 0;
+    if (top < 0 || (size_t)top >= n)
+        top = 0;
+    if (top > 0)
+        (void)set_top_row(menu, top);
+    if (items[index] != NULL)
+        (void)set_current_item(menu, items[index]);
+}
+
+static void zones_form_snapshot_capture(struct zones_form_snapshot *snap)
+{
+    size_t i = 0;
+
+    memset(snap, 0, sizeof(*snap));
+    snap->cur = -1;
+    if (zonessec_ctx.edit_zone.form == NULL ||
+            zonessec_ctx.edit_zone.fields == NULL)
+        return;
+    snap->n = zonessec_ctx.edit_zone.n_fields;
+    if (snap->n > ZONES_FORM_MAX_FIELDS)
+        snap->n = ZONES_FORM_MAX_FIELDS;
+    (void)form_driver_wrap(zonessec_ctx.edit_zone.form, REQ_VALIDATION);
+    FIELD *cur = current_field(zonessec_ctx.edit_zone.form);
+    for (i = 0; i < snap->n; i++) {
+        FIELD *f = zonessec_ctx.edit_zone.fields[i];
+        if (f == NULL)
+            continue;
+        const char *b = field_buffer(f, 0);
+        if (b != NULL)
+            snap->buf[i] = strdup(b);
+        snap->status[i] = field_status(f) == TRUE;
+        if (f == cur)
+            snap->cur = (int)i;
+    }
+}
+
+static void zones_form_snapshot_restore(struct zones_form_snapshot *snap)
+{
+    size_t i = 0, n = 0;
+
+    if (zonessec_ctx.edit_zone.form == NULL ||
+            zonessec_ctx.edit_zone.fields == NULL)
+        return;
+    n = snap->n;
+    if (n > zonessec_ctx.edit_zone.n_fields)
+        n = zonessec_ctx.edit_zone.n_fields;
+    for (i = 0; i < n; i++) {
+        FIELD *f = zonessec_ctx.edit_zone.fields[i];
+        if (f == NULL)
+            continue;
+        if (snap->buf[i] != NULL)
+            set_field_buffer_wrap(f, 0, snap->buf[i]);
+        set_field_status(f, snap->status[i] ? TRUE : FALSE);
+    }
+    if (snap->cur >= 0 && (size_t)snap->cur < n &&
+            zonessec_ctx.edit_zone.fields[snap->cur] != NULL)
+        (void)set_current_field(zonessec_ctx.edit_zone.form,
+                zonessec_ctx.edit_zone.fields[snap->cur]);
+}
+
+static void zones_form_snapshot_free(struct zones_form_snapshot *snap)
+{
+    size_t i = 0;
+
+    for (i = 0; i < snap->n; i++) {
+        free(snap->buf[i]);
+        snap->buf[i] = NULL;
+    }
+    snap->n = 0;
+}
 
 static void edit_zone_host_init(struct vrmr_ctx *vctx, int height, int width,
         int starty, int startx, struct vrmr_zone *zone_ptr)
@@ -265,18 +419,15 @@ static void edit_zone_host_init(struct vrmr_ctx *vctx, int height, int width,
     vrmr_fatal_if_null(zonessec_ctx.edit_zone.form);
     scale_form(zonessec_ctx.edit_zone.form, &rows, &cols);
     set_form_win(zonessec_ctx.edit_zone.form, zonessec_ctx.edit_zone.win);
-    set_form_sub(zonessec_ctx.edit_zone.form,
-            derwin(zonessec_ctx.edit_zone.win, rows, cols, 1, 2));
+    zonessec_ctx.edit_zone.sub =
+            derwin(zonessec_ctx.edit_zone.win, rows, cols, 1, 2);
+    vrmr_fatal_if_null(zonessec_ctx.edit_zone.sub);
+    set_form_sub(zonessec_ctx.edit_zone.form, zonessec_ctx.edit_zone.sub);
     post_form(zonessec_ctx.edit_zone.form);
 
     /* print labels */
     mvwprintw(zonessec_ctx.edit_zone.win, 1, 2, "%s: %s", gettext("Name"),
             zone_ptr->name);
-
-    /* draw */
-    wrefresh(zonessec_ctx.edit_zone.win);
-    update_panels();
-    doupdate();
 }
 
 static void edit_zone_host_destroy(void)
@@ -284,19 +435,35 @@ static void edit_zone_host_destroy(void)
     size_t i = 0;
 
     /* unpost form and free the memory */
-    unpost_form(zonessec_ctx.edit_zone.form);
-    free_form(zonessec_ctx.edit_zone.form);
-    for (i = 0; i < zonessec_ctx.edit_zone.n_fields; i++) {
-        free_field(zonessec_ctx.edit_zone.fields[i]);
+    if (zonessec_ctx.edit_zone.form != NULL) {
+        unpost_form(zonessec_ctx.edit_zone.form);
+        free_form(zonessec_ctx.edit_zone.form);
+        zonessec_ctx.edit_zone.form = NULL;
     }
-    free(zonessec_ctx.edit_zone.fields);
-    del_panel(zonessec_ctx.edit_zone.panel[0]);
-    destroy_win(zonessec_ctx.edit_zone.win);
-    update_panels();
-    doupdate();
+    if (zonessec_ctx.edit_zone.fields != NULL) {
+        for (i = 0; i < zonessec_ctx.edit_zone.n_fields; i++) {
+            if (zonessec_ctx.edit_zone.fields[i] != NULL)
+                free_field(zonessec_ctx.edit_zone.fields[i]);
+        }
+        free(zonessec_ctx.edit_zone.fields);
+        zonessec_ctx.edit_zone.fields = NULL;
+    }
+    zonessec_ctx.edit_zone.n_fields = 0;
+    if (zonessec_ctx.edit_zone.panel[0] != NULL) {
+        (void)del_panel(zonessec_ctx.edit_zone.panel[0]);
+        zonessec_ctx.edit_zone.panel[0] = NULL;
+    }
+    if (zonessec_ctx.edit_zone.sub != NULL) {
+        (void)ui_delwin(zonessec_ctx.edit_zone.sub);
+        zonessec_ctx.edit_zone.sub = NULL;
+    }
+    if (zonessec_ctx.edit_zone.win != NULL) {
+        (void)ui_delwin(zonessec_ctx.edit_zone.win);
+        zonessec_ctx.edit_zone.win = NULL;
+    }
 
     /* clear comment */
-    strcpy(zonessec_ctx.comment, "");
+    zonessec_ctx.comment[0] = '\0';
 }
 
 static int edit_zone_host_save(struct vrmr_ctx *vctx,
@@ -538,6 +705,227 @@ static int edit_zone_host_save(struct vrmr_ctx *vctx,
     return (0);
 }
 
+static void zones_edit_host_update_warning(struct vrmr_zone *zone_ptr)
+{
+    if (HostSec.warningfld == NULL || HostSec.activefld == NULL)
+        return;
+    if (strncasecmp(field_buffer(HostSec.activefld, 0), STR_YES,
+                StrLen(STR_YES)) == 0 &&
+            vrmr_zones_active(zone_ptr) == 0) {
+        set_field_buffer_wrap(HostSec.warningfld, 0,
+                gettext("Note: parent zone/network is inactive."));
+        field_opts_on(HostSec.warningfld, O_VISIBLE);
+        set_field_status(HostSec.warningfld, FALSE);
+    } else {
+        field_opts_off(HostSec.warningfld, O_VISIBLE);
+    }
+}
+
+struct zones_edit_host_ctx {
+    struct vrmr_ctx *vctx;
+    struct vrmr_zones *zones;
+    struct vrmr_regex *reg;
+    struct vrmr_zone *zone_ptr;
+    bool built;
+    int built_rows;
+    int built_cols;
+    bool force_rebuild;
+    FIELD *cur;
+    FIELD *prev;
+    struct ui_topbar topbar;
+    const char *key_choices[2];
+    const char *cmd_choices[2];
+};
+
+static int zones_edit_host_enter(struct ui_view *view, struct ui_app *app)
+{
+    struct zones_edit_host_ctx *ctx = view->ctx;
+
+    (void)view;
+    ctx->key_choices[0] = "F12";
+    ctx->key_choices[1] = "F10";
+    ctx->cmd_choices[0] = gettext("help");
+    ctx->cmd_choices[1] = gettext("back");
+    ctx->topbar.title = gettext("Edit Host");
+    ctx->topbar.keys = (const char **)ctx->key_choices;
+    ctx->topbar.cmds = (const char **)ctx->cmd_choices;
+    ctx->topbar.n = 2;
+    ui_shell_set_status(app, "%s", gettext("Ready."));
+    return 0;
+}
+
+static void zones_edit_host_layout(struct ui_view *view, struct ui_app *app,
+        struct ui_rect area)
+{
+    struct zones_edit_host_ctx *ctx = view->ctx;
+    int height = 18, width = 54, startx = 0, starty = 0;
+    int rows = 0, cols = 0;
+    struct zones_form_snapshot snap;
+
+    (void)app;
+    (void)area;
+    if (zones_layout_suppressed(view, app) && ctx->built)
+        return;
+    getmaxyx(stdscr, rows, cols);
+    if (!ctx->force_rebuild && ctx->built && rows == ctx->built_rows &&
+            cols == ctx->built_cols && ui_app_top(app) != view)
+        return;
+
+    memset(&snap, 0, sizeof(snap));
+    snap.cur = -1;
+    if (ctx->built) {
+        zones_form_snapshot_capture(&snap);
+        edit_zone_host_destroy();
+    }
+    ctx->force_rebuild = false;
+
+    VrWinGetOffset(-1, -1, height, width, zonessec_ctx.h_yle + 1,
+            zonessec_ctx.n_xre + 1, &starty, &startx);
+    edit_zone_host_init(ctx->vctx, height, width, starty, startx, ctx->zone_ptr);
+    if (snap.n > 0) {
+        zones_form_snapshot_restore(&snap);
+        zones_form_snapshot_free(&snap);
+    }
+    zones_edit_host_update_warning(ctx->zone_ptr);
+    ctx->cur = current_field(zonessec_ctx.edit_zone.form);
+    vrmr_fatal_if_null(ctx->cur);
+    ctx->prev = NULL;
+    ctx->built = true;
+    ctx->built_rows = rows;
+    ctx->built_cols = cols;
+}
+
+static void zones_edit_host_draw(struct ui_view *view, struct ui_app *app)
+{
+    struct zones_edit_host_ctx *ctx = view->ctx;
+
+    if (ui_app_top(app) != view)
+        return;
+    if (zonessec_ctx.edit_zone.form != NULL) {
+        draw_field_active_mark(ctx->cur, ctx->prev,
+                zonessec_ctx.edit_zone.win, zonessec_ctx.edit_zone.form,
+                vccnf.color_win_mark | A_BOLD);
+    }
+    zones_draw_chrome(view, app);
+}
+
+static int zones_edit_host_key(struct ui_view *view, struct ui_app *app, int ch)
+{
+    struct zones_edit_host_ctx *ctx = view->ctx;
+    FIELD *cur = ctx->cur;
+    int not_defined = 0;
+
+    if (ch == KEY_RESIZE) {
+        ui_app_request_layout(app);
+        return 0;
+    }
+    vrmr_fatal_if_null(cur);
+    if (cur == HostSec.commentfld) {
+        not_defined = !(nav_field_comment(zonessec_ctx.edit_zone.form, ch));
+    } else if (cur == HostSec.activefld) {
+        not_defined = !(nav_field_yesno(zonessec_ctx.edit_zone.form, ch));
+    } else if (cur == HostSec.ipaddressfld ||
+               cur == HostSec.ip6addressfld ||
+               cur == HostSec.macaddressfld) {
+        not_defined = !(nav_field_simpletext(zonessec_ctx.edit_zone.form, ch));
+    } else {
+        not_defined = 1;
+    }
+
+    if (not_defined) {
+        switch (ch) {
+            case KEY_DOWN:
+            case 10:
+            case 9:
+                form_driver_wrap(zonessec_ctx.edit_zone.form, REQ_NEXT_FIELD);
+                form_driver_wrap(zonessec_ctx.edit_zone.form, REQ_BEG_LINE);
+                break;
+            case KEY_UP:
+                form_driver_wrap(zonessec_ctx.edit_zone.form, REQ_PREV_FIELD);
+                form_driver_wrap(zonessec_ctx.edit_zone.form, REQ_BEG_LINE);
+                break;
+            case 27:
+            case KEY_F(10):
+            case 'q':
+            case 'Q':
+                if (edit_zone_host_save(ctx->vctx, ctx->zone_ptr, ctx->reg) <
+                        0) {
+                    if (confirm(gettext("saving host failed."),
+                                gettext("Look at the host again?"),
+                                vccnf.color_win_rev, vccnf.color_win, 1) == 0)
+                        view->done = true;
+                } else {
+                    view->done = true;
+                }
+                break;
+            case KEY_F(12):
+            case 'h':
+            case 'H':
+            case '?':
+                print_help(":[VUURMUUR:ZONES:HOST:EDIT]:");
+                break;
+        }
+    }
+
+    ctx->prev = ctx->cur;
+    ctx->cur = current_field(zonessec_ctx.edit_zone.form);
+    vrmr_fatal_if_null(ctx->cur);
+
+    if (ctx->cur == HostSec.ipaddressfld)
+        zones_set_status(app,
+                gettext("Please enter an ipaddress (mandatory)."));
+    else if (ctx->cur == HostSec.macaddressfld)
+        zones_set_status(app,
+                gettext("Please enter the macaddress (optional)."));
+    else if (ctx->cur == HostSec.activefld)
+        zones_set_status(app,
+                gettext("If set to 'No' no rules will be created for it."));
+    else if (ctx->cur == HostSec.commentfld)
+        zones_set_status(app, gettext("Enter a optional comment."));
+
+    zones_edit_host_update_warning(ctx->zone_ptr);
+    return 0;
+}
+
+static void zones_edit_host_cursor(struct ui_view *view, struct ui_app *app)
+{
+    (void)view;
+    (void)app;
+    if (zonessec_ctx.edit_zone.form != NULL)
+        pos_form_cursor(zonessec_ctx.edit_zone.form);
+}
+
+static WINDOW *zones_edit_host_focus(struct ui_view *view)
+{
+    (void)view;
+    return zonessec_ctx.edit_zone.win;
+}
+
+static void zones_edit_host_destroy(struct ui_view *view)
+{
+    (void)view;
+    edit_zone_host_destroy();
+}
+
+static const struct ui_topbar *zones_edit_host_topbar(struct ui_view *view)
+{
+    struct zones_edit_host_ctx *ctx = view->ctx;
+
+    return &ctx->topbar;
+}
+
+static const struct ui_view_ops zones_edit_host_ops = {
+    .name = "zones-edit-host",
+    .enter = zones_edit_host_enter,
+    .layout = zones_edit_host_layout,
+    .draw = zones_edit_host_draw,
+    .key = zones_edit_host_key,
+    .topbar = zones_edit_host_topbar,
+    .cursor = zones_edit_host_cursor,
+    .focus_win = zones_edit_host_focus,
+    .destroy = zones_edit_host_destroy,
+};
+
 /*  edit_zone_host
 
     Returncodes:
@@ -547,156 +935,26 @@ static int edit_zone_host_save(struct vrmr_ctx *vctx,
 static void edit_zone_host(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
         char *name, struct vrmr_regex *reg)
 {
-    int quit = 0;
-    struct vrmr_zone *zone_ptr = NULL;
-    int height, width, startx, starty;
-    FIELD *cur = NULL, *prev = NULL;
-    const char *key_choices[] = {"F12", "F10"};
-    int key_choices_n = 2;
-    const char *cmd_choices[] = {gettext("help"), gettext("back")};
-    int cmd_choices_n = 2;
+    struct ui_app *app = ui_app_current();
+    struct zones_edit_host_ctx ctx;
+    struct ui_view *view = NULL;
 
     vrmr_fatal_if_null(name);
     vrmr_fatal_if_null(zones);
     vrmr_fatal_if_null(reg);
+    vrmr_fatal_if_null(app);
 
-    height = 18;
-    width = 54;
-    /* place on the same y as zones list */
-    VrWinGetOffset(-1, -1, height, width, zonessec_ctx.h_yle + 1,
-            zonessec_ctx.n_xre + 1, &starty, &startx);
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.vctx = vctx;
+    ctx.zones = zones;
+    ctx.reg = reg;
+    ctx.zone_ptr = vrmr_search_zonedata(zones, name);
+    vrmr_fatal_if_null(ctx.zone_ptr);
 
-    /* search the host in memory */
-    zone_ptr = vrmr_search_zonedata(zones, name);
-    vrmr_fatal_if_null(zone_ptr);
-
-    /* init */
-    edit_zone_host_init(vctx, height, width, starty, startx, zone_ptr);
-
-    cur = current_field(zonessec_ctx.edit_zone.form);
-    vrmr_fatal_if_null(cur);
-
-    if (zone_ptr->active == TRUE && vrmr_zones_active(zone_ptr) == 0) {
-        set_field_buffer_wrap(HostSec.warningfld, 0,
-                gettext("Note: parent zone/network is inactive."));
-        field_opts_on(HostSec.warningfld, O_VISIBLE);
-        set_field_status(HostSec.warningfld, FALSE);
-    }
-
-    draw_top_menu(top_win, gettext("Edit Host"), key_choices_n, key_choices,
-            cmd_choices_n, cmd_choices);
-
-    update_panels();
-    doupdate();
-    status_print(status_win, "Ready.");
-
-    /* loop through to get user requests */
-    while (quit == 0) {
-        /* draw nice markers */
-        draw_field_active_mark(cur, prev, zonessec_ctx.edit_zone.win,
-                zonessec_ctx.edit_zone.form, vccnf.color_win_mark | A_BOLD);
-
-        int ch = wgetch(zonessec_ctx.edit_zone.win);
-        int not_defined = 0;
-        if (cur == HostSec.commentfld) {
-            not_defined = !(nav_field_comment(zonessec_ctx.edit_zone.form, ch));
-        } else if (cur == HostSec.activefld) {
-            not_defined = !(nav_field_yesno(zonessec_ctx.edit_zone.form, ch));
-        } else if (cur == HostSec.ipaddressfld ||
-                   cur == HostSec.ip6addressfld ||
-                   cur == HostSec.macaddressfld) {
-            not_defined =
-                    !(nav_field_simpletext(zonessec_ctx.edit_zone.form, ch));
-        } else {
-            not_defined = 1;
-        }
-
-        /* the rest is handled here */
-        if (not_defined) {
-            switch (ch) {
-                case KEY_DOWN:
-                case 10: // enter
-                case 9:  // tab
-                    form_driver_wrap(
-                            zonessec_ctx.edit_zone.form, REQ_NEXT_FIELD);
-                    form_driver_wrap(zonessec_ctx.edit_zone.form, REQ_BEG_LINE);
-                    break;
-
-                case KEY_UP:
-                    form_driver_wrap(
-                            zonessec_ctx.edit_zone.form, REQ_PREV_FIELD);
-                    form_driver_wrap(zonessec_ctx.edit_zone.form, REQ_BEG_LINE);
-                    break;
-
-                case 27:
-                case KEY_F(10):
-                case 'q':
-                case 'Q':
-
-                    /* save changes */
-                    if (edit_zone_host_save(vctx, zone_ptr, reg) < 0) {
-                        if (confirm(gettext("saving host failed."),
-                                    gettext("Look at the host again?"),
-                                    vccnf.color_win_rev, vccnf.color_win,
-                                    1) == 0)
-                            quit = 1;
-                    } else {
-                        quit = 1;
-                    }
-
-                    break;
-
-                case KEY_F(12):
-                case 'h':
-                case 'H':
-                case '?':
-                    print_help(":[VUURMUUR:ZONES:HOST:EDIT]:");
-                    break;
-            }
-        }
-
-        /* before we get the new 'cur', store cur in prev */
-        prev = cur;
-        cur = current_field(zonessec_ctx.edit_zone.form);
-        vrmr_fatal_if_null(cur);
-
-        /* now give some help message in the status win */
-        if (cur == HostSec.ipaddressfld)
-            status_print(status_win,
-                    gettext("Please enter an ipaddress (mandatory)."));
-        else if (cur == HostSec.macaddressfld)
-            status_print(status_win,
-                    gettext("Please enter the macaddress (optional)."));
-        else if (cur == HostSec.activefld)
-            status_print(status_win,
-                    gettext("If set to 'No' no rules will be created for it."));
-        else if (cur == HostSec.commentfld)
-            status_print(status_win, gettext("Enter a optional comment."));
-
-        /* check against the current 'active' value */
-        if (strncasecmp(field_buffer(HostSec.activefld, 0), STR_YES,
-                    StrLen(STR_YES)) == 0 &&
-                vrmr_zones_active(zone_ptr) == 0) {
-            set_field_buffer_wrap(HostSec.warningfld, 0,
-                    gettext("Note: parent zone/network is inactive."));
-            field_opts_on(HostSec.warningfld, O_VISIBLE);
-            set_field_status(HostSec.warningfld, FALSE);
-        }
-        /* and clear it again */
-        else {
-            /* hide no int warning */
-            field_opts_off(HostSec.warningfld, O_VISIBLE);
-        }
-
-        /* draw and set cursor */
-        wrefresh(zonessec_ctx.edit_zone.win);
-        pos_form_cursor(zonessec_ctx.edit_zone.form);
-    }
-
-    /* cleanup */
+    view = ui_view_new(&zones_edit_host_ops, &ctx, UI_LAYER_MODAL);
+    (void)zones_modal_run(app, view);
     edit_zone_host_destroy();
-
-    status_print(status_win, gettext("Ready."));
+    zones_set_status(app, gettext("Ready."));
 }
 
 static void zones_section_menu_hosts_init(const struct vrmr_zones *zones,
@@ -785,14 +1043,15 @@ static void zones_section_menu_hosts_init(const struct vrmr_zones *zones,
     box(zonessec_ctx.h_win, 0, 0);
     print_in_middle(
             zonessec_ctx.h_win, 1, 0, width, gettext("Hosts"), vccnf.color_win);
-    wrefresh(zonessec_ctx.h_win);
 
     zonessec_ctx.h_panel[0] = new_panel(zonessec_ctx.h_win);
     vrmr_fatal_if_null(zonessec_ctx.h_panel[0]);
 
     set_menu_win(zonessec_ctx.h_menu, zonessec_ctx.h_win);
-    set_menu_sub(zonessec_ctx.h_menu,
-            derwin(zonessec_ctx.h_win, height - 7, width - 2, 3, 1));
+    zonessec_ctx.h_sub =
+            derwin(zonessec_ctx.h_win, height - 7, width - 2, 3, 1);
+    vrmr_fatal_if_null(zonessec_ctx.h_sub);
+    set_menu_sub(zonessec_ctx.h_menu, zonessec_ctx.h_sub);
 
     set_menu_format(zonessec_ctx.h_menu, height - 8, 1);
 
@@ -831,30 +1090,56 @@ static void zones_section_menu_hosts_init(const struct vrmr_zones *zones,
     /* TRANSLATORS: max 4 chars */
     wprintw(zonessec_ctx.h_win_bot, "(%s)", gettext("more"));
     hide_panel(zonessec_ctx.h_panel_bot[0]);
-
-    update_panels();
-    doupdate();
 }
 
 static void zones_section_menu_hosts_destroy(void)
 {
     size_t i = 0;
 
-    unpost_menu(zonessec_ctx.h_menu);
-    free_menu(zonessec_ctx.h_menu);
-    for (i = 0; i < zonessec_ctx.host_n; ++i)
-        free_item(zonessec_ctx.hostitems[i]);
-
-    free(zonessec_ctx.hostitems);
-
-    del_panel(zonessec_ctx.h_panel[0]);
-
-    destroy_win(zonessec_ctx.h_win);
-
-    del_panel(zonessec_ctx.h_panel_top[0]);
-    destroy_win(zonessec_ctx.h_win_top);
-    del_panel(zonessec_ctx.h_panel_bot[0]);
-    destroy_win(zonessec_ctx.h_win_bot);
+    if (zonessec_ctx.h_menu != NULL) {
+        (void)unpost_menu(zonessec_ctx.h_menu);
+        (void)free_menu(zonessec_ctx.h_menu);
+        zonessec_ctx.h_menu = NULL;
+    }
+    if (zonessec_ctx.h_sub != NULL) {
+        (void)ui_delwin(zonessec_ctx.h_sub);
+        zonessec_ctx.h_sub = NULL;
+    }
+    if (zonessec_ctx.hostitems != NULL) {
+        for (i = 0; i < zonessec_ctx.host_n; ++i) {
+            if (zonessec_ctx.hostitems[i] != NULL)
+                (void)free_item(zonessec_ctx.hostitems[i]);
+        }
+        free(zonessec_ctx.hostitems);
+        zonessec_ctx.hostitems = NULL;
+    }
+    zonessec_ctx.host_n = 0;
+    zonessec_ctx.h_top = NULL;
+    zonessec_ctx.h_bot = NULL;
+    if (zonessec_ctx.h_panel[0] != NULL) {
+        (void)del_panel(zonessec_ctx.h_panel[0]);
+        zonessec_ctx.h_panel[0] = NULL;
+    }
+    if (zonessec_ctx.h_win != NULL) {
+        (void)ui_delwin(zonessec_ctx.h_win);
+        zonessec_ctx.h_win = NULL;
+    }
+    if (zonessec_ctx.h_panel_top[0] != NULL) {
+        (void)del_panel(zonessec_ctx.h_panel_top[0]);
+        zonessec_ctx.h_panel_top[0] = NULL;
+    }
+    if (zonessec_ctx.h_win_top != NULL) {
+        (void)ui_delwin(zonessec_ctx.h_win_top);
+        zonessec_ctx.h_win_top = NULL;
+    }
+    if (zonessec_ctx.h_panel_bot[0] != NULL) {
+        (void)del_panel(zonessec_ctx.h_panel_bot[0]);
+        zonessec_ctx.h_panel_bot[0] = NULL;
+    }
+    if (zonessec_ctx.h_win_bot != NULL) {
+        (void)ui_delwin(zonessec_ctx.h_win_bot);
+        zonessec_ctx.h_win_bot = NULL;
+    }
 }
 
 /* rename a host or a group */
@@ -1131,355 +1416,405 @@ rollback:
     return (-1);
 }
 
+struct zones_hosts_ctx {
+    struct vrmr_ctx *vctx;
+    struct vrmr_zones *zones;
+    struct vrmr_rules *rules;
+    struct vrmr_blocklist *blocklist;
+    char *zonename;
+    char *networkname;
+    struct vrmr_regex *reg;
+    bool built;
+    int built_rows;
+    int built_cols;
+    bool force_rebuild;
+    bool reset_select;
+    bool done;
+    struct ui_topbar topbar;
+    const char *key_choices[7];
+    const char *cmd_choices[7];
+};
+
+static int zones_hosts_enter(struct ui_view *view, struct ui_app *app)
+{
+    struct zones_hosts_ctx *ctx = view->ctx;
+
+    (void)view;
+    ctx->key_choices[0] = "F12";
+    ctx->key_choices[1] = "INS";
+    ctx->key_choices[2] = "DEL";
+    ctx->key_choices[3] = "r";
+    ctx->key_choices[4] = "RET";
+    ctx->key_choices[5] = "e";
+    ctx->key_choices[6] = "F10";
+    ctx->cmd_choices[0] = gettext("help");
+    ctx->cmd_choices[1] = gettext("new");
+    ctx->cmd_choices[2] = gettext("del");
+    ctx->cmd_choices[3] = gettext("rename");
+    ctx->cmd_choices[4] = gettext("open");
+    ctx->cmd_choices[5] = gettext("edit");
+    ctx->cmd_choices[6] = gettext("back");
+    ctx->topbar.title = gettext("Hosts");
+    ctx->topbar.keys = (const char **)ctx->key_choices;
+    ctx->topbar.cmds = (const char **)ctx->cmd_choices;
+    ctx->topbar.n = 7;
+    ui_shell_set_status(app, "%s", gettext("Ready."));
+    return 0;
+}
+
+static void zones_hosts_layout(struct ui_view *view, struct ui_app *app,
+        struct ui_rect area)
+{
+    struct zones_hosts_ctx *ctx = view->ctx;
+    int rows = 0, cols = 0, selected = 0, top = 0;
+
+    (void)area;
+    if (zones_layout_suppressed(view, app) && ctx->built)
+        return;
+    getmaxyx(stdscr, rows, cols);
+    if (!ctx->force_rebuild && ctx->built && rows == ctx->built_rows &&
+            cols == ctx->built_cols && ui_app_top(app) != view)
+        return;
+
+    if (ctx->built && !ctx->reset_select) {
+        selected = zones_menu_current_index(zonessec_ctx.h_menu);
+        top = top_row(zonessec_ctx.h_menu);
+    } else {
+        selected = 0;
+        top = 0;
+    }
+    if (ctx->built)
+        zones_section_menu_hosts_destroy();
+    ctx->force_rebuild = false;
+    ctx->reset_select = false;
+    zones_section_menu_hosts_init(ctx->zones, ctx->zonename, ctx->networkname);
+    zones_menu_select_index(zonessec_ctx.h_menu, zonessec_ctx.hostitems,
+            zonessec_ctx.host_n, selected, top);
+    ctx->built = true;
+    ctx->built_rows = rows;
+    ctx->built_cols = cols;
+}
+
+static void zones_hosts_draw(struct ui_view *view, struct ui_app *app)
+{
+    if (ui_app_top(app) != view)
+        return;
+    if (zonessec_ctx.h_top != NULL && !item_visible(zonessec_ctx.h_top))
+        (void)show_panel(zonessec_ctx.h_panel_top[0]);
+    else
+        (void)hide_panel(zonessec_ctx.h_panel_top[0]);
+    if (zonessec_ctx.h_bot != NULL && !item_visible(zonessec_ctx.h_bot))
+        (void)show_panel(zonessec_ctx.h_panel_bot[0]);
+    else
+        (void)hide_panel(zonessec_ctx.h_panel_bot[0]);
+    zones_draw_chrome(view, app);
+}
+
+static int zones_hosts_key(struct ui_view *view, struct ui_app *app, int ch)
+{
+    struct zones_hosts_ctx *ctx = view->ctx;
+    size_t size = 0;
+    struct vrmr_zone *zone_ptr = NULL;
+    char *vrmr_new_zone_ptr = NULL, *temp_ptr = NULL, *cur_zonename_ptr = NULL;
+    ITEM *cur = NULL;
+
+    if (ch == KEY_RESIZE) {
+        ui_app_request_layout(app);
+        return 0;
+    }
+    switch (ch) {
+        case 27:
+        case KEY_LEFT:
+        case KEY_F(10):
+        case 'q':
+        case 'Q':
+            view->done = true;
+            break;
+
+        case 'r':
+        case 'R':
+            cur = current_item(zonessec_ctx.h_menu);
+            if (cur) {
+                size = StrMemLen((char *)item_name(cur)) + 1 +
+                       StrMemLen(ctx->networkname) + 1 +
+                       StrMemLen(ctx->zonename) + 1;
+                cur_zonename_ptr = malloc(size);
+                vrmr_fatal_alloc("malloc", cur_zonename_ptr);
+
+                (void)strlcpy(cur_zonename_ptr, (char *)item_name(cur), size);
+                (void)strlcat(cur_zonename_ptr, ".", size);
+                (void)strlcat(cur_zonename_ptr, ctx->networkname, size);
+                (void)strlcat(cur_zonename_ptr, ".", size);
+                (void)strlcat(cur_zonename_ptr, ctx->zonename, size);
+
+                vrmr_new_zone_ptr = input_box(VRMR_MAX_HOST,
+                        gettext("Rename Host"),
+                        gettext("Enter the new name of the host"));
+                if (vrmr_new_zone_ptr != NULL) {
+                    if (vrmr_validate_zonename(vrmr_new_zone_ptr, 1, NULL,
+                                NULL, NULL, ctx->reg->host_part,
+                                VRMR_VERBOSE) == -1) {
+                        vrmr_warning(VR_WARN,
+                                gettext("invalid hostname '%s'."),
+                                vrmr_new_zone_ptr);
+                    } else {
+                        size = StrMemLen(vrmr_new_zone_ptr) + 1 +
+                               StrMemLen(ctx->networkname) + 1 +
+                               StrMemLen(ctx->zonename) + 1;
+                        temp_ptr = malloc(size);
+                        vrmr_fatal_alloc("malloc", temp_ptr);
+                        (void)strlcpy(temp_ptr, vrmr_new_zone_ptr, size);
+                        (void)strlcat(temp_ptr, ".", size);
+                        (void)strlcat(temp_ptr, ctx->networkname, size);
+                        (void)strlcat(temp_ptr, ".", size);
+                        (void)strlcat(temp_ptr, ctx->zonename, size);
+
+                        if (vrmr_validate_zonename(temp_ptr, 1, NULL, NULL,
+                                    NULL, ctx->reg->zonename,
+                                    VRMR_VERBOSE) == -1) {
+                            vrmr_warning(VR_WARN,
+                                    gettext("invalid hostname '%s'."),
+                                    temp_ptr);
+                        } else if (zones_rename_host_group(ctx->vctx,
+                                           ctx->zones, ctx->rules,
+                                           ctx->blocklist, cur_zonename_ptr,
+                                           temp_ptr, VRMR_TYPE_HOST,
+                                           ctx->reg) == 0) {
+                            ctx->force_rebuild = true;
+                            ctx->reset_select = true;
+                            ui_app_request_layout(app);
+                        }
+                        free(temp_ptr);
+                    }
+                    free(vrmr_new_zone_ptr);
+                }
+                free(cur_zonename_ptr);
+            }
+            break;
+
+        case KEY_IC:
+        case 'i':
+        case 'I':
+            vrmr_new_zone_ptr = input_box(VRMR_MAX_HOST,
+                    gettext("New Host"),
+                    gettext("Enter the name of the new host"));
+            if (vrmr_new_zone_ptr != NULL) {
+                if (vrmr_validate_zonename(vrmr_new_zone_ptr, 1, NULL, NULL,
+                            NULL, ctx->reg->host_part, VRMR_VERBOSE) == -1) {
+                    vrmr_warning(VR_WARN,
+                            gettext("invalid hostname '%s'."),
+                            vrmr_new_zone_ptr);
+                } else {
+                    size = StrMemLen(vrmr_new_zone_ptr) + 1 +
+                           StrMemLen(ctx->networkname) + 1 +
+                           StrMemLen(ctx->zonename) + 1;
+                    temp_ptr = malloc(size);
+                    vrmr_fatal_alloc("malloc", temp_ptr);
+                    (void)strlcpy(temp_ptr, vrmr_new_zone_ptr, size);
+                    (void)strlcat(temp_ptr, ".", size);
+                    (void)strlcat(temp_ptr, ctx->networkname, size);
+                    (void)strlcat(temp_ptr, ".", size);
+                    (void)strlcat(temp_ptr, ctx->zonename, size);
+
+                    if (vrmr_validate_zonename(temp_ptr, 1, NULL, NULL, NULL,
+                                ctx->reg->zonename, VRMR_VERBOSE) == -1) {
+                        vrmr_warning(VR_WARN,
+                                gettext("invalid hostname '%s'."), temp_ptr);
+                    } else if (vrmr_new_zone(ctx->vctx, ctx->zones, temp_ptr,
+                                       VRMR_TYPE_HOST) >= 0) {
+                        vrmr_audit("%s '%s' %s.", STR_HOST, temp_ptr,
+                                STR_HAS_BEEN_CREATED);
+                        (void)edit_zone_host(
+                                ctx->vctx, ctx->zones, temp_ptr, ctx->reg);
+                        ctx->force_rebuild = true;
+                        ctx->reset_select = true;
+                        ui_app_request_layout(app);
+                    }
+                    free(temp_ptr);
+                }
+                free(vrmr_new_zone_ptr);
+            }
+            break;
+
+        case KEY_DC:
+        case 'd':
+        case 'D':
+            cur = current_item(zonessec_ctx.h_menu);
+            if (cur && (confirm(gettext("Delete"), gettext("This host?"),
+                              vccnf.color_win_note,
+                              vccnf.color_win_note_rev | A_BOLD, 0) == 1)) {
+                size = StrMemLen((char *)item_name(cur)) + 1 +
+                       StrMemLen(ctx->networkname) + 1 +
+                       StrMemLen(ctx->zonename) + 1;
+                temp_ptr = malloc(size);
+                vrmr_fatal_if_null(temp_ptr);
+                (void)strlcpy(temp_ptr, (char *)item_name(cur), size);
+                (void)strlcat(temp_ptr, ".", size);
+                (void)strlcat(temp_ptr, ctx->networkname, size);
+                (void)strlcat(temp_ptr, ".", size);
+                (void)strlcat(temp_ptr, ctx->zonename, size);
+
+                zone_ptr = vrmr_search_zonedata(ctx->zones, temp_ptr);
+                vrmr_fatal_if_null(zone_ptr);
+                if (zone_ptr->refcnt_group > 0) {
+                    vrmr_error(-1, VR_ERR,
+                            gettext("host '%s' is still a member of %u "
+                                    "group(s)."),
+                            zone_ptr->name, zone_ptr->refcnt_group);
+                } else if (zone_ptr->refcnt_blocklist > 0) {
+                    vrmr_error(-1, VR_ERR,
+                            gettext("host '%s' is still in the "
+                                    "blocklist (%u times)."),
+                            zone_ptr->name, zone_ptr->refcnt_blocklist);
+                } else if (vrmr_delete_zone(ctx->vctx, ctx->zones, temp_ptr,
+                                   zone_ptr->type) < 0) {
+                    vrmr_error(0, VR_ERR, gettext("deleting zone failed."));
+                } else {
+                    vrmr_audit("%s '%s' %s.", STR_HOST, temp_ptr,
+                            STR_HAS_BEEN_DELETED);
+                    ctx->force_rebuild = true;
+                    ctx->reset_select = true;
+                    ui_app_request_layout(app);
+                }
+                free(temp_ptr);
+            }
+            break;
+
+        case KEY_DOWN:
+            menu_driver(zonessec_ctx.h_menu, REQ_DOWN_ITEM);
+            break;
+        case KEY_UP:
+            menu_driver(zonessec_ctx.h_menu, REQ_UP_ITEM);
+            break;
+        case KEY_NPAGE:
+            if (menu_driver(zonessec_ctx.h_menu, REQ_SCR_DPAGE) != E_OK) {
+                while (menu_driver(zonessec_ctx.h_menu, REQ_DOWN_ITEM) == E_OK)
+                    ;
+            }
+            break;
+        case KEY_PPAGE:
+            if (menu_driver(zonessec_ctx.h_menu, REQ_SCR_UPAGE) != E_OK) {
+                while (menu_driver(zonessec_ctx.h_menu, REQ_UP_ITEM) == E_OK)
+                    ;
+            }
+            break;
+        case KEY_HOME:
+            menu_driver(zonessec_ctx.h_menu, REQ_FIRST_ITEM);
+            break;
+        case KEY_END:
+            menu_driver(zonessec_ctx.h_menu, REQ_LAST_ITEM);
+            break;
+
+        case 32:
+        case KEY_RIGHT:
+        case 10:
+        case 'e':
+        case 'E':
+            cur = current_item(zonessec_ctx.h_menu);
+            if (cur) {
+                size = StrMemLen((char *)item_name(cur)) + 1 +
+                       StrMemLen(ctx->networkname) + 1 +
+                       StrMemLen(ctx->zonename) + 1;
+                temp_ptr = malloc(size);
+                vrmr_fatal_if_null(temp_ptr);
+                (void)strlcpy(temp_ptr, (char *)item_name(cur), size);
+                (void)strlcat(temp_ptr, ".", size);
+                (void)strlcat(temp_ptr, ctx->networkname, size);
+                (void)strlcat(temp_ptr, ".", size);
+                (void)strlcat(temp_ptr, ctx->zonename, size);
+
+                zone_ptr = vrmr_search_zonedata(ctx->zones, temp_ptr);
+                vrmr_fatal_if_null(zone_ptr);
+                vrmr_fatal_if(zone_ptr->type != VRMR_TYPE_HOST);
+
+                (void)edit_zone_host(
+                        ctx->vctx, ctx->zones, zone_ptr->name, ctx->reg);
+                free(temp_ptr);
+                ctx->force_rebuild = true;
+                ctx->reset_select = true;
+                ui_app_request_layout(app);
+            }
+            break;
+
+        case KEY_F(12):
+        case 'h':
+        case 'H':
+        case '?':
+            print_help(":[VUURMUUR:ZONES:HOSTS]:");
+            break;
+    }
+    return 0;
+}
+
+static void zones_hosts_cursor(struct ui_view *view, struct ui_app *app)
+{
+    (void)view;
+    (void)app;
+    if (zonessec_ctx.h_menu != NULL)
+        pos_menu_cursor(zonessec_ctx.h_menu);
+}
+
+static WINDOW *zones_hosts_focus(struct ui_view *view)
+{
+    (void)view;
+    return zonessec_ctx.h_win;
+}
+
+static void zones_hosts_destroy(struct ui_view *view)
+{
+    (void)view;
+    zones_section_menu_hosts_destroy();
+}
+
+static const struct ui_topbar *zones_hosts_topbar(struct ui_view *view)
+{
+    struct zones_hosts_ctx *ctx = view->ctx;
+
+    return &ctx->topbar;
+}
+
+static const struct ui_view_ops zones_hosts_ops = {
+    .name = "zones-hosts",
+    .enter = zones_hosts_enter,
+    .layout = zones_hosts_layout,
+    .draw = zones_hosts_draw,
+    .key = zones_hosts_key,
+    .topbar = zones_hosts_topbar,
+    .cursor = zones_hosts_cursor,
+    .focus_win = zones_hosts_focus,
+    .destroy = zones_hosts_destroy,
+};
+
 static int zones_section_menu_hosts(struct vrmr_ctx *vctx,
         struct vrmr_zones *zones, struct vrmr_rules *rules,
         struct vrmr_blocklist *blocklist, char *zonename, char *networkname,
         struct vrmr_regex *reg)
 {
-    int ch = 0, quit = 0, reload = 0, result = 0, retval = 0;
-    size_t size = 0;
-    struct vrmr_zone *zone_ptr = NULL;
-    char *vrmr_new_zone_ptr = NULL, *temp_ptr = NULL, *cur_zonename_ptr = NULL;
-    ITEM *cur = NULL;
-    /* top menu */
-    const char *key_choices[] = {"F12", "INS", "DEL", "r", "RET", "e", "F10"};
-    int key_choices_n = 7;
-    const char *cmd_choices[] = {gettext("help"), gettext("new"),
-            gettext("del"), gettext("rename"), gettext("open"), gettext("edit"),
-            gettext("back")};
-    int cmd_choices_n = 7;
+    struct ui_app *app = ui_app_current();
+    struct zones_hosts_ctx ctx;
+    struct ui_view *view = NULL;
 
-    /* safety */
     vrmr_fatal_if_null(zones);
     vrmr_fatal_if_null(zonename);
     vrmr_fatal_if_null(networkname);
     vrmr_fatal_if_null(reg);
     vrmr_fatal_if_null(blocklist);
+    vrmr_fatal_if_null(app);
 
-    /* setup */
-    zones_section_menu_hosts_init(zones, zonename, networkname);
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.vctx = vctx;
+    ctx.zones = zones;
+    ctx.rules = rules;
+    ctx.blocklist = blocklist;
+    ctx.zonename = zonename;
+    ctx.networkname = networkname;
+    ctx.reg = reg;
 
-    draw_top_menu(top_win, gettext("Hosts"), key_choices_n, key_choices,
-            cmd_choices_n, cmd_choices);
-
-    /* enter the loop */
-    while (quit == 0) {
-        /* reload the menu */
-        if (reload == 1) {
-            /* first destroy */
-            zones_section_menu_hosts_destroy();
-            /* and setup again */
-            zones_section_menu_hosts_init(zones, zonename, networkname);
-            /* we are done with reloading */
-            reload = 0;
-        }
-
-        /* loop for catching user input */
-        while (quit == 0 && reload == 0) {
-            if (zonessec_ctx.h_top != NULL && !item_visible(zonessec_ctx.h_top))
-                show_panel(zonessec_ctx.h_panel_top[0]);
-            else
-                hide_panel(zonessec_ctx.h_panel_top[0]);
-
-            if (zonessec_ctx.h_bot != NULL && !item_visible(zonessec_ctx.h_bot))
-                show_panel(zonessec_ctx.h_panel_bot[0]);
-            else
-                hide_panel(zonessec_ctx.h_panel_bot[0]);
-
-            update_panels();
-            doupdate();
-
-            /* restore the cursor */
-            pos_menu_cursor(zonessec_ctx.h_menu);
-
-            /* get the user input */
-            ch = wgetch(zonessec_ctx.h_win);
-            switch (ch) {
-                case 27:
-                case KEY_LEFT:
-                case KEY_F(10):
-                case 'q':
-                case 'Q':
-
-                    quit = 1;
-                    break;
-
-                case 'r':
-                case 'R':
-
-                    cur = current_item(zonessec_ctx.h_menu);
-                    if (cur) {
-                        size = StrMemLen((char *)item_name(cur)) + 1 +
-                               StrMemLen(networkname) + 1 +
-                               StrMemLen(zonename) + 1;
-                        cur_zonename_ptr = malloc(size);
-                        vrmr_fatal_alloc("malloc", cur_zonename_ptr);
-
-                        // create the string
-                        (void)strlcpy(
-                                cur_zonename_ptr, (char *)item_name(cur), size);
-                        (void)strlcat(cur_zonename_ptr, ".", size);
-                        (void)strlcat(cur_zonename_ptr, networkname, size);
-                        (void)strlcat(cur_zonename_ptr, ".", size);
-                        (void)strlcat(cur_zonename_ptr, zonename, size);
-
-                        vrmr_new_zone_ptr = input_box(VRMR_MAX_HOST,
-                                gettext("Rename Host"),
-                                gettext("Enter the new name of the host"));
-                        if (vrmr_new_zone_ptr != NULL) {
-                            if (vrmr_validate_zonename(vrmr_new_zone_ptr, 1,
-                                        NULL, NULL, NULL, reg->host_part,
-                                        VRMR_VERBOSE) == -1) {
-                                vrmr_warning(VR_WARN,
-                                        gettext("invalid hostname '%s'."),
-                                        vrmr_new_zone_ptr);
-                            } else {
-                                /* get the size */
-                                size = StrMemLen(vrmr_new_zone_ptr) + 1 +
-                                       StrMemLen(networkname) + 1 +
-                                       StrMemLen(zonename) + 1;
-
-                                /* alloc the memory */
-                                temp_ptr = malloc(size);
-                                vrmr_fatal_alloc("malloc", temp_ptr);
-
-                                /* create the string */
-                                (void)strlcpy(
-                                        temp_ptr, vrmr_new_zone_ptr, size);
-                                (void)strlcat(temp_ptr, ".", size);
-                                (void)strlcat(temp_ptr, networkname, size);
-                                (void)strlcat(temp_ptr, ".", size);
-                                (void)strlcat(temp_ptr, zonename, size);
-
-                                if (vrmr_validate_zonename(temp_ptr, 1, NULL,
-                                            NULL, NULL, reg->zonename,
-                                            VRMR_VERBOSE) == -1) {
-                                    vrmr_warning(VR_WARN,
-                                            gettext("invalid hostname '%s'."),
-                                            temp_ptr);
-                                } else {
-                                    if (zones_rename_host_group(vctx, zones,
-                                                rules, blocklist,
-                                                cur_zonename_ptr, temp_ptr,
-                                                VRMR_TYPE_HOST, reg) == 0) {
-                                        /* we have a new host, so reload the
-                                         * menu */
-                                        reload = 1;
-                                    }
-                                }
-
-                                free(temp_ptr);
-                            }
-
-                            free(vrmr_new_zone_ptr);
-                        }
-
-                        free(cur_zonename_ptr);
-                    }
-                    break;
-
-                case KEY_IC: /* insert key */
-                case 'i':
-                case 'I':
-
-                    vrmr_new_zone_ptr =
-                            input_box(VRMR_MAX_HOST, gettext("New Host"),
-                                    gettext("Enter the name of the new host"));
-                    if (vrmr_new_zone_ptr != NULL) {
-                        if (vrmr_validate_zonename(vrmr_new_zone_ptr, 1, NULL,
-                                    NULL, NULL, reg->host_part,
-                                    VRMR_VERBOSE) == -1) {
-                            vrmr_warning(VR_WARN,
-                                    gettext("invalid hostname '%s'."),
-                                    vrmr_new_zone_ptr);
-                        } else {
-                            /* get the size */
-                            size = StrMemLen(vrmr_new_zone_ptr) + 1 +
-                                   StrMemLen(networkname) + 1 +
-                                   StrMemLen(zonename) + 1;
-
-                            /* alloc the memory */
-                            temp_ptr = malloc(size);
-                            vrmr_fatal_alloc("malloc", temp_ptr);
-
-                            /* create the string */
-                            (void)strlcpy(temp_ptr, vrmr_new_zone_ptr, size);
-                            (void)strlcat(temp_ptr, ".", size);
-                            (void)strlcat(temp_ptr, networkname, size);
-                            (void)strlcat(temp_ptr, ".", size);
-                            (void)strlcat(temp_ptr, zonename, size);
-
-                            if (vrmr_validate_zonename(temp_ptr, 1, NULL, NULL,
-                                        NULL, reg->zonename,
-                                        VRMR_VERBOSE) == -1) {
-                                vrmr_warning(VR_WARN,
-                                        gettext("invalid hostname '%s'."),
-                                        temp_ptr);
-                            } else {
-                                if (vrmr_new_zone(vctx, zones, temp_ptr,
-                                            VRMR_TYPE_HOST) >= 0) {
-                                    vrmr_audit("%s '%s' %s.", STR_HOST,
-                                            temp_ptr, STR_HAS_BEEN_CREATED);
-
-                                    (void)edit_zone_host(
-                                            vctx, zones, temp_ptr, reg);
-                                    draw_top_menu(top_win, gettext("Hosts"),
-                                            key_choices_n, key_choices,
-                                            cmd_choices_n, cmd_choices);
-                                    /* we have a new host, so reload the menu */
-                                    reload = 1;
-                                }
-                            }
-                            free(temp_ptr);
-                        }
-
-                        free(vrmr_new_zone_ptr);
-                    }
-                    break;
-
-                /*
-                    delete
-                */
-                case KEY_DC:
-                case 'd':
-                case 'D':
-
-                    cur = current_item(zonessec_ctx.h_menu);
-                    if (cur &&
-                            (confirm(gettext("Delete"), gettext("This host?"),
-                                     vccnf.color_win_note,
-                                     vccnf.color_win_note_rev | A_BOLD,
-                                     0) == 1)) {
-
-                        /* size */
-                        size = StrMemLen((char *)item_name(cur)) + 1 +
-                               StrMemLen(networkname) + 1 +
-                               StrMemLen(zonename) + 1;
-
-                        /* alloc the memory */
-                        temp_ptr = malloc(size);
-                        vrmr_fatal_if_null(temp_ptr);
-
-                        /* create the full string */
-                        (void)strlcpy(temp_ptr, (char *)item_name(cur), size);
-                        (void)strlcat(temp_ptr, ".", size);
-                        (void)strlcat(temp_ptr, networkname, size);
-                        (void)strlcat(temp_ptr, ".", size);
-                        (void)strlcat(temp_ptr, zonename, size);
-
-                        zone_ptr = vrmr_search_zonedata(zones, temp_ptr);
-                        vrmr_fatal_if_null(zone_ptr);
-
-                        /* check the refernce counters */
-                        if (zone_ptr->refcnt_group > 0) {
-                            vrmr_error(-1, VR_ERR,
-                                    gettext("host '%s' is still a member of %u "
-                                            "group(s)."),
-                                    zone_ptr->name, zone_ptr->refcnt_group);
-                        } else if (zone_ptr->refcnt_blocklist > 0) {
-                            vrmr_error(-1, VR_ERR,
-                                    gettext("host '%s' is still in the "
-                                            "blocklist (%u times)."),
-                                    zone_ptr->name, zone_ptr->refcnt_blocklist);
-                        } else {
-                            if (vrmr_delete_zone(vctx, zones, temp_ptr,
-                                        zone_ptr->type) < 0) {
-                                vrmr_error(result, VR_ERR,
-                                        gettext("deleting zone failed."));
-                            } else {
-                                vrmr_audit("%s '%s' %s.", STR_HOST, temp_ptr,
-                                        STR_HAS_BEEN_DELETED);
-                                reload = 1;
-                            }
-                        }
-                        free(temp_ptr);
-                    }
-                    break;
-
-                case KEY_DOWN:
-                    menu_driver(zonessec_ctx.h_menu, REQ_DOWN_ITEM);
-                    break;
-                case KEY_UP:
-                    menu_driver(zonessec_ctx.h_menu, REQ_UP_ITEM);
-                    break;
-                case KEY_NPAGE:
-                    if (menu_driver(zonessec_ctx.h_menu, REQ_SCR_DPAGE) !=
-                            E_OK) {
-                        while (menu_driver(zonessec_ctx.h_menu,
-                                       REQ_DOWN_ITEM) == E_OK)
-                            ;
-                    }
-                    break;
-                case KEY_PPAGE:
-                    if (menu_driver(zonessec_ctx.h_menu, REQ_SCR_UPAGE) !=
-                            E_OK) {
-                        while (menu_driver(zonessec_ctx.h_menu, REQ_UP_ITEM) ==
-                                E_OK)
-                            ;
-                    }
-                    break;
-                case KEY_HOME:
-                    menu_driver(zonessec_ctx.h_menu, REQ_FIRST_ITEM); // home
-                    break;
-                case KEY_END:
-                    menu_driver(zonessec_ctx.h_menu, REQ_LAST_ITEM); // end
-                    break;
-
-                case 32: // space
-                case KEY_RIGHT:
-                case 10: // enter
-                case 'e':
-                case 'E':
-
-                    // get the current item
-                    cur = current_item(zonessec_ctx.h_menu);
-                    if (cur) {
-                        // size
-                        size = StrMemLen((char *)item_name(cur)) + 1 +
-                               StrMemLen(networkname) + 1 +
-                               StrMemLen(zonename) + 1;
-
-                        // alloc the memory
-                        temp_ptr = malloc(size);
-                        vrmr_fatal_if_null(temp_ptr);
-
-                        // create the string
-                        (void)strlcpy(temp_ptr, (char *)item_name(cur), size);
-                        (void)strlcat(temp_ptr, ".", size);
-                        (void)strlcat(temp_ptr, networkname, size);
-                        (void)strlcat(temp_ptr, ".", size);
-                        (void)strlcat(temp_ptr, zonename, size);
-
-                        zone_ptr = vrmr_search_zonedata(zones, temp_ptr);
-                        vrmr_fatal_if_null(zone_ptr);
-                        vrmr_fatal_if(zone_ptr->type != VRMR_TYPE_HOST);
-
-                        (void)edit_zone_host(vctx, zones, zone_ptr->name, reg);
-                        draw_top_menu(top_win, gettext("Hosts"), key_choices_n,
-                                key_choices, cmd_choices_n, cmd_choices);
-
-                        free(temp_ptr);
-                        reload = 1;
-                    }
-                    break;
-
-                case KEY_F(12):
-                case 'h':
-                case 'H':
-                case '?':
-
-                    print_help(":[VUURMUUR:ZONES:HOSTS]:");
-                    break;
-            }
-        }
-    }
-
+    view = ui_view_new(&zones_hosts_ops, &ctx, UI_LAYER_MODAL);
+    (void)zones_modal_run(app, view);
     zones_section_menu_hosts_destroy();
-    update_panels();
-    doupdate();
-
-    status_print(status_win, gettext("Ready."));
-    return (retval);
+    zones_set_status(app, gettext("Ready."));
+    return 0;
 }
 
 static void edit_zone_group_members_init(
@@ -1549,8 +1884,10 @@ static void edit_zone_group_members_init(
             new_menu((ITEM **)zonessec_ctx.edit_group.items);
     vrmr_fatal_if_null(zonessec_ctx.edit_group.menu);
     set_menu_win(zonessec_ctx.edit_group.menu, zonessec_ctx.edit_group.win);
-    set_menu_sub(zonessec_ctx.edit_group.menu,
-            derwin(zonessec_ctx.edit_group.win, height - 6, width - 2, 3, 1));
+    zonessec_ctx.edit_group.sub =
+            derwin(zonessec_ctx.edit_group.win, height - 6, width - 2, 3, 1);
+    vrmr_fatal_if_null(zonessec_ctx.edit_group.sub);
+    set_menu_sub(zonessec_ctx.edit_group.menu, zonessec_ctx.edit_group.sub);
     set_menu_format(zonessec_ctx.edit_group.menu, height - 7, 1);
 
     /* markup */
@@ -1593,34 +1930,56 @@ static void edit_zone_group_members_init(
     /* TRANSLATORS: max 4 chars */
     wprintw(zonessec_ctx.edit_group.win_bot, "(%s)", gettext("more"));
     hide_panel(zonessec_ctx.edit_group.panel_bot[0]);
-
-    update_panels();
-    doupdate();
 }
 
 static void edit_zone_group_members_destroy(void)
 {
     size_t i = 0;
 
-    // Un post form and free the memory
-    unpost_menu(zonessec_ctx.edit_group.menu);
-    free_menu(zonessec_ctx.edit_group.menu);
-
-    for (i = 0; i < zonessec_ctx.edit_group.n_items; i++) {
-        free_item(zonessec_ctx.edit_group.items[i]);
+    if (zonessec_ctx.edit_group.menu != NULL) {
+        (void)unpost_menu(zonessec_ctx.edit_group.menu);
+        (void)free_menu(zonessec_ctx.edit_group.menu);
+        zonessec_ctx.edit_group.menu = NULL;
     }
-    free(zonessec_ctx.edit_group.items);
-
-    del_panel(zonessec_ctx.edit_group.panel[0]);
-    destroy_win(zonessec_ctx.edit_group.win);
-
-    del_panel(zonessec_ctx.edit_group.panel_top[0]);
-    destroy_win(zonessec_ctx.edit_group.win_top);
-    del_panel(zonessec_ctx.edit_group.panel_bot[0]);
-    destroy_win(zonessec_ctx.edit_group.win_bot);
-
-    update_panels();
-    doupdate();
+    if (zonessec_ctx.edit_group.sub != NULL) {
+        (void)ui_delwin(zonessec_ctx.edit_group.sub);
+        zonessec_ctx.edit_group.sub = NULL;
+    }
+    if (zonessec_ctx.edit_group.items != NULL) {
+        for (i = 0; i < zonessec_ctx.edit_group.n_items; i++) {
+            if (zonessec_ctx.edit_group.items[i] != NULL)
+                (void)free_item(zonessec_ctx.edit_group.items[i]);
+        }
+        free(zonessec_ctx.edit_group.items);
+        zonessec_ctx.edit_group.items = NULL;
+    }
+    zonessec_ctx.edit_group.n_items = 0;
+    zonessec_ctx.edit_group.top = NULL;
+    zonessec_ctx.edit_group.bot = NULL;
+    if (zonessec_ctx.edit_group.panel[0] != NULL) {
+        (void)del_panel(zonessec_ctx.edit_group.panel[0]);
+        zonessec_ctx.edit_group.panel[0] = NULL;
+    }
+    if (zonessec_ctx.edit_group.panel_top[0] != NULL) {
+        (void)del_panel(zonessec_ctx.edit_group.panel_top[0]);
+        zonessec_ctx.edit_group.panel_top[0] = NULL;
+    }
+    if (zonessec_ctx.edit_group.panel_bot[0] != NULL) {
+        (void)del_panel(zonessec_ctx.edit_group.panel_bot[0]);
+        zonessec_ctx.edit_group.panel_bot[0] = NULL;
+    }
+    if (zonessec_ctx.edit_group.win != NULL) {
+        (void)ui_delwin(zonessec_ctx.edit_group.win);
+        zonessec_ctx.edit_group.win = NULL;
+    }
+    if (zonessec_ctx.edit_group.win_top != NULL) {
+        (void)ui_delwin(zonessec_ctx.edit_group.win_top);
+        zonessec_ctx.edit_group.win_top = NULL;
+    }
+    if (zonessec_ctx.edit_group.win_bot != NULL) {
+        (void)ui_delwin(zonessec_ctx.edit_group.win_bot);
+        zonessec_ctx.edit_group.win_bot = NULL;
+    }
 }
 
 /*  edit_zone_group_members_delmem
@@ -1742,119 +2101,208 @@ static void edit_zone_group_members_newmem(struct vrmr_ctx *vctx,
          0: ok
         -1: error
 */
+struct zones_group_members_ctx {
+    struct vrmr_ctx *vctx;
+    struct vrmr_zones *zones;
+    struct vrmr_zone *zone_ptr;
+    bool built;
+    int built_rows;
+    int built_cols;
+    bool force_rebuild;
+    bool reset_select;
+    struct ui_topbar topbar;
+};
+
+static int zones_group_members_enter(struct ui_view *view, struct ui_app *app)
+{
+    (void)view;
+    ui_shell_set_status(app, "%s", gettext("Ready."));
+    return 0;
+}
+
+static void zones_group_members_layout(struct ui_view *view,
+        struct ui_app *app, struct ui_rect area)
+{
+    struct zones_group_members_ctx *ctx = view->ctx;
+    int rows = 0, cols = 0, selected = 0, top = 0;
+
+    (void)area;
+    if (zones_layout_suppressed(view, app) && ctx->built)
+        return;
+    getmaxyx(stdscr, rows, cols);
+    if (!ctx->force_rebuild && ctx->built && rows == ctx->built_rows &&
+            cols == ctx->built_cols && ui_app_top(app) != view)
+        return;
+
+    if (ctx->built && !ctx->reset_select) {
+        selected = zones_menu_current_index(zonessec_ctx.edit_group.menu);
+        top = top_row(zonessec_ctx.edit_group.menu);
+    } else {
+        selected = 0;
+        top = 0;
+    }
+    if (ctx->built)
+        edit_zone_group_members_destroy();
+    ctx->force_rebuild = false;
+    ctx->reset_select = false;
+    edit_zone_group_members_init(ctx->zones, ctx->zone_ptr);
+    zones_menu_select_index(zonessec_ctx.edit_group.menu,
+            zonessec_ctx.edit_group.items, zonessec_ctx.edit_group.n_items,
+            selected, top);
+    ctx->built = true;
+    ctx->built_rows = rows;
+    ctx->built_cols = cols;
+}
+
+static void zones_group_members_draw(struct ui_view *view, struct ui_app *app)
+{
+    if (ui_app_top(app) != view)
+        return;
+    if (zonessec_ctx.edit_group.top != NULL &&
+            !item_visible(zonessec_ctx.edit_group.top))
+        (void)show_panel(zonessec_ctx.edit_group.panel_top[0]);
+    else
+        (void)hide_panel(zonessec_ctx.edit_group.panel_top[0]);
+    if (zonessec_ctx.edit_group.bot != NULL &&
+            !item_visible(zonessec_ctx.edit_group.bot))
+        (void)show_panel(zonessec_ctx.edit_group.panel_bot[0]);
+    else
+        (void)hide_panel(zonessec_ctx.edit_group.panel_bot[0]);
+    zones_draw_chrome(view, app);
+}
+
+static int zones_group_members_key(
+        struct ui_view *view, struct ui_app *app, int ch)
+{
+    struct zones_group_members_ctx *ctx = view->ctx;
+    ITEM *cur = NULL;
+
+    if (ch == KEY_RESIZE) {
+        ui_app_request_layout(app);
+        return 0;
+    }
+    switch (ch) {
+        case 27:
+        case 'q':
+        case 'Q':
+        case KEY_F(10):
+            view->done = true;
+            break;
+
+        case KEY_IC:
+        case 'i':
+        case 'I':
+            edit_zone_group_members_newmem(ctx->vctx, ctx->zones, ctx->zone_ptr);
+            ctx->force_rebuild = true;
+            ctx->reset_select = true;
+            ui_app_request_layout(app);
+            break;
+
+        case KEY_DC:
+        case 'd':
+        case 'D':
+            cur = current_item(zonessec_ctx.edit_group.menu);
+            if (cur) {
+                char *n = (char *)item_name(cur);
+                edit_zone_group_members_delmem(ctx->vctx, ctx->zone_ptr, n);
+                ctx->force_rebuild = true;
+                ctx->reset_select = true;
+                ui_app_request_layout(app);
+            }
+            break;
+
+        case KEY_DOWN:
+            menu_driver(zonessec_ctx.edit_group.menu, REQ_DOWN_ITEM);
+            break;
+        case KEY_UP:
+            menu_driver(zonessec_ctx.edit_group.menu, REQ_UP_ITEM);
+            break;
+        case KEY_NPAGE:
+            if (menu_driver(zonessec_ctx.edit_group.menu, REQ_SCR_DPAGE) !=
+                    E_OK) {
+                while (menu_driver(zonessec_ctx.edit_group.menu,
+                               REQ_DOWN_ITEM) == E_OK)
+                    ;
+            }
+            break;
+        case KEY_PPAGE:
+            if (menu_driver(zonessec_ctx.edit_group.menu, REQ_SCR_UPAGE) !=
+                    E_OK) {
+                while (menu_driver(zonessec_ctx.edit_group.menu,
+                               REQ_UP_ITEM) == E_OK)
+                    ;
+            }
+            break;
+        case KEY_HOME:
+            menu_driver(zonessec_ctx.edit_group.menu, REQ_FIRST_ITEM);
+            break;
+        case KEY_END:
+            menu_driver(zonessec_ctx.edit_group.menu, REQ_LAST_ITEM);
+            break;
+    }
+    return 0;
+}
+
+static void zones_group_members_cursor(struct ui_view *view, struct ui_app *app)
+{
+    (void)view;
+    (void)app;
+    if (zonessec_ctx.edit_group.menu != NULL)
+        pos_menu_cursor(zonessec_ctx.edit_group.menu);
+}
+
+static WINDOW *zones_group_members_focus(struct ui_view *view)
+{
+    (void)view;
+    return zonessec_ctx.edit_group.win;
+}
+
+static void zones_group_members_destroy(struct ui_view *view)
+{
+    (void)view;
+    edit_zone_group_members_destroy();
+}
+
+static const struct ui_view_ops zones_group_members_ops = {
+    .name = "zones-group-members",
+    .enter = zones_group_members_enter,
+    .layout = zones_group_members_layout,
+    .draw = zones_group_members_draw,
+    .key = zones_group_members_key,
+    .cursor = zones_group_members_cursor,
+    .focus_win = zones_group_members_focus,
+    .destroy = zones_group_members_destroy,
+};
+
+/*  edit_group_members
+
+    Displays the grouplist and allows the user to add
+    and remove members.
+
+    Returncodes:
+         0: ok
+        -1: error
+*/
 static void edit_zone_group_members(struct vrmr_ctx *vctx,
         struct vrmr_zones *zones, struct vrmr_zone *zone_ptr)
 {
-    int quit = 0, reload = 0, ch;
-    ITEM *cur = NULL;
+    struct ui_app *app = ui_app_current();
+    struct zones_group_members_ctx ctx;
+    struct ui_view *view = NULL;
 
-    /* safety */
     vrmr_fatal_if_null(zone_ptr);
     vrmr_fatal_if_null(zones);
+    vrmr_fatal_if_null(app);
 
-    /* setup the win */
-    edit_zone_group_members_init(zones, zone_ptr);
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.vctx = vctx;
+    ctx.zones = zones;
+    ctx.zone_ptr = zone_ptr;
 
-    while (quit == 0) {
-        if (reload == 1) {
-            /* first destroy */
-            edit_zone_group_members_destroy();
-            /* then init again */
-            edit_zone_group_members_init(zones, zone_ptr);
-            /* refresh screen */
-            update_panels();
-            doupdate();
-            reload = 0;
-        }
-
-        while (quit == 0 && reload == 0) {
-            if (zonessec_ctx.edit_group.top != NULL &&
-                    !item_visible(zonessec_ctx.edit_group.top))
-                show_panel(zonessec_ctx.edit_group.panel_top[0]);
-            else
-                hide_panel(zonessec_ctx.edit_group.panel_top[0]);
-
-            if (zonessec_ctx.edit_group.bot != NULL &&
-                    !item_visible(zonessec_ctx.edit_group.bot))
-                show_panel(zonessec_ctx.edit_group.panel_bot[0]);
-            else
-                hide_panel(zonessec_ctx.edit_group.panel_bot[0]);
-
-            update_panels();
-            doupdate();
-
-            /* restore the cursor */
-            pos_menu_cursor(zonessec_ctx.edit_group.menu);
-
-            /* get user input */
-            ch = wgetch(zonessec_ctx.edit_group.win);
-            switch (ch) {
-                case 27:
-                case 'q':
-                case 'Q':
-                case KEY_F(10): // quit
-
-                    quit = 1;
-                    break;
-
-                case KEY_IC:
-                case 'i':
-                case 'I':
-
-                    edit_zone_group_members_newmem(vctx, zones, zone_ptr);
-                    reload = 1;
-                    break;
-
-                case KEY_DC:
-                case 'd':
-                case 'D':
-
-                    cur = current_item(zonessec_ctx.edit_group.menu);
-                    if (cur) {
-                        char *n = (char *)item_name(cur);
-                        edit_zone_group_members_delmem(vctx, zone_ptr, n);
-                        reload = 1;
-                    }
-                    break;
-
-                case KEY_DOWN:
-                    menu_driver(zonessec_ctx.edit_group.menu, REQ_DOWN_ITEM);
-                    break;
-                case KEY_UP:
-                    menu_driver(zonessec_ctx.edit_group.menu, REQ_UP_ITEM);
-                    break;
-                case KEY_NPAGE:
-                    if (menu_driver(zonessec_ctx.edit_group.menu,
-                                REQ_SCR_DPAGE) != E_OK) {
-                        while (menu_driver(zonessec_ctx.edit_group.menu,
-                                       REQ_DOWN_ITEM) == E_OK)
-                            ;
-                    }
-                    break;
-                case KEY_PPAGE:
-                    if (menu_driver(zonessec_ctx.edit_group.menu,
-                                REQ_SCR_UPAGE) != E_OK) {
-                        while (menu_driver(zonessec_ctx.edit_group.menu,
-                                       REQ_UP_ITEM) == E_OK)
-                            ;
-                    }
-                    break;
-                case KEY_HOME:
-                    menu_driver(zonessec_ctx.edit_group.menu,
-                            REQ_FIRST_ITEM); // home
-                    break;
-                case KEY_END:
-                    menu_driver(zonessec_ctx.edit_group.menu,
-                            REQ_LAST_ITEM); // end
-                    break;
-            }
-        }
-    }
-
-    /* cleanup */
+    view = ui_view_new(&zones_group_members_ops, &ctx, UI_LAYER_MODAL);
+    (void)zones_modal_run(app, view);
     edit_zone_group_members_destroy();
-
-    status_print(status_win, gettext("Ready."));
+    zones_set_status(app, gettext("Ready."));
 }
 
 struct {
@@ -1963,8 +2411,10 @@ static void edit_zone_group_init(
 
     /* Set main window and sub window */
     set_form_win(zonessec_ctx.edit_zone.form, zonessec_ctx.edit_zone.win);
-    set_form_sub(zonessec_ctx.edit_zone.form,
-            derwin(zonessec_ctx.edit_zone.win, rows, cols, 1, 2));
+    zonessec_ctx.edit_zone.sub =
+            derwin(zonessec_ctx.edit_zone.win, rows, cols, 1, 2);
+    vrmr_fatal_if_null(zonessec_ctx.edit_zone.sub);
+    set_form_sub(zonessec_ctx.edit_zone.form, zonessec_ctx.edit_zone.sub);
     post_form(zonessec_ctx.edit_zone.form);
 
     /* draw labels */
@@ -1972,10 +2422,6 @@ static void edit_zone_group_init(
             zone_ptr->name);
     mvwprintw(zonessec_ctx.edit_zone.win, 13, 2,
             gettext("Press <F6> to manage the members of this group."));
-
-    wrefresh(zonessec_ctx.edit_zone.win);
-    update_panels();
-    doupdate();
 }
 
 static int edit_zone_group_save(
@@ -2059,20 +2505,257 @@ static void edit_zone_group_destroy(void)
     size_t i = 0;
 
     /* Un post form and free the memory */
-    unpost_form(zonessec_ctx.edit_zone.form);
-    free_form(zonessec_ctx.edit_zone.form);
-
-    for (i = 0; i < zonessec_ctx.edit_zone.n_fields; i++) {
-        free_field(zonessec_ctx.edit_zone.fields[i]);
+    if (zonessec_ctx.edit_zone.form != NULL) {
+        unpost_form(zonessec_ctx.edit_zone.form);
+        free_form(zonessec_ctx.edit_zone.form);
+        zonessec_ctx.edit_zone.form = NULL;
     }
-    free(zonessec_ctx.edit_zone.fields);
-
-    del_panel(zonessec_ctx.edit_zone.panel[0]);
-    destroy_win(zonessec_ctx.edit_zone.win);
+    if (zonessec_ctx.edit_zone.fields != NULL) {
+        for (i = 0; i < zonessec_ctx.edit_zone.n_fields; i++) {
+            if (zonessec_ctx.edit_zone.fields[i] != NULL)
+                free_field(zonessec_ctx.edit_zone.fields[i]);
+        }
+        free(zonessec_ctx.edit_zone.fields);
+        zonessec_ctx.edit_zone.fields = NULL;
+    }
+    zonessec_ctx.edit_zone.n_fields = 0;
+    if (zonessec_ctx.edit_zone.panel[0] != NULL) {
+        (void)del_panel(zonessec_ctx.edit_zone.panel[0]);
+        zonessec_ctx.edit_zone.panel[0] = NULL;
+    }
+    if (zonessec_ctx.edit_zone.sub != NULL) {
+        (void)ui_delwin(zonessec_ctx.edit_zone.sub);
+        zonessec_ctx.edit_zone.sub = NULL;
+    }
+    if (zonessec_ctx.edit_zone.win != NULL) {
+        (void)ui_delwin(zonessec_ctx.edit_zone.win);
+        zonessec_ctx.edit_zone.win = NULL;
+    }
 
     /* clear comment string */
-    strcpy(zonessec_ctx.comment, "");
+    zonessec_ctx.comment[0] = '\0';
 }
+
+static void zones_edit_group_update_warning(struct vrmr_zone *zone_ptr)
+{
+    if (GroupSec.warningfld == NULL || GroupSec.activefld == NULL)
+        return;
+    if (zone_ptr->GroupList.len == 0) {
+        set_field_buffer_wrap(
+                GroupSec.warningfld, 0, gettext("Warning: no members!"));
+        field_opts_on(GroupSec.warningfld, O_VISIBLE);
+        set_field_status(GroupSec.warningfld, FALSE);
+    } else if (strncasecmp(field_buffer(GroupSec.activefld, 0), STR_YES,
+                       StrLen(STR_YES)) == 0 &&
+               vrmr_zones_active(zone_ptr) == 0) {
+        set_field_buffer_wrap(GroupSec.warningfld, 0,
+                gettext("Note: parent zone/network is inactive."));
+        field_opts_on(GroupSec.warningfld, O_VISIBLE);
+        set_field_status(GroupSec.warningfld, FALSE);
+    } else {
+        field_opts_off(GroupSec.warningfld, O_VISIBLE);
+    }
+}
+
+static void zones_edit_group_draw_count(struct vrmr_zone *zone_ptr)
+{
+    if (zonessec_ctx.edit_zone.win != NULL)
+        mvwprintw(zonessec_ctx.edit_zone.win, 4, 37, "%s: %4d",
+                gettext("Members"), zone_ptr->GroupList.len);
+}
+
+struct zones_edit_group_ctx {
+    struct vrmr_ctx *vctx;
+    struct vrmr_zones *zones;
+    struct vrmr_zone *zone_ptr;
+    char *name;
+    bool built;
+    int built_rows;
+    int built_cols;
+    bool force_rebuild;
+    int retval;
+    FIELD *cur;
+    FIELD *prev;
+    struct ui_topbar topbar;
+    const char *key_choices[3];
+    const char *cmd_choices[3];
+};
+
+static int zones_edit_group_enter(struct ui_view *view, struct ui_app *app)
+{
+    struct zones_edit_group_ctx *ctx = view->ctx;
+
+    (void)view;
+    ctx->key_choices[0] = "F12";
+    ctx->key_choices[1] = "F6";
+    ctx->key_choices[2] = "F10";
+    ctx->cmd_choices[0] = gettext("help");
+    ctx->cmd_choices[1] = gettext("members");
+    ctx->cmd_choices[2] = gettext("back");
+    ctx->topbar.title = gettext("Edit Group");
+    ctx->topbar.keys = (const char **)ctx->key_choices;
+    ctx->topbar.cmds = (const char **)ctx->cmd_choices;
+    ctx->topbar.n = 3;
+    ui_shell_set_status(app, "%s", gettext("Ready."));
+    return 0;
+}
+
+static void zones_edit_group_layout(struct ui_view *view, struct ui_app *app,
+        struct ui_rect area)
+{
+    struct zones_edit_group_ctx *ctx = view->ctx;
+    int rows = 0, cols = 0;
+    struct zones_form_snapshot snap;
+
+    (void)area;
+    if (zones_layout_suppressed(view, app) && ctx->built)
+        return;
+    getmaxyx(stdscr, rows, cols);
+    if (!ctx->force_rebuild && ctx->built && rows == ctx->built_rows &&
+            cols == ctx->built_cols && ui_app_top(app) != view)
+        return;
+
+    memset(&snap, 0, sizeof(snap));
+    snap.cur = -1;
+    if (ctx->built) {
+        zones_form_snapshot_capture(&snap);
+        edit_zone_group_destroy();
+    }
+    ctx->force_rebuild = false;
+
+    edit_zone_group_init(ctx->vctx, ctx->name, ctx->zone_ptr);
+    if (snap.n > 0) {
+        zones_form_snapshot_restore(&snap);
+        zones_form_snapshot_free(&snap);
+    }
+    zones_edit_group_update_warning(ctx->zone_ptr);
+    zones_edit_group_draw_count(ctx->zone_ptr);
+    ctx->cur = current_field(zonessec_ctx.edit_zone.form);
+    vrmr_fatal_if_null(ctx->cur);
+    ctx->prev = NULL;
+    ctx->built = true;
+    ctx->built_rows = rows;
+    ctx->built_cols = cols;
+}
+
+static void zones_edit_group_draw(struct ui_view *view, struct ui_app *app)
+{
+    struct zones_edit_group_ctx *ctx = view->ctx;
+
+    if (ui_app_top(app) != view)
+        return;
+    if (zonessec_ctx.edit_zone.form != NULL) {
+        draw_field_active_mark(ctx->cur, ctx->prev,
+                zonessec_ctx.edit_zone.win, zonessec_ctx.edit_zone.form,
+                vccnf.color_win_mark | A_BOLD);
+    }
+    zones_draw_chrome(view, app);
+}
+
+static int zones_edit_group_key(struct ui_view *view, struct ui_app *app, int ch)
+{
+    struct zones_edit_group_ctx *ctx = view->ctx;
+    FIELD *cur = ctx->cur;
+    int not_defined = 0;
+
+    if (ch == KEY_RESIZE) {
+        ui_app_request_layout(app);
+        return 0;
+    }
+    vrmr_fatal_if_null(cur);
+    if (cur == GroupSec.commentfld) {
+        not_defined = !(nav_field_comment(zonessec_ctx.edit_zone.form, ch));
+    } else if (cur == GroupSec.activefld) {
+        not_defined = !(nav_field_yesno(zonessec_ctx.edit_zone.form, ch));
+    } else {
+        not_defined = 1;
+    }
+
+    if (not_defined == 1) {
+        switch (ch) {
+            case KEY_F(6):
+            case 'e':
+            case 'E':
+                edit_zone_group_members(
+                        ctx->vctx, ctx->zones, ctx->zone_ptr);
+                break;
+
+            case 27:
+            case 'q':
+            case 'Q':
+            case KEY_F(10):
+                if (edit_zone_group_save(ctx->vctx, ctx->zone_ptr) < 0)
+                    ctx->retval = -1;
+                view->done = true;
+                break;
+
+            case KEY_DOWN:
+            case 9:
+            case 10:
+                form_driver_wrap(zonessec_ctx.edit_zone.form, REQ_NEXT_FIELD);
+                form_driver_wrap(zonessec_ctx.edit_zone.form, REQ_BEG_LINE);
+                break;
+
+            case KEY_UP:
+                form_driver_wrap(zonessec_ctx.edit_zone.form, REQ_PREV_FIELD);
+                form_driver_wrap(zonessec_ctx.edit_zone.form, REQ_BEG_LINE);
+                break;
+
+            case KEY_F(12):
+            case 'h':
+            case 'H':
+            case '?':
+                print_help(":[VUURMUUR:ZONES:GROUP:EDIT]:");
+                break;
+        }
+    }
+
+    ctx->prev = ctx->cur;
+    ctx->cur = current_field(zonessec_ctx.edit_zone.form);
+    vrmr_fatal_if_null(ctx->cur);
+    zones_edit_group_update_warning(ctx->zone_ptr);
+    zones_edit_group_draw_count(ctx->zone_ptr);
+    return 0;
+}
+
+static void zones_edit_group_cursor(struct ui_view *view, struct ui_app *app)
+{
+    (void)view;
+    (void)app;
+    if (zonessec_ctx.edit_zone.form != NULL)
+        pos_form_cursor(zonessec_ctx.edit_zone.form);
+}
+
+static WINDOW *zones_edit_group_focus(struct ui_view *view)
+{
+    (void)view;
+    return zonessec_ctx.edit_zone.win;
+}
+
+static void zones_edit_group_destroy_view(struct ui_view *view)
+{
+    (void)view;
+    edit_zone_group_destroy();
+}
+
+static const struct ui_topbar *zones_edit_group_topbar(struct ui_view *view)
+{
+    struct zones_edit_group_ctx *ctx = view->ctx;
+
+    return &ctx->topbar;
+}
+
+static const struct ui_view_ops zones_edit_group_ops = {
+    .name = "zones-edit-group",
+    .enter = zones_edit_group_enter,
+    .layout = zones_edit_group_layout,
+    .draw = zones_edit_group_draw,
+    .key = zones_edit_group_key,
+    .topbar = zones_edit_group_topbar,
+    .cursor = zones_edit_group_cursor,
+    .focus_win = zones_edit_group_focus,
+    .destroy = zones_edit_group_destroy_view,
+};
 
 /*  edit_zone_group
 
@@ -2085,167 +2768,26 @@ static void edit_zone_group_destroy(void)
 static int edit_zone_group(
         struct vrmr_ctx *vctx, struct vrmr_zones *zones, char *name)
 {
-    int retval = 0;
-    struct vrmr_zone *zone_ptr = NULL;
-    int quit = 0;
-    FIELD *cur = NULL, *prev = NULL;
-    /* top menu */
-    const char *key_choices[] = {"F12", "F6", "F10"};
-    int key_choices_n = 3;
-    const char *cmd_choices[] = {
-            gettext("help"), gettext("members"), gettext("back")};
-    int cmd_choices_n = 3;
+    struct ui_app *app = ui_app_current();
+    struct zones_edit_group_ctx ctx;
+    struct ui_view *view = NULL;
 
-    /* safety */
     vrmr_fatal_if_null(name);
     vrmr_fatal_if_null(zones);
+    vrmr_fatal_if_null(app);
 
-    /* search the group in mem */
-    zone_ptr = vrmr_search_zonedata(zones, name);
-    vrmr_fatal_if_null(zone_ptr);
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.vctx = vctx;
+    ctx.zones = zones;
+    ctx.name = name;
+    ctx.zone_ptr = vrmr_search_zonedata(zones, name);
+    vrmr_fatal_if_null(ctx.zone_ptr);
 
-    /* loop through to get user requests */
-    while (quit == 0) {
-        /* init */
-        edit_zone_group_init(vctx, name, zone_ptr);
-
-        /* print (or not) initial warning about the group being empty. */
-        if (zone_ptr->GroupList.len == 0) {
-            set_field_buffer_wrap(
-                    GroupSec.warningfld, 0, gettext("Warning: no members!"));
-            field_opts_on(GroupSec.warningfld, O_VISIBLE);
-        } else if (zone_ptr->active == TRUE &&
-                   vrmr_zones_active(zone_ptr) == 0) {
-            set_field_buffer_wrap(GroupSec.warningfld, 0,
-                    gettext("Note: parent zone/network is inactive."));
-            field_opts_on(GroupSec.warningfld, O_VISIBLE);
-            set_field_status(GroupSec.warningfld, FALSE);
-        }
-
-        mvwprintw(zonessec_ctx.edit_zone.win, 4, 37, "%s: %4d",
-                gettext("Members"), zone_ptr->GroupList.len);
-
-        /* print, set cursor etc */
-        pos_form_cursor(zonessec_ctx.edit_zone.form);
-        cur = current_field(zonessec_ctx.edit_zone.form);
-
-        draw_top_menu(top_win, gettext("Edit Group"), key_choices_n,
-                key_choices, cmd_choices_n, cmd_choices);
-
-        wrefresh(zonessec_ctx.edit_zone.win);
-        update_panels();
-        doupdate();
-
-        while (quit == 0) {
-            draw_field_active_mark(cur, prev, zonessec_ctx.edit_zone.win,
-                    zonessec_ctx.edit_zone.form, vccnf.color_win_mark | A_BOLD);
-
-            int not_defined = 0;
-            int ch = wgetch(zonessec_ctx.edit_zone.win);
-            if (cur == GroupSec.commentfld) {
-                not_defined =
-                        !(nav_field_comment(zonessec_ctx.edit_zone.form, ch));
-            } else if (cur == GroupSec.activefld) {
-                not_defined =
-                        !(nav_field_yesno(zonessec_ctx.edit_zone.form, ch));
-            } else {
-                not_defined = 1;
-            }
-            /* the rest is handled here */
-            if (not_defined == 1) {
-                switch (ch) {
-                    case KEY_F(6):
-                    case 'e':
-                    case 'E':
-
-                        /* edit the members */
-                        edit_zone_group_members(vctx, zones, zone_ptr);
-
-                        draw_top_menu(top_win, gettext("Edit Group"),
-                                key_choices_n, key_choices, cmd_choices_n,
-                                cmd_choices);
-                        break;
-
-                    case 27:
-                    case 'q':
-                    case 'Q':
-                    case KEY_F(10): /* quit */
-
-                        quit = 1;
-                        break;
-
-                    case KEY_DOWN:
-                    case 9:  // tab
-                    case 10: // enter
-
-                        form_driver_wrap(
-                                zonessec_ctx.edit_zone.form, REQ_NEXT_FIELD);
-                        form_driver_wrap(
-                                zonessec_ctx.edit_zone.form, REQ_BEG_LINE);
-                        break;
-
-                    case KEY_UP:
-
-                        form_driver_wrap(
-                                zonessec_ctx.edit_zone.form, REQ_PREV_FIELD);
-                        form_driver_wrap(
-                                zonessec_ctx.edit_zone.form, REQ_BEG_LINE);
-                        break;
-
-                    case KEY_F(12):
-                    case 'h':
-                    case 'H':
-                    case '?':
-
-                        print_help(":[VUURMUUR:ZONES:GROUP:EDIT]:");
-                        break;
-                }
-            }
-
-            /* before we get the new 'cur', store cur in prev */
-            prev = cur;
-            cur = current_field(zonessec_ctx.edit_zone.form);
-
-            /* draw empty group warning */
-            if (zone_ptr->GroupList.len == 0) {
-                set_field_buffer_wrap(GroupSec.warningfld, 0,
-                        gettext("Warning: no members!"));
-                field_opts_on(GroupSec.warningfld, O_VISIBLE);
-                set_field_status(GroupSec.warningfld, FALSE);
-            } else if (strncasecmp(field_buffer(GroupSec.activefld, 0), STR_YES,
-                               StrLen(STR_YES)) == 0 &&
-                       vrmr_zones_active(zone_ptr) == 0) {
-                set_field_buffer_wrap(GroupSec.warningfld, 0,
-                        gettext("Note: parent zone/network is inactive."));
-                field_opts_on(GroupSec.warningfld, O_VISIBLE);
-                set_field_status(GroupSec.warningfld, FALSE);
-            }
-            /* and clear */
-            else {
-                field_opts_off(GroupSec.warningfld, O_VISIBLE);
-            }
-
-            mvwprintw(zonessec_ctx.edit_zone.win, 4, 37, "%s: %4d",
-                    gettext("Members"), zone_ptr->GroupList.len);
-
-            /* refresh and restore cursor. */
-            wrefresh(zonessec_ctx.edit_zone.win);
-            pos_form_cursor(zonessec_ctx.edit_zone.form);
-        }
-    }
-
-    /* save to backend */
-    if (edit_zone_group_save(vctx, zone_ptr) < 0)
-        retval = -1;
-
-    /* cleanup */
+    view = ui_view_new(&zones_edit_group_ops, &ctx, UI_LAYER_MODAL);
+    (void)zones_modal_run(app, view);
     edit_zone_group_destroy();
-
-    update_panels();
-    doupdate();
-
-    status_print(status_win, gettext("Ready."));
-    return (retval);
+    zones_set_status(app, gettext("Ready."));
+    return ctx.retval;
 }
 
 static void zones_section_menu_groups_init(
@@ -2338,15 +2880,15 @@ static void zones_section_menu_groups_init(
     box(zonessec_ctx.h_win, 0, 0);
     print_in_middle(zonessec_ctx.h_win, 1, 0, width, gettext("Groups"),
             vccnf.color_win);
-    wrefresh(zonessec_ctx.h_win);
 
     zonessec_ctx.h_panel[0] = new_panel(zonessec_ctx.h_win);
     vrmr_fatal_if_null(zonessec_ctx.h_panel[0]);
-    update_panels();
 
     set_menu_win(zonessec_ctx.h_menu, zonessec_ctx.h_win);
-    set_menu_sub(zonessec_ctx.h_menu,
-            derwin(zonessec_ctx.h_win, height - 7, width - 2, 3, 1));
+    zonessec_ctx.h_sub =
+            derwin(zonessec_ctx.h_win, height - 7, width - 2, 3, 1);
+    vrmr_fatal_if_null(zonessec_ctx.h_sub);
+    set_menu_sub(zonessec_ctx.h_menu, zonessec_ctx.h_sub);
     set_menu_format(zonessec_ctx.h_menu, height - 8, 1);
 
     mvwaddch(zonessec_ctx.h_win, 2, 0, ACS_LTEE);
@@ -2357,7 +2899,6 @@ static void zones_section_menu_groups_init(
     set_menu_fore(zonessec_ctx.h_menu, vccnf.color_win_rev);
 
     post_menu(zonessec_ctx.h_menu);
-    doupdate();
 
     mvwaddch(zonessec_ctx.h_win, height - 5, 0, ACS_LTEE);
     mvwhline(zonessec_ctx.h_win, height - 5, 1, ACS_HLINE, width - 2);
@@ -2392,347 +2933,448 @@ static void zones_section_menu_groups_destroy(void)
 {
     size_t i = 0;
 
-    unpost_menu(zonessec_ctx.h_menu);
-    free_menu(zonessec_ctx.h_menu);
-    for (i = 0; i < zonessec_ctx.host_n; ++i)
-        free_item(zonessec_ctx.hostitems[i]);
+    if (zonessec_ctx.h_menu != NULL) {
+        (void)unpost_menu(zonessec_ctx.h_menu);
+        (void)free_menu(zonessec_ctx.h_menu);
+        zonessec_ctx.h_menu = NULL;
+    }
+    if (zonessec_ctx.h_sub != NULL) {
+        (void)ui_delwin(zonessec_ctx.h_sub);
+        zonessec_ctx.h_sub = NULL;
+    }
+    if (zonessec_ctx.hostitems != NULL) {
+        for (i = 0; i < zonessec_ctx.host_n; ++i) {
+            if (zonessec_ctx.hostitems[i] != NULL)
+                (void)free_item(zonessec_ctx.hostitems[i]);
+        }
+        free(zonessec_ctx.hostitems);
+        zonessec_ctx.hostitems = NULL;
+    }
     vrmr_list_cleanup(&zonessec_ctx.group_desc_list);
-    free(zonessec_ctx.hostitems);
-    del_panel(zonessec_ctx.h_panel[0]);
-    destroy_win(zonessec_ctx.h_win);
-    del_panel(zonessec_ctx.h_panel_top[0]);
-    destroy_win(zonessec_ctx.h_win_top);
-    del_panel(zonessec_ctx.h_panel_bot[0]);
-    destroy_win(zonessec_ctx.h_win_bot);
+    zonessec_ctx.host_n = 0;
+    zonessec_ctx.h_top = NULL;
+    zonessec_ctx.h_bot = NULL;
+    if (zonessec_ctx.h_panel[0] != NULL) {
+        (void)del_panel(zonessec_ctx.h_panel[0]);
+        zonessec_ctx.h_panel[0] = NULL;
+    }
+    if (zonessec_ctx.h_win != NULL) {
+        (void)ui_delwin(zonessec_ctx.h_win);
+        zonessec_ctx.h_win = NULL;
+    }
+    if (zonessec_ctx.h_panel_top[0] != NULL) {
+        (void)del_panel(zonessec_ctx.h_panel_top[0]);
+        zonessec_ctx.h_panel_top[0] = NULL;
+    }
+    if (zonessec_ctx.h_win_top != NULL) {
+        (void)ui_delwin(zonessec_ctx.h_win_top);
+        zonessec_ctx.h_win_top = NULL;
+    }
+    if (zonessec_ctx.h_panel_bot[0] != NULL) {
+        (void)del_panel(zonessec_ctx.h_panel_bot[0]);
+        zonessec_ctx.h_panel_bot[0] = NULL;
+    }
+    if (zonessec_ctx.h_win_bot != NULL) {
+        (void)ui_delwin(zonessec_ctx.h_win_bot);
+        zonessec_ctx.h_win_bot = NULL;
+    }
 }
+
+struct zones_groups_ctx {
+    struct vrmr_ctx *vctx;
+    struct vrmr_zones *zones;
+    struct vrmr_rules *rules;
+    struct vrmr_blocklist *blocklist;
+    char *zonename;
+    char *networkname;
+    struct vrmr_regex *reg;
+    bool built;
+    int built_rows;
+    int built_cols;
+    bool force_rebuild;
+    bool reset_select;
+    struct ui_topbar topbar;
+    const char *key_choices[7];
+    const char *cmd_choices[7];
+};
+
+static int zones_groups_enter(struct ui_view *view, struct ui_app *app)
+{
+    struct zones_groups_ctx *ctx = view->ctx;
+
+    (void)view;
+    ctx->key_choices[0] = "F12";
+    ctx->key_choices[1] = "INS";
+    ctx->key_choices[2] = "DEL";
+    ctx->key_choices[3] = "r";
+    ctx->key_choices[4] = "RET";
+    ctx->key_choices[5] = "e";
+    ctx->key_choices[6] = "F10";
+    ctx->cmd_choices[0] = gettext("help");
+    ctx->cmd_choices[1] = gettext("new");
+    ctx->cmd_choices[2] = gettext("del");
+    ctx->cmd_choices[3] = gettext("rename");
+    ctx->cmd_choices[4] = gettext("open");
+    ctx->cmd_choices[5] = gettext("edit");
+    ctx->cmd_choices[6] = gettext("back");
+    ctx->topbar.title = gettext("Groups");
+    ctx->topbar.keys = (const char **)ctx->key_choices;
+    ctx->topbar.cmds = (const char **)ctx->cmd_choices;
+    ctx->topbar.n = 7;
+    ui_shell_set_status(app, "%s", gettext("Ready."));
+    return 0;
+}
+
+static void zones_groups_layout(struct ui_view *view, struct ui_app *app,
+        struct ui_rect area)
+{
+    struct zones_groups_ctx *ctx = view->ctx;
+    int rows = 0, cols = 0, selected = 0, top = 0;
+
+    (void)area;
+    if (zones_layout_suppressed(view, app) && ctx->built)
+        return;
+    getmaxyx(stdscr, rows, cols);
+    if (!ctx->force_rebuild && ctx->built && rows == ctx->built_rows &&
+            cols == ctx->built_cols && ui_app_top(app) != view)
+        return;
+
+    if (ctx->built && !ctx->reset_select) {
+        selected = zones_menu_current_index(zonessec_ctx.h_menu);
+        top = top_row(zonessec_ctx.h_menu);
+    } else {
+        selected = 0;
+        top = 0;
+    }
+    if (ctx->built)
+        zones_section_menu_groups_destroy();
+    ctx->force_rebuild = false;
+    ctx->reset_select = false;
+    zones_section_menu_groups_init(ctx->zones, ctx->zonename, ctx->networkname);
+    zones_menu_select_index(zonessec_ctx.h_menu, zonessec_ctx.hostitems,
+            zonessec_ctx.host_n, selected, top);
+    ctx->built = true;
+    ctx->built_rows = rows;
+    ctx->built_cols = cols;
+}
+
+static void zones_groups_draw(struct ui_view *view, struct ui_app *app)
+{
+    if (ui_app_top(app) != view)
+        return;
+    if (zonessec_ctx.h_top != NULL && !item_visible(zonessec_ctx.h_top))
+        (void)show_panel(zonessec_ctx.h_panel_top[0]);
+    else
+        (void)hide_panel(zonessec_ctx.h_panel_top[0]);
+    if (zonessec_ctx.h_bot != NULL && !item_visible(zonessec_ctx.h_bot))
+        (void)show_panel(zonessec_ctx.h_panel_bot[0]);
+    else
+        (void)hide_panel(zonessec_ctx.h_panel_bot[0]);
+    zones_draw_chrome(view, app);
+}
+
+static int zones_groups_key(struct ui_view *view, struct ui_app *app, int ch)
+{
+    struct zones_groups_ctx *ctx = view->ctx;
+    size_t size = 0;
+    struct vrmr_zone *zone_ptr = NULL;
+    char *vrmr_new_zone_ptr = NULL, *temp_ptr = NULL, *cur_zonename_ptr = NULL;
+    ITEM *cur = NULL;
+
+    if (ch == KEY_RESIZE) {
+        ui_app_request_layout(app);
+        return 0;
+    }
+    switch (ch) {
+        case 27:
+        case KEY_F(10):
+        case 'q':
+        case 'Q':
+            view->done = true;
+            break;
+
+        case 'r':
+        case 'R':
+            cur = current_item(zonessec_ctx.h_menu);
+            if (cur) {
+                size = StrMemLen((char *)item_name(cur)) + 1 +
+                       StrMemLen(ctx->networkname) + 1 +
+                       StrMemLen(ctx->zonename) + 1;
+                cur_zonename_ptr = malloc(size);
+                vrmr_fatal_alloc("malloc", cur_zonename_ptr);
+                (void)strlcpy(cur_zonename_ptr, (char *)item_name(cur), size);
+                (void)strlcat(cur_zonename_ptr, ".", size);
+                (void)strlcat(cur_zonename_ptr, ctx->networkname, size);
+                (void)strlcat(cur_zonename_ptr, ".", size);
+                (void)strlcat(cur_zonename_ptr, ctx->zonename, size);
+
+                vrmr_new_zone_ptr = input_box(VRMR_MAX_HOST,
+                        gettext("Rename Group"),
+                        gettext("Enter the new name of the group"));
+                if (vrmr_new_zone_ptr != NULL) {
+                    if (vrmr_validate_zonename(vrmr_new_zone_ptr, 1, NULL,
+                                NULL, NULL, ctx->reg->host_part,
+                                VRMR_VERBOSE) == -1) {
+                        vrmr_warning(VR_WARN,
+                                gettext("invalid groupname '%s'."),
+                                vrmr_new_zone_ptr);
+                    } else {
+                        size = StrMemLen(vrmr_new_zone_ptr) + 1 +
+                               StrMemLen(ctx->networkname) + 1 +
+                               StrMemLen(ctx->zonename) + 1;
+                        temp_ptr = malloc(size);
+                        vrmr_fatal_alloc("malloc", temp_ptr);
+                        (void)strlcpy(temp_ptr, vrmr_new_zone_ptr, size);
+                        (void)strlcat(temp_ptr, ".", size);
+                        (void)strlcat(temp_ptr, ctx->networkname, size);
+                        (void)strlcat(temp_ptr, ".", size);
+                        (void)strlcat(temp_ptr, ctx->zonename, size);
+
+                        if (vrmr_validate_zonename(temp_ptr, 1, NULL, NULL,
+                                    NULL, ctx->reg->zonename,
+                                    VRMR_VERBOSE) == -1) {
+                            vrmr_warning(VR_WARN,
+                                    gettext("invalid groupname '%s'."),
+                                    temp_ptr);
+                        } else if (zones_rename_host_group(ctx->vctx,
+                                           ctx->zones, ctx->rules,
+                                           ctx->blocklist, cur_zonename_ptr,
+                                           temp_ptr, VRMR_TYPE_GROUP,
+                                           ctx->reg) == 0) {
+                            ctx->force_rebuild = true;
+                            ctx->reset_select = true;
+                            ui_app_request_layout(app);
+                        }
+                        free(temp_ptr);
+                    }
+                    free(vrmr_new_zone_ptr);
+                }
+                free(cur_zonename_ptr);
+            }
+            break;
+
+        case KEY_IC:
+        case 'i':
+        case 'I':
+            vrmr_new_zone_ptr = input_box(VRMR_MAX_HOST,
+                    gettext("New Group"),
+                    gettext("Enter the name of the new group"));
+            if (vrmr_new_zone_ptr != NULL) {
+                if (vrmr_validate_zonename(vrmr_new_zone_ptr, 1, NULL, NULL,
+                            NULL, ctx->reg->host_part, VRMR_VERBOSE) == -1) {
+                    vrmr_warning(VR_WARN,
+                            gettext("invalid groupname '%s'."),
+                            vrmr_new_zone_ptr);
+                } else {
+                    size = StrMemLen(vrmr_new_zone_ptr) + 1 +
+                           StrMemLen(ctx->networkname) + 1 +
+                           StrMemLen(ctx->zonename) + 1;
+                    temp_ptr = malloc(size);
+                    vrmr_fatal_alloc("malloc", temp_ptr);
+                    (void)strlcpy(temp_ptr, vrmr_new_zone_ptr, size);
+                    (void)strlcat(temp_ptr, ".", size);
+                    (void)strlcat(temp_ptr, ctx->networkname, size);
+                    (void)strlcat(temp_ptr, ".", size);
+                    (void)strlcat(temp_ptr, ctx->zonename, size);
+
+                    if (vrmr_validate_zonename(temp_ptr, 1, NULL, NULL, NULL,
+                                ctx->reg->zonename, VRMR_VERBOSE) == 0) {
+                        if (vrmr_new_zone(ctx->vctx, ctx->zones, temp_ptr,
+                                    VRMR_TYPE_GROUP) >= 0) {
+                            vrmr_audit("%s '%s' %s.", STR_GROUP, temp_ptr,
+                                    STR_HAS_BEEN_CREATED);
+                            (void)edit_zone_group(
+                                    ctx->vctx, ctx->zones, temp_ptr);
+                            ctx->force_rebuild = true;
+                            ctx->reset_select = true;
+                            ui_app_request_layout(app);
+                        } else {
+                            vrmr_error(-1, VR_ERR,
+                                    gettext("failed to create new group."));
+                        }
+                    } else {
+                        vrmr_warning(VR_WARN,
+                                gettext("groupname '%s' is invalid."),
+                                temp_ptr);
+                    }
+                    free(temp_ptr);
+                }
+                free(vrmr_new_zone_ptr);
+            }
+            break;
+
+        case KEY_DC:
+        case 'd':
+        case 'D':
+            cur = current_item(zonessec_ctx.h_menu);
+            if (cur && (confirm(gettext("Delete"), gettext("This group?"),
+                              vccnf.color_win_note,
+                              vccnf.color_win_note_rev | A_BOLD, 0) == 1)) {
+                size = StrMemLen((char *)item_name(cur)) + 1 +
+                       StrMemLen(ctx->networkname) + 1 +
+                       StrMemLen(ctx->zonename) + 1;
+                temp_ptr = malloc(size);
+                vrmr_fatal_alloc("malloc", temp_ptr);
+                (void)strlcpy(temp_ptr, (char *)item_name(cur), size);
+                (void)strlcat(temp_ptr, ".", size);
+                (void)strlcat(temp_ptr, ctx->networkname, size);
+                (void)strlcat(temp_ptr, ".", size);
+                (void)strlcat(temp_ptr, ctx->zonename, size);
+
+                zone_ptr = vrmr_search_zonedata(ctx->zones, temp_ptr);
+                vrmr_fatal_if_null(zone_ptr);
+                if (zone_ptr->refcnt_blocklist > 0) {
+                    vrmr_error(-1, VR_ERR,
+                            gettext("group '%s' is still in the "
+                                    "blocklist (%u times)."),
+                            zone_ptr->name, zone_ptr->refcnt_blocklist);
+                } else if (vrmr_delete_zone(ctx->vctx, ctx->zones, temp_ptr,
+                                   zone_ptr->type) < 0) {
+                    vrmr_error(-1, VR_ERR, gettext("deleting group failed."));
+                } else {
+                    vrmr_audit("%s '%s' %s.", STR_GROUP, temp_ptr,
+                            STR_HAS_BEEN_DELETED);
+                    ctx->force_rebuild = true;
+                    ctx->reset_select = true;
+                    ui_app_request_layout(app);
+                }
+                free(temp_ptr);
+            }
+            break;
+
+        case KEY_DOWN:
+            menu_driver(zonessec_ctx.h_menu, REQ_DOWN_ITEM);
+            break;
+        case KEY_UP:
+            menu_driver(zonessec_ctx.h_menu, REQ_UP_ITEM);
+            break;
+        case KEY_NPAGE:
+            if (menu_driver(zonessec_ctx.h_menu, REQ_SCR_DPAGE) != E_OK) {
+                while (menu_driver(zonessec_ctx.h_menu, REQ_DOWN_ITEM) == E_OK)
+                    ;
+            }
+            break;
+        case KEY_PPAGE:
+            if (menu_driver(zonessec_ctx.h_menu, REQ_SCR_UPAGE) != E_OK) {
+                while (menu_driver(zonessec_ctx.h_menu, REQ_UP_ITEM) == E_OK)
+                    ;
+            }
+            break;
+        case KEY_HOME:
+            menu_driver(zonessec_ctx.h_menu, REQ_FIRST_ITEM);
+            break;
+        case KEY_END:
+            menu_driver(zonessec_ctx.h_menu, REQ_LAST_ITEM);
+            break;
+
+        case 32:
+        case KEY_RIGHT:
+        case 10:
+        case 'e':
+        case 'E':
+            cur = current_item(zonessec_ctx.h_menu);
+            if (cur) {
+                size = StrMemLen((char *)item_name(cur)) + 1 +
+                       StrMemLen(ctx->networkname) + 1 +
+                       StrMemLen(ctx->zonename) + 1;
+                temp_ptr = malloc(size);
+                vrmr_fatal_alloc("malloc", temp_ptr);
+                (void)strlcpy(temp_ptr, (char *)item_name(cur), size);
+                (void)strlcat(temp_ptr, ".", size);
+                (void)strlcat(temp_ptr, ctx->networkname, size);
+                (void)strlcat(temp_ptr, ".", size);
+                (void)strlcat(temp_ptr, ctx->zonename, size);
+
+                zone_ptr = vrmr_search_zonedata(ctx->zones, temp_ptr);
+                vrmr_fatal_if_null(zone_ptr);
+                (void)edit_zone_group(
+                        ctx->vctx, ctx->zones, zone_ptr->name);
+                free(temp_ptr);
+                ctx->force_rebuild = true;
+                ctx->reset_select = true;
+                ui_app_request_layout(app);
+            }
+            break;
+
+        case KEY_F(12):
+        case 'h':
+        case 'H':
+        case '?':
+            print_help(":[VUURMUUR:ZONES:GROUPS]:");
+            break;
+    }
+    return 0;
+}
+
+static void zones_groups_cursor(struct ui_view *view, struct ui_app *app)
+{
+    (void)view;
+    (void)app;
+    if (zonessec_ctx.h_menu != NULL)
+        pos_menu_cursor(zonessec_ctx.h_menu);
+}
+
+static WINDOW *zones_groups_focus(struct ui_view *view)
+{
+    (void)view;
+    return zonessec_ctx.h_win;
+}
+
+static void zones_groups_destroy(struct ui_view *view)
+{
+    (void)view;
+    zones_section_menu_groups_destroy();
+}
+
+static const struct ui_topbar *zones_groups_topbar(struct ui_view *view)
+{
+    struct zones_groups_ctx *ctx = view->ctx;
+
+    return &ctx->topbar;
+}
+
+static const struct ui_view_ops zones_groups_ops = {
+    .name = "zones-groups",
+    .enter = zones_groups_enter,
+    .layout = zones_groups_layout,
+    .draw = zones_groups_draw,
+    .key = zones_groups_key,
+    .topbar = zones_groups_topbar,
+    .cursor = zones_groups_cursor,
+    .focus_win = zones_groups_focus,
+    .destroy = zones_groups_destroy,
+};
 
 static void zones_section_menu_groups(struct vrmr_ctx *vctx,
         struct vrmr_zones *zones, struct vrmr_rules *rules,
         struct vrmr_blocklist *blocklist, char *zonename, char *networkname,
         struct vrmr_regex *reg)
 {
-    int ch = 0, quit = 0, reload = 0;
-    size_t size = 0;
-    struct vrmr_zone *zone_ptr = NULL;
-    char *vrmr_new_zone_ptr = NULL, *temp_ptr = NULL, *cur_zonename_ptr = NULL;
-    ITEM *cur = NULL;
-    /* top menu */
-    const char *key_choices[] = {"F12", "INS", "DEL", "r", "RET", "e", "F10"};
-    int key_choices_n = 7;
-    const char *cmd_choices[] = {gettext("help"), gettext("new"),
-            gettext("del"), gettext("rename"), gettext("open"), gettext("edit"),
-            gettext("back")};
-    int cmd_choices_n = 7;
+    struct ui_app *app = ui_app_current();
+    struct zones_groups_ctx ctx;
+    struct ui_view *view = NULL;
 
-    /* safety */
     vrmr_fatal_if_null(zonename);
     vrmr_fatal_if_null(networkname);
     vrmr_fatal_if_null(reg);
     vrmr_fatal_if_null(zones);
     vrmr_fatal_if_null(rules);
     vrmr_fatal_if_null(blocklist);
+    vrmr_fatal_if_null(app);
 
-    /* setup */
-    zones_section_menu_groups_init(zones, zonename, networkname);
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.vctx = vctx;
+    ctx.zones = zones;
+    ctx.rules = rules;
+    ctx.blocklist = blocklist;
+    ctx.zonename = zonename;
+    ctx.networkname = networkname;
+    ctx.reg = reg;
 
-    draw_top_menu(top_win, gettext("Groups"), key_choices_n, key_choices,
-            cmd_choices_n, cmd_choices);
-
-    while (quit == 0) {
-        if (reload == 1) {
-            /* first destroy */
-            zones_section_menu_groups_destroy();
-            /* and setup again */
-            zones_section_menu_groups_init(zones, zonename, networkname);
-            /* we are done with reloading */
-            reload = 0;
-        }
-
-        while (quit == 0 && reload == 0) {
-            if (zonessec_ctx.h_top != NULL && !item_visible(zonessec_ctx.h_top))
-                show_panel(zonessec_ctx.h_panel_top[0]);
-            else
-                hide_panel(zonessec_ctx.h_panel_top[0]);
-
-            if (zonessec_ctx.h_bot != NULL && !item_visible(zonessec_ctx.h_bot))
-                show_panel(zonessec_ctx.h_panel_bot[0]);
-            else
-                hide_panel(zonessec_ctx.h_panel_bot[0]);
-
-            update_panels();
-            doupdate();
-
-            /* restore the cursor */
-            pos_menu_cursor(zonessec_ctx.h_menu);
-
-            ch = wgetch(zonessec_ctx.h_win);
-            switch (ch) {
-                case 27:
-                case KEY_F(10):
-                case 'q':
-                case 'Q':
-
-                    quit = 1;
-                    break;
-
-                case 'r':
-                case 'R':
-
-                    cur = current_item(zonessec_ctx.h_menu);
-                    if (cur) {
-                        size = StrMemLen((char *)item_name(cur)) + 1 +
-                               StrMemLen(networkname) + 1 +
-                               StrMemLen(zonename) + 1;
-                        cur_zonename_ptr = malloc(size);
-                        vrmr_fatal_alloc("malloc", cur_zonename_ptr);
-
-                        // create the string
-                        (void)strlcpy(
-                                cur_zonename_ptr, (char *)item_name(cur), size);
-                        (void)strlcat(cur_zonename_ptr, ".", size);
-                        (void)strlcat(cur_zonename_ptr, networkname, size);
-                        (void)strlcat(cur_zonename_ptr, ".", size);
-                        (void)strlcat(cur_zonename_ptr, zonename, size);
-
-                        vrmr_new_zone_ptr = input_box(VRMR_MAX_HOST,
-                                gettext("Rename Group"),
-                                gettext("Enter the new name of the group"));
-                        if (vrmr_new_zone_ptr != NULL) {
-                            if (vrmr_validate_zonename(vrmr_new_zone_ptr, 1,
-                                        NULL, NULL, NULL, reg->host_part,
-                                        VRMR_VERBOSE) == -1) {
-                                vrmr_warning(VR_WARN,
-                                        gettext("invalid groupname '%s'."),
-                                        vrmr_new_zone_ptr);
-                            } else {
-                                /* get the size */
-                                size = StrMemLen(vrmr_new_zone_ptr) + 1 +
-                                       StrMemLen(networkname) + 1 +
-                                       StrMemLen(zonename) + 1;
-
-                                /* alloc the memory */
-                                temp_ptr = malloc(size);
-                                vrmr_fatal_alloc("malloc", temp_ptr);
-
-                                /* create the string */
-                                (void)strlcpy(
-                                        temp_ptr, vrmr_new_zone_ptr, size);
-                                (void)strlcat(temp_ptr, ".", size);
-                                (void)strlcat(temp_ptr, networkname, size);
-                                (void)strlcat(temp_ptr, ".", size);
-                                (void)strlcat(temp_ptr, zonename, size);
-
-                                if (vrmr_validate_zonename(temp_ptr, 1, NULL,
-                                            NULL, NULL, reg->zonename,
-                                            VRMR_VERBOSE) == -1) {
-                                    vrmr_warning(VR_WARN,
-                                            gettext("invalid groupname '%s'."),
-                                            temp_ptr);
-                                } else {
-                                    if (zones_rename_host_group(vctx, zones,
-                                                rules, blocklist,
-                                                cur_zonename_ptr, temp_ptr,
-                                                VRMR_TYPE_GROUP, reg) == 0) {
-                                        /* we have a new host, so reload the
-                                         * menu */
-                                        reload = 1;
-                                    }
-                                }
-                                free(temp_ptr);
-                            }
-                            free(vrmr_new_zone_ptr);
-                        }
-
-                        free(cur_zonename_ptr);
-                    }
-                    break;
-
-                case KEY_IC: // insert
-                case 'i':
-                case 'I':
-
-                    vrmr_new_zone_ptr =
-                            input_box(VRMR_MAX_HOST, gettext("New Group"),
-                                    gettext("Enter the name of the new group"));
-                    if (vrmr_new_zone_ptr != NULL) {
-                        if (vrmr_validate_zonename(vrmr_new_zone_ptr, 1, NULL,
-                                    NULL, NULL, reg->host_part,
-                                    VRMR_VERBOSE) == -1) {
-                            vrmr_warning(VR_WARN,
-                                    gettext("invalid groupname '%s'."),
-                                    vrmr_new_zone_ptr);
-                        } else {
-                            size = StrMemLen(vrmr_new_zone_ptr) + 1 +
-                                   StrMemLen(networkname) + 1 +
-                                   StrMemLen(zonename) + 1;
-                            temp_ptr = malloc(size);
-                            vrmr_fatal_alloc("malloc", temp_ptr);
-
-                            (void)strlcpy(temp_ptr, vrmr_new_zone_ptr, size);
-                            (void)strlcat(temp_ptr, ".", size);
-                            (void)strlcat(temp_ptr, networkname, size);
-                            (void)strlcat(temp_ptr, ".", size);
-                            (void)strlcat(temp_ptr, zonename, size);
-
-                            if (vrmr_validate_zonename(temp_ptr, 1, NULL, NULL,
-                                        NULL, reg->zonename,
-                                        VRMR_VERBOSE) == 0) {
-                                if (vrmr_new_zone(vctx, zones, temp_ptr,
-                                            VRMR_TYPE_GROUP) >= 0) {
-                                    vrmr_audit("%s '%s' %s.", STR_GROUP,
-                                            temp_ptr, STR_HAS_BEEN_CREATED);
-
-                                    (void)edit_zone_group(
-                                            vctx, zones, temp_ptr);
-                                    draw_top_menu(top_win, gettext("Groups"),
-                                            key_choices_n, key_choices,
-                                            cmd_choices_n, cmd_choices);
-                                    reload = 1;
-                                } else {
-                                    vrmr_error(-1, VR_ERR,
-                                            gettext("failed to create new "
-                                                    "group."));
-                                }
-                            } else {
-                                vrmr_warning(VR_WARN,
-                                        gettext("groupname '%s' is invalid."),
-                                        temp_ptr);
-                            }
-                            free(temp_ptr);
-                        }
-
-                        free(vrmr_new_zone_ptr);
-                    }
-                    break;
-
-                case KEY_DC: // delete
-                case 'd':
-                case 'D':
-
-                    cur = current_item(zonessec_ctx.h_menu);
-                    if (cur &&
-                            confirm(gettext("Delete"), gettext("This group?"),
-                                    vccnf.color_win_note,
-                                    vccnf.color_win_note_rev | A_BOLD,
-                                    0) == 1) {
-                        size = StrMemLen((char *)item_name(cur)) + 1 +
-                               StrMemLen(networkname) + 1 +
-                               StrMemLen(zonename) + 1;
-
-                        temp_ptr = malloc(size);
-                        vrmr_fatal_alloc("malloc", temp_ptr);
-
-                        (void)strlcpy(temp_ptr, (char *)item_name(cur), size);
-                        (void)strlcat(temp_ptr, ".", size);
-                        (void)strlcat(temp_ptr, networkname, size);
-                        (void)strlcat(temp_ptr, ".", size);
-                        (void)strlcat(temp_ptr, zonename, size);
-
-                        /* search the zone */
-                        zone_ptr = vrmr_search_zonedata(zones, temp_ptr);
-                        vrmr_fatal_if_null(zone_ptr);
-
-                        if (zone_ptr->refcnt_blocklist > 0) {
-                            vrmr_error(-1, VR_ERR,
-                                    gettext("group '%s' is still in the "
-                                            "blocklist (%u times)."),
-                                    zone_ptr->name, zone_ptr->refcnt_blocklist);
-                        } else {
-                            /* delete, the memory is freed by
-                             * vrmr_delete_zone(). */
-                            if (vrmr_delete_zone(vctx, zones, temp_ptr,
-                                        zone_ptr->type) < 0) {
-                                vrmr_error(-1, VR_ERR,
-                                        gettext("deleting group failed."));
-                            } else {
-                                vrmr_audit("%s '%s' %s.", STR_GROUP, temp_ptr,
-                                        STR_HAS_BEEN_DELETED);
-                                reload = 1;
-                            }
-                        }
-
-                        free(temp_ptr);
-                    }
-                    break;
-
-                case KEY_DOWN:
-                    menu_driver(zonessec_ctx.h_menu, REQ_DOWN_ITEM);
-                    break;
-                case KEY_UP:
-                    menu_driver(zonessec_ctx.h_menu, REQ_UP_ITEM);
-                    break;
-                case KEY_NPAGE:
-                    if (menu_driver(zonessec_ctx.h_menu, REQ_SCR_DPAGE) !=
-                            E_OK) {
-                        while (menu_driver(zonessec_ctx.h_menu,
-                                       REQ_DOWN_ITEM) == E_OK)
-                            ;
-                    }
-                    break;
-                case KEY_PPAGE:
-                    if (menu_driver(zonessec_ctx.h_menu, REQ_SCR_UPAGE) !=
-                            E_OK) {
-                        while (menu_driver(zonessec_ctx.h_menu, REQ_UP_ITEM) ==
-                                E_OK)
-                            ;
-                    }
-                    break;
-                case KEY_HOME:
-                    menu_driver(zonessec_ctx.h_menu, REQ_FIRST_ITEM); // home
-                    break;
-                case KEY_END:
-                    menu_driver(zonessec_ctx.h_menu, REQ_LAST_ITEM); // end
-                    break;
-
-                case 32: // space
-                case KEY_RIGHT:
-                case 10: // enter
-                case 'e':
-                case 'E':
-
-                    cur = current_item(zonessec_ctx.h_menu);
-                    if (cur) {
-                        size = StrMemLen((char *)item_name(cur)) + 1 +
-                               StrMemLen(networkname) + 1 +
-                               StrMemLen(zonename) + 1;
-                        temp_ptr = malloc(size);
-                        vrmr_fatal_alloc("malloc", temp_ptr);
-
-                        (void)strlcpy(temp_ptr, (char *)item_name(cur), size);
-                        (void)strlcat(temp_ptr, ".", size);
-                        (void)strlcat(temp_ptr, networkname, size);
-                        (void)strlcat(temp_ptr, ".", size);
-                        (void)strlcat(temp_ptr, zonename, size);
-
-                        zone_ptr = vrmr_search_zonedata(zones, temp_ptr);
-                        vrmr_fatal_if_null(zone_ptr);
-
-                        (void)edit_zone_group(vctx, zones, zone_ptr->name);
-                        draw_top_menu(top_win, gettext("Groups"), key_choices_n,
-                                key_choices, cmd_choices_n, cmd_choices);
-                        reload = 1;
-
-                        free(temp_ptr);
-                    }
-                    break;
-
-                case KEY_F(12):
-                case 'h':
-                case 'H':
-                case '?':
-
-                    print_help(":[VUURMUUR:ZONES:GROUPS]:");
-                    break;
-            }
-        }
-    }
-
+    view = ui_view_new(&zones_groups_ops, &ctx, UI_LAYER_MODAL);
+    (void)zones_modal_run(app, view);
     zones_section_menu_groups_destroy();
-
-    update_panels();
-    doupdate();
-
-    status_print(status_win, gettext("Ready."));
+    zones_set_status(app, gettext("Ready."));
 }
 
 /* rename a network or a zone */
@@ -3216,14 +3858,15 @@ static void edit_zone_network_interfaces_init(struct vrmr_zone *zone_ptr)
     vrmr_fatal_if_null(zonessec_ctx.edit_iface.panel[0]);
     wbkgd(zonessec_ctx.edit_iface.win, vccnf.color_win);
     keypad(zonessec_ctx.edit_iface.win, TRUE);
-    wrefresh(zonessec_ctx.edit_iface.win);
 
     zonessec_ctx.edit_iface.menu =
             new_menu((ITEM **)zonessec_ctx.edit_iface.items);
     vrmr_fatal_if_null(zonessec_ctx.edit_iface.menu);
     set_menu_win(zonessec_ctx.edit_iface.menu, zonessec_ctx.edit_iface.win);
-    set_menu_sub(zonessec_ctx.edit_iface.menu,
-            derwin(zonessec_ctx.edit_iface.win, height - 6, width - 2, 3, 1));
+    zonessec_ctx.edit_iface.sub =
+            derwin(zonessec_ctx.edit_iface.win, height - 6, width - 2, 3, 1);
+    vrmr_fatal_if_null(zonessec_ctx.edit_iface.sub);
+    set_menu_sub(zonessec_ctx.edit_iface.menu, zonessec_ctx.edit_iface.sub);
     set_menu_format(zonessec_ctx.edit_iface.menu, height - 7, 1);
 
     box(zonessec_ctx.edit_iface.win, 0, 0);
@@ -3263,9 +3906,6 @@ static void edit_zone_network_interfaces_init(struct vrmr_zone *zone_ptr)
     /* TRANSLATORS: max 4 chars */
     wprintw(zonessec_ctx.edit_iface.win_bot, "(%s)", gettext("more"));
     hide_panel(zonessec_ctx.edit_iface.panel_bot[0]);
-
-    update_panels();
-    doupdate();
 }
 
 static void edit_zone_network_interfaces_destroy(void)
@@ -3273,133 +3913,255 @@ static void edit_zone_network_interfaces_destroy(void)
     size_t i = 0;
 
     /* un post form and free the memory */
-    unpost_menu(zonessec_ctx.edit_iface.menu);
-    free_menu(zonessec_ctx.edit_iface.menu);
-    for (i = 0; i < zonessec_ctx.edit_iface.n_items; i++) {
-        free_item(zonessec_ctx.edit_iface.items[i]);
+    if (zonessec_ctx.edit_iface.menu != NULL) {
+        (void)unpost_menu(zonessec_ctx.edit_iface.menu);
+        (void)free_menu(zonessec_ctx.edit_iface.menu);
+        zonessec_ctx.edit_iface.menu = NULL;
     }
-    free(zonessec_ctx.edit_iface.items);
-    del_panel(zonessec_ctx.edit_iface.panel[0]);
-    del_panel(zonessec_ctx.edit_iface.panel_top[0]);
-    del_panel(zonessec_ctx.edit_iface.panel_bot[0]);
-    destroy_win(zonessec_ctx.edit_iface.win_top);
-    destroy_win(zonessec_ctx.edit_iface.win_bot);
-    destroy_win(zonessec_ctx.edit_iface.win);
+    if (zonessec_ctx.edit_iface.sub != NULL) {
+        (void)ui_delwin(zonessec_ctx.edit_iface.sub);
+        zonessec_ctx.edit_iface.sub = NULL;
+    }
+    if (zonessec_ctx.edit_iface.items != NULL) {
+        for (i = 0; i < zonessec_ctx.edit_iface.n_items; i++) {
+            if (zonessec_ctx.edit_iface.items[i] != NULL)
+                (void)free_item(zonessec_ctx.edit_iface.items[i]);
+        }
+        free(zonessec_ctx.edit_iface.items);
+        zonessec_ctx.edit_iface.items = NULL;
+    }
+    zonessec_ctx.edit_iface.n_items = 0;
+    zonessec_ctx.edit_iface.top = NULL;
+    zonessec_ctx.edit_iface.bot = NULL;
+    if (zonessec_ctx.edit_iface.panel[0] != NULL) {
+        (void)del_panel(zonessec_ctx.edit_iface.panel[0]);
+        zonessec_ctx.edit_iface.panel[0] = NULL;
+    }
+    if (zonessec_ctx.edit_iface.panel_top[0] != NULL) {
+        (void)del_panel(zonessec_ctx.edit_iface.panel_top[0]);
+        zonessec_ctx.edit_iface.panel_top[0] = NULL;
+    }
+    if (zonessec_ctx.edit_iface.panel_bot[0] != NULL) {
+        (void)del_panel(zonessec_ctx.edit_iface.panel_bot[0]);
+        zonessec_ctx.edit_iface.panel_bot[0] = NULL;
+    }
+    if (zonessec_ctx.edit_iface.win != NULL) {
+        (void)ui_delwin(zonessec_ctx.edit_iface.win);
+        zonessec_ctx.edit_iface.win = NULL;
+    }
+    if (zonessec_ctx.edit_iface.win_top != NULL) {
+        (void)ui_delwin(zonessec_ctx.edit_iface.win_top);
+        zonessec_ctx.edit_iface.win_top = NULL;
+    }
+    if (zonessec_ctx.edit_iface.win_bot != NULL) {
+        (void)ui_delwin(zonessec_ctx.edit_iface.win_bot);
+        zonessec_ctx.edit_iface.win_bot = NULL;
+    }
 }
+
+struct zones_network_ifaces_ctx {
+    struct vrmr_ctx *vctx;
+    struct vrmr_interfaces *interfaces;
+    struct vrmr_zone *zone_ptr;
+    bool built;
+    int built_rows;
+    int built_cols;
+    bool force_rebuild;
+    bool reset_select;
+    struct ui_topbar topbar;
+};
+
+static int zones_network_ifaces_enter(struct ui_view *view, struct ui_app *app)
+{
+    (void)view;
+    ui_shell_set_status(app, "%s", gettext("Ready."));
+    return 0;
+}
+
+static void zones_network_ifaces_layout(struct ui_view *view,
+        struct ui_app *app, struct ui_rect area)
+{
+    struct zones_network_ifaces_ctx *ctx = view->ctx;
+    int rows = 0, cols = 0, selected = 0, top = 0;
+
+    (void)area;
+    if (zones_layout_suppressed(view, app) && ctx->built)
+        return;
+    getmaxyx(stdscr, rows, cols);
+    if (!ctx->force_rebuild && ctx->built && rows == ctx->built_rows &&
+            cols == ctx->built_cols && ui_app_top(app) != view)
+        return;
+
+    if (ctx->built && !ctx->reset_select) {
+        selected = zones_menu_current_index(zonessec_ctx.edit_iface.menu);
+        top = top_row(zonessec_ctx.edit_iface.menu);
+    } else {
+        selected = 0;
+        top = 0;
+    }
+    if (ctx->built)
+        edit_zone_network_interfaces_destroy();
+    ctx->force_rebuild = false;
+    ctx->reset_select = false;
+    edit_zone_network_interfaces_init(ctx->zone_ptr);
+    zones_menu_select_index(zonessec_ctx.edit_iface.menu,
+            zonessec_ctx.edit_iface.items, zonessec_ctx.edit_iface.n_items,
+            selected, top);
+    ctx->built = true;
+    ctx->built_rows = rows;
+    ctx->built_cols = cols;
+}
+
+static void zones_network_ifaces_draw(struct ui_view *view, struct ui_app *app)
+{
+    if (ui_app_top(app) != view)
+        return;
+    if (zonessec_ctx.edit_iface.top != NULL &&
+            !item_visible(zonessec_ctx.edit_iface.top))
+        (void)show_panel(zonessec_ctx.edit_iface.panel_top[0]);
+    else
+        (void)hide_panel(zonessec_ctx.edit_iface.panel_top[0]);
+    if (zonessec_ctx.edit_iface.bot != NULL &&
+            !item_visible(zonessec_ctx.edit_iface.bot))
+        (void)show_panel(zonessec_ctx.edit_iface.panel_bot[0]);
+    else
+        (void)hide_panel(zonessec_ctx.edit_iface.panel_bot[0]);
+    zones_draw_chrome(view, app);
+}
+
+static int zones_network_ifaces_key(
+        struct ui_view *view, struct ui_app *app, int ch)
+{
+    struct zones_network_ifaces_ctx *ctx = view->ctx;
+    ITEM *cur = NULL;
+    char save_iface[VRMR_MAX_INTERFACE] = "";
+
+    if (ch == KEY_RESIZE) {
+        ui_app_request_layout(app);
+        return 0;
+    }
+    switch (ch) {
+        case 27:
+        case KEY_LEFT:
+        case 'q':
+        case 'Q':
+        case KEY_F(10):
+            view->done = true;
+            break;
+
+        case KEY_IC:
+        case 'i':
+        case 'I':
+            (void)edit_zone_network_interfaces_newiface(
+                    ctx->vctx, ctx->interfaces, ctx->zone_ptr);
+            ctx->force_rebuild = true;
+            ctx->reset_select = true;
+            ui_app_request_layout(app);
+            break;
+
+        case KEY_DC:
+        case 'd':
+        case 'D':
+            cur = current_item(zonessec_ctx.edit_iface.menu);
+            if (cur) {
+                (void)strlcpy(save_iface, (char *)item_name(cur),
+                        sizeof(save_iface));
+                if (vrmr_zones_network_rem_iface(ctx->vctx, ctx->zone_ptr,
+                            (char *)item_name(cur)) < 0) {
+                    view->done = true;
+                } else {
+                    vrmr_audit("%s '%s' %s: %s '%s'.", STR_NETWORK,
+                            ctx->zone_ptr->name, STR_HAS_BEEN_CHANGED,
+                            STR_AN_IFACE_HAS_BEEN_REMOVED, save_iface);
+                    ctx->force_rebuild = true;
+                    ctx->reset_select = true;
+                    ui_app_request_layout(app);
+                }
+            }
+            break;
+
+        case KEY_DOWN:
+            menu_driver(zonessec_ctx.edit_iface.menu, REQ_DOWN_ITEM);
+            break;
+        case KEY_UP:
+            menu_driver(zonessec_ctx.edit_iface.menu, REQ_UP_ITEM);
+            break;
+        case KEY_NPAGE:
+            if (menu_driver(zonessec_ctx.edit_iface.menu, REQ_SCR_DPAGE) !=
+                    E_OK) {
+                while (menu_driver(zonessec_ctx.edit_iface.menu,
+                               REQ_DOWN_ITEM) == E_OK)
+                    ;
+            }
+            break;
+        case KEY_PPAGE:
+            if (menu_driver(zonessec_ctx.edit_iface.menu, REQ_SCR_UPAGE) !=
+                    E_OK) {
+                while (menu_driver(zonessec_ctx.edit_iface.menu,
+                               REQ_UP_ITEM) == E_OK)
+                    ;
+            }
+            break;
+        case KEY_HOME:
+            menu_driver(zonessec_ctx.edit_iface.menu, REQ_FIRST_ITEM);
+            break;
+        case KEY_END:
+            menu_driver(zonessec_ctx.edit_iface.menu, REQ_LAST_ITEM);
+            break;
+    }
+    return 0;
+}
+
+static void zones_network_ifaces_cursor(struct ui_view *view,
+        struct ui_app *app)
+{
+    (void)view;
+    (void)app;
+    if (zonessec_ctx.edit_iface.menu != NULL)
+        pos_menu_cursor(zonessec_ctx.edit_iface.menu);
+}
+
+static WINDOW *zones_network_ifaces_focus(struct ui_view *view)
+{
+    (void)view;
+    return zonessec_ctx.edit_iface.win;
+}
+
+static void zones_network_ifaces_destroy(struct ui_view *view)
+{
+    (void)view;
+    edit_zone_network_interfaces_destroy();
+}
+
+static const struct ui_view_ops zones_network_ifaces_ops = {
+    .name = "zones-network-interfaces",
+    .enter = zones_network_ifaces_enter,
+    .layout = zones_network_ifaces_layout,
+    .draw = zones_network_ifaces_draw,
+    .key = zones_network_ifaces_key,
+    .cursor = zones_network_ifaces_cursor,
+    .focus_win = zones_network_ifaces_focus,
+    .destroy = zones_network_ifaces_destroy,
+};
 
 static void edit_zone_network_interfaces(struct vrmr_ctx *vctx,
         struct vrmr_interfaces *interfaces, struct vrmr_zone *zone_ptr)
 {
-    int quit = 0, reload = 0, ch;
-    ITEM *cur = NULL;
-    char save_iface[VRMR_MAX_INTERFACE] = "";
+    struct ui_app *app = ui_app_current();
+    struct zones_network_ifaces_ctx ctx;
+    struct ui_view *view = NULL;
 
-    /* safety */
     vrmr_fatal_if_null(zone_ptr);
     vrmr_fatal_if_null(interfaces);
+    vrmr_fatal_if_null(app);
 
-    edit_zone_network_interfaces_init(zone_ptr);
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.vctx = vctx;
+    ctx.interfaces = interfaces;
+    ctx.zone_ptr = zone_ptr;
 
-    while (quit == 0) {
-        if (reload == 1) {
-            edit_zone_network_interfaces_destroy();
-            edit_zone_network_interfaces_init(zone_ptr);
-            reload = 0;
-        }
-
-        while (quit == 0 && reload == 0) {
-            if (zonessec_ctx.edit_iface.top != NULL &&
-                    !item_visible(zonessec_ctx.edit_iface.top))
-                show_panel(zonessec_ctx.edit_iface.panel_top[0]);
-            else
-                hide_panel(zonessec_ctx.edit_iface.panel_top[0]);
-
-            if (zonessec_ctx.edit_iface.bot != NULL &&
-                    !item_visible(zonessec_ctx.edit_iface.bot))
-                show_panel(zonessec_ctx.edit_iface.panel_bot[0]);
-            else
-                hide_panel(zonessec_ctx.edit_iface.panel_bot[0]);
-
-            update_panels();
-            doupdate();
-
-            /* restore the cursor */
-            pos_menu_cursor(zonessec_ctx.edit_iface.menu);
-
-            ch = wgetch(zonessec_ctx.edit_iface.win);
-            switch (ch) {
-                case 27:
-                case KEY_LEFT:
-                case 'q':
-                case 'Q':
-                case KEY_F(10): // quit
-                    quit = 1;
-                    break;
-
-                case KEY_IC:
-                case 'i':
-                case 'I':
-
-                    (void)edit_zone_network_interfaces_newiface(
-                            vctx, interfaces, zone_ptr);
-                    reload = 1;
-                    break;
-
-                case KEY_DC:
-                case 'd':
-                case 'D':
-
-                    cur = current_item(zonessec_ctx.edit_iface.menu);
-                    if (cur) {
-                        (void)strlcpy(save_iface, (char *)item_name(cur),
-                                sizeof(save_iface));
-
-                        if (vrmr_zones_network_rem_iface(vctx, zone_ptr,
-                                    (char *)item_name(cur)) < 0) {
-                            quit = 1;
-                        } else {
-                            vrmr_audit("%s '%s' %s: %s '%s'.", STR_NETWORK,
-                                    zone_ptr->name, STR_HAS_BEEN_CHANGED,
-                                    STR_AN_IFACE_HAS_BEEN_REMOVED, save_iface);
-                        }
-                        reload = 1;
-                    }
-                    break;
-
-                case KEY_DOWN:
-                    menu_driver(zonessec_ctx.edit_iface.menu, REQ_DOWN_ITEM);
-                    break;
-                case KEY_UP:
-                    menu_driver(zonessec_ctx.edit_iface.menu, REQ_UP_ITEM);
-                    break;
-                case KEY_NPAGE:
-                    if (menu_driver(zonessec_ctx.edit_iface.menu,
-                                REQ_SCR_DPAGE) != E_OK) {
-                        while (menu_driver(zonessec_ctx.edit_iface.menu,
-                                       REQ_DOWN_ITEM) == E_OK)
-                            ;
-                    }
-                    break;
-                case KEY_PPAGE:
-                    if (menu_driver(zonessec_ctx.edit_iface.menu,
-                                REQ_SCR_UPAGE) != E_OK) {
-                        while (menu_driver(zonessec_ctx.edit_iface.menu,
-                                       REQ_UP_ITEM) == E_OK)
-                            ;
-                    }
-                    break;
-                case KEY_HOME:
-                    menu_driver(zonessec_ctx.edit_iface.menu,
-                            REQ_FIRST_ITEM); // home
-                    break;
-                case KEY_END:
-                    menu_driver(zonessec_ctx.edit_iface.menu,
-                            REQ_LAST_ITEM); // end
-                    break;
-            }
-        }
-    }
-
+    view = ui_view_new(&zones_network_ifaces_ops, &ctx, UI_LAYER_MODAL);
+    (void)zones_modal_run(app, view);
     edit_zone_network_interfaces_destroy();
 }
 
@@ -4106,8 +4868,10 @@ static void edit_zone_network_init(struct vrmr_ctx *vctx,
     vrmr_fatal_if_null(zonessec_ctx.edit_zone.form);
     scale_form(zonessec_ctx.edit_zone.form, &rows, &cols);
     set_form_win(zonessec_ctx.edit_zone.form, zonessec_ctx.edit_zone.win);
-    set_form_sub(zonessec_ctx.edit_zone.form,
-            derwin(zonessec_ctx.edit_zone.win, rows, cols, 1, 2));
+    zonessec_ctx.edit_zone.sub =
+            derwin(zonessec_ctx.edit_zone.win, rows, cols, 1, 2);
+    vrmr_fatal_if_null(zonessec_ctx.edit_zone.sub);
+    set_form_sub(zonessec_ctx.edit_zone.form, zonessec_ctx.edit_zone.sub);
     post_form(zonessec_ctx.edit_zone.form);
 
     /* the labels */
@@ -4127,8 +4891,6 @@ static void edit_zone_network_init(struct vrmr_ctx *vctx,
     mvwprintw(zonessec_ctx.edit_zone.win, 13, 70, "%4d",
             vrmr_count_zones(zones, VRMR_TYPE_GROUP, zone_ptr->network_name,
                     zone_ptr->zone_name));
-
-    wrefresh(zonessec_ctx.edit_zone.win);
 }
 
 /*  edit_zone_network_save
@@ -4421,17 +5183,269 @@ static void edit_zone_network_destroy(void)
     size_t i = 0;
 
     /* unpost form and free the memory */
-    unpost_form(zonessec_ctx.edit_zone.form);
-    free_form(zonessec_ctx.edit_zone.form);
-    for (i = 0; i < zonessec_ctx.edit_zone.n_fields; i++) {
-        free_field(zonessec_ctx.edit_zone.fields[i]);
+    if (zonessec_ctx.edit_zone.form != NULL) {
+        unpost_form(zonessec_ctx.edit_zone.form);
+        free_form(zonessec_ctx.edit_zone.form);
+        zonessec_ctx.edit_zone.form = NULL;
     }
-    free(zonessec_ctx.edit_zone.fields);
-    del_panel(zonessec_ctx.edit_zone.panel[0]);
-    destroy_win(zonessec_ctx.edit_zone.win);
+    if (zonessec_ctx.edit_zone.fields != NULL) {
+        for (i = 0; i < zonessec_ctx.edit_zone.n_fields; i++) {
+            if (zonessec_ctx.edit_zone.fields[i] != NULL)
+                free_field(zonessec_ctx.edit_zone.fields[i]);
+        }
+        free(zonessec_ctx.edit_zone.fields);
+        zonessec_ctx.edit_zone.fields = NULL;
+    }
+    zonessec_ctx.edit_zone.n_fields = 0;
+    if (zonessec_ctx.edit_zone.panel[0] != NULL) {
+        (void)del_panel(zonessec_ctx.edit_zone.panel[0]);
+        zonessec_ctx.edit_zone.panel[0] = NULL;
+    }
+    if (zonessec_ctx.edit_zone.sub != NULL) {
+        (void)ui_delwin(zonessec_ctx.edit_zone.sub);
+        zonessec_ctx.edit_zone.sub = NULL;
+    }
+    if (zonessec_ctx.edit_zone.win != NULL) {
+        (void)ui_delwin(zonessec_ctx.edit_zone.win);
+        zonessec_ctx.edit_zone.win = NULL;
+    }
     /* reset the comment field */
-    strcpy(zonessec_ctx.comment, "");
+    zonessec_ctx.comment[0] = '\0';
 }
+
+static void zones_edit_network_update_warning(struct vrmr_zone *zone_ptr)
+{
+    if (NetworkSec.warningfld == NULL || NetworkSec.activefld == NULL)
+        return;
+    if (zone_ptr->InterfaceList.len == 0) {
+        set_field_buffer_wrap(NetworkSec.warningfld, 0,
+                gettext("Warning: no interfaces attached!"));
+        field_opts_on(NetworkSec.warningfld, O_VISIBLE);
+        set_field_status(NetworkSec.warningfld, FALSE);
+    } else if (strncasecmp(field_buffer(NetworkSec.activefld, 0), STR_YES,
+                       StrLen(STR_YES)) == 0 &&
+               vrmr_zones_active(zone_ptr) == 0) {
+        set_field_buffer_wrap(NetworkSec.warningfld, 0,
+                gettext("Note: parent zone is inactive."));
+        field_opts_on(NetworkSec.warningfld, O_VISIBLE);
+        set_field_status(NetworkSec.warningfld, FALSE);
+    } else {
+        field_opts_off(NetworkSec.warningfld, O_VISIBLE);
+    }
+}
+
+struct zones_edit_network_ctx {
+    struct vrmr_ctx *vctx;
+    struct vrmr_zones *zones;
+    struct vrmr_interfaces *interfaces;
+    struct vrmr_zone *zone_ptr;
+    char *name;
+    bool built;
+    int built_rows;
+    int built_cols;
+    bool force_rebuild;
+    int retval;
+    FIELD *cur;
+    FIELD *prev;
+    struct ui_topbar topbar;
+    const char *key_choices[3];
+    const char *cmd_choices[3];
+};
+
+static int zones_edit_network_enter(struct ui_view *view, struct ui_app *app)
+{
+    struct zones_edit_network_ctx *ctx = view->ctx;
+
+    (void)view;
+    ctx->key_choices[0] = "F12";
+    ctx->key_choices[1] = "F6";
+    ctx->key_choices[2] = "F10";
+    ctx->cmd_choices[0] = gettext("help");
+    ctx->cmd_choices[1] = gettext("interfaces");
+    ctx->cmd_choices[2] = gettext("back");
+    ctx->topbar.title = gettext("Network");
+    ctx->topbar.keys = (const char **)ctx->key_choices;
+    ctx->topbar.cmds = (const char **)ctx->cmd_choices;
+    ctx->topbar.n = 3;
+    ui_shell_set_status(app, "%s", gettext("Ready."));
+    return 0;
+}
+
+static void zones_edit_network_layout(struct ui_view *view, struct ui_app *app,
+        struct ui_rect area)
+{
+    struct zones_edit_network_ctx *ctx = view->ctx;
+    int height = 21, width = 78, startx = 0, starty = 0;
+    int rows = 0, cols = 0;
+    struct zones_form_snapshot snap;
+
+    (void)area;
+    if (zones_layout_suppressed(view, app) && ctx->built)
+        return;
+    getmaxyx(stdscr, rows, cols);
+    if (!ctx->force_rebuild && ctx->built && rows == ctx->built_rows &&
+            cols == ctx->built_cols && ui_app_top(app) != view)
+        return;
+
+    memset(&snap, 0, sizeof(snap));
+    snap.cur = -1;
+    if (ctx->built) {
+        zones_form_snapshot_capture(&snap);
+        edit_zone_network_destroy();
+    }
+    ctx->force_rebuild = false;
+
+    VrWinGetOffset(-1, -1, height, width, 4, zonessec_ctx.n_xre + 1, &starty,
+            &startx);
+    edit_zone_network_init(ctx->vctx, ctx->zones, ctx->name, height, width,
+            starty, startx, ctx->zone_ptr);
+    if (snap.n > 0) {
+        zones_form_snapshot_restore(&snap);
+        zones_form_snapshot_free(&snap);
+    }
+    zones_edit_network_update_warning(ctx->zone_ptr);
+    ctx->cur = current_field(zonessec_ctx.edit_zone.form);
+    vrmr_fatal_if_null(ctx->cur);
+    ctx->prev = NULL;
+    ctx->built = true;
+    ctx->built_rows = rows;
+    ctx->built_cols = cols;
+}
+
+static void zones_edit_network_draw(struct ui_view *view, struct ui_app *app)
+{
+    struct zones_edit_network_ctx *ctx = view->ctx;
+
+    if (ui_app_top(app) != view)
+        return;
+    if (zonessec_ctx.edit_zone.form != NULL) {
+        draw_field_active_mark(ctx->cur, ctx->prev,
+                zonessec_ctx.edit_zone.win, zonessec_ctx.edit_zone.form,
+                vccnf.color_win_mark | A_BOLD);
+    }
+    zones_draw_chrome(view, app);
+}
+
+static int zones_edit_network_key(
+        struct ui_view *view, struct ui_app *app, int ch)
+{
+    struct zones_edit_network_ctx *ctx = view->ctx;
+    FIELD *cur = ctx->cur;
+    int not_defined = 0;
+
+    if (ch == KEY_RESIZE) {
+        ui_app_request_layout(app);
+        return 0;
+    }
+    vrmr_fatal_if_null(cur);
+    if (cur == NetworkSec.commentfld) {
+        not_defined = !(nav_field_comment(zonessec_ctx.edit_zone.form, ch));
+    } else if (cur == NetworkSec.activefld) {
+        not_defined = !(nav_field_yesno(zonessec_ctx.edit_zone.form, ch));
+    } else if (cur == NetworkSec.networkfld ||
+               cur == NetworkSec.network6fld ||
+               cur == NetworkSec.netmaskfld || cur == NetworkSec.cidr6fld) {
+        not_defined = !(nav_field_simpletext(zonessec_ctx.edit_zone.form, ch));
+    } else if (cur == NetworkSec.loopbackfld || cur == NetworkSec.classafld ||
+               cur == NetworkSec.classbfld || cur == NetworkSec.classcfld ||
+               cur == NetworkSec.classdfld || cur == NetworkSec.classefld ||
+               cur == NetworkSec.testnetfld ||
+               cur == NetworkSec.lnklocnetfld ||
+               cur == NetworkSec.iana08fld || cur == NetworkSec.brdsrcfld ||
+               cur == NetworkSec.brddstfld || cur == NetworkSec.dhcpsrvfld ||
+               cur == NetworkSec.dhcpclifld) {
+        not_defined = !(nav_field_toggleX(zonessec_ctx.edit_zone.form, ch));
+    } else {
+        not_defined = 1;
+    }
+
+    if (not_defined == 1) {
+        switch (ch) {
+            case KEY_F(6):
+            case 'e':
+            case 'E':
+                edit_zone_network_interfaces(
+                        ctx->vctx, ctx->interfaces, ctx->zone_ptr);
+                break;
+
+            case KEY_DOWN:
+            case 10:
+            case 9:
+                form_driver_wrap(zonessec_ctx.edit_zone.form, REQ_NEXT_FIELD);
+                form_driver_wrap(zonessec_ctx.edit_zone.form, REQ_BEG_LINE);
+                break;
+
+            case KEY_UP:
+                form_driver_wrap(zonessec_ctx.edit_zone.form, REQ_PREV_FIELD);
+                form_driver_wrap(zonessec_ctx.edit_zone.form, REQ_BEG_LINE);
+                break;
+
+            case 27:
+            case KEY_F(10):
+            case 'q':
+            case 'Q':
+                if (edit_zone_network_save(ctx->vctx, ctx->zone_ptr) < 0) {
+                    vrmr_error(-1, VR_ERR,
+                            gettext("saving to backend failed"));
+                    ctx->retval = -1;
+                }
+                view->done = true;
+                break;
+
+            case KEY_F(12):
+            case 'h':
+            case 'H':
+            case '?':
+                print_help(":[VUURMUUR:ZONES:NETWORK:EDIT]:");
+                break;
+        }
+    }
+
+    ctx->prev = ctx->cur;
+    ctx->cur = current_field(zonessec_ctx.edit_zone.form);
+    vrmr_fatal_if_null(ctx->cur);
+    zones_edit_network_update_warning(ctx->zone_ptr);
+    return 0;
+}
+
+static void zones_edit_network_cursor(struct ui_view *view, struct ui_app *app)
+{
+    (void)view;
+    (void)app;
+    if (zonessec_ctx.edit_zone.form != NULL)
+        pos_form_cursor(zonessec_ctx.edit_zone.form);
+}
+
+static WINDOW *zones_edit_network_focus(struct ui_view *view)
+{
+    (void)view;
+    return zonessec_ctx.edit_zone.win;
+}
+
+static void zones_edit_network_destroy_view(struct ui_view *view)
+{
+    (void)view;
+    edit_zone_network_destroy();
+}
+
+static const struct ui_topbar *zones_edit_network_topbar(struct ui_view *view)
+{
+    struct zones_edit_network_ctx *ctx = view->ctx;
+
+    return &ctx->topbar;
+}
+
+static const struct ui_view_ops zones_edit_network_ops = {
+    .name = "zones-edit-network",
+    .enter = zones_edit_network_enter,
+    .layout = zones_edit_network_layout,
+    .draw = zones_edit_network_draw,
+    .key = zones_edit_network_key,
+    .topbar = zones_edit_network_topbar,
+    .cursor = zones_edit_network_cursor,
+    .focus_win = zones_edit_network_focus,
+    .destroy = zones_edit_network_destroy_view,
+};
 
 /*  edit_zone_network
 
@@ -4446,180 +5460,28 @@ static void edit_zone_network_destroy(void)
 static int edit_zone_network(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
         struct vrmr_interfaces *interfaces, char *name)
 {
-    int quit = 0, retval = 0;
-    struct vrmr_zone *zone_ptr = NULL;
-    int height = 0, width = 0, startx = 0, starty = 0;
-    FIELD *cur = NULL, *prev = NULL;
-    const char *key_choices[] = {"F12", "F6", "F10"};
-    int key_choices_n = 3;
-    const char *cmd_choices[] = {
-            gettext("help"), gettext("interfaces"), gettext("back")};
-    int cmd_choices_n = 3;
+    struct ui_app *app = ui_app_current();
+    struct zones_edit_network_ctx ctx;
+    struct ui_view *view = NULL;
 
-    /* safety */
     vrmr_fatal_if_null(name);
     vrmr_fatal_if_null(interfaces);
     vrmr_fatal_if_null(zones);
+    vrmr_fatal_if_null(app);
 
-    height = 21;
-    width = 78;
-    VrWinGetOffset(
-            -1, -1, height, width, 4, zonessec_ctx.n_xre + 1, &starty, &startx);
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.vctx = vctx;
+    ctx.zones = zones;
+    ctx.interfaces = interfaces;
+    ctx.name = name;
+    ctx.zone_ptr = vrmr_search_zonedata(zones, name);
+    vrmr_fatal_if_null(ctx.zone_ptr);
 
-    zone_ptr = vrmr_search_zonedata(zones, name);
-    vrmr_fatal_if_null(zone_ptr);
-
-    edit_zone_network_init(
-            vctx, zones, name, height, width, starty, startx, zone_ptr);
-
-    /* print warning if no interfaces have been assigned to this network */
-    if (zone_ptr->InterfaceList.len == 0) {
-        /* show no int warning */
-        set_field_buffer_wrap(NetworkSec.warningfld, 0,
-                gettext("Warning: no interfaces attached!"));
-        field_opts_on(NetworkSec.warningfld, O_VISIBLE);
-        set_field_status(NetworkSec.warningfld, FALSE);
-    } else if (zone_ptr->active == TRUE && vrmr_zones_active(zone_ptr) == 0) {
-        set_field_buffer_wrap(NetworkSec.warningfld, 0,
-                gettext("Note: parent zone is inactive."));
-        field_opts_on(NetworkSec.warningfld, O_VISIBLE);
-        set_field_status(NetworkSec.warningfld, FALSE);
-    }
-
-    wrefresh(zonessec_ctx.edit_zone.win);
-    cur = current_field(zonessec_ctx.edit_zone.form);
-    pos_form_cursor(zonessec_ctx.edit_zone.form);
-
-    draw_top_menu(top_win, gettext("Network"), key_choices_n, key_choices,
-            cmd_choices_n, cmd_choices);
-
-    update_panels();
-    doupdate();
-
-    /* loop through to get user requests */
-    while (quit == 0) {
-        prev = cur;
-        /* get current field */
-        cur = current_field(zonessec_ctx.edit_zone.form);
-
-        /* draw the arrow around the active field */
-        draw_field_active_mark(cur, prev, zonessec_ctx.edit_zone.win,
-                zonessec_ctx.edit_zone.form, vccnf.color_win_mark | A_BOLD);
-
-        int ch = wgetch(zonessec_ctx.edit_zone.win);
-        int not_defined = 0;
-        if (cur == NetworkSec.commentfld) {
-            not_defined = !(nav_field_comment(zonessec_ctx.edit_zone.form, ch));
-        } else if (cur == NetworkSec.activefld) {
-            not_defined = !(nav_field_yesno(zonessec_ctx.edit_zone.form, ch));
-        } else if (cur == NetworkSec.networkfld ||
-                   cur == NetworkSec.network6fld ||
-                   cur == NetworkSec.netmaskfld || cur == NetworkSec.cidr6fld) {
-            not_defined =
-                    !(nav_field_simpletext(zonessec_ctx.edit_zone.form, ch));
-        }
-        /* this one needs to be last */
-        else if (cur == NetworkSec.loopbackfld || cur == NetworkSec.classafld ||
-                 cur == NetworkSec.classbfld || cur == NetworkSec.classcfld ||
-                 cur == NetworkSec.classdfld || cur == NetworkSec.classefld ||
-                 cur == NetworkSec.testnetfld ||
-                 cur == NetworkSec.lnklocnetfld ||
-                 cur == NetworkSec.iana08fld || cur == NetworkSec.brdsrcfld ||
-                 cur == NetworkSec.brddstfld || cur == NetworkSec.dhcpsrvfld ||
-                 cur == NetworkSec.dhcpclifld) {
-            not_defined = !(nav_field_toggleX(zonessec_ctx.edit_zone.form, ch));
-        } else {
-            not_defined = 1;
-        }
-        /* the rest is handled here */
-        if (not_defined == 1) {
-            switch (ch) {
-                case KEY_F(6):
-                case 'e':
-                case 'E':
-
-                    edit_zone_network_interfaces(vctx, interfaces, zone_ptr);
-
-                    draw_top_menu(top_win, gettext("Networks"), key_choices_n,
-                            key_choices, cmd_choices_n, cmd_choices);
-                    break;
-
-                case KEY_DOWN:
-                case 10: // enter
-                case 9:  // tab
-
-                    form_driver_wrap(
-                            zonessec_ctx.edit_zone.form, REQ_NEXT_FIELD);
-                    form_driver_wrap(zonessec_ctx.edit_zone.form, REQ_BEG_LINE);
-                    break;
-
-                case KEY_UP:
-
-                    form_driver_wrap(
-                            zonessec_ctx.edit_zone.form, REQ_PREV_FIELD);
-                    form_driver_wrap(zonessec_ctx.edit_zone.form, REQ_BEG_LINE);
-                    break;
-
-                case 27:
-                case KEY_F(10):
-                case 'q':
-                case 'Q':
-
-                    quit = 1;
-                    break;
-
-                case KEY_F(12):
-                case 'h':
-                case 'H':
-                case '?':
-
-                    print_help(":[VUURMUUR:ZONES:NETWORK:EDIT]:");
-                    break;
-            }
-        }
-
-        /* print warning if no interfaces have been assigned to this network */
-        if (zone_ptr->InterfaceList.len == 0) {
-            /* show no int warning */
-            set_field_buffer_wrap(NetworkSec.warningfld, 0,
-                    gettext("Warning: no interfaces attached!"));
-            field_opts_on(NetworkSec.warningfld, O_VISIBLE);
-            set_field_status(NetworkSec.warningfld, FALSE);
-        }
-        /* check against the current 'active' value */
-        else if (strncasecmp(field_buffer(NetworkSec.activefld, 0), STR_YES,
-                         StrLen(STR_YES)) == 0 &&
-                 vrmr_zones_active(zone_ptr) == 0) {
-            set_field_buffer_wrap(NetworkSec.warningfld, 0,
-                    gettext("Note: parent zone is inactive."));
-            field_opts_on(NetworkSec.warningfld, O_VISIBLE);
-            set_field_status(NetworkSec.warningfld, FALSE);
-        }
-        /* and clear it again */
-        else {
-            /* hide no int warning */
-            field_opts_off(NetworkSec.warningfld, O_VISIBLE);
-        }
-
-        /* draw and set cursor */
-        wrefresh(zonessec_ctx.edit_zone.win);
-        pos_form_cursor(zonessec_ctx.edit_zone.form);
-    }
-
-    /* save */
-    if (edit_zone_network_save(vctx, zone_ptr) < 0) {
-        vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));
-        retval = -1;
-    }
-
-    /* cleanup */
+    view = ui_view_new(&zones_edit_network_ops, &ctx, UI_LAYER_MODAL);
+    (void)zones_modal_run(app, view);
     edit_zone_network_destroy();
-
-    update_panels();
-    doupdate();
-
-    status_print(status_win, gettext("Ready."));
-    return (retval);
+    zones_set_status(app, gettext("Ready."));
+    return ctx.retval;
 }
 
 static void zones_section_menu_networks_init(
@@ -4723,8 +5585,10 @@ static void zones_section_menu_networks_init(
     keypad(zonessec_ctx.n_win, TRUE);
 
     set_menu_win(zonessec_ctx.n_menu, zonessec_ctx.n_win);
-    set_menu_sub(zonessec_ctx.n_menu,
-            derwin(zonessec_ctx.n_win, height - 8, width - 2, 3, 1));
+    zonessec_ctx.n_sub =
+            derwin(zonessec_ctx.n_win, height - 8, width - 2, 3, 1);
+    vrmr_fatal_if_null(zonessec_ctx.n_sub);
+    set_menu_sub(zonessec_ctx.n_menu, zonessec_ctx.n_sub);
     set_menu_format(zonessec_ctx.n_menu, height - 9, 1);
 
     box(zonessec_ctx.n_win, 0, 0);
@@ -4765,40 +5629,156 @@ static void zones_section_menu_networks_init(
     /* TRANSLATORS: max 4 chars */
     wprintw(zonessec_ctx.n_win_bot, "(%s)", gettext("more"));
     hide_panel(zonessec_ctx.n_panel_bot[0]);
-
-    update_panels();
-    doupdate();
 }
 
 static void zones_section_menu_networks_destroy(void)
 {
     size_t i = 0;
 
-    unpost_menu(zonessec_ctx.n_menu);
-    free_menu(zonessec_ctx.n_menu);
-
-    for (i = 0; i < zonessec_ctx.network_n; ++i)
-        free_item(zonessec_ctx.networkitems[i]);
-
-    free(zonessec_ctx.networkitems);
-
-    del_panel(zonessec_ctx.n_panel[0]);
-    destroy_win(zonessec_ctx.n_win);
-
+    if (zonessec_ctx.n_menu != NULL) {
+        (void)unpost_menu(zonessec_ctx.n_menu);
+        (void)free_menu(zonessec_ctx.n_menu);
+        zonessec_ctx.n_menu = NULL;
+    }
+    if (zonessec_ctx.n_sub != NULL) {
+        (void)ui_delwin(zonessec_ctx.n_sub);
+        zonessec_ctx.n_sub = NULL;
+    }
+    if (zonessec_ctx.networkitems != NULL) {
+        for (i = 0; i < zonessec_ctx.network_n; ++i) {
+            if (zonessec_ctx.networkitems[i] != NULL)
+                (void)free_item(zonessec_ctx.networkitems[i]);
+        }
+        free(zonessec_ctx.networkitems);
+        zonessec_ctx.networkitems = NULL;
+    }
+    zonessec_ctx.network_n = 0;
+    zonessec_ctx.n_top = NULL;
+    zonessec_ctx.n_bot = NULL;
     vrmr_list_cleanup(&zonessec_ctx.network_desc_list);
-
-    del_panel(zonessec_ctx.n_panel_top[0]);
-    destroy_win(zonessec_ctx.n_win_top);
-    del_panel(zonessec_ctx.n_panel_bot[0]);
-    destroy_win(zonessec_ctx.n_win_bot);
+    if (zonessec_ctx.n_panel[0] != NULL) {
+        (void)del_panel(zonessec_ctx.n_panel[0]);
+        zonessec_ctx.n_panel[0] = NULL;
+    }
+    if (zonessec_ctx.n_win != NULL) {
+        (void)ui_delwin(zonessec_ctx.n_win);
+        zonessec_ctx.n_win = NULL;
+    }
+    if (zonessec_ctx.n_panel_top[0] != NULL) {
+        (void)del_panel(zonessec_ctx.n_panel_top[0]);
+        zonessec_ctx.n_panel_top[0] = NULL;
+    }
+    if (zonessec_ctx.n_win_top != NULL) {
+        (void)ui_delwin(zonessec_ctx.n_win_top);
+        zonessec_ctx.n_win_top = NULL;
+    }
+    if (zonessec_ctx.n_panel_bot[0] != NULL) {
+        (void)del_panel(zonessec_ctx.n_panel_bot[0]);
+        zonessec_ctx.n_panel_bot[0] = NULL;
+    }
+    if (zonessec_ctx.n_win_bot != NULL) {
+        (void)ui_delwin(zonessec_ctx.n_win_bot);
+        zonessec_ctx.n_win_bot = NULL;
+    }
 }
 
-static void zones_section_menu_networks(struct vrmr_ctx *vctx,
-        struct vrmr_zones *zones, struct vrmr_interfaces *interfaces,
-        struct vrmr_rules *rules, struct vrmr_blocklist *blocklist,
-        char *zonename, struct vrmr_regex *reg)
+struct zones_networks_ctx {
+    struct vrmr_ctx *vctx;
+    struct vrmr_zones *zones;
+    struct vrmr_interfaces *interfaces;
+    struct vrmr_rules *rules;
+    struct vrmr_blocklist *blocklist;
+    char *zonename;
+    struct vrmr_regex *reg;
+    bool built;
+    int built_rows;
+    int built_cols;
+    bool force_rebuild;
+    bool reset_select;
+    struct ui_topbar topbar;
+    const char *key_choices[7];
+    const char *cmd_choices[7];
+};
+
+static int zones_networks_enter(struct ui_view *view, struct ui_app *app)
 {
-    int ch, quit = 0, reload = 0, result = 0;
+    struct zones_networks_ctx *ctx = view->ctx;
+
+    (void)view;
+    ctx->key_choices[0] = "F12";
+    ctx->key_choices[1] = "INS";
+    ctx->key_choices[2] = "DEL";
+    ctx->key_choices[3] = "r";
+    ctx->key_choices[4] = "RET";
+    ctx->key_choices[5] = "e";
+    ctx->key_choices[6] = "F10";
+    ctx->cmd_choices[0] = gettext("help");
+    ctx->cmd_choices[1] = gettext("new");
+    ctx->cmd_choices[2] = gettext("del");
+    ctx->cmd_choices[3] = gettext("rename");
+    ctx->cmd_choices[4] = gettext("open");
+    ctx->cmd_choices[5] = gettext("edit");
+    ctx->cmd_choices[6] = gettext("back");
+    ctx->topbar.title = gettext("Networks");
+    ctx->topbar.keys = (const char **)ctx->key_choices;
+    ctx->topbar.cmds = (const char **)ctx->cmd_choices;
+    ctx->topbar.n = 7;
+    ui_shell_set_status(app, "%s", gettext("Ready."));
+    return 0;
+}
+
+static void zones_networks_layout(struct ui_view *view, struct ui_app *app,
+        struct ui_rect area)
+{
+    struct zones_networks_ctx *ctx = view->ctx;
+    int rows = 0, cols = 0, selected = 0, top = 0;
+
+    (void)area;
+    if (zones_layout_suppressed(view, app) && ctx->built)
+        return;
+    getmaxyx(stdscr, rows, cols);
+    if (!ctx->force_rebuild && ctx->built && rows == ctx->built_rows &&
+            cols == ctx->built_cols && ui_app_top(app) != view)
+        return;
+
+    if (ctx->built && !ctx->reset_select) {
+        selected = zones_menu_current_index(zonessec_ctx.n_menu);
+        top = top_row(zonessec_ctx.n_menu);
+    } else {
+        selected = 0;
+        top = 0;
+    }
+    if (ctx->built)
+        zones_section_menu_networks_destroy();
+    ctx->force_rebuild = false;
+    ctx->reset_select = false;
+    zones_section_menu_networks_init(ctx->zones, ctx->zonename);
+    zones_menu_select_index(zonessec_ctx.n_menu, zonessec_ctx.networkitems,
+            zonessec_ctx.network_n, selected, top);
+    ctx->built = true;
+    ctx->built_rows = rows;
+    ctx->built_cols = cols;
+}
+
+static void zones_networks_draw(struct ui_view *view, struct ui_app *app)
+{
+    if (ui_app_top(app) != view)
+        return;
+    if (zonessec_ctx.n_top != NULL && !item_visible(zonessec_ctx.n_top))
+        (void)show_panel(zonessec_ctx.n_panel_top[0]);
+    else
+        (void)hide_panel(zonessec_ctx.n_panel_top[0]);
+    if (zonessec_ctx.n_bot != NULL && !item_visible(zonessec_ctx.n_bot))
+        (void)show_panel(zonessec_ctx.n_panel_bot[0]);
+    else
+        (void)hide_panel(zonessec_ctx.n_panel_bot[0]);
+    zones_draw_chrome(view, app);
+}
+
+static int zones_networks_key(struct ui_view *view, struct ui_app *app, int ch)
+{
+    struct zones_networks_ctx *ctx = view->ctx;
+    int result = 0;
     size_t size = 0;
     char *vrmr_new_zone_ptr = NULL, *zonename_ptr = NULL,
          *cur_zonename_ptr = NULL, *temp_ptr = NULL, *choice_ptr = NULL;
@@ -4806,370 +5786,350 @@ static void zones_section_menu_networks(struct vrmr_ctx *vctx,
             gettext("Hosts"), gettext("Groups"), gettext("Network")};
     ITEM *cur = NULL;
 
-    /* top menu */
-    const char *key_choices[] = {"F12", "INS", "DEL", "r", "RET", "e", "F10"};
-    int key_choices_n = 7;
-    const char *cmd_choices[] = {gettext("help"), gettext("new"),
-            gettext("del"), gettext("rename"), gettext("open"), gettext("edit"),
-            gettext("back")};
-    int cmd_choices_n = 7;
+    if (ch == KEY_RESIZE) {
+        ui_app_request_layout(app);
+        return 0;
+    }
+    switch (ch) {
+        case 27:
+        case KEY_F(10):
+        case 'q':
+        case 'Q':
+            view->done = true;
+            break;
 
-    /* safety */
+        case 'r':
+        case 'R':
+            cur = current_item(zonessec_ctx.n_menu);
+            if (cur) {
+                size = StrMemLen((char *)item_name(cur)) + 1 +
+                       StrMemLen(ctx->zonename) + 1;
+                cur_zonename_ptr = malloc(size);
+                vrmr_fatal_alloc("malloc", cur_zonename_ptr);
+                (void)strlcpy(cur_zonename_ptr, (char *)item_name(cur), size);
+                (void)strlcat(cur_zonename_ptr, ".", size);
+                (void)strlcat(cur_zonename_ptr, ctx->zonename, size);
+
+                vrmr_new_zone_ptr = input_box(VRMR_MAX_HOST,
+                        gettext("Rename Network"),
+                        gettext("Enter the new name of the network"));
+                if (vrmr_new_zone_ptr != NULL) {
+                    if (vrmr_validate_zonename(vrmr_new_zone_ptr, 1, NULL,
+                                NULL, NULL, ctx->reg->network_part,
+                                VRMR_VERBOSE) == -1) {
+                        vrmr_warning(VR_WARN,
+                                gettext("invalid networkname '%s'."),
+                                vrmr_new_zone_ptr);
+                    } else {
+                        size = StrMemLen(vrmr_new_zone_ptr) + 1 +
+                               StrMemLen(ctx->zonename) + 1;
+                        temp_ptr = malloc(size);
+                        vrmr_fatal_alloc("malloc", temp_ptr);
+                        (void)strlcpy(temp_ptr, vrmr_new_zone_ptr, size);
+                        (void)strlcat(temp_ptr, ".", size);
+                        (void)strlcat(temp_ptr, ctx->zonename, size);
+
+                        if (vrmr_validate_zonename(temp_ptr, 1, NULL, NULL,
+                                    NULL, ctx->reg->zonename,
+                                    VRMR_VERBOSE) == 0) {
+                            if (zones_rename_network_zone(ctx->vctx,
+                                        ctx->zones, ctx->rules, ctx->blocklist,
+                                        cur_zonename_ptr, temp_ptr,
+                                        VRMR_TYPE_NETWORK, ctx->reg) < 0) {
+                                vrmr_error(-1, VR_ERR,
+                                        gettext("renaming network failed."));
+                            } else {
+                                ctx->force_rebuild = true;
+                                ctx->reset_select = true;
+                                ui_app_request_layout(app);
+                            }
+                        } else {
+                            vrmr_warning(VR_WARN,
+                                    gettext("'%s' is an invalid name for a "
+                                            "network."),
+                                    vrmr_new_zone_ptr);
+                        }
+                        free(temp_ptr);
+                    }
+                    free(vrmr_new_zone_ptr);
+                }
+                free(cur_zonename_ptr);
+            }
+            break;
+
+        case KEY_IC:
+        case 'i':
+        case 'I':
+            vrmr_new_zone_ptr = input_box(VRMR_MAX_NETWORK,
+                    gettext("New Network"),
+                    gettext("Enter the name of the new network"));
+            if (vrmr_new_zone_ptr != NULL) {
+                if (vrmr_validate_zonename(vrmr_new_zone_ptr, 1, NULL, NULL,
+                            NULL, ctx->reg->network_part, VRMR_VERBOSE) ==
+                        -1) {
+                    vrmr_warning(VR_WARN,
+                            gettext("invalid networkname '%s'."),
+                            vrmr_new_zone_ptr);
+                } else {
+                    size = StrMemLen(vrmr_new_zone_ptr) + 1 +
+                           StrMemLen(ctx->zonename) + 1;
+                    temp_ptr = malloc(size);
+                    vrmr_fatal_alloc("malloc", temp_ptr);
+                    (void)strlcpy(temp_ptr, vrmr_new_zone_ptr, size);
+                    (void)strlcat(temp_ptr, ".", size);
+                    (void)strlcat(temp_ptr, ctx->zonename, size);
+
+                    if (vrmr_validate_zonename(temp_ptr, 1, NULL, NULL, NULL,
+                                ctx->reg->zonename, VRMR_VERBOSE) == 0) {
+                        if (vrmr_new_zone(ctx->vctx, ctx->zones, temp_ptr,
+                                    VRMR_TYPE_NETWORK) < 0) {
+                            vrmr_error(-1, VR_ERR,
+                                    gettext("adding network failed."));
+                        } else {
+                            vrmr_audit("%s '%s' %s.", STR_NETWORK, temp_ptr,
+                                    STR_HAS_BEEN_CREATED);
+                            (void)edit_zone_network(ctx->vctx, ctx->zones,
+                                    ctx->interfaces, temp_ptr);
+                            ctx->force_rebuild = true;
+                            ctx->reset_select = true;
+                            ui_app_request_layout(app);
+                        }
+                    } else {
+                        vrmr_warning(VR_WARN,
+                                gettext("'%s' is an invalid name for a "
+                                        "network."),
+                                vrmr_new_zone_ptr);
+                    }
+                    free(temp_ptr);
+                }
+                free(vrmr_new_zone_ptr);
+            }
+            break;
+
+        case KEY_DC:
+        case 'd':
+        case 'D':
+            cur = current_item(zonessec_ctx.n_menu);
+            if (cur) {
+                if (vrmr_count_zones(ctx->zones, VRMR_TYPE_HOST,
+                            (char *)item_name(cur), ctx->zonename) <= 0 &&
+                        vrmr_count_zones(ctx->zones, VRMR_TYPE_GROUP,
+                                (char *)item_name(cur), ctx->zonename) <= 0) {
+                    if (confirm(gettext("Delete"),
+                                gettext("This network?"),
+                                vccnf.color_win_note,
+                                vccnf.color_win_note_rev | A_BOLD, 0) == 1) {
+                        size = StrMemLen((char *)item_name(cur)) + 1 +
+                               StrMemLen(ctx->zonename) + 1;
+                        zonename_ptr = malloc(size);
+                        vrmr_fatal_alloc("malloc", zonename_ptr);
+                        (void)strlcpy(zonename_ptr, (char *)item_name(cur),
+                                size);
+                        (void)strlcat(zonename_ptr, ".", size);
+                        (void)strlcat(zonename_ptr, ctx->zonename, size);
+
+                        result = vrmr_delete_zone(ctx->vctx, ctx->zones,
+                                zonename_ptr, VRMR_TYPE_NETWORK);
+                        if (result < 0) {
+                            vrmr_error(result, VR_ERR,
+                                    gettext("deleting network failed."));
+                        } else {
+                            vrmr_audit("%s '%s' %s.", STR_NETWORK,
+                                    zonename_ptr, STR_HAS_BEEN_DELETED);
+                            ctx->force_rebuild = true;
+                            ctx->reset_select = true;
+                            ui_app_request_layout(app);
+                        }
+                        free(zonename_ptr);
+                    }
+                } else {
+                    vrmr_error(-1, VR_ERR,
+                            gettext("unable to delete: network not empty."));
+                }
+            }
+            break;
+
+        case KEY_DOWN:
+            menu_driver(zonessec_ctx.n_menu, REQ_DOWN_ITEM);
+            break;
+        case KEY_UP:
+            menu_driver(zonessec_ctx.n_menu, REQ_UP_ITEM);
+            break;
+        case KEY_NPAGE:
+            if (menu_driver(zonessec_ctx.n_menu, REQ_SCR_DPAGE) != E_OK) {
+                while (menu_driver(zonessec_ctx.n_menu, REQ_DOWN_ITEM) == E_OK)
+                    ;
+            }
+            break;
+        case KEY_PPAGE:
+            if (menu_driver(zonessec_ctx.n_menu, REQ_SCR_UPAGE) != E_OK) {
+                while (menu_driver(zonessec_ctx.n_menu, REQ_UP_ITEM) == E_OK)
+                    ;
+            }
+            break;
+        case KEY_HOME:
+            menu_driver(zonessec_ctx.n_menu, REQ_FIRST_ITEM);
+            break;
+        case KEY_END:
+            menu_driver(zonessec_ctx.n_menu, REQ_LAST_ITEM);
+            break;
+
+        case KEY_RIGHT:
+        case 10:
+        case 'b':
+        case 'B':
+            cur = current_item(zonessec_ctx.n_menu);
+            choice_ptr = selectbox(gettext("Select"),
+                    gettext("Hosts, Groups or this Network"), 3, choices, 1,
+                    NULL);
+            if (choice_ptr != NULL && cur != NULL) {
+                if (strcmp(choice_ptr, gettext("Hosts")) == 0) {
+                    (void)zones_section_menu_hosts(ctx->vctx, ctx->zones,
+                            ctx->rules, ctx->blocklist, ctx->zonename,
+                            (char *)item_name(cur), ctx->reg);
+                } else if (strcmp(choice_ptr, gettext("Groups")) == 0) {
+                    zones_section_menu_groups(ctx->vctx, ctx->zones,
+                            ctx->rules, ctx->blocklist, ctx->zonename,
+                            (char *)item_name(cur), ctx->reg);
+                } else {
+                    size = StrMemLen((char *)item_name(cur)) + 1 +
+                           StrMemLen(ctx->zonename) + 1;
+                    zonename_ptr = malloc(size);
+                    vrmr_fatal_alloc("malloc", zonename_ptr);
+                    (void)strlcpy(zonename_ptr, (char *)item_name(cur), size);
+                    (void)strlcat(zonename_ptr, ".", size);
+                    (void)strlcat(zonename_ptr, ctx->zonename, size);
+                    if (edit_zone_network(ctx->vctx, ctx->zones,
+                                ctx->interfaces, zonename_ptr) == 1) {
+                        ctx->force_rebuild = true;
+                        ctx->reset_select = true;
+                        ui_app_request_layout(app);
+                    }
+                    free(zonename_ptr);
+                }
+                free(choice_ptr);
+            }
+            break;
+
+        case 'g':
+        case 'G':
+            cur = current_item(zonessec_ctx.n_menu);
+            if (cur) {
+                zones_section_menu_groups(ctx->vctx, ctx->zones, ctx->rules,
+                        ctx->blocklist, ctx->zonename, (char *)item_name(cur),
+                        ctx->reg);
+            }
+            break;
+
+        case 'h':
+        case 'H':
+            cur = current_item(zonessec_ctx.n_menu);
+            if (cur) {
+                (void)zones_section_menu_hosts(ctx->vctx, ctx->zones,
+                        ctx->rules, ctx->blocklist, ctx->zonename,
+                        (char *)item_name(cur), ctx->reg);
+            }
+            break;
+
+        case 'e':
+        case 'E':
+        case 32:
+            cur = current_item(zonessec_ctx.n_menu);
+            if (cur) {
+                size = StrMemLen((char *)item_name(cur)) + 1 +
+                       StrMemLen(ctx->zonename) + 1;
+                zonename_ptr = malloc(size);
+                vrmr_fatal_alloc("malloc", zonename_ptr);
+                (void)strlcpy(zonename_ptr, (char *)item_name(cur), size);
+                (void)strlcat(zonename_ptr, ".", size);
+                (void)strlcat(zonename_ptr, ctx->zonename, size);
+                if (edit_zone_network(ctx->vctx, ctx->zones,
+                            ctx->interfaces, zonename_ptr) == 1) {
+                    ctx->force_rebuild = true;
+                    ctx->reset_select = true;
+                    ui_app_request_layout(app);
+                }
+                free(zonename_ptr);
+            }
+            break;
+
+        case '?':
+        case KEY_F(12):
+            print_help(":[VUURMUUR:ZONES:NETWORKS]:");
+            break;
+    }
+    return 0;
+}
+
+static void zones_networks_cursor(struct ui_view *view, struct ui_app *app)
+{
+    (void)view;
+    (void)app;
+    if (zonessec_ctx.n_menu != NULL)
+        pos_menu_cursor(zonessec_ctx.n_menu);
+}
+
+static WINDOW *zones_networks_focus(struct ui_view *view)
+{
+    (void)view;
+    return zonessec_ctx.n_win;
+}
+
+static void zones_networks_destroy(struct ui_view *view)
+{
+    (void)view;
+    zones_section_menu_networks_destroy();
+}
+
+static const struct ui_topbar *zones_networks_topbar(struct ui_view *view)
+{
+    struct zones_networks_ctx *ctx = view->ctx;
+
+    return &ctx->topbar;
+}
+
+static const struct ui_view_ops zones_networks_ops = {
+    .name = "zones-networks",
+    .enter = zones_networks_enter,
+    .layout = zones_networks_layout,
+    .draw = zones_networks_draw,
+    .key = zones_networks_key,
+    .topbar = zones_networks_topbar,
+    .cursor = zones_networks_cursor,
+    .focus_win = zones_networks_focus,
+    .destroy = zones_networks_destroy,
+};
+
+static void zones_section_menu_networks(struct vrmr_ctx *vctx,
+        struct vrmr_zones *zones, struct vrmr_interfaces *interfaces,
+        struct vrmr_rules *rules, struct vrmr_blocklist *blocklist,
+        char *zonename, struct vrmr_regex *reg)
+{
+    struct ui_app *app = ui_app_current();
+    struct zones_networks_ctx ctx;
+    struct ui_view *view = NULL;
+
     vrmr_fatal_if_null(zonename);
     vrmr_fatal_if_null(reg);
     vrmr_fatal_if_null(interfaces);
     vrmr_fatal_if_null(zones);
     vrmr_fatal_if_null(rules);
     vrmr_fatal_if_null(blocklist);
+    vrmr_fatal_if_null(app);
 
-    zones_section_menu_networks_init(zones, zonename);
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.vctx = vctx;
+    ctx.zones = zones;
+    ctx.interfaces = interfaces;
+    ctx.rules = rules;
+    ctx.blocklist = blocklist;
+    ctx.zonename = zonename;
+    ctx.reg = reg;
 
-    draw_top_menu(top_win, gettext("Networks"), key_choices_n, key_choices,
-            cmd_choices_n, cmd_choices);
-
-    while (quit == 0) {
-        if (reload == 1) {
-            zones_section_menu_networks_destroy();
-            zones_section_menu_networks_init(zones, zonename);
-            reload = 0;
-        }
-
-        while (quit == 0 && reload == 0) {
-            if (zonessec_ctx.n_top != NULL && !item_visible(zonessec_ctx.n_top))
-                show_panel(zonessec_ctx.n_panel_top[0]);
-            else
-                hide_panel(zonessec_ctx.n_panel_top[0]);
-
-            if (zonessec_ctx.n_bot != NULL && !item_visible(zonessec_ctx.n_bot))
-                show_panel(zonessec_ctx.n_panel_bot[0]);
-            else
-                hide_panel(zonessec_ctx.n_panel_bot[0]);
-
-            update_panels();
-            doupdate();
-
-            /* restore the cursor */
-            pos_menu_cursor(zonessec_ctx.n_menu);
-
-            ch = wgetch(zonessec_ctx.n_win);
-
-            switch (ch) {
-                case 27:
-                case KEY_F(10): // exit/back
-                case 'q':
-                case 'Q':
-
-                    quit = 1;
-                    break;
-
-                case 'r':
-                case 'R':
-
-                    cur = current_item(zonessec_ctx.n_menu);
-                    if (cur) {
-                        size = StrMemLen((char *)item_name(cur)) + 1 +
-                               StrMemLen(zonename) + 1;
-
-                        cur_zonename_ptr = malloc(size);
-                        vrmr_fatal_alloc("malloc", cur_zonename_ptr);
-
-                        /* create the network name string */
-                        (void)strlcpy(
-                                cur_zonename_ptr, (char *)item_name(cur), size);
-                        (void)strlcat(cur_zonename_ptr, ".", size);
-                        (void)strlcat(cur_zonename_ptr, zonename, size);
-
-                        /* rename */
-                        vrmr_new_zone_ptr = input_box(VRMR_MAX_HOST,
-                                gettext("Rename Network"),
-                                gettext("Enter the new name of the network"));
-                        if (vrmr_new_zone_ptr != NULL) {
-                            if (vrmr_validate_zonename(vrmr_new_zone_ptr, 1,
-                                        NULL, NULL, NULL, reg->network_part,
-                                        VRMR_VERBOSE) == -1) {
-                                vrmr_warning(VR_WARN,
-                                        gettext("invalid networkname '%s'."),
-                                        vrmr_new_zone_ptr);
-                            } else {
-                                /* get the size */
-                                size = StrMemLen(vrmr_new_zone_ptr) + 1 +
-                                       StrMemLen(zonename) + 1;
-
-                                /* alloc the memory */
-                                temp_ptr = malloc(size);
-                                vrmr_fatal_alloc("malloc", temp_ptr);
-
-                                /* create the string */
-                                (void)strlcpy(
-                                        temp_ptr, vrmr_new_zone_ptr, size);
-                                (void)strlcat(temp_ptr, ".", size);
-                                (void)strlcat(temp_ptr, zonename, size);
-
-                                if (vrmr_validate_zonename(temp_ptr, 1, NULL,
-                                            NULL, NULL, reg->zonename,
-                                            VRMR_VERBOSE) == 0) {
-                                    if (zones_rename_network_zone(vctx, zones,
-                                                rules, blocklist,
-                                                cur_zonename_ptr, temp_ptr,
-                                                VRMR_TYPE_NETWORK, reg) < 0) {
-                                        vrmr_error(-1, VR_ERR,
-                                                gettext("renaming network "
-                                                        "failed."));
-                                    } else {
-                                        /* we have a renamed network, so reload
-                                         * the menu */
-                                        reload = 1;
-                                    }
-                                } else {
-                                    vrmr_warning(VR_WARN,
-                                            gettext("'%s' is an invalid name "
-                                                    "for a network."),
-                                            vrmr_new_zone_ptr);
-                                }
-                                free(temp_ptr);
-                            }
-                            free(vrmr_new_zone_ptr);
-                        }
-                        free(cur_zonename_ptr);
-                    }
-                    break;
-
-                case KEY_IC: /* insert */
-                case 'i':
-                case 'I':
-
-                    vrmr_new_zone_ptr = input_box(VRMR_MAX_NETWORK,
-                            gettext("New Network"),
-                            gettext("Enter the name of the new network"));
-                    if (vrmr_new_zone_ptr != NULL) {
-                        if (vrmr_validate_zonename(vrmr_new_zone_ptr, 1, NULL,
-                                    NULL, NULL, reg->network_part,
-                                    VRMR_VERBOSE) == -1) {
-                            vrmr_warning(VR_WARN,
-                                    gettext("invalid networkname '%s'."),
-                                    vrmr_new_zone_ptr);
-                        } else {
-                            size = StrMemLen(vrmr_new_zone_ptr) + 1 +
-                                   StrMemLen(zonename) + 1;
-
-                            temp_ptr = malloc(size);
-                            vrmr_fatal_alloc("malloc", temp_ptr);
-                            (void)strlcpy(temp_ptr, vrmr_new_zone_ptr, size);
-                            (void)strlcat(temp_ptr, ".", size);
-                            (void)strlcat(temp_ptr, zonename, size);
-
-                            if (vrmr_validate_zonename(temp_ptr, 1, NULL, NULL,
-                                        NULL, reg->zonename,
-                                        VRMR_VERBOSE) == 0) {
-                                if (vrmr_new_zone(vctx, zones, temp_ptr,
-                                            VRMR_TYPE_NETWORK) < 0) {
-                                    vrmr_error(-1, VR_ERR,
-                                            gettext("adding network failed."));
-                                } else {
-                                    vrmr_audit("%s '%s' %s.", STR_NETWORK,
-                                            temp_ptr, STR_HAS_BEEN_CREATED);
-
-                                    (void)edit_zone_network(
-                                            vctx, zones, interfaces, temp_ptr);
-                                    reload = 1;
-                                }
-                            } else {
-                                vrmr_warning(VR_WARN,
-                                        gettext("'%s' is an invalid name for a "
-                                                "network."),
-                                        vrmr_new_zone_ptr);
-                            }
-                        }
-                        free(temp_ptr);
-                    }
-                    free(vrmr_new_zone_ptr);
-                    break;
-
-                case KEY_DC: /* delete */
-                case 'd':
-                case 'D':
-
-                    cur = current_item(zonessec_ctx.n_menu);
-                    if (cur) {
-                        if (vrmr_count_zones(zones, VRMR_TYPE_HOST,
-                                    (char *)item_name(cur), zonename) <= 0 &&
-                                vrmr_count_zones(zones, VRMR_TYPE_GROUP,
-                                        (char *)item_name(cur),
-                                        zonename) <= 0) {
-                            if (confirm(gettext("Delete"),
-                                        gettext("This network?"),
-                                        vccnf.color_win_note,
-                                        vccnf.color_win_note_rev | A_BOLD,
-                                        0) == 1) {
-                                size = StrMemLen((char *)item_name(cur)) + 1 +
-                                       StrMemLen(zonename) + 1;
-                                zonename_ptr = malloc(size);
-                                vrmr_fatal_alloc("malloc", zonename_ptr);
-                                (void)strlcpy(zonename_ptr,
-                                        (char *)item_name(cur), size);
-                                (void)strlcat(zonename_ptr, ".", size);
-                                (void)strlcat(zonename_ptr, zonename, size);
-
-                                result = vrmr_delete_zone(vctx, zones,
-                                        zonename_ptr, VRMR_TYPE_NETWORK);
-                                if (result < 0) {
-                                    vrmr_error(result, VR_ERR,
-                                            gettext("deleting network "
-                                                    "failed."));
-                                } else {
-                                    vrmr_audit("%s '%s' %s.", STR_NETWORK,
-                                            zonename_ptr,
-                                            STR_HAS_BEEN_DELETED);
-                                    reload = 1;
-                                }
-
-                                free(zonename_ptr);
-                            }
-                        } else {
-                            vrmr_error(-1, VR_ERR,
-                                    gettext("unable to delete: network not "
-                                            "empty."));
-                        }
-                    }
-                    break;
-
-                case KEY_DOWN:
-                    menu_driver(zonessec_ctx.n_menu, REQ_DOWN_ITEM);
-                    break;
-                case KEY_UP:
-                    menu_driver(zonessec_ctx.n_menu, REQ_UP_ITEM);
-                    break;
-                case KEY_NPAGE:
-                    if (menu_driver(zonessec_ctx.n_menu, REQ_SCR_DPAGE) !=
-                            E_OK) {
-                        while (menu_driver(zonessec_ctx.n_menu,
-                                       REQ_DOWN_ITEM) == E_OK)
-                            ;
-                    }
-                    break;
-                case KEY_PPAGE:
-                    if (menu_driver(zonessec_ctx.n_menu, REQ_SCR_UPAGE) !=
-                            E_OK) {
-                        while (menu_driver(zonessec_ctx.n_menu, REQ_UP_ITEM) ==
-                                E_OK)
-                            ;
-                    }
-                    break;
-                case KEY_HOME:
-                    menu_driver(zonessec_ctx.n_menu, REQ_FIRST_ITEM); // home
-                    break;
-                case KEY_END:
-                    menu_driver(zonessec_ctx.n_menu, REQ_LAST_ITEM); // end
-                    break;
-
-                case KEY_RIGHT:
-                case 10: // enter
-                case 'b':
-                case 'B':
-
-                    cur = current_item(zonessec_ctx.n_menu);
-                    choice_ptr = selectbox(gettext("Select"),
-                            gettext("Hosts, Groups or this Network"), 3,
-                            choices, 1, NULL);
-
-                    if (choice_ptr != NULL && cur != NULL) {
-                        if (strcmp(choice_ptr, gettext("Hosts")) == 0) {
-                            (void)zones_section_menu_hosts(vctx, zones, rules,
-                                    blocklist, zonename, (char *)item_name(cur),
-                                    reg);
-                        } else if (strcmp(choice_ptr, gettext("Groups")) == 0) {
-                            zones_section_menu_groups(vctx, zones, rules,
-                                    blocklist, zonename, (char *)item_name(cur),
-                                    reg);
-                        } else {
-                            size = StrMemLen((char *)item_name(cur)) + 1 +
-                                   StrMemLen(zonename) + 1;
-                            zonename_ptr = malloc(size);
-                            vrmr_fatal_alloc("malloc", zonename_ptr);
-
-                            (void)strlcpy(
-                                    zonename_ptr, (char *)item_name(cur), size);
-                            (void)strlcat(zonename_ptr, ".", size);
-                            (void)strlcat(zonename_ptr, zonename, size);
-
-                            /*  edit the network. We don't care about the
-                               result. If there is an error, its up to the user
-                               to decide what to do. */
-                            if (edit_zone_network(vctx, zones, interfaces,
-                                        zonename_ptr) == 1)
-                                reload = 1;
-
-                            free(zonename_ptr);
-                        }
-                        free(choice_ptr);
-                    }
-
-                    draw_top_menu(top_win, gettext("Networks"), key_choices_n,
-                            key_choices, cmd_choices_n, cmd_choices);
-                    break;
-
-                case 'g': /* group quick key */
-                case 'G': /* group quick key */
-
-                    cur = current_item(zonessec_ctx.n_menu);
-                    if (cur) {
-                        zones_section_menu_groups(vctx, zones, rules, blocklist,
-                                zonename, (char *)item_name(cur), reg);
-                    }
-                    break;
-
-                case 'h': /* host quick key */
-                case 'H': /* host quick key */
-
-                    cur = current_item(zonessec_ctx.n_menu);
-                    if (cur) {
-                        (void)zones_section_menu_hosts(vctx, zones, rules,
-                                blocklist, zonename, (char *)item_name(cur),
-                                reg);
-                    }
-                    break;
-
-                case 'e':
-                case 'E':
-                case 32: /* spacebar */
-
-                    cur = current_item(zonessec_ctx.n_menu);
-                    if (cur) {
-                        size = StrMemLen((char *)item_name(cur)) + 1 +
-                               StrMemLen(zonename) + 1;
-                        zonename_ptr = malloc(size);
-                        vrmr_fatal_alloc("malloc", zonename_ptr);
-
-                        (void)strlcpy(
-                                zonename_ptr, (char *)item_name(cur), size);
-                        (void)strlcat(zonename_ptr, ".", size);
-                        (void)strlcat(zonename_ptr, zonename, size);
-
-                        /*  edit the network. We don't care about the result.
-                            If there is an error, its up to the user to decide
-                            what to do. */
-                        if (edit_zone_network(
-                                    vctx, zones, interfaces, zonename_ptr) == 1)
-                            reload = 1;
-
-                        free(zonename_ptr);
-                    }
-                    break;
-
-                case '?':
-                case KEY_F(12):
-                    print_help(":[VUURMUUR:ZONES:NETWORKS]:");
-                    break;
-            }
-        }
-    }
-
+    view = ui_view_new(&zones_networks_ops, &ctx, UI_LAYER_MODAL);
+    (void)zones_modal_run(app, view);
     zones_section_menu_networks_destroy();
-
-    update_panels();
-    doupdate();
-
-    status_print(status_win, gettext("Ready."));
+    zones_set_status(app, gettext("Ready."));
 }
 
 struct {
@@ -5254,8 +6214,10 @@ static void edit_zone_zone_init(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
     vrmr_fatal_if_null(zonessec_ctx.edit_zone.form);
     scale_form(zonessec_ctx.edit_zone.form, &rows, &cols);
     set_form_win(zonessec_ctx.edit_zone.form, zonessec_ctx.edit_zone.win);
-    set_form_sub(zonessec_ctx.edit_zone.form,
-            derwin(zonessec_ctx.edit_zone.win, rows, cols, 1, 2));
+    zonessec_ctx.edit_zone.sub =
+            derwin(zonessec_ctx.edit_zone.win, rows, cols, 1, 2);
+    vrmr_fatal_if_null(zonessec_ctx.edit_zone.sub);
+    set_form_sub(zonessec_ctx.edit_zone.form, zonessec_ctx.edit_zone.sub);
     post_form(zonessec_ctx.edit_zone.form);
 
     /* draw labels and other information */
@@ -5271,13 +6233,6 @@ static void edit_zone_zone_init(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
     mvwprintw(zonessec_ctx.edit_zone.win, 5, 35, "%s", gettext("Groups"));
     mvwprintw(zonessec_ctx.edit_zone.win, 5, 45, "%4d",
             vrmr_count_zones(zones, VRMR_TYPE_GROUP, NULL, zone_ptr->name));
-
-    /* draw and set cursor */
-    wrefresh(zonessec_ctx.edit_zone.win);
-    pos_form_cursor(zonessec_ctx.edit_zone.form);
-
-    update_panels();
-    doupdate();
 }
 
 static int edit_zone_zone_save(
@@ -5358,17 +6313,219 @@ static void edit_zone_zone_destroy(void)
 {
     size_t i = 0;
 
-    unpost_form(zonessec_ctx.edit_zone.form);
-    free_form(zonessec_ctx.edit_zone.form);
-    for (i = 0; i < zonessec_ctx.edit_zone.n_fields; i++) {
-        free_field(zonessec_ctx.edit_zone.fields[i]);
+    if (zonessec_ctx.edit_zone.form != NULL) {
+        unpost_form(zonessec_ctx.edit_zone.form);
+        free_form(zonessec_ctx.edit_zone.form);
+        zonessec_ctx.edit_zone.form = NULL;
     }
-    free(zonessec_ctx.edit_zone.fields);
-    del_panel(zonessec_ctx.edit_zone.panel[0]);
-    destroy_win(zonessec_ctx.edit_zone.win);
+    if (zonessec_ctx.edit_zone.fields != NULL) {
+        for (i = 0; i < zonessec_ctx.edit_zone.n_fields; i++) {
+            if (zonessec_ctx.edit_zone.fields[i] != NULL)
+                free_field(zonessec_ctx.edit_zone.fields[i]);
+        }
+        free(zonessec_ctx.edit_zone.fields);
+        zonessec_ctx.edit_zone.fields = NULL;
+    }
+    zonessec_ctx.edit_zone.n_fields = 0;
+    if (zonessec_ctx.edit_zone.panel[0] != NULL) {
+        (void)del_panel(zonessec_ctx.edit_zone.panel[0]);
+        zonessec_ctx.edit_zone.panel[0] = NULL;
+    }
+    if (zonessec_ctx.edit_zone.sub != NULL) {
+        (void)ui_delwin(zonessec_ctx.edit_zone.sub);
+        zonessec_ctx.edit_zone.sub = NULL;
+    }
+    if (zonessec_ctx.edit_zone.win != NULL) {
+        (void)ui_delwin(zonessec_ctx.edit_zone.win);
+        zonessec_ctx.edit_zone.win = NULL;
+    }
     // clear comment string
-    strcpy(zonessec_ctx.comment, "");
+    zonessec_ctx.comment[0] = '\0';
 }
+
+struct zones_edit_zone_ctx {
+    struct vrmr_ctx *vctx;
+    struct vrmr_zones *zones;
+    struct vrmr_zone *zone_ptr;
+    char *name;
+    bool built;
+    int built_rows;
+    int built_cols;
+    bool force_rebuild;
+    int retval;
+    FIELD *cur;
+    FIELD *prev;
+    struct ui_topbar topbar;
+    const char *key_choices[2];
+    const char *cmd_choices[2];
+};
+
+static int zones_edit_zone_enter(struct ui_view *view, struct ui_app *app)
+{
+    struct zones_edit_zone_ctx *ctx = view->ctx;
+
+    (void)view;
+    ctx->key_choices[0] = "F12";
+    ctx->key_choices[1] = "F10";
+    ctx->cmd_choices[0] = gettext("help");
+    ctx->cmd_choices[1] = gettext("back");
+    ctx->topbar.title = gettext("Edit Zone");
+    ctx->topbar.keys = (const char **)ctx->key_choices;
+    ctx->topbar.cmds = (const char **)ctx->cmd_choices;
+    ctx->topbar.n = 2;
+    ui_shell_set_status(app, "%s", gettext("Ready."));
+    return 0;
+}
+
+static void zones_edit_zone_layout(struct ui_view *view, struct ui_app *app,
+        struct ui_rect area)
+{
+    struct zones_edit_zone_ctx *ctx = view->ctx;
+    int height = 20, width = 54, startx = 0, starty = 0;
+    int rows = 0, cols = 0;
+    struct zones_form_snapshot snap;
+
+    (void)area;
+    if (zones_layout_suppressed(view, app) && ctx->built)
+        return;
+    getmaxyx(stdscr, rows, cols);
+    if (!ctx->force_rebuild && ctx->built && rows == ctx->built_rows &&
+            cols == ctx->built_cols && ui_app_top(app) != view)
+        return;
+
+    memset(&snap, 0, sizeof(snap));
+    snap.cur = -1;
+    if (ctx->built) {
+        zones_form_snapshot_capture(&snap);
+        edit_zone_zone_destroy();
+    }
+    ctx->force_rebuild = false;
+
+    VrWinGetOffset(-1, -1, height, width, 4, zonessec_ctx.z_xre + 1, &starty,
+            &startx);
+    edit_zone_zone_init(ctx->vctx, ctx->zones, ctx->name, height, width, starty,
+            startx, ctx->zone_ptr);
+    if (snap.n > 0) {
+        zones_form_snapshot_restore(&snap);
+        zones_form_snapshot_free(&snap);
+    }
+    ctx->cur = current_field(zonessec_ctx.edit_zone.form);
+    vrmr_fatal_if_null(ctx->cur);
+    ctx->prev = NULL;
+    ctx->built = true;
+    ctx->built_rows = rows;
+    ctx->built_cols = cols;
+}
+
+static void zones_edit_zone_draw(struct ui_view *view, struct ui_app *app)
+{
+    struct zones_edit_zone_ctx *ctx = view->ctx;
+
+    if (ui_app_top(app) != view)
+        return;
+    if (zonessec_ctx.edit_zone.form != NULL) {
+        draw_field_active_mark(ctx->cur, ctx->prev,
+                zonessec_ctx.edit_zone.win, zonessec_ctx.edit_zone.form,
+                vccnf.color_win_mark | A_BOLD);
+    }
+    zones_draw_chrome(view, app);
+}
+
+static int zones_edit_zone_key(struct ui_view *view, struct ui_app *app, int ch)
+{
+    struct zones_edit_zone_ctx *ctx = view->ctx;
+    FIELD *cur = ctx->cur;
+    int not_defined = 0;
+
+    if (ch == KEY_RESIZE) {
+        ui_app_request_layout(app);
+        return 0;
+    }
+    vrmr_fatal_if_null(cur);
+    if (cur == ZoneSec.commentfld) {
+        not_defined = !(nav_field_comment(zonessec_ctx.edit_zone.form, ch));
+    } else if (cur == ZoneSec.activefld) {
+        not_defined = !(nav_field_yesno(zonessec_ctx.edit_zone.form, ch));
+    } else {
+        not_defined = 1;
+    }
+
+    if (not_defined == 1) {
+        switch (ch) {
+            case KEY_DOWN:
+            case 10:
+            case 9:
+                form_driver_wrap(zonessec_ctx.edit_zone.form, REQ_NEXT_FIELD);
+                form_driver_wrap(zonessec_ctx.edit_zone.form, REQ_BEG_LINE);
+                break;
+
+            case KEY_UP:
+                form_driver_wrap(zonessec_ctx.edit_zone.form, REQ_PREV_FIELD);
+                form_driver_wrap(zonessec_ctx.edit_zone.form, REQ_BEG_LINE);
+                break;
+
+            case 27:
+            case KEY_F(10):
+            case 'q':
+            case 'Q':
+                if (edit_zone_zone_save(ctx->vctx, ctx->zone_ptr) < 0)
+                    ctx->retval = -1;
+                view->done = true;
+                break;
+
+            case KEY_F(12):
+            case 'h':
+            case 'H':
+            case '?':
+                print_help(":[VUURMUUR:ZONES:ZONE:EDIT]:");
+                break;
+        }
+    }
+
+    ctx->prev = ctx->cur;
+    ctx->cur = current_field(zonessec_ctx.edit_zone.form);
+    vrmr_fatal_if_null(ctx->cur);
+    return 0;
+}
+
+static void zones_edit_zone_cursor(struct ui_view *view, struct ui_app *app)
+{
+    (void)view;
+    (void)app;
+    if (zonessec_ctx.edit_zone.form != NULL)
+        pos_form_cursor(zonessec_ctx.edit_zone.form);
+}
+
+static WINDOW *zones_edit_zone_focus(struct ui_view *view)
+{
+    (void)view;
+    return zonessec_ctx.edit_zone.win;
+}
+
+static void zones_edit_zone_destroy_view(struct ui_view *view)
+{
+    (void)view;
+    edit_zone_zone_destroy();
+}
+
+static const struct ui_topbar *zones_edit_zone_topbar(struct ui_view *view)
+{
+    struct zones_edit_zone_ctx *ctx = view->ctx;
+
+    return &ctx->topbar;
+}
+
+static const struct ui_view_ops zones_edit_zone_ops = {
+    .name = "zones-edit-zone",
+    .enter = zones_edit_zone_enter,
+    .layout = zones_edit_zone_layout,
+    .draw = zones_edit_zone_draw,
+    .key = zones_edit_zone_key,
+    .topbar = zones_edit_zone_topbar,
+    .cursor = zones_edit_zone_cursor,
+    .focus_win = zones_edit_zone_focus,
+    .destroy = zones_edit_zone_destroy_view,
+};
 
 /*  edit_zone_zone
 
@@ -5381,110 +6538,26 @@ static void edit_zone_zone_destroy(void)
 static int edit_zone_zone(
         struct vrmr_ctx *vctx, struct vrmr_zones *zones, char *name)
 {
-    int quit = 0, retval = 0;
-    struct vrmr_zone *zone_ptr = NULL;
-    int height, width, startx, starty;
-    FIELD *cur = NULL, *prev = NULL;
-    const char *key_choices[] = {"F12", "F10"};
-    int key_choices_n = 2;
-    const char *cmd_choices[] = {gettext("help"), gettext("back")};
-    int cmd_choices_n = 2;
+    struct ui_app *app = ui_app_current();
+    struct zones_edit_zone_ctx ctx;
+    struct ui_view *view = NULL;
 
     vrmr_fatal_if_null(name);
     vrmr_fatal_if_null(zones);
+    vrmr_fatal_if_null(app);
 
-    height = 20;
-    width = 54;
-    VrWinGetOffset(
-            -1, -1, height, width, 4, zonessec_ctx.z_xre + 1, &starty, &startx);
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.vctx = vctx;
+    ctx.zones = zones;
+    ctx.name = name;
+    ctx.zone_ptr = vrmr_search_zonedata(zones, name);
+    vrmr_fatal_if_null(ctx.zone_ptr);
 
-    /* look for the zone in the list */
-    zone_ptr = vrmr_search_zonedata(zones, name);
-    vrmr_fatal_if_null(zone_ptr);
-
-    /* setup the window and fields */
-    edit_zone_zone_init(
-            vctx, zones, name, height, width, starty, startx, zone_ptr);
-
-    cur = current_field(zonessec_ctx.edit_zone.form);
-
-    draw_top_menu(top_win, gettext("Edit Zone"), key_choices_n, key_choices,
-            cmd_choices_n, cmd_choices);
-
-    update_panels();
-    doupdate();
-
-    /* Loop through to get user requests/commands */
-    while (quit == 0) {
-        draw_field_active_mark(cur, prev, zonessec_ctx.edit_zone.win,
-                zonessec_ctx.edit_zone.form, vccnf.color_win_mark | A_BOLD);
-
-        int ch = wgetch(zonessec_ctx.edit_zone.win);
-        int not_defined = 0;
-        /* comment */
-        if (cur == ZoneSec.commentfld) {
-            not_defined = !(nav_field_comment(zonessec_ctx.edit_zone.form, ch));
-        }
-        /* active */
-        else if (cur == ZoneSec.activefld) {
-            not_defined = !(nav_field_yesno(zonessec_ctx.edit_zone.form, ch));
-        } else {
-            not_defined = 1;
-        }
-        /* keys special for this window */
-        if (not_defined == 1) {
-            switch (ch) {
-                case KEY_DOWN:
-                case 10: // enter
-                case 9:  // tab
-                    form_driver_wrap(
-                            zonessec_ctx.edit_zone.form, REQ_NEXT_FIELD);
-                    form_driver_wrap(zonessec_ctx.edit_zone.form, REQ_BEG_LINE);
-                    break;
-
-                case KEY_UP:
-                    // Go to previous field
-                    form_driver_wrap(
-                            zonessec_ctx.edit_zone.form, REQ_PREV_FIELD);
-                    form_driver_wrap(zonessec_ctx.edit_zone.form, REQ_BEG_LINE);
-                    break;
-
-                case 27:
-                case KEY_F(10):
-                case 'q':
-                case 'Q':
-                    quit = 1;
-                    break;
-
-                case KEY_F(12):
-                case 'h':
-                case 'H':
-                case '?':
-                    print_help(":[VUURMUUR:ZONES:ZONE:EDIT]:");
-                    break;
-            }
-        }
-
-        /* set current field to prev */
-        prev = cur;
-        cur = current_field(zonessec_ctx.edit_zone.form);
-
-        /* draw and set cursor */
-        wrefresh(zonessec_ctx.edit_zone.win);
-        pos_form_cursor(zonessec_ctx.edit_zone.form);
-    }
-
-    /* save changes (if any) */
-    if (edit_zone_zone_save(vctx, zone_ptr) < 0)
-        retval = -1;
-
-    /* cleanup */
+    view = ui_view_new(&zones_edit_zone_ops, &ctx, UI_LAYER_MODAL);
+    (void)zones_modal_run(app, view);
     edit_zone_zone_destroy();
-    update_panels();
-    doupdate();
-
-    status_print(status_win, gettext("Ready."));
-    return (retval);
+    zones_set_status(app, gettext("Ready."));
+    return ctx.retval;
 }
 
 static void zones_section_init(struct vrmr_zones *zones)
@@ -5555,8 +6628,10 @@ static void zones_section_init(struct vrmr_zones *zones)
     keypad(zonessec_ctx.win, TRUE);
 
     set_menu_win(zonessec_ctx.menu, zonessec_ctx.win);
-    set_menu_sub(zonessec_ctx.menu,
-            derwin(zonessec_ctx.win, height - 8, width - 2, 3, 1));
+    zonessec_ctx.z_sub =
+            derwin(zonessec_ctx.win, height - 8, width - 2, 3, 1);
+    vrmr_fatal_if_null(zonessec_ctx.z_sub);
+    set_menu_sub(zonessec_ctx.menu, zonessec_ctx.z_sub);
     set_menu_format(zonessec_ctx.menu, height - 9, 1);
 
     box(zonessec_ctx.win, 0, 0);
@@ -5598,267 +6673,385 @@ static void zones_section_init(struct vrmr_zones *zones)
     /* TRANSLATORS: max 4 chars */
     wprintw(zonessec_ctx.z_win_bot, "(%s)", gettext("more"));
     hide_panel(zonessec_ctx.z_panel_bot[0]);
-
-    update_panels();
-    doupdate();
 }
 
 static void zones_section_destroy(void)
 {
     size_t i = 0;
 
-    unpost_menu(zonessec_ctx.menu);
-    free_menu(zonessec_ctx.menu);
-    for (i = 0; i < zonessec_ctx.zone_n; ++i)
-        free_item(zonessec_ctx.zoneitems[i]);
-    free(zonessec_ctx.zoneitems);
-    del_panel(zonessec_ctx.panel[0]);
-    destroy_win(zonessec_ctx.win);
-    del_panel(zonessec_ctx.z_panel_top[0]);
-    destroy_win(zonessec_ctx.z_win_top);
-    del_panel(zonessec_ctx.z_panel_bot[0]);
-    destroy_win(zonessec_ctx.z_win_bot);
+    if (zonessec_ctx.menu != NULL) {
+        (void)unpost_menu(zonessec_ctx.menu);
+        (void)free_menu(zonessec_ctx.menu);
+        zonessec_ctx.menu = NULL;
+    }
+    if (zonessec_ctx.z_sub != NULL) {
+        (void)ui_delwin(zonessec_ctx.z_sub);
+        zonessec_ctx.z_sub = NULL;
+    }
+    if (zonessec_ctx.zoneitems != NULL) {
+        for (i = 0; i < zonessec_ctx.zone_n; ++i) {
+            if (zonessec_ctx.zoneitems[i] != NULL)
+                (void)free_item(zonessec_ctx.zoneitems[i]);
+        }
+        free(zonessec_ctx.zoneitems);
+        zonessec_ctx.zoneitems = NULL;
+    }
+    zonessec_ctx.zone_n = 0;
+    zonessec_ctx.z_top = NULL;
+    zonessec_ctx.z_bot = NULL;
+    if (zonessec_ctx.panel[0] != NULL) {
+        (void)del_panel(zonessec_ctx.panel[0]);
+        zonessec_ctx.panel[0] = NULL;
+    }
+    if (zonessec_ctx.win != NULL) {
+        (void)ui_delwin(zonessec_ctx.win);
+        zonessec_ctx.win = NULL;
+    }
+    if (zonessec_ctx.z_panel_top[0] != NULL) {
+        (void)del_panel(zonessec_ctx.z_panel_top[0]);
+        zonessec_ctx.z_panel_top[0] = NULL;
+    }
+    if (zonessec_ctx.z_win_top != NULL) {
+        (void)ui_delwin(zonessec_ctx.z_win_top);
+        zonessec_ctx.z_win_top = NULL;
+    }
+    if (zonessec_ctx.z_panel_bot[0] != NULL) {
+        (void)del_panel(zonessec_ctx.z_panel_bot[0]);
+        zonessec_ctx.z_panel_bot[0] = NULL;
+    }
+    if (zonessec_ctx.z_win_bot != NULL) {
+        (void)ui_delwin(zonessec_ctx.z_win_bot);
+        zonessec_ctx.z_win_bot = NULL;
+    }
 }
+
+struct zones_list_ctx {
+    struct vrmr_ctx *vctx;
+    struct vrmr_zones *zones;
+    struct vrmr_interfaces *interfaces;
+    struct vrmr_rules *rules;
+    struct vrmr_blocklist *blocklist;
+    struct vrmr_regex *reg;
+    bool built;
+    int built_rows;
+    int built_cols;
+    bool force_rebuild;
+    bool reset_select;
+    int retval;
+    struct ui_topbar topbar;
+    const char *key_choices[7];
+    const char *cmd_choices[7];
+};
+
+static int zones_list_enter(struct ui_view *view, struct ui_app *app)
+{
+    struct zones_list_ctx *ctx = view->ctx;
+
+    (void)view;
+    ctx->key_choices[0] = "F12";
+    ctx->key_choices[1] = "INS";
+    ctx->key_choices[2] = "DEL";
+    ctx->key_choices[3] = "r";
+    ctx->key_choices[4] = "RET";
+    ctx->key_choices[5] = "e";
+    ctx->key_choices[6] = "F10";
+    ctx->cmd_choices[0] = gettext("help");
+    ctx->cmd_choices[1] = gettext("new");
+    ctx->cmd_choices[2] = gettext("del");
+    ctx->cmd_choices[3] = gettext("rename");
+    ctx->cmd_choices[4] = gettext("open");
+    ctx->cmd_choices[5] = gettext("edit");
+    ctx->cmd_choices[6] = gettext("back");
+    ctx->topbar.title = gettext("Zones");
+    ctx->topbar.keys = (const char **)ctx->key_choices;
+    ctx->topbar.cmds = (const char **)ctx->cmd_choices;
+    ctx->topbar.n = 7;
+    ui_shell_set_status(app, "%s", gettext("Ready."));
+    return 0;
+}
+
+static void zones_list_layout(struct ui_view *view, struct ui_app *app,
+        struct ui_rect area)
+{
+    struct zones_list_ctx *ctx = view->ctx;
+    int rows = 0, cols = 0, selected = 0, top = 0;
+
+    (void)area;
+    if (zones_layout_suppressed(view, app) && ctx->built)
+        return;
+    getmaxyx(stdscr, rows, cols);
+    if (!ctx->force_rebuild && ctx->built && rows == ctx->built_rows &&
+            cols == ctx->built_cols && ui_app_top(app) != view)
+        return;
+
+    if (ctx->built && !ctx->reset_select) {
+        selected = zones_menu_current_index(zonessec_ctx.menu);
+        top = top_row(zonessec_ctx.menu);
+    } else {
+        selected = 0;
+        top = 0;
+    }
+    if (ctx->built)
+        zones_section_destroy();
+    ctx->force_rebuild = false;
+    ctx->reset_select = false;
+    zones_section_init(ctx->zones);
+    zones_menu_select_index(zonessec_ctx.menu, zonessec_ctx.zoneitems,
+            zonessec_ctx.zone_n, selected, top);
+    ctx->built = true;
+    ctx->built_rows = rows;
+    ctx->built_cols = cols;
+}
+
+static void zones_list_draw(struct ui_view *view, struct ui_app *app)
+{
+    if (ui_app_top(app) != view)
+        return;
+    if (zonessec_ctx.z_top != NULL && !item_visible(zonessec_ctx.z_top))
+        (void)show_panel(zonessec_ctx.z_panel_top[0]);
+    else
+        (void)hide_panel(zonessec_ctx.z_panel_top[0]);
+    if (zonessec_ctx.z_bot != NULL && !item_visible(zonessec_ctx.z_bot))
+        (void)show_panel(zonessec_ctx.z_panel_bot[0]);
+    else
+        (void)hide_panel(zonessec_ctx.z_panel_bot[0]);
+    zones_draw_chrome(view, app);
+}
+
+static int zones_list_key(struct ui_view *view, struct ui_app *app, int ch)
+{
+    struct zones_list_ctx *ctx = view->ctx;
+    int result = 0;
+    char *vrmr_new_zone_ptr = NULL, save_zone_name[VRMR_MAX_ZONE] = "";
+    ITEM *cur = NULL;
+
+    if (ch == KEY_RESIZE) {
+        ui_app_request_layout(app);
+        return 0;
+    }
+    switch (ch) {
+        case 27:
+        case KEY_F(10):
+        case 'q':
+        case 'Q':
+            view->done = true;
+            break;
+
+        case 'r':
+        case 'R':
+            cur = current_item(zonessec_ctx.menu);
+            if (cur) {
+                vrmr_new_zone_ptr = input_box(VRMR_MAX_HOST,
+                        gettext("Rename Zone"),
+                        gettext("Enter the new name of the zone"));
+                if (vrmr_new_zone_ptr != NULL) {
+                    if (vrmr_validate_zonename(vrmr_new_zone_ptr, 1, NULL,
+                                NULL, NULL, ctx->reg->zone_part,
+                                VRMR_VERBOSE) == 0) {
+                        if (zones_rename_network_zone(ctx->vctx, ctx->zones,
+                                    ctx->rules, ctx->blocklist,
+                                    (char *)item_name(cur),
+                                    vrmr_new_zone_ptr, VRMR_TYPE_ZONE,
+                                    ctx->reg) == 0) {
+                            ctx->force_rebuild = true;
+                            ctx->reset_select = true;
+                            ui_app_request_layout(app);
+                        }
+                    }
+                    free(vrmr_new_zone_ptr);
+                }
+            }
+            break;
+
+        case KEY_IC:
+        case 'i':
+        case 'I':
+            vrmr_new_zone_ptr = input_box(VRMR_MAX_ZONE,
+                    gettext("New Zone"),
+                    gettext("Enter the name of the new zone"));
+            if (vrmr_new_zone_ptr != NULL) {
+                if (vrmr_validate_zonename(vrmr_new_zone_ptr, 1, NULL, NULL,
+                            NULL, ctx->reg->zone_part, VRMR_VERBOSE) == 0) {
+                    if (vrmr_new_zone(ctx->vctx, ctx->zones,
+                                vrmr_new_zone_ptr, VRMR_TYPE_ZONE) < 0) {
+                        vrmr_error(result, VR_ERR, "adding zone failed");
+                    } else {
+                        vrmr_audit("%s '%s' %s.", STR_ZONE,
+                                vrmr_new_zone_ptr, STR_HAS_BEEN_CREATED);
+                        (void)edit_zone_zone(
+                                ctx->vctx, ctx->zones, vrmr_new_zone_ptr);
+                        ctx->force_rebuild = true;
+                        ctx->reset_select = true;
+                        ui_app_request_layout(app);
+                    }
+                }
+                free(vrmr_new_zone_ptr);
+            }
+            break;
+
+        case KEY_DC:
+        case 'd':
+        case 'D':
+            cur = current_item(zonessec_ctx.menu);
+            if (cur) {
+                if (vrmr_count_zones(ctx->zones, VRMR_TYPE_NETWORK, NULL,
+                            (char *)item_name(cur)) <= 0 &&
+                        vrmr_count_zones(ctx->zones, VRMR_TYPE_HOST, NULL,
+                                (char *)item_name(cur)) <= 0 &&
+                        vrmr_count_zones(ctx->zones, VRMR_TYPE_GROUP, NULL,
+                                (char *)item_name(cur)) <= 0) {
+                    if (confirm(gettext("Delete"), gettext("This zone?"),
+                                vccnf.color_win_note,
+                                vccnf.color_win_note_rev | A_BOLD, 0) == 1) {
+                        (void)strlcpy(save_zone_name,
+                                (char *)item_name(cur),
+                                sizeof(save_zone_name));
+                        result = vrmr_delete_zone(ctx->vctx, ctx->zones,
+                                (char *)item_name(cur), VRMR_TYPE_ZONE);
+                        if (result < 0) {
+                            vrmr_error(result, VR_ERR,
+                                    gettext("deleting zone failed"));
+                        } else {
+                            vrmr_audit("%s '%s' %s.", STR_ZONE,
+                                    save_zone_name, STR_HAS_BEEN_DELETED);
+                            ctx->force_rebuild = true;
+                            ctx->reset_select = true;
+                            ui_app_request_layout(app);
+                        }
+                    }
+                } else {
+                    vrmr_error(-1, VR_ERR,
+                            gettext("unable to delete: zone not empty."));
+                }
+            }
+            break;
+
+        case KEY_DOWN:
+            menu_driver(zonessec_ctx.menu, REQ_DOWN_ITEM);
+            break;
+        case KEY_UP:
+            menu_driver(zonessec_ctx.menu, REQ_UP_ITEM);
+            break;
+        case KEY_NPAGE:
+            if (menu_driver(zonessec_ctx.menu, REQ_SCR_DPAGE) != E_OK) {
+                while (menu_driver(zonessec_ctx.menu, REQ_DOWN_ITEM) == E_OK)
+                    ;
+            }
+            break;
+        case KEY_PPAGE:
+            if (menu_driver(zonessec_ctx.menu, REQ_SCR_UPAGE) != E_OK) {
+                while (menu_driver(zonessec_ctx.menu, REQ_UP_ITEM) == E_OK)
+                    ;
+            }
+            break;
+        case KEY_HOME:
+            menu_driver(zonessec_ctx.menu, REQ_FIRST_ITEM);
+            break;
+        case KEY_END:
+            menu_driver(zonessec_ctx.menu, REQ_LAST_ITEM);
+            break;
+
+        case 'e':
+        case 'E':
+        case 32:
+            cur = current_item(zonessec_ctx.menu);
+            if (cur) {
+                (void)edit_zone_zone(
+                        ctx->vctx, ctx->zones, (char *)item_name(cur));
+            }
+            break;
+
+        case KEY_RIGHT:
+        case 10:
+        case 'b':
+        case 'B':
+            cur = current_item(zonessec_ctx.menu);
+            if (cur) {
+                char *n = (char *)item_name(cur);
+                zones_section_menu_networks(ctx->vctx, ctx->zones,
+                        ctx->interfaces, ctx->rules, ctx->blocklist, n,
+                        ctx->reg);
+            }
+            break;
+
+        case KEY_F(12):
+        case 'h':
+        case 'H':
+        case '?':
+            print_help(":[VUURMUUR:ZONES:ZONES]:");
+            break;
+    }
+    return 0;
+}
+
+static void zones_list_cursor(struct ui_view *view, struct ui_app *app)
+{
+    (void)view;
+    (void)app;
+    if (zonessec_ctx.menu != NULL)
+        pos_menu_cursor(zonessec_ctx.menu);
+}
+
+static WINDOW *zones_list_focus(struct ui_view *view)
+{
+    (void)view;
+    return zonessec_ctx.win;
+}
+
+static void zones_list_destroy(struct ui_view *view)
+{
+    (void)view;
+    zones_section_destroy();
+}
+
+static const struct ui_topbar *zones_list_topbar(struct ui_view *view)
+{
+    struct zones_list_ctx *ctx = view->ctx;
+
+    return &ctx->topbar;
+}
+
+static const struct ui_view_ops zones_list_ops = {
+    .name = "zones-list",
+    .enter = zones_list_enter,
+    .layout = zones_list_layout,
+    .draw = zones_list_draw,
+    .key = zones_list_key,
+    .topbar = zones_list_topbar,
+    .cursor = zones_list_cursor,
+    .focus_win = zones_list_focus,
+    .destroy = zones_list_destroy,
+};
 
 int zones_section(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
         struct vrmr_interfaces *interfaces, struct vrmr_rules *rules,
         struct vrmr_blocklist *blocklist, struct vrmr_regex *reg)
 {
-    int ch = 0, quit = 0, reload = 0, result = 0, retval = 0;
-    char *vrmr_new_zone_ptr = NULL, save_zone_name[VRMR_MAX_ZONE] = "";
-    ITEM *cur = NULL;
+    struct ui_app *app = ui_app_current();
+    struct zones_list_ctx ctx;
+    struct ui_view *view = NULL;
 
-    /* top menu */
-    const char *key_choices[] = {"F12", "INS", "DEL", "r", "RET", "e", "F10"};
-    int key_choices_n = 7;
-    const char *cmd_choices[] = {gettext("help"), gettext("new"),
-            gettext("del"), gettext("rename"), gettext("open"), gettext("edit"),
-            gettext("back")};
-    int cmd_choices_n = 7;
-
-    /* safety */
     vrmr_fatal_if_null(reg);
     vrmr_fatal_if_null(interfaces);
     vrmr_fatal_if_null(zones);
+    vrmr_fatal_if_null(app);
 
-    zones_section_init(zones);
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.vctx = vctx;
+    ctx.zones = zones;
+    ctx.interfaces = interfaces;
+    ctx.rules = rules;
+    ctx.blocklist = blocklist;
+    ctx.reg = reg;
 
-    draw_top_menu(top_win, gettext("Zones"), key_choices_n, key_choices,
-            cmd_choices_n, cmd_choices);
-
-    while (quit == 0) {
-        if (reload == 1) {
-            zones_section_destroy();
-            zones_section_init(zones);
-            reload = 0;
-        }
-
-        while (quit == 0 && reload == 0) {
-            if (zonessec_ctx.z_top != NULL && !item_visible(zonessec_ctx.z_top))
-                show_panel(zonessec_ctx.z_panel_top[0]);
-            else
-                hide_panel(zonessec_ctx.z_panel_top[0]);
-
-            if (zonessec_ctx.z_bot != NULL && !item_visible(zonessec_ctx.z_bot))
-                show_panel(zonessec_ctx.z_panel_bot[0]);
-            else
-                hide_panel(zonessec_ctx.z_panel_bot[0]);
-
-            update_panels();
-            doupdate();
-
-            /* restore the cursor */
-            pos_menu_cursor(zonessec_ctx.menu);
-
-            ch = wgetch(zonessec_ctx.win);
-
-            switch (ch) {
-                case 27:
-                case KEY_F(10):
-                case 'q':
-                case 'Q':
-                    quit = 1;
-                    break;
-
-                case 'r':
-                case 'R':
-
-                    cur = current_item(zonessec_ctx.menu);
-                    if (cur) {
-                        vrmr_new_zone_ptr = input_box(VRMR_MAX_HOST,
-                                gettext("Rename Zone"),
-                                gettext("Enter the new name of the zone"));
-                        if (vrmr_new_zone_ptr != NULL) {
-                            if (vrmr_validate_zonename(vrmr_new_zone_ptr, 1,
-                                        NULL, NULL, NULL, reg->zone_part,
-                                        VRMR_VERBOSE) == 0) {
-                                if (zones_rename_network_zone(vctx, zones,
-                                            rules, blocklist,
-                                            (char *)item_name(cur),
-                                            vrmr_new_zone_ptr, VRMR_TYPE_ZONE,
-                                            reg) == 0) {
-                                    /* we have a renamed network, so reload the
-                                     * menu */
-                                    reload = 1;
-                                }
-                            }
-
-                            free(vrmr_new_zone_ptr);
-                        }
-                    }
-                    break;
-
-                case KEY_IC: // insert
-                case 'i':
-                case 'I':
-
-                    vrmr_new_zone_ptr =
-                            input_box(VRMR_MAX_ZONE, gettext("New Zone"),
-                                    gettext("Enter the name of the new zone"));
-                    if (vrmr_new_zone_ptr != NULL) {
-                        if (vrmr_validate_zonename(vrmr_new_zone_ptr, 1, NULL,
-                                    NULL, NULL, reg->zone_part,
-                                    VRMR_VERBOSE) == 0) {
-                            if (vrmr_new_zone(vctx, zones, vrmr_new_zone_ptr,
-                                        VRMR_TYPE_ZONE) < 0) {
-                                vrmr_error(
-                                        result, VR_ERR, "adding zone failed");
-                            } else {
-                                vrmr_audit("%s '%s' %s.", STR_ZONE,
-                                        vrmr_new_zone_ptr,
-                                        STR_HAS_BEEN_CREATED);
-
-                                (void)edit_zone_zone(
-                                        vctx, zones, vrmr_new_zone_ptr);
-
-                                draw_top_menu(top_win, gettext("Zones"),
-                                        key_choices_n, key_choices,
-                                        cmd_choices_n, cmd_choices);
-                                reload = 1;
-                            }
-                        }
-                        free(vrmr_new_zone_ptr);
-                    }
-                    break;
-
-                case KEY_DC: // delete
-                case 'd':
-                case 'D':
-
-                    cur = current_item(zonessec_ctx.menu);
-                    if (cur) {
-                        if (vrmr_count_zones(zones, VRMR_TYPE_NETWORK, NULL,
-                                    (char *)item_name(cur)) <= 0 &&
-                                vrmr_count_zones(zones, VRMR_TYPE_HOST, NULL,
-                                        (char *)item_name(cur)) <= 0 &&
-                                vrmr_count_zones(zones, VRMR_TYPE_GROUP, NULL,
-                                        (char *)item_name(cur)) <= 0) {
-                            if (confirm(gettext("Delete"),
-                                        gettext("This zone?"),
-                                        vccnf.color_win_note,
-                                        vccnf.color_win_note_rev | A_BOLD,
-                                        0) == 1) {
-                                /* for logging */
-                                (void)strlcpy(save_zone_name,
-                                        (char *)item_name(cur),
-                                        sizeof(save_zone_name));
-
-                                result = vrmr_delete_zone(vctx, zones,
-                                        (char *)item_name(cur), VRMR_TYPE_ZONE);
-                                if (result < 0) {
-                                    vrmr_error(result, VR_ERR,
-                                            gettext("deleting zone failed"));
-                                } else {
-                                    vrmr_audit("%s '%s' %s.", STR_ZONE,
-                                            save_zone_name,
-                                            STR_HAS_BEEN_DELETED);
-
-                                    reload = 1;
-                                }
-                            }
-                        } else {
-                            vrmr_error(-1, VR_ERR,
-                                    gettext("unable to delete: zone not "
-                                            "empty."));
-                        }
-                    }
-                    break;
-
-                case KEY_DOWN:
-                    menu_driver(zonessec_ctx.menu, REQ_DOWN_ITEM);
-                    break;
-                case KEY_UP:
-                    menu_driver(zonessec_ctx.menu, REQ_UP_ITEM);
-                    break;
-                case KEY_NPAGE:
-                    if (menu_driver(zonessec_ctx.menu, REQ_SCR_DPAGE) != E_OK) {
-                        while (menu_driver(zonessec_ctx.menu, REQ_DOWN_ITEM) ==
-                                E_OK)
-                            ;
-                    }
-                    break;
-                case KEY_PPAGE:
-                    if (menu_driver(zonessec_ctx.menu, REQ_SCR_UPAGE) != E_OK) {
-                        while (menu_driver(zonessec_ctx.menu, REQ_UP_ITEM) ==
-                                E_OK)
-                            ;
-                    }
-                    break;
-                case KEY_HOME:
-                    menu_driver(zonessec_ctx.menu, REQ_FIRST_ITEM); // home
-                    break;
-                case KEY_END:
-                    menu_driver(zonessec_ctx.menu, REQ_LAST_ITEM); // end
-                    break;
-
-                case 'e':
-                case 'E':
-                case 32:
-
-                    cur = current_item(zonessec_ctx.menu);
-                    if (cur) {
-                        (void)edit_zone_zone(
-                                vctx, zones, (char *)item_name(cur));
-
-                        draw_top_menu(top_win, gettext("Zones"), key_choices_n,
-                                key_choices, cmd_choices_n, cmd_choices);
-                    }
-                    break;
-
-                case KEY_RIGHT:
-                case 10:  // enter
-                case 'b': // b - browse
-                case 'B':
-
-                    cur = current_item(zonessec_ctx.menu);
-                    if (cur) {
-                        char *n = (char *)item_name(cur);
-
-                        zones_section_menu_networks(vctx, zones, interfaces,
-                                rules, blocklist, n, reg);
-
-                        draw_top_menu(top_win, gettext("Zones"), key_choices_n,
-                                key_choices, cmd_choices_n, cmd_choices);
-                    }
-                    break;
-
-                case KEY_F(12):
-                case 'h':
-                case 'H':
-                case '?':
-                    print_help(":[VUURMUUR:ZONES:ZONES]:");
-                    break;
-            }
-        }
-    }
-
+    /* Zones screens are fully view-managed now: let the shell rebuild and
+     * redraw normally when the terminal is resized. */
+    ui_app_legacy_leave(app);
+    view = ui_view_new(&zones_list_ops, &ctx, UI_LAYER_MODAL);
+    (void)zones_modal_run(app, view);
     zones_section_destroy();
-
-    update_panels();
-    doupdate();
-
-    status_print(status_win, gettext("Ready."));
-    return (retval);
+    zones_set_status(app, gettext("Ready."));
+    return ctx.retval;
 }
 
 static void zones_blocklist_init(struct vrmr_blocklist *blocklist)
@@ -5925,7 +7118,6 @@ static void zones_blocklist_init(struct vrmr_blocklist *blocklist)
     box(zonessec_ctx.h_win, 0, 0);
     print_in_middle(zonessec_ctx.h_win, 1, 0, width, gettext("BlockList"),
             vccnf.color_win);
-    wrefresh(zonessec_ctx.h_win);
 
     zonessec_ctx.h_panel[0] = new_panel(zonessec_ctx.h_win);
     vrmr_fatal_if_null(zonessec_ctx.h_panel[0]);
@@ -5970,30 +7162,56 @@ static void zones_blocklist_init(struct vrmr_blocklist *blocklist)
     /* TRANSLATORS: max 4 chars */
     wprintw(zonessec_ctx.h_win_bot, "(%s)", gettext("more"));
     hide_panel(zonessec_ctx.h_panel_bot[0]);
-
-    update_panels();
-    doupdate();
 }
 
 static void zones_blocklist_destroy(void)
 {
     size_t i = 0;
 
-    unpost_menu(zonessec_ctx.h_menu);
-    free_menu(zonessec_ctx.h_menu);
+    if (zonessec_ctx.h_menu != NULL) {
+        (void)unpost_menu(zonessec_ctx.h_menu);
+        (void)free_menu(zonessec_ctx.h_menu);
+        zonessec_ctx.h_menu = NULL;
+    }
     if (zonessec_ctx.h_sub != NULL) {
         (void)ui_delwin(zonessec_ctx.h_sub);
         zonessec_ctx.h_sub = NULL;
     }
-    for (i = 0; i < zonessec_ctx.host_n; ++i)
-        free_item(zonessec_ctx.hostitems[i]);
-    free(zonessec_ctx.hostitems);
-    del_panel(zonessec_ctx.h_panel[0]);
-    destroy_win(zonessec_ctx.h_win);
-    del_panel(zonessec_ctx.h_panel_top[0]);
-    destroy_win(zonessec_ctx.h_win_top);
-    del_panel(zonessec_ctx.h_panel_bot[0]);
-    destroy_win(zonessec_ctx.h_win_bot);
+    if (zonessec_ctx.hostitems != NULL) {
+        for (i = 0; i < zonessec_ctx.host_n; ++i) {
+            if (zonessec_ctx.hostitems[i] != NULL)
+                (void)free_item(zonessec_ctx.hostitems[i]);
+        }
+        free(zonessec_ctx.hostitems);
+        zonessec_ctx.hostitems = NULL;
+    }
+    zonessec_ctx.host_n = 0;
+    zonessec_ctx.h_top = NULL;
+    zonessec_ctx.h_bot = NULL;
+    if (zonessec_ctx.h_panel[0] != NULL) {
+        (void)del_panel(zonessec_ctx.h_panel[0]);
+        zonessec_ctx.h_panel[0] = NULL;
+    }
+    if (zonessec_ctx.h_win != NULL) {
+        (void)ui_delwin(zonessec_ctx.h_win);
+        zonessec_ctx.h_win = NULL;
+    }
+    if (zonessec_ctx.h_panel_top[0] != NULL) {
+        (void)del_panel(zonessec_ctx.h_panel_top[0]);
+        zonessec_ctx.h_panel_top[0] = NULL;
+    }
+    if (zonessec_ctx.h_win_top != NULL) {
+        (void)ui_delwin(zonessec_ctx.h_win_top);
+        zonessec_ctx.h_win_top = NULL;
+    }
+    if (zonessec_ctx.h_panel_bot[0] != NULL) {
+        (void)del_panel(zonessec_ctx.h_panel_bot[0]);
+        zonessec_ctx.h_panel_bot[0] = NULL;
+    }
+    if (zonessec_ctx.h_win_bot != NULL) {
+        (void)ui_delwin(zonessec_ctx.h_win_bot);
+        zonessec_ctx.h_win_bot = NULL;
+    }
 }
 
 int zones_blocklist_add_one(struct vrmr_ctx *vctx,
@@ -6162,190 +7380,285 @@ int zones_blocklist_reload(struct vrmr_ctx *vctx,
     return (0);
 }
 
+struct zones_blocklist_ctx {
+    struct vrmr_ctx *vctx;
+    struct vrmr_blocklist *blocklist;
+    struct vrmr_zones *zones;
+    struct vrmr_regex *reg;
+    bool built;
+    int built_rows;
+    int built_cols;
+    bool force_rebuild;
+    bool reset_select;
+    int retval;
+    struct ui_topbar topbar;
+    const char *key_choices[4];
+    const char *cmd_choices[4];
+};
+
+static int zones_blocklist_enter(struct ui_view *view, struct ui_app *app)
+{
+    struct zones_blocklist_ctx *ctx = view->ctx;
+
+    (void)view;
+    ctx->key_choices[0] = "F12";
+    ctx->key_choices[1] = "INS";
+    ctx->key_choices[2] = "DEL";
+    ctx->key_choices[3] = "F10";
+    ctx->cmd_choices[0] = gettext("help");
+    ctx->cmd_choices[1] = gettext("new");
+    ctx->cmd_choices[2] = gettext("del");
+    ctx->cmd_choices[3] = gettext("back");
+    ctx->topbar.title = gettext("BlockList");
+    ctx->topbar.keys = (const char **)ctx->key_choices;
+    ctx->topbar.cmds = (const char **)ctx->cmd_choices;
+    ctx->topbar.n = 4;
+    ui_shell_set_status(app, "%s", gettext("Ready."));
+    return 0;
+}
+
+static void zones_blocklist_layout(struct ui_view *view, struct ui_app *app,
+        struct ui_rect area)
+{
+    struct zones_blocklist_ctx *ctx = view->ctx;
+    int rows = 0, cols = 0, selected = 0, top = 0;
+
+    (void)area;
+    if (zones_layout_suppressed(view, app) && ctx->built)
+        return;
+    getmaxyx(stdscr, rows, cols);
+    if (!ctx->force_rebuild && ctx->built && rows == ctx->built_rows &&
+            cols == ctx->built_cols && ui_app_top(app) != view)
+        return;
+
+    if (ctx->built && !ctx->reset_select) {
+        selected = zones_menu_current_index(zonessec_ctx.h_menu);
+        top = top_row(zonessec_ctx.h_menu);
+    } else {
+        selected = 0;
+        top = 0;
+    }
+    if (ctx->built)
+        zones_blocklist_destroy();
+    ctx->force_rebuild = false;
+    ctx->reset_select = false;
+    zones_blocklist_init(ctx->blocklist);
+    zones_menu_select_index(zonessec_ctx.h_menu, zonessec_ctx.hostitems,
+            zonessec_ctx.host_n, selected, top);
+    ctx->built = true;
+    ctx->built_rows = rows;
+    ctx->built_cols = cols;
+}
+
+static void zones_blocklist_draw(struct ui_view *view, struct ui_app *app)
+{
+    if (ui_app_top(app) != view)
+        return;
+    if (zonessec_ctx.h_top != NULL && !item_visible(zonessec_ctx.h_top))
+        (void)show_panel(zonessec_ctx.h_panel_top[0]);
+    else
+        (void)hide_panel(zonessec_ctx.h_panel_top[0]);
+    if (zonessec_ctx.h_bot != NULL && !item_visible(zonessec_ctx.h_bot))
+        (void)show_panel(zonessec_ctx.h_panel_bot[0]);
+    else
+        (void)hide_panel(zonessec_ctx.h_panel_bot[0]);
+    zones_draw_chrome(view, app);
+}
+
+static int zones_blocklist_key(struct ui_view *view, struct ui_app *app, int ch)
+{
+    struct zones_blocklist_ctx *ctx = view->ctx;
+    char saveitemname[VRMR_MAX_HOST_NET_ZONE] = "";
+    ITEM *cur = NULL;
+
+    if (ch == KEY_RESIZE) {
+        ui_app_request_layout(app);
+        return 0;
+    }
+    switch (ch) {
+        case 27:
+        case KEY_LEFT:
+        case KEY_F(10):
+        case 'q':
+        case 'Q':
+            view->done = true;
+            break;
+
+        case KEY_IC:
+        case 'i':
+        case 'I':
+            if (zones_blocklist_reload(ctx->vctx, ctx->blocklist, ctx->zones) <
+                    0) {
+                vrmr_error(-1, VR_ERR,
+                        gettext("reloading the blocklist failed."));
+                view->done = true;
+            } else {
+                zones_blocklist_destroy();
+                zones_blocklist_init(ctx->blocklist);
+                ui_app_legacy_enter(app);
+                int added = zones_blocklist_add_one(
+                        ctx->vctx, ctx->blocklist, ctx->zones);
+                ui_app_legacy_leave(app);
+                if (added == 1) {
+                    ctx->force_rebuild = true;
+                    ctx->reset_select = true;
+                    ui_app_request_layout(app);
+                }
+            }
+            break;
+
+        case KEY_DC:
+        case 'd':
+        case 'D':
+            if (ctx->blocklist->list.len > 0) {
+                ui_app_legacy_enter(app);
+                int confirmed = confirm(gettext("Remove"),
+                        gettext("This IP/Host/Group?"),
+                        vccnf.color_win_note,
+                        vccnf.color_win_note_rev | A_BOLD, 0);
+                ui_app_legacy_leave(app);
+                if (confirmed == 1) {
+                    cur = current_item(zonessec_ctx.h_menu);
+                    vrmr_fatal_if_null(cur);
+                    char *itemname = (char *)item_name(cur);
+                    vrmr_fatal_if_null(itemname);
+                    vrmr_debug(HIGH, "itemname to remove: '%s'.", itemname);
+                    (void)strlcpy(saveitemname, itemname,
+                            sizeof(saveitemname));
+
+                    if (zones_blocklist_reload(ctx->vctx, ctx->blocklist,
+                                ctx->zones) < 0) {
+                        vrmr_error(-1, VR_ERR,
+                                gettext("reloading the blocklist failed."));
+                        view->done = true;
+                    } else {
+                        if (vrmr_blocklist_rem_one(ctx->zones,
+                                    ctx->blocklist, saveitemname) == 0) {
+                            if (vrmr_blocklist_save_list(ctx->vctx,
+                                        &ctx->vctx->conf,
+                                        ctx->blocklist) < 0) {
+                                vrmr_error(-1, VR_ERR,
+                                        gettext("saving the blocklist "
+                                                "failed."));
+                                (void)vrmr_blocklist_add_one(ctx->zones,
+                                        ctx->blocklist, FALSE, FALSE,
+                                        saveitemname);
+                            } else {
+                                vrmr_audit("'%s' %s.", saveitemname,
+                                        STR_HAS_BEEN_REMOVED_FROM_THE_BLOCKLIST);
+                            }
+                        }
+                        ctx->force_rebuild = true;
+                        ctx->reset_select = true;
+                        ui_app_request_layout(app);
+                    }
+                }
+            }
+            break;
+
+        case KEY_DOWN:
+            menu_driver(zonessec_ctx.h_menu, REQ_DOWN_ITEM);
+            break;
+        case KEY_UP:
+            menu_driver(zonessec_ctx.h_menu, REQ_UP_ITEM);
+            break;
+        case KEY_NPAGE:
+            if (menu_driver(zonessec_ctx.h_menu, REQ_SCR_DPAGE) != E_OK) {
+                while (menu_driver(zonessec_ctx.h_menu, REQ_DOWN_ITEM) == E_OK)
+                    ;
+            }
+            break;
+        case KEY_PPAGE:
+            if (menu_driver(zonessec_ctx.h_menu, REQ_SCR_UPAGE) != E_OK) {
+                while (menu_driver(zonessec_ctx.h_menu, REQ_UP_ITEM) == E_OK)
+                    ;
+            }
+            break;
+        case KEY_HOME:
+            menu_driver(zonessec_ctx.h_menu, REQ_FIRST_ITEM);
+            break;
+        case KEY_END:
+            menu_driver(zonessec_ctx.h_menu, REQ_LAST_ITEM);
+            break;
+
+        case KEY_F(12):
+        case 'h':
+        case 'H':
+        case '?':
+            print_help(":[VUURMUUR:BLOCKLIST]:");
+            break;
+    }
+    return 0;
+}
+
+static void zones_blocklist_cursor(struct ui_view *view, struct ui_app *app)
+{
+    (void)view;
+    (void)app;
+    if (zonessec_ctx.h_menu != NULL)
+        pos_menu_cursor(zonessec_ctx.h_menu);
+}
+
+static WINDOW *zones_blocklist_focus(struct ui_view *view)
+{
+    (void)view;
+    return zonessec_ctx.h_win;
+}
+
+static void zones_blocklist_destroy_view(struct ui_view *view)
+{
+    (void)view;
+    zones_blocklist_destroy();
+}
+
+static const struct ui_topbar *zones_blocklist_topbar(struct ui_view *view)
+{
+    struct zones_blocklist_ctx *ctx = view->ctx;
+
+    return &ctx->topbar;
+}
+
+static const struct ui_view_ops zones_blocklist_ops = {
+    .name = "zones-blocklist",
+    .enter = zones_blocklist_enter,
+    .layout = zones_blocklist_layout,
+    .draw = zones_blocklist_draw,
+    .key = zones_blocklist_key,
+    .topbar = zones_blocklist_topbar,
+    .cursor = zones_blocklist_cursor,
+    .focus_win = zones_blocklist_focus,
+    .destroy = zones_blocklist_destroy_view,
+};
+
 int zones_blocklist(struct vrmr_ctx *vctx, struct vrmr_blocklist *blocklist,
         struct vrmr_zones *zones, struct vrmr_regex *reg)
 {
-    int ch = 0, quit = 0, reload = 0, retval = 0;
-    char saveitemname[VRMR_MAX_HOST_NET_ZONE] = "";
-    ITEM *cur = NULL;
-    /* top menu */
-    const char *key_choices[] = {"F12", "INS", "DEL", "F10"};
-    int key_choices_n = 4;
-    const char *cmd_choices[] = {
-            gettext("help"), gettext("new"), gettext("del"), gettext("back")};
-    int cmd_choices_n = 4;
+    struct ui_app *app = ui_app_current();
+    struct zones_blocklist_ctx ctx;
+    struct ui_view *view = NULL;
 
-    /* safety */
     vrmr_fatal_if_null(blocklist);
     vrmr_fatal_if_null(zones);
     vrmr_fatal_if_null(reg);
+    vrmr_fatal_if_null(app);
 
     /* refresh from backend so concurrent script --block updates are kept */
     if (zones_blocklist_reload(vctx, blocklist, zones) < 0)
         return (-1);
 
-    /* setup */
-    zones_blocklist_init(blocklist);
-    draw_top_menu(top_win, gettext("BlockList"), key_choices_n, key_choices,
-            cmd_choices_n, cmd_choices);
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.vctx = vctx;
+    ctx.blocklist = blocklist;
+    ctx.zones = zones;
+    ctx.reg = reg;
 
-    /* enter the loop */
-    while (quit == 0) {
-        /* reload the menu */
-        if (reload == 1) {
-            /* first destroy */
-            zones_blocklist_destroy();
-            /* and setup again */
-            zones_blocklist_init(blocklist);
-            /* we are done with reloading */
-            reload = 0;
-        }
-
-        /* loop for catching user input */
-        while (quit == 0 && reload == 0) {
-            if (zonessec_ctx.h_top != NULL && !item_visible(zonessec_ctx.h_top))
-                show_panel(zonessec_ctx.h_panel_top[0]);
-            else
-                hide_panel(zonessec_ctx.h_panel_top[0]);
-
-            if (zonessec_ctx.h_bot != NULL && !item_visible(zonessec_ctx.h_bot))
-                show_panel(zonessec_ctx.h_panel_bot[0]);
-            else
-                hide_panel(zonessec_ctx.h_panel_bot[0]);
-
-            update_panels();
-            doupdate();
-
-            /* restore the cursor */
-            pos_menu_cursor(zonessec_ctx.h_menu);
-
-            /* get the user input */
-            ch = wgetch(zonessec_ctx.h_win);
-            switch (ch) {
-                case 27:
-                case KEY_LEFT:
-                case KEY_F(10):
-                case 'q':
-                case 'Q':
-
-                    quit = 1;
-                    break;
-
-                case KEY_IC: /* insert key */
-                case 'i':
-                case 'I':
-
-                    if (zones_blocklist_reload(vctx, blocklist, zones) < 0) {
-                        vrmr_error(-1, VR_ERR,
-                                gettext("reloading the blocklist failed."));
-                        quit = 1;
-                    } else {
-                        zones_blocklist_destroy();
-                        zones_blocklist_init(blocklist);
-                        if (zones_blocklist_add_one(vctx, blocklist, zones) ==
-                                1)
-                            reload = 1;
-                    }
-
-                    break;
-
-                /*
-                    delete
-                */
-                case KEY_DC:
-                case 'd':
-                case 'D':
-
-                    if (blocklist->list.len > 0) {
-                        if (confirm(gettext("Remove"),
-                                    gettext("This IP/Host/Group?"),
-                                    vccnf.color_win_note,
-                                    vccnf.color_win_note_rev | A_BOLD,
-                                    0) == 1) {
-                            /* get the current item */
-                            cur = current_item(zonessec_ctx.h_menu);
-                            vrmr_fatal_if_null(cur);
-
-                            char *itemname = (char *)item_name(cur);
-                            vrmr_fatal_if_null(itemname);
-
-                            vrmr_debug(HIGH, "itemname to remove: '%s'.",
-                                    itemname);
-
-                            /* save the name */
-                            (void)strlcpy(saveitemname, itemname,
-                                    sizeof(saveitemname));
-
-                            if (zones_blocklist_reload(
-                                        vctx, blocklist, zones) < 0) {
-                                vrmr_error(-1, VR_ERR,
-                                        gettext("reloading the blocklist "
-                                                "failed."));
-                                quit = 1;
-                            } else if (vrmr_blocklist_rem_one(zones, blocklist,
-                                               saveitemname) == 0) {
-                                if (vrmr_blocklist_save_list(vctx, &vctx->conf,
-                                            blocklist) < 0) {
-                                    vrmr_error(-1, VR_ERR,
-                                            gettext("saving the blocklist "
-                                                    "failed."));
-                                    (void)vrmr_blocklist_add_one(zones,
-                                            blocklist, FALSE, FALSE,
-                                            saveitemname);
-                                } else {
-                                    vrmr_audit("'%s' %s.", saveitemname,
-                                            STR_HAS_BEEN_REMOVED_FROM_THE_BLOCKLIST);
-                                }
-                            }
-                            reload = 1;
-                        }
-                    }
-                    break;
-
-                case KEY_DOWN:
-                    menu_driver(zonessec_ctx.h_menu, REQ_DOWN_ITEM);
-                    break;
-                case KEY_UP:
-                    menu_driver(zonessec_ctx.h_menu, REQ_UP_ITEM);
-                    break;
-                case KEY_NPAGE:
-                    if (menu_driver(zonessec_ctx.h_menu, REQ_SCR_DPAGE) !=
-                            E_OK) {
-                        while (menu_driver(zonessec_ctx.h_menu,
-                                       REQ_DOWN_ITEM) == E_OK)
-                            ;
-                    }
-                    break;
-                case KEY_PPAGE:
-                    if (menu_driver(zonessec_ctx.h_menu, REQ_SCR_UPAGE) !=
-                            E_OK) {
-                        while (menu_driver(zonessec_ctx.h_menu, REQ_UP_ITEM) ==
-                                E_OK)
-                            ;
-                    }
-                    break;
-                case KEY_HOME:
-                    menu_driver(zonessec_ctx.h_menu, REQ_FIRST_ITEM); // home
-                    break;
-                case KEY_END:
-                    menu_driver(zonessec_ctx.h_menu, REQ_LAST_ITEM); // end
-                    break;
-
-                case KEY_F(12):
-                case 'h':
-                case 'H':
-                case '?':
-                    print_help(":[VUURMUUR:BLOCKLIST]:");
-                    break;
-            }
-        }
-    }
-
+    /* The blocklist list is view-managed; dialogs opened from it temporarily
+     * keep the legacy shell behavior so their resize layout matches the
+     * existing snapshots. */
+    ui_app_legacy_leave(app);
+    view = ui_view_new(&zones_blocklist_ops, &ctx, UI_LAYER_MODAL);
+    (void)zones_modal_run(app, view);
     zones_blocklist_destroy();
-
-    update_panels();
-    doupdate();
-
-    status_print(status_win, gettext("Ready."));
-    return (retval);
+    zones_set_status(app, gettext("Ready."));
+    return ctx.retval;
 }
