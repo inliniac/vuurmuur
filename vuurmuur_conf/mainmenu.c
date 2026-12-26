@@ -27,146 +27,274 @@ static void mm_check_status_zones(
         /*@null@*/ struct vrmr_list *, struct vrmr_zones *);
 static void mm_check_status_services(struct vrmr_services *);
 
-static int mm_select_logfile(struct vrmr_ctx *vctx, struct vrmr_config *cnf,
-        struct vrmr_zones *zones, struct vrmr_blocklist *blocklist,
-        struct vrmr_interfaces *interfaces, struct vrmr_services *services)
-{
-    size_t i = 0, n_choices = 8;
-    int ch = 0, quit = 0;
+struct mm_logfile_ctx {
+    struct vrmr_ctx *vctx;
+    struct vrmr_config *cnf;
+    struct vrmr_zones *zones;
+    struct vrmr_blocklist *blocklist;
+    struct vrmr_interfaces *interfaces;
+    struct vrmr_services *services;
     ITEM **menu_items;
     MENU *main_menu;
     WINDOW *mainmenu_win;
-    PANEL *menu_panels[1];
-    /* top menu */
-    const char *key_choices[] = {"F10"};
-    int key_choices_n = 1;
-    const char *cmd_choices[] = {gettext("back")};
-    int cmd_choices_n = 1;
+    WINDOW *sub;
+    PANEL *panel;
+    int selected;
+    struct ui_topbar topbar;
+    const char *keys[1];
+    const char *cmds[1];
+};
 
-    /* menu */
-    char *choice_ptr = NULL;
+static void mm_logfile_cleanup(struct mm_logfile_ctx *ctx)
+{
+    size_t i = 0;
 
+    if (ctx->main_menu != NULL) {
+        (void)unpost_menu(ctx->main_menu);
+        (void)free_menu(ctx->main_menu);
+        ctx->main_menu = NULL;
+    }
+    if (ctx->sub != NULL) {
+        (void)ui_delwin(ctx->sub);
+        ctx->sub = NULL;
+    }
+    if (ctx->menu_items != NULL) {
+        for (i = 0; i < 8; i++) {
+            if (ctx->menu_items[i] != NULL)
+                (void)free_item(ctx->menu_items[i]);
+        }
+        free(ctx->menu_items);
+        ctx->menu_items = NULL;
+    }
+    if (ctx->panel != NULL) {
+        (void)del_panel(ctx->panel);
+        ctx->panel = NULL;
+    }
+    if (ctx->mainmenu_win != NULL) {
+        (void)ui_delwin(ctx->mainmenu_win);
+        ctx->mainmenu_win = NULL;
+    }
+}
+
+static int mm_logfile_enter(struct ui_view *view, struct ui_app *app)
+{
+    struct mm_logfile_ctx *ctx = view->ctx;
+
+    (void)app;
+    ctx->keys[0] = "F10";
+    ctx->cmds[0] = gettext("back");
+    ctx->topbar.title = gettext("Logview");
+    ctx->topbar.keys = (const char **)ctx->keys;
+    ctx->topbar.cmds = (const char **)ctx->cmds;
+    ctx->topbar.n = 1;
+    return 0;
+}
+
+static void mm_logfile_layout(struct ui_view *view, struct ui_app *app,
+        struct ui_rect area)
+{
+    struct mm_logfile_ctx *ctx = view->ctx;
     const char *choices[] = {"Traffic.log", "Connections.log", "ConnNew.log",
             "Vuurmuur.log", "Audit.log", "Error.log", "Debug.log",
             gettext("Back"), NULL};
+    const char *descriptions[] = {" ", " ", " ", " ", " ", " ", " ", " ",
+            NULL};
+    int x = 40, y = 9 + 8, startx = 0, starty = 0, maxx = 0, maxy = 0;
+    size_t i = 0;
 
-    char *descriptions[] = {" ", " ", " ", " ", " ", " ", " ", " ", NULL};
-
-    int x = 40, y = 9 + (int)n_choices, startx = 0, starty = 0, maxx = 0,
-        maxy = 0;
-
-    // TODO null check
+    (void)app;
+    (void)area;
+    if (ctx->main_menu != NULL) {
+        ITEM *cur = current_item(ctx->main_menu);
+        if (cur != NULL) {
+            int idx = item_index(cur);
+            if (idx >= 0 && idx < 8)
+                ctx->selected = idx;
+        }
+    }
+    mm_logfile_cleanup(ctx);
 
     getmaxyx(stdscr, maxy, maxx);
     startx = (maxx - x) / 2;
     starty = (maxy - y) / 2;
 
-    menu_items = (ITEM **)calloc(n_choices + 1, sizeof(ITEM *));
-    vrmr_fatal_alloc("calloc", menu_items);
-
-    for (i = 0; i < n_choices; ++i) {
-        menu_items[i] = new_item(choices[i], descriptions[i]);
-    }
-    menu_items[n_choices] = (ITEM *)NULL;
-    main_menu = new_menu((ITEM **)menu_items);
-    mainmenu_win = create_newwin(
+    ctx->menu_items = calloc(8 + 1, sizeof(ITEM *));
+    vrmr_fatal_alloc("calloc", ctx->menu_items);
+    for (i = 0; i < 8; ++i)
+        ctx->menu_items[i] = new_item(choices[i], descriptions[i]);
+    ctx->menu_items[8] = NULL;
+    ctx->main_menu = new_menu((ITEM **)ctx->menu_items);
+    ctx->mainmenu_win = create_newwin(
             y, x, starty, startx, gettext("Logview"), vccnf.color_win);
-    keypad(mainmenu_win, TRUE);
-    wrefresh(mainmenu_win);
-    menu_panels[0] = new_panel(mainmenu_win);
+    keypad(ctx->mainmenu_win, TRUE);
+    ctx->panel = new_panel(ctx->mainmenu_win);
+    set_menu_win(ctx->main_menu, ctx->mainmenu_win);
+    ctx->sub = derwin(ctx->mainmenu_win, y - 8, x - 12, 6, 6);
+    vrmr_fatal_if_null(ctx->sub);
+    set_menu_sub(ctx->main_menu, ctx->sub);
+    set_menu_format(ctx->main_menu, y - 4, 1);
+    set_menu_back(ctx->main_menu, vccnf.color_win);
+    set_menu_fore(ctx->main_menu, vccnf.color_win_rev);
+    post_menu(ctx->main_menu);
+    if (ctx->selected >= 0 && ctx->selected < 8)
+        (void)set_current_item(
+                ctx->main_menu, ctx->menu_items[ctx->selected]);
 
-    // menu settings
-    set_menu_win(main_menu, mainmenu_win);
-    set_menu_sub(main_menu, derwin(mainmenu_win, y - 8, x - 12, 6, 6));
-    set_menu_format(main_menu, y - 4, 1);
-    set_menu_back(main_menu, vccnf.color_win);
-    set_menu_fore(main_menu, vccnf.color_win_rev);
-    post_menu(main_menu);
+    mvwprintw(ctx->mainmenu_win, 3, 6, gettext("Select a log to view."));
+}
 
-    // welcome message
-    mvwprintw(mainmenu_win, 3, 6, gettext("Select a log to view."));
-    draw_top_menu(top_win, gettext("Logview"), key_choices_n, key_choices,
-            cmd_choices_n, cmd_choices);
-    update_panels();
-    doupdate();
+static void mm_logfile_draw(struct ui_view *view, struct ui_app *app)
+{
+    struct mm_logfile_ctx *ctx = view->ctx;
 
-    while (quit == 0) {
-        show_panel(menu_panels[0]);
+    (void)app;
+    if (ctx->panel != NULL)
+        (void)show_panel(ctx->panel);
+}
 
-        ch = wgetch(mainmenu_win);
-        switch (ch) {
-            case 27:
-            case 'Q':
-            case 'q':
-            case KEY_F(10):
-                quit = 1;
-                break;
+static int mm_logfile_key(struct ui_view *view, struct ui_app *app, int ch)
+{
+    struct mm_logfile_ctx *ctx = view->ctx;
+    char *choice_ptr = NULL;
 
-            case KEY_DOWN:
-                menu_driver(main_menu, REQ_DOWN_ITEM);
-                break;
-
-            case KEY_UP:
-                menu_driver(main_menu, REQ_UP_ITEM);
-                break;
-
-            case KEY_RIGHT:
-            case 32: // space
-            case 10: // enter
-            {
-                ITEM *cur = current_item(main_menu);
-                vrmr_fatal_if_null(cur);
-                choice_ptr = strdup((char *)item_name(cur));
-                break;
-            }
-        }
-
-        if (choice_ptr != NULL) {
-            hide_panel(menu_panels[0]);
-
-            if (strncasecmp(choice_ptr, "traffic.log", 11) == 0) {
-                logview_section(vctx, cnf, zones, blocklist, interfaces,
-                        services, "traffic.log");
-            } else if (strncasecmp(choice_ptr, "connections.log", 15) == 0) {
-                logview_section(vctx, cnf, zones, blocklist, interfaces,
-                        services, "connections.log");
-            } else if (strncasecmp(choice_ptr, "connnew.log", 11) == 0) {
-                logview_section(vctx, cnf, zones, blocklist, interfaces,
-                        services, "connnew.log");
-            } else if (strncasecmp(choice_ptr, "error.log", 9) == 0) {
-                logview_section(vctx, cnf, zones, blocklist, interfaces,
-                        services, "error.log");
-            } else if (strncasecmp(choice_ptr, "audit.log", 9) == 0) {
-                logview_section(vctx, cnf, zones, blocklist, interfaces,
-                        services, "audit.log");
-            } else if (strncasecmp(choice_ptr, "vuurmuur.log", 12) == 0) {
-                logview_section(vctx, cnf, zones, blocklist, interfaces,
-                        services, "vuurmuur.log");
-            } else if (strncasecmp(choice_ptr, "debug.log", 9) == 0) {
-                logview_section(vctx, cnf, zones, blocklist, interfaces,
-                        services, "debug.log");
-            } else if (strncasecmp(choice_ptr, gettext("Back"),
-                               StrLen(gettext("Back"))) == 0) {
-                quit = 1;
-            }
-            draw_top_menu(top_win, gettext("Logview"), key_choices_n,
-                    key_choices, cmd_choices_n, cmd_choices);
-
-            free(choice_ptr);
-            choice_ptr = NULL;
+    if (ch == KEY_RESIZE)
+        return 0;
+    switch (ch) {
+        case 27:
+        case 'Q':
+        case 'q':
+        case KEY_F(10):
+            view->done = true;
+            view->result = 0;
+            return 0;
+        case KEY_DOWN:
+            menu_driver(ctx->main_menu, REQ_DOWN_ITEM);
+            return 0;
+        case KEY_UP:
+            menu_driver(ctx->main_menu, REQ_UP_ITEM);
+            return 0;
+        case KEY_RIGHT:
+        case 32:
+        case 10: {
+            ITEM *cur = current_item(ctx->main_menu);
+            vrmr_fatal_if_null(cur);
+            choice_ptr = strdup((char *)item_name(cur));
+            break;
         }
     }
+    if (choice_ptr == NULL)
+        return 0;
+    if (ctx->panel != NULL)
+        (void)hide_panel(ctx->panel);
 
-    unpost_menu(main_menu);
-    free_menu(main_menu);
-    for (i = 0; i < n_choices; ++i)
-        free_item(menu_items[i]);
-    free(menu_items);
-    del_panel(menu_panels[0]);
-    destroy_win(mainmenu_win);
-    update_panels();
-    doupdate();
-    return (0);
+    if (strncasecmp(choice_ptr, "traffic.log", 11) == 0) {
+        ui_app_legacy_enter(app);
+        logview_section(ctx->vctx, ctx->cnf, ctx->zones, ctx->blocklist,
+                ctx->interfaces, ctx->services, "traffic.log");
+        ui_app_legacy_leave(app);
+    } else if (strncasecmp(choice_ptr, "connections.log", 15) == 0) {
+        ui_app_legacy_enter(app);
+        logview_section(ctx->vctx, ctx->cnf, ctx->zones, ctx->blocklist,
+                ctx->interfaces, ctx->services, "connections.log");
+        ui_app_legacy_leave(app);
+    } else if (strncasecmp(choice_ptr, "connnew.log", 11) == 0) {
+        ui_app_legacy_enter(app);
+        logview_section(ctx->vctx, ctx->cnf, ctx->zones, ctx->blocklist,
+                ctx->interfaces, ctx->services, "connnew.log");
+        ui_app_legacy_leave(app);
+    } else if (strncasecmp(choice_ptr, "error.log", 9) == 0) {
+        ui_app_legacy_enter(app);
+        logview_section(ctx->vctx, ctx->cnf, ctx->zones, ctx->blocklist,
+                ctx->interfaces, ctx->services, "error.log");
+        ui_app_legacy_leave(app);
+    } else if (strncasecmp(choice_ptr, "audit.log", 9) == 0) {
+        ui_app_legacy_enter(app);
+        logview_section(ctx->vctx, ctx->cnf, ctx->zones, ctx->blocklist,
+                ctx->interfaces, ctx->services, "audit.log");
+        ui_app_legacy_leave(app);
+    } else if (strncasecmp(choice_ptr, "vuurmuur.log", 12) == 0) {
+        ui_app_legacy_enter(app);
+        logview_section(ctx->vctx, ctx->cnf, ctx->zones, ctx->blocklist,
+                ctx->interfaces, ctx->services, "vuurmuur.log");
+        ui_app_legacy_leave(app);
+    } else if (strncasecmp(choice_ptr, "debug.log", 9) == 0) {
+        ui_app_legacy_enter(app);
+        logview_section(ctx->vctx, ctx->cnf, ctx->zones, ctx->blocklist,
+                ctx->interfaces, ctx->services, "debug.log");
+        ui_app_legacy_leave(app);
+    } else if (strncasecmp(choice_ptr, gettext("Back"),
+                       StrLen(gettext("Back"))) == 0) {
+        view->done = true;
+        view->result = 0;
+    }
+    free(choice_ptr);
+    return 0;
+}
+
+static const struct ui_topbar *mm_logfile_topbar(struct ui_view *view)
+{
+    struct mm_logfile_ctx *ctx = view->ctx;
+
+    return &ctx->topbar;
+}
+
+static WINDOW *mm_logfile_focus(struct ui_view *view)
+{
+    struct mm_logfile_ctx *ctx = view->ctx;
+
+    return ctx->mainmenu_win;
+}
+
+static void mm_logfile_cursor(struct ui_view *view, struct ui_app *app)
+{
+    struct mm_logfile_ctx *ctx = view->ctx;
+
+    (void)app;
+    if (ctx->main_menu != NULL)
+        pos_menu_cursor(ctx->main_menu);
+}
+
+static void mm_logfile_destroy(struct ui_view *view)
+{
+    struct mm_logfile_ctx *ctx = view->ctx;
+
+    if (ctx != NULL)
+        mm_logfile_cleanup(ctx);
+}
+
+static const struct ui_view_ops mm_logfile_ops = {
+    .name = "logfile-chooser",
+    .enter = mm_logfile_enter,
+    .layout = mm_logfile_layout,
+    .draw = mm_logfile_draw,
+    .key = mm_logfile_key,
+    .topbar = mm_logfile_topbar,
+    .focus_win = mm_logfile_focus,
+    .cursor = mm_logfile_cursor,
+    .destroy = mm_logfile_destroy,
+};
+
+static int mm_select_logfile(struct vrmr_ctx *vctx, struct vrmr_config *cnf,
+        struct vrmr_zones *zones, struct vrmr_blocklist *blocklist,
+        struct vrmr_interfaces *interfaces, struct vrmr_services *services)
+{
+    struct ui_app *app = ui_app_current();
+    struct mm_logfile_ctx ctx;
+    struct ui_view *view = NULL;
+
+    if (app == NULL || !app->initialized)
+        return 0;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.vctx = vctx;
+    ctx.cnf = cnf;
+    ctx.zones = zones;
+    ctx.blocklist = blocklist;
+    ctx.interfaces = interfaces;
+    ctx.services = services;
+    view = ui_view_new(&mm_logfile_ops, &ctx, UI_LAYER_MODAL);
+    (void)ui_app_modal_run(app, view);
+    mm_logfile_cleanup(&ctx);
+    return 0;
 }
 
 #if 0
@@ -1710,10 +1838,8 @@ static int mm_view_key(struct ui_view *view, struct ui_app *app, int ch)
                     ctx->blocklist, ctx->interfaces, ctx->services, NULL);
             ui_app_legacy_leave(app);
         } else if (strcmp(choice_ptr, MM_ITEM_LOGVIEW) == 0) {
-            ui_app_legacy_enter(app);
             mm_select_logfile(ctx->vctx, &ctx->vctx->conf, ctx->zones,
                     ctx->blocklist, ctx->interfaces, ctx->services);
-            ui_app_legacy_leave(app);
         } else if (strcmp(choice_ptr, MM_ITEM_STATUS) == 0) {
             ui_app_legacy_enter(app);
             status_section(&ctx->vctx->conf, ctx->interfaces);
