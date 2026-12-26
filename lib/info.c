@@ -339,6 +339,9 @@ char *vrmr_list_to_portopts(
 static void portopts_rollback(struct vrmr_list *dlist, unsigned int orig_len)
 {
     while (dlist->len > orig_len) {
+        /* some callers use rule option lists with no remove callback */
+        if (dlist->remove == NULL && dlist->bot != NULL)
+            free(dlist->bot->data);
         if (vrmr_list_remove_bot(dlist) < 0)
             break;
     }
