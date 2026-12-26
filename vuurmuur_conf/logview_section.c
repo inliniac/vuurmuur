@@ -162,32 +162,6 @@ static int plainlogrule_filtered(char *line, struct vrmr_filter *filter)
     }
 }
 
-static void draw_filter(PANEL *pan, WINDOW *win, char *filter)
-{
-    if (strcmp(filter, "none") == 0) {
-        hide_panel(pan);
-    } else {
-        show_panel(pan);
-        wclear(win);
-        wprintw(win, gettext("Filter: %s"), filter);
-    }
-    update_panels();
-    doupdate();
-}
-
-static void draw_search(PANEL *pan, WINDOW *win, char *search)
-{
-    if (strcmp(search, "none") == 0) {
-        hide_panel(pan);
-    } else {
-        show_panel(pan);
-        wclear(win);
-        wprintw(win, gettext("Search: %s"), search);
-    }
-    update_panels();
-    doupdate();
-}
-
 static int check_search_script(const char *script)
 {
     struct stat stat_buf;
@@ -668,1051 +642,1254 @@ static int read_log_line(FILE *fp, const bool traffic_log,
     return 1;
 }
 
+struct logview_ctx {
+    struct vrmr_ctx *vctx;
+    struct vrmr_config *cnf;
+    struct vrmr_zones *zones;
+    struct vrmr_blocklist *blocklist;
+    struct vrmr_interfaces *interfaces;
+    struct vrmr_services *services;
+    const char *logname;
+
+    char *logfile;
+    char traffic_log;
+
+    struct vrmr_filter vfilter;
+    struct logview_control control;
+    struct vrmr_list LogBufferList;
+    struct vrmr_list SearchBufferList;
+    struct vrmr_list *buffer_ptr;
+    unsigned int max_buffer_size;
+
+    FILE *fp;
+    FILE *traffic_fp;
+    FILE *search_pipe;
+
+    char hide_date, hide_action, hide_service, hide_from, hide_to,
+            hide_prefix, hide_details;
+
+    unsigned int offset, buffer_size, start_print;
+    unsigned int first_draw;
+    int max_height, max_width, max_onscreen;
+    size_t max_logrule_length;
+
+    int first_logline_done, first_line_partial;
+    off_t logfile_size, logfile_fseek_offset;
+
+    char *search_ptr;
+    char search_string[PATH_MAX];
+    char search[32];
+    char search_script_checked, search_script_ok;
+    bool show_banner;
+
+    WINDOW *log_win;
+    WINDOW *filter_ib_win;
+    WINDOW *search_ib_win;
+    PANEL *log_panel;
+    PANEL *info_bar_panels[2];
+    bool filter_bar_visible;
+    char filter_bar_text[64];
+    bool search_bar_visible;
+    char search_bar_text[48];
+
+    const char *key_choices[8];
+    const char *cmd_choices[8];
+    const char *nt_key_choices[6];
+    const char *nt_cmd_choices[6];
+    struct ui_topbar topbar;
+
+    bool fatal_error;
+    bool cleaned;
+};
+
+static void logview_destroy_widgets(struct logview_ctx *ctx)
+{
+    if (ctx->info_bar_panels[0] != NULL) {
+        (void)del_panel(ctx->info_bar_panels[0]);
+        ctx->info_bar_panels[0] = NULL;
+    }
+    if (ctx->info_bar_panels[1] != NULL) {
+        (void)del_panel(ctx->info_bar_panels[1]);
+        ctx->info_bar_panels[1] = NULL;
+    }
+    if (ctx->log_panel != NULL) {
+        (void)del_panel(ctx->log_panel);
+        ctx->log_panel = NULL;
+    }
+    if (ctx->filter_ib_win != NULL) {
+        (void)ui_delwin(ctx->filter_ib_win);
+        ctx->filter_ib_win = NULL;
+    }
+    if (ctx->search_ib_win != NULL) {
+        (void)ui_delwin(ctx->search_ib_win);
+        ctx->search_ib_win = NULL;
+    }
+    if (ctx->log_win != NULL) {
+        (void)ui_delwin(ctx->log_win);
+        ctx->log_win = NULL;
+    }
+    ctx->filter_bar_visible = false;
+    ctx->filter_bar_text[0] = '\0';
+    ctx->search_bar_visible = false;
+    ctx->search_bar_text[0] = '\0';
+}
+
+static void logview_cleanup(struct logview_ctx *ctx)
+{
+    if (ctx == NULL || ctx->cleaned)
+        return;
+    ctx->cleaned = true;
+    logview_destroy_widgets(ctx);
+    vrmr_filter_cleanup(&ctx->vfilter);
+    (void)vrmr_list_cleanup(&ctx->LogBufferList);
+    (void)vrmr_list_cleanup(&ctx->SearchBufferList);
+    if (ctx->search_ptr != NULL) {
+        free(ctx->search_ptr);
+        ctx->search_ptr = NULL;
+    }
+    if (ctx->traffic_fp != NULL) {
+        (void)fclose(ctx->traffic_fp);
+        ctx->traffic_fp = NULL;
+    }
+    if (ctx->search_pipe != NULL) {
+        (void)pclose(ctx->search_pipe);
+        ctx->search_pipe = NULL;
+    }
+    ctx->fp = NULL;
+}
+
+static void logview_init_choices(struct logview_ctx *ctx)
+{
+    ctx->key_choices[0] = "F12";
+    ctx->key_choices[1] = "m";
+    ctx->key_choices[2] = "s";
+    ctx->key_choices[3] = "f";
+    ctx->key_choices[4] = "p";
+    ctx->key_choices[5] = "c";
+    ctx->key_choices[6] = "1-7";
+    ctx->key_choices[7] = "F10";
+    ctx->cmd_choices[0] = gettext("help");
+    ctx->cmd_choices[1] = gettext("manage");
+    ctx->cmd_choices[2] = gettext("search");
+    ctx->cmd_choices[3] = gettext("filter");
+    ctx->cmd_choices[4] = gettext("pause");
+    ctx->cmd_choices[5] = gettext("clear");
+    ctx->cmd_choices[6] = gettext("hide");
+    ctx->cmd_choices[7] = gettext("back");
+
+    ctx->nt_key_choices[0] = "F12";
+    ctx->nt_key_choices[1] = "s";
+    ctx->nt_key_choices[2] = "f";
+    ctx->nt_key_choices[3] = "p";
+    ctx->nt_key_choices[4] = "c";
+    ctx->nt_key_choices[5] = "F10";
+    ctx->nt_cmd_choices[0] = gettext("help");
+    ctx->nt_cmd_choices[1] = gettext("search");
+    ctx->nt_cmd_choices[2] = gettext("filter");
+    ctx->nt_cmd_choices[3] = gettext("pause");
+    ctx->nt_cmd_choices[4] = gettext("clear");
+    ctx->nt_cmd_choices[5] = gettext("back");
+}
+
+static void logview_load_initial(struct logview_ctx *ctx)
+{
+    char *line = NULL;
+
+    while (1) {
+        line = malloc(READLINE_LEN);
+        vrmr_fatal_alloc("malloc", line);
+
+        if (fgets(line, READLINE_LEN, ctx->fp) == NULL) {
+            free(line);
+            clearerr(ctx->fp);
+            break;
+        }
+
+        /* ignore the first line only when fseek landed in the middle of it */
+        if (ctx->first_line_partial && !ctx->first_logline_done) {
+            ctx->first_logline_done = 1;
+            free(line);
+            continue;
+        }
+
+        /* if the line doesn't end with a newline character we rewind and try
+         * again. */
+        long linelen = (long)StrMemLen(line);
+        if (linelen > 0 && linelen < READLINE_LEN - 1 &&
+                line[linelen - 1] != '\n') {
+            (void)fseek(ctx->fp, -linelen, SEEK_CUR);
+            free(line);
+            break;
+        }
+
+        if (ctx->traffic_log) {
+            struct log_record *log_record = malloc(sizeof(struct log_record));
+            vrmr_fatal_alloc("malloc", log_record);
+
+            log_record->filtered = 0;
+            logline2logrule(line, log_record);
+
+            vrmr_fatal_if(
+                    vrmr_list_append(ctx->buffer_ptr, log_record) == NULL);
+            if (ctx->buffer_ptr->len > ctx->max_buffer_size)
+                vrmr_fatal_if(vrmr_list_remove_top(ctx->buffer_ptr) < 0);
+            log_record = NULL;
+            ctx->control.queue++;
+        } else {
+            struct plain_log_record *plainlog_record =
+                    malloc(sizeof(struct plain_log_record));
+            vrmr_fatal_alloc("malloc", plainlog_record);
+
+            plainlog_record->filtered = 0;
+            logline2plainlogrule(line, plainlog_record);
+
+            vrmr_fatal_if(
+                    vrmr_list_append(ctx->buffer_ptr, plainlog_record) ==
+                    NULL);
+            if (ctx->buffer_ptr->len > ctx->max_buffer_size)
+                vrmr_fatal_if(vrmr_list_remove_top(ctx->buffer_ptr) < 0);
+            plainlog_record = NULL;
+            ctx->control.queue++;
+        }
+        free(line);
+    }
+}
+
+static void logview_sync_filter_bar(struct logview_ctx *ctx)
+{
+    const char *filter = ctx->control.use_filter ? ctx->vfilter.str : "none";
+    char desired[64] = "";
+
+    if (ctx->info_bar_panels[0] == NULL || ctx->filter_ib_win == NULL)
+        return;
+    if (strcmp(filter, "none") == 0) {
+        if (ctx->filter_bar_visible) {
+            (void)hide_panel(ctx->info_bar_panels[0]);
+            ctx->filter_bar_visible = false;
+        }
+        return;
+    }
+    (void)snprintf(desired, sizeof(desired), gettext("Filter: %s"), filter);
+    if (ctx->filter_bar_visible &&
+            strcmp(ctx->filter_bar_text, desired) == 0)
+        return;
+    if (!ctx->filter_bar_visible)
+        (void)show_panel(ctx->info_bar_panels[0]);
+    wclear(ctx->filter_ib_win);
+    wprintw(ctx->filter_ib_win, "%s", desired);
+    (void)strlcpy(
+            ctx->filter_bar_text, desired, sizeof(ctx->filter_bar_text));
+    ctx->filter_bar_visible = true;
+}
+
+static void logview_sync_search_bar(struct logview_ctx *ctx)
+{
+    char desired[64] = "";
+
+    if (ctx->info_bar_panels[1] == NULL || ctx->search_ib_win == NULL)
+        return;
+    if (strcmp(ctx->search, "none") == 0) {
+        if (ctx->search_bar_visible) {
+            (void)hide_panel(ctx->info_bar_panels[1]);
+            ctx->search_bar_visible = false;
+        }
+        return;
+    }
+    (void)snprintf(
+            desired, sizeof(desired), gettext("Search: %s"), ctx->search);
+    if (ctx->search_bar_visible &&
+            strcmp(ctx->search_bar_text, desired) == 0)
+        return;
+    if (!ctx->search_bar_visible)
+        (void)show_panel(ctx->info_bar_panels[1]);
+    wclear(ctx->search_ib_win);
+    wprintw(ctx->search_ib_win, "%s", desired);
+    (void)strlcpy(
+            ctx->search_bar_text, desired, sizeof(ctx->search_bar_text));
+    ctx->search_bar_visible = true;
+}
+
+static void logview_sync_bars(struct logview_ctx *ctx)
+{
+    logview_sync_filter_bar(ctx);
+    logview_sync_search_bar(ctx);
+}
+
+static void logview_compute(struct logview_ctx *ctx)
+{
+    struct vrmr_list_node *d_node = NULL;
+    unsigned int run_count = 0;
+    int delta = 0;
+    int filtered_lines = 0;
+
+    ctx->buffer_size = ctx->buffer_ptr->len;
+    if (!ctx->control.use_filter) {
+        if (ctx->offset != 0 &&
+                ctx->offset > (ctx->buffer_size - ctx->max_onscreen))
+            ctx->offset = ctx->buffer_size - ctx->max_onscreen;
+
+        if (ctx->max_onscreen >= (int)ctx->buffer_size)
+            ctx->start_print = 0;
+        else
+            ctx->start_print =
+                    ctx->buffer_size - ctx->max_onscreen - ctx->offset;
+
+        if (vrmr_debug_level >= HIGH)
+            status_print(status_win,
+                    "buf_size: %u, max_onscr: %d, start: %d, o: %u, p: %d, "
+                    "q: %d, s: %d",
+                    ctx->buffer_size, ctx->max_onscreen,
+                    (int)ctx->start_print, ctx->offset, ctx->control.print,
+                    ctx->control.queue, ctx->control.sleep);
+    } else {
+        for (d_node = ctx->buffer_ptr->bot, run_count = 0, delta = 0,
+            filtered_lines = 0;
+                run_count < ctx->buffer_size;
+                d_node = d_node->prev, run_count++) {
+            if (ctx->traffic_log) {
+                vrmr_fatal_if_null(d_node->data);
+                struct log_record *log_record = d_node->data;
+
+                if (log_record->filtered == 0) {
+                    delta++;
+                    ctx->first_draw = ctx->buffer_size - run_count - 1;
+                } else {
+                    filtered_lines++;
+                }
+            } else {
+                vrmr_fatal_if_null(d_node->data);
+                struct plain_log_record *plainlog_record = d_node->data;
+
+                if (plainlog_record->filtered == 0) {
+                    delta++;
+                    ctx->first_draw = ctx->buffer_size - run_count - 1;
+                } else {
+                    filtered_lines++;
+                }
+            }
+
+            if (delta == (int)(ctx->max_onscreen + ctx->offset))
+                break;
+        }
+        ctx->start_print = ctx->first_draw;
+        if (delta < ctx->max_onscreen)
+            ctx->offset = 0;
+
+        if (vrmr_debug_level >= HIGH)
+            status_print(status_win,
+                    "filter :st: %d, max: %d, buf: %u, del: %d, fil: %d, "
+                    "run: %d, fir: %d, offset: %u",
+                    (int)ctx->start_print, ctx->max_onscreen,
+                    ctx->buffer_size, delta, filtered_lines, (int)run_count,
+                    (int)ctx->first_draw, ctx->offset);
+    }
+
+    if (vrmr_debug_level >= LOW)
+        status_print(status_win,
+                "buf_size: %u, max_onscr: %d, start: %d, o: %u, p: %d, q: "
+                "%d, s: %d",
+                ctx->buffer_size, ctx->max_onscreen, (int)ctx->start_print,
+                ctx->offset, ctx->control.print, ctx->control.queue,
+                ctx->control.sleep);
+}
+
+static void logview_layout(struct ui_view *view, struct ui_app *app,
+        struct ui_rect area)
+{
+    struct logview_ctx *ctx = view->ctx;
+    int max_height = area.h;
+    int max_width = area.w;
+
+    (void)app;
+    if (max_height < 1 || max_width < 1)
+        getmaxyx(stdscr, max_height, max_width);
+
+    logview_destroy_widgets(ctx);
+
+    ctx->max_height = max_height;
+    ctx->max_width = max_width;
+    ctx->max_logrule_length = (size_t)(max_width - 2);
+    ctx->max_onscreen = max_height - 8;
+    if (ctx->max_buffer_size < (unsigned int)ctx->max_onscreen)
+        ctx->max_buffer_size = (unsigned int)ctx->max_onscreen;
+
+    /* create the info bar window, start hidden */
+    ctx->filter_ib_win = newwin(1, 32, 3, 2);
+    vrmr_fatal_if_null(ctx->filter_ib_win);
+    wbkgd(ctx->filter_ib_win, vccnf.color_win);
+    ctx->info_bar_panels[0] = new_panel(ctx->filter_ib_win);
+    vrmr_fatal_if_null(ctx->info_bar_panels[0]);
+    (void)hide_panel(ctx->info_bar_panels[0]);
+
+    /* create the info bar window, start hidden */
+    ctx->search_ib_win = newwin(1, 32, 3, max_width - 32 - 2);
+    vrmr_fatal_if_null(ctx->search_ib_win);
+    wbkgd(ctx->search_ib_win, vccnf.color_win);
+    ctx->info_bar_panels[1] = new_panel(ctx->search_ib_win);
+    vrmr_fatal_if_null(ctx->info_bar_panels[1]);
+    (void)hide_panel(ctx->info_bar_panels[1]);
+
+    /* create the log window */
+    ctx->log_win = newwin(max_height - 8, max_width - 2, 4, 1);
+    vrmr_fatal_if_null(ctx->log_win);
+    wbkgd(ctx->log_win, vccnf.color_bgd);
+    ctx->log_panel = new_panel(ctx->log_win);
+    vrmr_fatal_if_null(ctx->log_panel);
+    keypad(ctx->log_win, TRUE);
+
+    if (ctx->show_banner)
+        wprintw(ctx->log_win, gettext("Logview starting.\n"));
+
+    ctx->filter_bar_visible = false;
+    ctx->filter_bar_text[0] = '\0';
+    ctx->search_bar_visible = false;
+    ctx->search_bar_text[0] = '\0';
+
+    /* A rebuilt window lost its contents; force a render of the current list
+     * while keeping the initial banner on an empty, never-drawn log. */
+    if (!ctx->show_banner)
+        ctx->control.print = true;
+}
+
+static void logview_draw(struct ui_view *view, struct ui_app *app)
+{
+    struct logview_ctx *ctx = view->ctx;
+    struct vrmr_list_node *d_node = NULL;
+    unsigned int i = 0;
+    int drawn_lines = 0;
+
+    (void)app;
+    if (ctx == NULL)
+        return;
+
+    logview_sync_bars(ctx);
+
+    if (!ctx->control.print)
+        return;
+
+    logview_compute(ctx);
+
+    if (ctx->control.search_mode) {
+        if (!ctx->control.pause)
+            status_print(status_win,
+                    gettext("Search in progress: %u matches so far. SPACE "
+                            "to pause, 'S' to stop."),
+                    ctx->control.search_results);
+        else
+            status_print(status_win,
+                    gettext("Search PAUSED: %u matches so far. SPACE to "
+                            "continue, 'S' to stop."),
+                    ctx->control.search_results);
+    }
+
+    werase(ctx->log_win);
+    ctx->show_banner = false;
+
+    for (i = 0, d_node = ctx->buffer_ptr->top, drawn_lines = 0; d_node;
+            d_node = d_node->next, i++) {
+        if (i >= ctx->start_print && drawn_lines < ctx->max_onscreen) {
+            size_t cur_logrule_length = 0;
+
+            if (ctx->traffic_log) {
+                vrmr_fatal_if_null(d_node->data);
+                struct log_record *log_record = d_node->data;
+
+                if (!ctx->control.use_filter ||
+                        (ctx->control.use_filter && !log_record->filtered)) {
+                    drawn_lines++;
+                    print_logrule(ctx->log_win, log_record,
+                            ctx->max_logrule_length, cur_logrule_length,
+                            ctx->hide_date, ctx->hide_action,
+                            ctx->hide_service, ctx->hide_from, ctx->hide_to,
+                            ctx->hide_prefix, ctx->hide_details);
+                }
+            } else {
+                vrmr_fatal_if_null(d_node->data);
+                struct plain_log_record *plainlog_record = d_node->data;
+
+                if (!ctx->control.use_filter ||
+                        (ctx->control.use_filter &&
+                                !plainlog_record->filtered)) {
+                    drawn_lines++;
+                    print_plainlogrule(ctx->log_win,
+                            plainlog_record->line, ctx->max_logrule_length,
+                            cur_logrule_length);
+                }
+            }
+        } else if (drawn_lines >= ctx->max_onscreen) {
+            break;
+        }
+    }
+
+    ctx->control.print = false;
+    ctx->control.queue = 0;
+    ctx->control.sleep = false;
+}
+
+static int logview_tick(struct ui_view *view, struct ui_app *app)
+{
+    struct logview_ctx *ctx = view->ctx;
+    unsigned int read_this_tick = 0;
+    bool changed = false;
+
+    if (ctx == NULL)
+        return 0;
+    if (ctx->fatal_error) {
+        view->done = true;
+        return 0;
+    }
+
+    if (ctx->control.pause) {
+        /* The 100ms event timeout replaces the old pause sleep. */
+        ctx->control.sleep = false;
+    } else {
+        for (;;) {
+            int r = read_log_line(ctx->fp, ctx->traffic_log, &ctx->vfilter,
+                    &ctx->control, ctx->buffer_ptr, ctx->max_buffer_size);
+
+            if (r == 0) {
+                /* detect log rotation or truncation while tailing */
+                if (!ctx->control.search_mode && ctx->fp != NULL &&
+                        ctx->fp == ctx->traffic_fp && ctx->logfile != NULL) {
+                    struct stat path_stat;
+                    struct stat fd_stat;
+
+                    if (stat(ctx->logfile, &path_stat) == 0 &&
+                            fstat(fileno(ctx->fp), &fd_stat) == 0) {
+                        bool rotated = (path_stat.st_dev != fd_stat.st_dev ||
+                                path_stat.st_ino != fd_stat.st_ino);
+                        off_t pos = ftello(ctx->fp);
+                        bool truncated = (!rotated && pos >= 0 &&
+                                path_stat.st_size < pos);
+
+                        if (rotated) {
+                            (void)fclose(ctx->traffic_fp);
+                            ctx->traffic_fp = fopen(ctx->logfile, "r");
+                            if (ctx->traffic_fp != NULL) {
+                                ctx->fp = ctx->traffic_fp;
+                                status_print(status_win,
+                                        gettext(
+                                                "Logfile rotated, "
+                                                "reopened."));
+                                changed = true;
+                            } else {
+                                ctx->fp = NULL;
+                                status_print(status_win,
+                                        gettext("Reopening rotated logfile "
+                                                "failed."));
+                                view->done = true;
+                                return 0;
+                            }
+                        } else if (truncated) {
+                            if (fseeko(ctx->fp, 0, SEEK_SET) == 0) {
+                                clearerr(ctx->fp);
+                                status_print(status_win,
+                                        gettext("Logfile was truncated, "
+                                                "re-reading."));
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+                ctx->control.sleep = true;
+                if (ctx->control.queue > 0)
+                    ctx->control.print = true;
+                break;
+            }
+
+            read_this_tick++;
+            if (ctx->control.search_mode &&
+                    ctx->control.queue > (ctx->max_onscreen / 3)) {
+                ctx->control.print = true;
+                break;
+            }
+            if (read_this_tick >= ctx->max_buffer_size) {
+                ctx->control.print = true;
+                break;
+            }
+        }
+    }
+
+    if (ctx->control.search_mode) {
+        if (ctx->control.search_stop)
+            ctx->control.search_completed = true;
+
+        if (ctx->control.search_completed) {
+            if (ctx->search_pipe != NULL &&
+                    pclose(ctx->search_pipe) < 0)
+                vrmr_error(-1, VR_ERR,
+                        gettext("closing search pipe failed: %s."),
+                        strerror(errno));
+            ctx->search_pipe = NULL;
+            ctx->fp = ctx->traffic_fp;
+            ctx->control.search_mode = false;
+
+            if (ctx->control.search_stop) {
+                status_print(status_win,
+                        gettext("Search canceled. Press SPACE to return to "
+                                "normal logging."));
+                ctx->control.search_stop = false;
+            } else if (ctx->control.search_error) {
+                status_print(status_win,
+                        gettext("Search ERROR. Press SPACE to return to "
+                                "normal logging."));
+                ctx->control.search_error = false;
+            } else {
+                status_print(status_win,
+                        gettext("Search done: %u matches. Press SPACE to "
+                                "return to normal logging."),
+                        ctx->control.search_results);
+            }
+
+            ctx->control.pause = true;
+            free(ctx->search_ptr);
+            ctx->search_ptr = NULL;
+            ctx->control.search_results = 0;
+            (void)strlcpy(ctx->search, "none", sizeof(ctx->search));
+            changed = true;
+        }
+    }
+
+    if (ctx->control.print)
+        changed = true;
+    if (changed)
+        ui_app_mark_dirty(app);
+    return 0;
+}
+
+static int logview_key(struct ui_view *view, struct ui_app *app, int ch)
+{
+    struct logview_ctx *ctx = view->ctx;
+
+    if (ctx == NULL)
+        return 0;
+    if (ctx->fatal_error) {
+        view->done = true;
+        return 0;
+    }
+
+    switch (ch) {
+        case KEY_RESIZE:
+            ui_app_request_layout(app);
+            break;
+
+        /* scrolling */
+        case KEY_UP:
+            ctx->offset++;
+            ctx->control.print = true;
+            break;
+
+        case KEY_DOWN:
+            if (ctx->offset)
+                ctx->offset--;
+            ctx->control.print = true;
+            break;
+
+        case KEY_PPAGE:
+            ctx->offset = ctx->offset + ctx->max_onscreen - 1;
+            ctx->control.print = true;
+            break;
+
+        case KEY_NPAGE: {
+            unsigned int page = ctx->max_onscreen - 1;
+            if (page > ctx->offset)
+                ctx->offset = 0;
+            else
+                ctx->offset = ctx->offset - page;
+            ctx->control.print = true;
+            break;
+        }
+
+        case 262: /* home */
+            ctx->offset = ctx->buffer_ptr->len;
+            ctx->control.print = true;
+            break;
+
+        case 360: /* end */
+            ctx->offset = 0;
+            ctx->control.print = true;
+            break;
+
+        /* filter */
+        case 'f':
+        case 'F':
+        case 10: {
+            WINDOW *wait_win = NULL;
+            PANEL *wait_panel = NULL;
+
+            if (ch != 10) {
+                filter_input_box(&ctx->vfilter);
+            } else {
+                vrmr_filter_cleanup(&ctx->vfilter);
+            }
+
+            if (ctx->vfilter.reg_active == TRUE) {
+                status_print(status_win,
+                        gettext("Active filter: '%s' (press 'enter' to "
+                                "clear)."),
+                        ctx->vfilter.str);
+                ctx->control.use_filter = true;
+            } else if (ctx->control.use_filter &&
+                    ctx->vfilter.reg_active == FALSE) {
+                status_print(status_win, gettext("Filter removed."));
+                ctx->control.use_filter = false;
+            }
+
+            logview_sync_filter_bar(ctx);
+
+            /* create a little wait dialog */
+            wait_win = create_newwin(5, 40, (ctx->max_height - 5) / 2,
+                    (ctx->max_width - 40) / 2,
+                    gettext("One moment please..."), vccnf.color_win);
+            vrmr_fatal_if_null(wait_win);
+            wait_panel = new_panel(wait_win);
+            vrmr_fatal_if_null(wait_panel);
+            mvwprintw(wait_win, 2, 2,
+                    gettext("Applying changed filter..."));
+            update_panels();
+            doupdate();
+
+            logview_apply_filter(ctx->buffer_ptr, ctx->traffic_log,
+                    &ctx->vfilter, ctx->control.use_filter);
+            if (ctx->buffer_ptr != &ctx->LogBufferList)
+                logview_apply_filter(&ctx->LogBufferList, ctx->traffic_log,
+                        &ctx->vfilter, ctx->control.use_filter);
+
+            /* destroy the wait dialog */
+            (void)del_panel(wait_panel);
+            (void)ui_delwin(wait_win);
+            ctx->control.print = true;
+            ctx->offset = 0;
+            break;
+        }
+
+        /* clear the screen */
+        case 'c':
+            werase(ctx->log_win);
+            vrmr_fatal_if(vrmr_list_cleanup(ctx->buffer_ptr) < 0);
+            vrmr_list_setup(ctx->buffer_ptr, free);
+            ctx->control.print = true;
+            break;
+
+        /* quit */
+        case 27:
+        case 'q':
+        case 'Q':
+        case KEY_F(10):
+            if (ctx->control.search_mode) {
+                status_print(status_win,
+                        gettext("Search in progress. Press 'S' to stop "
+                                "current search."));
+                usleep(600000);
+            } else if (ctx->control.search_completed) {
+                status_print(status_win,
+                        gettext("Please first close the current search by "
+                                "pressing SPACE."));
+                usleep(600000);
+            } else {
+                view->done = true;
+            }
+            break;
+
+        /* pause the logging or searching */
+        case 'p':
+        case 32: /* spacebar */
+            if (ctx->control.pause) {
+                /* here we do the final cleanup for the search mode. */
+                if (ctx->control.search_completed) {
+                    vrmr_fatal_if(vrmr_list_cleanup(ctx->buffer_ptr) < 0);
+                    ctx->buffer_ptr = &ctx->LogBufferList;
+                    logview_apply_filter(&ctx->LogBufferList,
+                            ctx->traffic_log, &ctx->vfilter,
+                            ctx->control.use_filter);
+                    ctx->control.search_completed = false;
+                    ctx->control.print = true;
+                    ctx->control.pause = false;
+                }
+
+                if (!ctx->control.search_mode)
+                    status_print(status_win,
+                            gettext("Continue viewing the log."));
+                else
+                    status_print(status_win, gettext("Continue searching."));
+
+                ctx->control.pause = false;
+            } else {
+                ctx->control.pause = true;
+                ctx->control.sleep = true;
+
+                if (!ctx->control.search_mode)
+                    status_print(status_win,
+                            gettext("*** PAUSED *** (press 'p' to "
+                                    "continue)"));
+            }
+            break;
+
+        case '1': /* one */
+            if (ctx->traffic_log == 1) {
+                if (ctx->hide_date == 0)
+                    ctx->hide_date = 1;
+                else
+                    ctx->hide_date = 0;
+
+                status_print(status_win, "%s: %s.", STR_THE_DATE_IS_NOW,
+                        ctx->hide_date ? gettext("hidden")
+                                       : gettext("visible"));
+                ctx->control.print = true;
+            } else {
+                vrmr_warning(VR_WARN, STR_LOGGING_OPTS_NOT_AVAIL);
+            }
+            break;
+
+        case '2':
+            if (ctx->traffic_log == 1) {
+                if (ctx->hide_action == 0)
+                    ctx->hide_action = 1;
+                else
+                    ctx->hide_action = 0;
+
+                status_print(status_win, "%s: %s.", STR_THE_ACTION_IS_NOW,
+                        ctx->hide_action ? gettext("hidden")
+                                         : gettext("visible"));
+                ctx->control.print = true;
+            } else {
+                vrmr_warning(VR_WARN, STR_LOGGING_OPTS_NOT_AVAIL);
+            }
+            break;
+
+        case '3':
+            if (ctx->traffic_log == 1) {
+                if (ctx->hide_service == 0)
+                    ctx->hide_service = 1;
+                else
+                    ctx->hide_service = 0;
+
+                status_print(status_win, "%s: %s.", STR_THE_SERVICE_IS_NOW,
+                        ctx->hide_service ? gettext("hidden")
+                                          : gettext("visible"));
+                ctx->control.print = true;
+            } else {
+                vrmr_warning(VR_WARN, STR_LOGGING_OPTS_NOT_AVAIL);
+            }
+            break;
+
+        case '4':
+            if (ctx->traffic_log == 1) {
+                if (ctx->hide_from == 0)
+                    ctx->hide_from = 1;
+                else
+                    ctx->hide_from = 0;
+
+                status_print(status_win, "%s: %s.", STR_THE_SOURCE_IS_NOW,
+                        ctx->hide_from ? gettext("hidden")
+                                       : gettext("visible"));
+                ctx->control.print = true;
+            } else {
+                vrmr_warning(VR_WARN, STR_LOGGING_OPTS_NOT_AVAIL);
+            }
+            break;
+
+        case '5':
+            if (ctx->traffic_log == 1) {
+                if (ctx->hide_to == 0)
+                    ctx->hide_to = 1;
+                else
+                    ctx->hide_to = 0;
+
+                status_print(status_win, "%s: %s.",
+                        STR_THE_DESTINATION_IS_NOW,
+                        ctx->hide_to ? gettext("hidden")
+                                     : gettext("visible"));
+                ctx->control.print = 1;
+            } else {
+                vrmr_warning(VR_WARN, STR_LOGGING_OPTS_NOT_AVAIL);
+            }
+            break;
+
+        case '6':
+            if (ctx->traffic_log == 1) {
+                if (ctx->hide_prefix == 0)
+                    ctx->hide_prefix = 1;
+                else
+                    ctx->hide_prefix = 0;
+
+                status_print(status_win, "%s: %s.", STR_THE_PREFIX_IS_NOW,
+                        ctx->hide_prefix ? gettext("hidden")
+                                         : gettext("visible"));
+                ctx->control.print = true;
+            } else {
+                vrmr_warning(VR_WARN, STR_LOGGING_OPTS_NOT_AVAIL);
+            }
+            break;
+
+        case '7':
+            if (ctx->traffic_log == 1) {
+                if (ctx->hide_details == 0)
+                    ctx->hide_details = 1;
+                else
+                    ctx->hide_details = 0;
+
+                status_print(status_win, "%s: %s.", STR_THE_DETAILS_ARE_NOW,
+                        ctx->hide_details ? gettext("hidden")
+                                          : gettext("visible"));
+                ctx->control.print = true;
+            } else {
+                vrmr_warning(VR_WARN, STR_LOGGING_OPTS_NOT_AVAIL);
+            }
+            break;
+
+        /* search */
+        case 's':
+            if (ctx->control.search_mode) {
+                status_print(status_win,
+                        gettext("Already searching. Press 'S' to stop "
+                                "current search."));
+                usleep(600000);
+            } else if (ctx->control.search_completed) {
+                status_print(status_win,
+                        gettext("Please first close the current search by "
+                                "pressing SPACE."));
+                usleep(600000);
+            } else {
+                if (!ctx->search_script_checked) {
+                    if (snprintf(ctx->search_string,
+                                sizeof(ctx->search_string),
+                                "%s/vuurmuur-searchlog.sh",
+                                vccnf.scripts_location) >=
+                            (int)sizeof(ctx->search_string)) {
+                        vrmr_error(-1, VR_ERR,
+                                gettext("opening pipe failed: %s."),
+                                strerror(errno));
+                        ctx->search_script_ok = 0;
+                    } else {
+                        if (check_search_script(ctx->search_string) != 1) {
+                            ctx->search_script_ok = 0;
+                        } else {
+                            ctx->search_script_ok = 1;
+                        }
+                        ctx->search_script_checked = 1;
+                    }
+                }
+
+                if (ctx->search_script_ok) {
+                    if ((ctx->search_ptr = input_box(32,
+                                 gettext("Search"),
+                                 gettext("What do you want to search "
+                                         "for?")))) {
+                        sanitize_search_str(
+                                ctx->search_ptr, strlen(ctx->search_ptr));
+
+                        vrmr_list_setup(&ctx->SearchBufferList, free);
+                        ctx->buffer_ptr = &ctx->SearchBufferList;
+                        ctx->traffic_fp = ctx->fp;
+
+                        if (snprintf(ctx->search_string,
+                                    sizeof(ctx->search_string),
+                                    "/bin/bash %s/vuurmuur-searchlog.sh %s "
+                                    "%s/ '%s' 2>/dev/null",
+                                    vccnf.scripts_location, ctx->logname,
+                                    ctx->vctx->conf
+                                            .vuurmuur_logdir_location,
+                                    ctx->search_ptr) >=
+                                (int)sizeof(ctx->search_string)) {
+                            vrmr_error(-1, VR_ERR,
+                                    gettext("opening pipe failed: %s."),
+                                    strerror(errno));
+                            ctx->fatal_error = true;
+                            view->done = true;
+                            return 0;
+                        }
+                        vrmr_debug(NONE, "search_string: '%s'.",
+                                ctx->search_string);
+
+                        if (!(ctx->search_pipe =
+                                        popen(ctx->search_string, "r"))) {
+                            vrmr_error(-1, VR_ERR,
+                                    gettext("opening pipe failed: %s."),
+                                    strerror(errno));
+                            ctx->fatal_error = true;
+                            view->done = true;
+                            return 0;
+                        }
+
+                        ctx->fp = ctx->search_pipe;
+                        ctx->control.search_mode = true;
+
+                        status_print(status_win,
+                                gettext("Search started. Press 'S' to stop "
+                                        "searching."));
+                        ctx->control.print = 1;
+
+                        (void)strlcpy(ctx->search, ctx->search_ptr,
+                                sizeof(ctx->search));
+                    }
+                } else {
+                    vrmr_error(-1, VR_ERR,
+                            gettext("search script was not ok, search is "
+                                    "disabled."));
+                }
+            }
+            break;
+
+        /* emergency search stop */
+        case 'S':
+            if (ctx->control.search_mode)
+                ctx->control.search_stop = true;
+            else
+                status_print(
+                        status_win, gettext("No search in progress."));
+            break;
+
+        /* blocklist add */
+        case 'b':
+        case 'B':
+            if (zones_blocklist_reload(
+                        ctx->vctx, ctx->blocklist, ctx->zones) == 0)
+                (void)zones_blocklist_add_one(
+                        ctx->vctx, ctx->blocklist, ctx->zones);
+            break;
+
+        case 'm':
+        case 'M':
+            if (ctx->traffic_log != 1) {
+                vrmr_warning(VR_WARN, STR_LOGGING_OPTS_NOT_AVAIL);
+                break;
+            }
+            statevent(ctx->vctx, ctx->cnf, STATEVENTTYPE_LOG,
+                    ctx->buffer_ptr,
+                    /* no ct */ NULL,
+                    /* no connreq*/ NULL, ctx->zones, ctx->blocklist,
+                    ctx->interfaces, ctx->services);
+            break;
+
+        case KEY_F(12):
+        case 'h':
+        case 'H':
+        case '?':
+            print_help(":[VUURMUUR:LOGVIEW]:");
+            break;
+    } /* end switch(ch) */
+    return 0;
+}
+
+static const struct ui_topbar *logview_topbar(struct ui_view *view)
+{
+    struct logview_ctx *ctx = view->ctx;
+
+    ctx->topbar.title = gettext("Logview");
+    if (ctx->traffic_log == 1) {
+        ctx->topbar.keys = ctx->key_choices;
+        ctx->topbar.cmds = ctx->cmd_choices;
+        ctx->topbar.n = 8;
+    } else {
+        ctx->topbar.keys = ctx->nt_key_choices;
+        ctx->topbar.cmds = ctx->nt_cmd_choices;
+        ctx->topbar.n = 6;
+    }
+    return &ctx->topbar;
+}
+
+static WINDOW *logview_focus_win(struct ui_view *view)
+{
+    struct logview_ctx *ctx = view->ctx;
+
+    return ctx->log_win;
+}
+
+static void logview_destroy(struct ui_view *view)
+{
+    struct logview_ctx *ctx = view->ctx;
+
+    if (ctx != NULL)
+        logview_cleanup(ctx);
+}
+
+static const struct ui_view_ops logview_ops = {
+    .name = "logview",
+    .layout = logview_layout,
+    .draw = logview_draw,
+    .key = logview_key,
+    .tick = logview_tick,
+    .topbar = logview_topbar,
+    .focus_win = logview_focus_win,
+    .destroy = logview_destroy,
+};
+
 int logview_section(struct vrmr_ctx *vctx, struct vrmr_config *cnf,
         struct vrmr_zones *zones, struct vrmr_blocklist *blocklist,
         struct vrmr_interfaces *interfaces, struct vrmr_services *services,
         /*@null@*/ char *logname)
 {
-    WINDOW *log_win = NULL, *wait_win = NULL, *filter_ib_win = NULL,
-           *search_ib_win = NULL;
-
-    PANEL *my_panels[1], *wait_panels[1], *info_bar_panels[2];
-
-    struct vrmr_list LogBufferList, SearchBufferList, *buffer_ptr = NULL;
-    unsigned int max_buffer_size = vccnf.logview_bufsize; // default
-
-    unsigned int i = 0;
-    int quit = 0, ch = 0;
-
-    FILE *fp = NULL, *traffic_fp = NULL, *search_pipe = NULL;
-
-    char *line = NULL,
-
-         *logfile = NULL,
-
-         /* infobar stuff */
-            search[32] = "none";
-
-    struct vrmr_list_node *d_node = NULL;
-
-    int max_onscreen = 0;
-    unsigned int offset = 0, buffer_size = 0, start_print = 0, page = 0;
-    int max_height = 0, max_width = 0;
-
-    char hide_date = 0, hide_action = 0, hide_service = 0, hide_from = 0,
-         hide_to = 0, hide_prefix = 0, hide_details = 0;
-
-    struct logview_control control = {
-            0, 0, 0, 0, false, false, false, false, false, 0};
-
-    size_t max_logrule_length = 0, cur_logrule_length = 0;
-
-    struct vrmr_filter vfilter;
-
-    int first_logline_done = 0, first_line_partial = 0, filtered_lines = 0;
-
-    unsigned int run_count = 0;
-    int delta = 0;
-    unsigned int first_draw = 0;
-    int drawn_lines = 0;
-
-    off_t logfile_size = 0;
-    off_t logfile_fseek_offset = 0;
-
-    char *search_ptr = NULL, search_string[PATH_MAX] = "";
-
-    char search_script_checked = 0, search_script_ok = 0;
-
-    /* is the current log the trafficlog? */
-    char traffic_log = FALSE;
-
-    /* top menu */
-    const char *key_choices[] = {"F12", "m", "s", "f", "p", "c", "1-7", "F10"};
-    int key_choices_n = 8;
-    const char *cmd_choices[] = {gettext("help"), gettext("manage"),
-            gettext("search"), gettext("filter"), gettext("pause"),
-            gettext("clear"), gettext("hide"), gettext("back")};
-    int cmd_choices_n = 8;
-
-    /* nt = no trafficlog: hide "1-7 hide" and manage options for
-     * non-trafficlogs */
-    const char *nt_key_choices[] = {"F12", "s", "f", "p", "c", "F10"};
-    int nt_key_choices_n = 6;
-    const char *nt_cmd_choices[] = {gettext("help"), gettext("search"),
-            gettext("filter"), gettext("pause"), gettext("clear"),
-            gettext("back")};
-    int nt_cmd_choices_n = 6;
-
-    /* stat buffer, for checking the file size of the traffic-log */
+    struct logview_ctx ctx;
+    struct ui_app *app = ui_app_current();
+    struct ui_view *view = NULL;
+    WINDOW *wait_win = NULL;
+    PANEL *wait_panel = NULL;
     struct stat stat_buf;
+    bool left_legacy = false;
 
     /* safety */
     vrmr_fatal_if_null(zones);
     vrmr_fatal_if_null(blocklist);
 
+    if (app == NULL || !app->initialized)
+        return (-1);
+
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.vctx = vctx;
+    ctx.cnf = cnf;
+    ctx.zones = zones;
+    ctx.blocklist = blocklist;
+    ctx.interfaces = interfaces;
+    ctx.services = services;
+    ctx.max_buffer_size = vccnf.logview_bufsize;
+    (void)strlcpy(ctx.search, "none", sizeof(ctx.search));
+    logview_init_choices(&ctx);
+
     /* init filter */
-    vrmr_filter_setup(&vfilter);
+    vrmr_filter_setup(&ctx.vfilter);
 
     /* if no logfile is supplied, we assume trafficlog */
     if (!logname) {
-        traffic_log = 1;
-        logfile = vctx->conf.trafficlog_location;
+        ctx.traffic_log = 1;
+        ctx.logfile = vctx->conf.trafficlog_location;
         logname = "traffic.log";
     } else {
         if (strcmp(logname, "error.log") == 0) {
-            logfile = vctx->conf.errorlog_location;
+            ctx.logfile = vctx->conf.errorlog_location;
         } else if (strcmp(logname, "vuurmuur.log") == 0) {
-            logfile = vctx->conf.vuurmuurlog_location;
+            ctx.logfile = vctx->conf.vuurmuurlog_location;
         } else if (strcmp(logname, "audit.log") == 0) {
-            logfile = vctx->conf.auditlog_location;
+            ctx.logfile = vctx->conf.auditlog_location;
         } else if (strcmp(logname, "debug.log") == 0) {
-            logfile = vctx->conf.debuglog_location;
+            ctx.logfile = vctx->conf.debuglog_location;
         } else if (strcmp(logname, "traffic.log") == 0) {
-            traffic_log = 1;
-            logfile = vctx->conf.trafficlog_location;
+            ctx.traffic_log = 1;
+            ctx.logfile = vctx->conf.trafficlog_location;
         } else if (strcmp(logname, "connections.log") == 0) {
-            traffic_log = 1;
-            logfile = vctx->conf.connlog_location;
+            ctx.traffic_log = 1;
+            ctx.logfile = vctx->conf.connlog_location;
         } else if (strcmp(logname, "connnew.log") == 0) {
-            traffic_log = 1;
-            logfile = vctx->conf.connnewlog_location;
+            ctx.traffic_log = 1;
+            ctx.logfile = vctx->conf.connnewlog_location;
         } else {
             vrmr_fatal("unknown logfile '%s'", logname);
         }
     }
+    ctx.logname = logname;
 
     /* setup the buffer */
-    vrmr_list_setup(&LogBufferList, free);
-    /* point the buffer pointer to the LogBufferList */
-    buffer_ptr = &LogBufferList;
+    vrmr_list_setup(&ctx.LogBufferList, free);
+    vrmr_list_setup(&ctx.SearchBufferList, free);
+    ctx.buffer_ptr = &ctx.LogBufferList;
 
     /* begin with the selected log file */
-    traffic_fp = fopen(logfile, "r");
-    if (traffic_fp == NULL) {
-        vrmr_error(-1, VR_ERR, gettext("opening logfile '%s' failed: %s."),
-                logfile, strerror(errno));
-        vrmr_list_cleanup(buffer_ptr);
+    ctx.traffic_fp = fopen(ctx.logfile, "r");
+    if (ctx.traffic_fp == NULL) {
+        vrmr_error(-1, VR_ERR,
+                gettext("opening logfile '%s' failed: %s."), ctx.logfile,
+                strerror(errno));
+        logview_cleanup(&ctx);
         return (-1);
     }
-    /* point it to the fp */
-    fp = traffic_fp;
+    ctx.fp = ctx.traffic_fp;
 
-    vrmr_debug(LOW, "opening '%s' successful.", vctx->conf.trafficlog_location);
+    vrmr_debug(LOW, "opening '%s' successful.",
+            vctx->conf.trafficlog_location);
 
     /* set up the logwin */
-    getmaxyx(stdscr, max_height, max_width);
-    max_logrule_length = (size_t)(max_width - 2);
-    max_onscreen = max_height - 8;
+    getmaxyx(stdscr, ctx.max_height, ctx.max_width);
+    ctx.max_logrule_length = (size_t)(ctx.max_width - 2);
+    ctx.max_onscreen = ctx.max_height - 8;
     /* check if the buffersize is sane */
-    if (max_buffer_size < (unsigned int)max_onscreen)
-        max_buffer_size = (unsigned int)max_onscreen;
+    if (ctx.max_buffer_size < (unsigned int)ctx.max_onscreen)
+        ctx.max_buffer_size = (unsigned int)ctx.max_onscreen;
 
     /*  get the size of the logfile and check if were asking to much of
         fseek. If so, ask less. */
-    if (stat(logfile, &stat_buf) == -1) {
-        vrmr_error(-1, VR_ERR, gettext("could not examine the logfile: %s."),
+    if (stat(ctx.logfile, &stat_buf) == -1) {
+        vrmr_error(-1, VR_ERR,
+                gettext("could not examine the logfile: %s."),
                 strerror(errno));
-        vrmr_list_cleanup(buffer_ptr);
-        fclose(fp);
+        (void)fclose(ctx.traffic_fp);
+        ctx.traffic_fp = NULL;
+        ctx.fp = NULL;
+        logview_cleanup(&ctx);
         return (-1);
     }
 
-    logfile_size = stat_buf.st_size;
-    logfile_fseek_offset = -((off_t)max_buffer_size * READLINE_LEN);
-    if (logfile_fseek_offset < -logfile_size)
-        logfile_fseek_offset = -logfile_size;
+    ctx.logfile_size = stat_buf.st_size;
+    ctx.logfile_fseek_offset =
+            -((off_t)ctx.max_buffer_size * READLINE_LEN);
+    if (ctx.logfile_fseek_offset < -ctx.logfile_size)
+        ctx.logfile_fseek_offset = -ctx.logfile_size;
 
-    /* listen at the logfile_fseek_offset point in the file, so we start with a
-     * populated buffer */
-    if (fseek(fp, logfile_fseek_offset, SEEK_END) < 0) {
-        vrmr_error(-1, VR_ERR, gettext("fseek failed: %s."), strerror(errno));
-        vrmr_list_cleanup(buffer_ptr);
-        fclose(fp);
+    /* listen at the logfile_fseek_offset point in the file, so we start with
+     * a populated buffer */
+    if (fseek(ctx.fp, ctx.logfile_fseek_offset, SEEK_END) < 0) {
+        vrmr_error(-1, VR_ERR, gettext("fseek failed: %s."),
+                strerror(errno));
+        (void)fclose(ctx.traffic_fp);
+        ctx.traffic_fp = NULL;
+        ctx.fp = NULL;
+        logview_cleanup(&ctx);
         return (-1);
     }
-    first_line_partial = (ftell(fp) > 0);
+    ctx.first_line_partial = (ftell(ctx.fp) > 0);
 
     status_print(status_win,
             gettext("Loading loglines into memory (trying to load %u "
                     "lines)..."),
-            max_buffer_size);
+            ctx.max_buffer_size);
 
     /* create a little wait dialog */
-    wait_win = create_newwin(5, 40, (max_height - 5) / 2, (max_width - 40) / 2,
-            gettext("One moment please..."), vccnf.color_win);
+    wait_win = create_newwin(5, 40, (ctx.max_height - 5) / 2,
+            (ctx.max_width - 40) / 2, gettext("One moment please..."),
+            vccnf.color_win);
     vrmr_fatal_if_null(wait_win);
-    wait_panels[0] = new_panel(wait_win);
+    wait_panel = new_panel(wait_win);
+    vrmr_fatal_if_null(wait_panel);
 
     /* print the topmenu options: the nt_ functions are for non-trafficlog use
      */
-    if (traffic_log == 1) {
-        draw_top_menu(top_win, gettext("Logview"), key_choices_n, key_choices,
-                cmd_choices_n, cmd_choices);
+    if (ctx.traffic_log == 1) {
+        draw_top_menu(top_win, gettext("Logview"), 8, ctx.key_choices, 8,
+                ctx.cmd_choices);
     } else {
-        draw_top_menu(top_win, gettext("Logview"), nt_key_choices_n,
-                nt_key_choices, nt_cmd_choices_n, nt_cmd_choices);
+        draw_top_menu(top_win, gettext("Logview"), 6, ctx.nt_key_choices, 6,
+                ctx.nt_cmd_choices);
     }
     mvwprintw(wait_win, 2, 4, gettext("Loading log ..."));
     update_panels();
     doupdate();
 
-    /*
-        load the initial lines
-    */
-    while (1) {
-        /* read line from log */
-        line = malloc(READLINE_LEN);
-        vrmr_fatal_alloc("malloc", line);
+    /* load the initial lines */
+    logview_load_initial(&ctx);
 
-        if (fgets(line, READLINE_LEN, fp) == NULL) {
-            /* free the alloced line */
-            free(line);
-            clearerr(fp);
-            break;
-        }
-
-        /*  ignore the first line only when fseek landed in the middle of it */
-        if (first_line_partial && !first_logline_done) {
-            first_logline_done = 1;
-            free(line);
-            continue;
-        }
-
-        /*
-           if the line doesn't end with a newline character we rewind and try
-           again.
-         */
-        long linelen = (long)StrMemLen(line);
-        if (linelen > 0 && linelen < READLINE_LEN - 1 &&
-                line[linelen - 1] != '\n') {
-            (void)fseek(fp, -linelen, SEEK_CUR);
-            free(line);
-            /* done because we reached the end of the file which does not have a
-             * newline */
-            break;
-        }
-
-        /*
-           insert the line into the buffer list
-         */
-        if (traffic_log) {
-            /* here we can analyse the rule */
-            struct log_record *log_record = malloc(sizeof(struct log_record));
-            vrmr_fatal_alloc("malloc", log_record);
-
-            /* start not filtered (was filtered) */
-            log_record->filtered = 0;
-
-            logline2logrule(line, log_record);
-
-            /* now insert the rule */
-            vrmr_fatal_if(vrmr_list_append(buffer_ptr, log_record) == NULL);
-
-            /* if the bufferlist is full, remove the oldest item from it */
-            if (buffer_ptr->len > max_buffer_size) {
-                vrmr_fatal_if(vrmr_list_remove_top(buffer_ptr) < 0);
-            }
-
-            log_record = NULL;
-            control.queue++;
-
-        } else {
-            /* here we can analyse the rule */
-            struct plain_log_record *plainlog_record =
-                    malloc(sizeof(struct plain_log_record));
-            vrmr_fatal_alloc("malloc", plainlog_record);
-
-            /* start not filtered (was filtered) */
-            plainlog_record->filtered = 0;
-
-            logline2plainlogrule(line, plainlog_record);
-
-            /* now insert the rule */
-            vrmr_fatal_if(
-                    vrmr_list_append(buffer_ptr, plainlog_record) == NULL);
-
-            /* if the bufferlist is full, remove the oldest item from it */
-            if (buffer_ptr->len > max_buffer_size) {
-                vrmr_fatal_if(vrmr_list_remove_top(buffer_ptr) < 0);
-            }
-
-            plainlog_record = NULL;
-            control.queue++;
-        }
-
-        /* free the line string, we don't need it anymore */
-        free(line);
-    }
     status_print(status_win,
             gettext("Loading loglines into memory... loaded %d lines."),
-            buffer_ptr->len);
-
-    /*
-        destroy the wait dialog
-    */
-    del_panel(wait_panels[0]);
-    destroy_win(wait_win);
-
-    /* create the info bar window, start hidden */
-    filter_ib_win = newwin(1, 32, 3, 2); /* 32 + filter: */
-    vrmr_fatal_if_null(filter_ib_win);
-    wbkgd(filter_ib_win, vccnf.color_win);
-    info_bar_panels[0] = new_panel(filter_ib_win);
-    hide_panel(info_bar_panels[0]);
-
-    /* create the info bar window, start hidden */
-    search_ib_win = newwin(1, 32, 3, max_width - 32 - 2); /* 32 + filter: */
-    vrmr_fatal_if_null(search_ib_win);
-    wbkgd(search_ib_win, vccnf.color_win);
-    info_bar_panels[1] = new_panel(search_ib_win);
-    hide_panel(info_bar_panels[1]);
-
-    /* create the log window */
-    log_win = newwin(max_height - 8, max_width - 2, 4, 1);
-    vrmr_fatal_if_null(log_win);
-    wbkgd(log_win, vccnf.color_bgd);
-    my_panels[0] = new_panel(log_win);
-
-    /* print initial banner */
-    wprintw(log_win, gettext("Logview starting.\n"));
-
-    /* make sure wgetch doesn't block */
-    nodelay(log_win, TRUE);
-    keypad(log_win, TRUE);
-    update_panels();
-    doupdate();
-
-    /* the main loop: we try to read a line, then handle user input */
-    while (quit == 0) {
-        int r = 0;
-        if (!control.pause)
-            r = read_log_line(fp, traffic_log, &vfilter, &control, buffer_ptr,
-                    max_buffer_size);
-        if (r == 0) {
-            /* detect log rotation or truncation while tailing */
-            if (!control.search_mode && fp != NULL && fp == traffic_fp &&
-                    logfile != NULL) {
-                struct stat path_stat;
-                struct stat fd_stat;
-
-                if (stat(logfile, &path_stat) == 0 &&
-                        fstat(fileno(fp), &fd_stat) == 0) {
-                    bool rotated = (path_stat.st_dev != fd_stat.st_dev ||
-                            path_stat.st_ino != fd_stat.st_ino);
-                    off_t pos = ftello(fp);
-                    bool truncated = (!rotated && pos >= 0 &&
-                            path_stat.st_size < pos);
-
-                    if (rotated) {
-                        (void)fclose(traffic_fp);
-                        traffic_fp = fopen(logfile, "r");
-                        if (traffic_fp != NULL) {
-                            fp = traffic_fp;
-                            status_print(status_win,
-                                    gettext("Logfile rotated, reopened."));
-                        } else {
-                            fp = NULL;
-                            status_print(status_win,
-                                    gettext("Reopening rotated logfile "
-                                            "failed."));
-                            break;
-                        }
-                    } else if (truncated) {
-                        if (fseeko(fp, 0, SEEK_SET) == 0) {
-                            clearerr(fp);
-                            status_print(status_win,
-                                    gettext("Logfile was truncated, "
-                                            "re-reading."));
-                        }
-                    }
-                }
-            }
-            /* so we sleep, */
-            control.sleep = true;
-            /* unless we still have a queue! */
-            if (control.queue > 0)
-                control.print = true;
-        }
-        /* handle the search mode */
-        if (control.search_mode) {
-            /* emergengy search stop */
-            if (control.search_stop) {
-                control.search_completed = true;
-            }
-
-            /*  if the search is completed we have to do two things:
-                1. cleanup search stuff so we can return to normal logging
-                2. inform the user
-
-                One thing is not done here: we don't clean the buffer and
-                we dont restore the bufferpointer to the LogBufferList
-                This is done only after the user disables the pause mode.
-
-                The reason for this is that we want to be able to scroll
-                through the search results.
-            */
-            if (control.search_completed) {
-                /* close the pipe */
-                if (search_pipe != NULL && pclose(search_pipe) < 0) {
-                    vrmr_error(-1, VR_ERR,
-                            gettext("closing search pipe failed: %s."),
-                            strerror(errno));
-                }
-                search_pipe = NULL;
-
-                /* restore file pointer */
-                fp = traffic_fp;
-
-                /* disable search_mode */
-                control.search_mode = false;
-
-                /* print the result */
-                if (control.search_stop) {
-                    status_print(status_win,
-                            gettext("Search canceled. Press SPACE to return to "
-                                    "normal logging."));
-                    control.search_stop = false;
-                } else if (control.search_error) {
-                    status_print(
-                            status_win, gettext("Search ERROR. Press SPACE to "
-                                                "return to normal logging."));
-                    control.search_error = false;
-                } else {
-                    status_print(status_win,
-                            gettext("Search done: %u matches. Press SPACE to "
-                                    "return to normal logging."),
-                            control.search_results);
-                }
-
-                /* pause to leave the results on screen */
-                control.pause = true;
-
-                /* finally free the search ptr */
-                free(search_ptr);
-                search_ptr = NULL;
-
-                /* reset counter */
-                control.search_results = 0;
-
-                /* clear for the infobar */
-                (void)strlcpy(search, "none", sizeof(search));
-
-                /* hide the search panel */
-                draw_search(info_bar_panels[1], search_ib_win, search);
-            }
-        }
-
-        /* get the users input */
-        ch = wgetch(log_win);
-        switch (ch) {
-            /* scrolling */
-            case KEY_UP:
-                offset++;
-                control.print = true;
-                break;
-
-            case KEY_DOWN:
-                if (offset)
-                    offset--;
-                control.print = true;
-                break;
-
-            case KEY_PPAGE:
-                offset = offset + max_onscreen - 1;
-                control.print = true;
-                break;
-
-            case KEY_NPAGE:
-                page = max_onscreen - 1;
-                if (page > offset)
-                    offset = 0;
-                else
-                    offset = offset - page;
-                control.print = true;
-                break;
-
-            case 262: /* home */
-                offset = buffer_ptr->len;
-                control.print = true;
-                break;
-
-            case 360: /* end */
-                offset = 0;
-                control.print = true;
-                break;
-
-            /* filter */
-            case 'f':
-            case 'F':
-            case 10:
-
-                if (ch != 10) {
-                    filter_input_box(&vfilter);
-                } else {
-                    vrmr_filter_cleanup(&vfilter);
-                }
-
-                if (vfilter.reg_active == TRUE) {
-                    status_print(status_win,
-                            gettext("Active filter: '%s' (press 'enter' to "
-                                    "clear)."),
-                            vfilter.str);
-                    control.use_filter = true;
-                } else if (control.use_filter && vfilter.reg_active == FALSE) {
-                    status_print(status_win, gettext("Filter removed."));
-                    control.use_filter = false;
-                }
-
-                if (control.use_filter) {
-                    /* draw (or hide) the filter panel */
-                    draw_filter(info_bar_panels[0], filter_ib_win, vfilter.str);
-                } else {
-                    /* draw (or hide) the filter panel */
-                    draw_filter(info_bar_panels[0], filter_ib_win, "none");
-                }
-
-                /* create a little wait dialog */
-                wait_win = create_newwin(5, 40, (max_height - 5) / 2,
-                        (max_width - 40) / 2, gettext("One moment please..."),
-                        vccnf.color_win);
-                vrmr_fatal_if_null(wait_win);
-                wait_panels[0] = new_panel(wait_win);
-                mvwprintw(
-                        wait_win, 2, 2, gettext("Applying changed filter..."));
-                update_panels();
-                doupdate();
-
-                logview_apply_filter(buffer_ptr, traffic_log, &vfilter,
-                        control.use_filter);
-                if (buffer_ptr != &LogBufferList)
-                    logview_apply_filter(&LogBufferList, traffic_log, &vfilter,
-                            control.use_filter);
-
-                /* destroy the wait dialog */
-                del_panel(wait_panels[0]);
-                destroy_win(wait_win);
-                control.print = true;
-                offset = 0;
-                break;
-
-            /* clear the screen */
-            case 'c':
-
-                werase(log_win);
-                vrmr_fatal_if(vrmr_list_cleanup(buffer_ptr) < 0);
-                vrmr_list_setup(buffer_ptr, free);
-                control.print = true;
-                break;
-
-            /* quit */
-            case 27:
-            case 'q':
-            case 'Q':
-            case KEY_F(10):
-
-                if (control.search_mode) {
-                    status_print(
-                            status_win, gettext("Search in progress. Press 'S' "
-                                                "to stop current search."));
-                    usleep(600000);
-                } else if (control.search_completed) {
-                    status_print(status_win,
-                            gettext("Please first close the current search by "
-                                    "pressing SPACE."));
-                    usleep(600000);
-                } else {
-                    quit = 1;
-                }
-                break;
-
-            /* pause the logging or searching */
-            case 'p':
-            case 32: /* spacebar */
-
-                if (control.pause) {
-                    /* here we do the final cleanup for the search mode. */
-                    if (control.search_completed) {
-                        /* cleanup the buffer */
-                        vrmr_fatal_if(vrmr_list_cleanup(buffer_ptr) < 0);
-
-                        /* restore buffer pointer */
-                        buffer_ptr = &LogBufferList;
-                        logview_apply_filter(&LogBufferList, traffic_log,
-                                &vfilter, control.use_filter);
-                        control.search_completed = false;
-                        control.print = true;
-                        control.pause = false;
-                    }
-
-                    if (!control.search_mode)
-                        status_print(status_win,
-                                gettext("Continue viewing the log."));
-                    else
-                        status_print(
-                                status_win, gettext("Continue searching."));
-
-                    control.pause = false;
-                } else {
-                    control.pause = true;
-                    control.sleep = true;
-
-                    /* search_mode has it's own way of letting the user know
-                       that a search is paused. */
-                    if (!control.search_mode)
-                        status_print(
-                                status_win, gettext("*** PAUSED *** (press 'p' "
-                                                    "to continue)"));
-                }
-                break;
-
-            case '1': /* one */
-                if (traffic_log == 1) {
-                    if (hide_date == 0)
-                        hide_date = 1;
-                    else
-                        hide_date = 0;
-
-                    status_print(status_win, "%s: %s.", STR_THE_DATE_IS_NOW,
-                            hide_date ? gettext("hidden") : gettext("visible"));
-                    control.print = true;
-                } else {
-                    vrmr_warning(VR_WARN, STR_LOGGING_OPTS_NOT_AVAIL);
-                }
-                break;
-
-            case '2':
-                if (traffic_log == 1) {
-                    if (hide_action == 0)
-                        hide_action = 1;
-                    else
-                        hide_action = 0;
-
-                    status_print(status_win, "%s: %s.", STR_THE_ACTION_IS_NOW,
-                            hide_action ? gettext("hidden")
-                                        : gettext("visible"));
-                    control.print = true;
-                } else {
-                    vrmr_warning(VR_WARN, STR_LOGGING_OPTS_NOT_AVAIL);
-                }
-                break;
-
-            case '3':
-                if (traffic_log == 1) {
-                    if (hide_service == 0)
-                        hide_service = 1;
-                    else
-                        hide_service = 0;
-
-                    status_print(status_win, "%s: %s.", STR_THE_SERVICE_IS_NOW,
-                            hide_service ? gettext("hidden")
-                                         : gettext("visible"));
-                    control.print = true;
-                } else {
-                    vrmr_warning(VR_WARN, STR_LOGGING_OPTS_NOT_AVAIL);
-                }
-                break;
-
-            case '4':
-                if (traffic_log == 1) {
-                    if (hide_from == 0)
-                        hide_from = 1;
-                    else
-                        hide_from = 0;
-
-                    status_print(status_win, "%s: %s.", STR_THE_SOURCE_IS_NOW,
-                            hide_from ? gettext("hidden") : gettext("visible"));
-                    control.print = true;
-                } else {
-                    vrmr_warning(VR_WARN, STR_LOGGING_OPTS_NOT_AVAIL);
-                }
-                break;
-
-            case '5':
-                if (traffic_log == 1) {
-                    if (hide_to == 0)
-                        hide_to = 1;
-                    else
-                        hide_to = 0;
-
-                    status_print(status_win, "%s: %s.",
-                            STR_THE_DESTINATION_IS_NOW,
-                            hide_to ? gettext("hidden") : gettext("visible"));
-                    control.print = 1;
-                } else {
-                    vrmr_warning(VR_WARN, STR_LOGGING_OPTS_NOT_AVAIL);
-                }
-                break;
-
-            case '6':
-                if (traffic_log == 1) {
-                    if (hide_prefix == 0)
-                        hide_prefix = 1;
-                    else
-                        hide_prefix = 0;
-
-                    status_print(status_win, "%s: %s.", STR_THE_PREFIX_IS_NOW,
-                            hide_prefix ? gettext("hidden")
-                                        : gettext("visible"));
-                    control.print = true;
-                } else {
-                    vrmr_warning(VR_WARN, STR_LOGGING_OPTS_NOT_AVAIL);
-                }
-                break;
-
-            case '7':
-                if (traffic_log == 1) {
-                    if (hide_details == 0)
-                        hide_details = 1;
-                    else
-                        hide_details = 0;
-
-                    status_print(status_win, "%s: %s.", STR_THE_DETAILS_ARE_NOW,
-                            hide_details ? gettext("hidden")
-                                         : gettext("visible"));
-                    control.print = true;
-                } else {
-                    vrmr_warning(VR_WARN, STR_LOGGING_OPTS_NOT_AVAIL);
-                }
-                break;
-
-            /* search */
-            case 's':
-
-                if (control.search_mode) {
-                    status_print(
-                            status_win, gettext("Already searching. Press 'S' "
-                                                "to stop current search."));
-                    usleep(600000);
-                } else if (control.search_completed) {
-                    status_print(status_win,
-                            gettext("Please first close the current search by "
-                                    "pressing SPACE."));
-                    usleep(600000);
-                } else {
-                    if (!search_script_checked) {
-                        /* check if the search script exists */
-                        if (snprintf(search_string, sizeof(search_string),
-                                    "%s/vuurmuur-searchlog.sh",
-                                    vccnf.scripts_location) >=
-                                (int)sizeof(search_string)) {
-                            vrmr_error(-1, VR_ERR,
-                                    gettext("opening pipe failed: %s."),
-                                    strerror(errno));
-                            search_script_ok = 0;
-                        } else {
-                            if (check_search_script(search_string) != 1) {
-                                search_script_ok = 0;
-                            } else {
-                                search_script_ok = 1;
-                            }
-                            search_script_checked = 1;
-                        }
-                    }
-
-                    /* search already checked */
-                    if (search_script_ok) {
-                        if ((search_ptr = input_box(32, gettext("Search"),
-                                     gettext("What do you want to search "
-                                             "for?")))) {
-                            /* regex check the search-string */
-                            sanitize_search_str(search_ptr, strlen(search_ptr));
-
-                            /* setup the search-buffer */
-                            vrmr_list_setup(&SearchBufferList, free);
-
-                            /* point the buffer-pointer to the SearchBufferList
-                             */
-                            buffer_ptr = &SearchBufferList;
-
-                            /* temp store the traffic pointer */
-                            traffic_fp = fp;
-
-                            /* assemble search string => ignore stderr because
-                             * it messes up the screen */
-                            if (snprintf(search_string, sizeof(search_string),
-                                        "/bin/bash %s/vuurmuur-searchlog.sh %s "
-                                        "%s/ '%s' 2>/dev/null",
-                                        vccnf.scripts_location, logname,
-                                        vctx->conf.vuurmuur_logdir_location,
-                                        search_ptr) >=
-                                    (int)sizeof(search_string)) {
-                                vrmr_error(-1, VR_ERR,
-                                        gettext("opening pipe failed: %s."),
-                                        strerror(errno));
-                                (void)fclose(traffic_fp);
-                                return (-1);
-                            }
-                            vrmr_debug(NONE, "search_string: '%s'.",
-                                    search_string);
-
-                            /* open the pipe */
-                            if (!(search_pipe = popen(search_string, "r"))) {
-                                vrmr_error(-1, VR_ERR,
-                                        gettext("opening pipe failed: %s."),
-                                        strerror(errno));
-                                (void)fclose(traffic_fp);
-                                return (-1);
-                            }
-
-                            /* set the file pointer to the search_pipe */
-                            fp = search_pipe;
-
-                            /* we are in search-mode */
-                            control.search_mode = true;
-
-                            status_print(status_win,
-                                    gettext("Search started. Press 'S' to stop "
-                                            "searching."));
-                            control.print = 1;
-
-                            /* copy the search term for the infobar */
-                            (void)strlcpy(search, search_ptr, sizeof(search));
-
-                            /* draw the search panel */
-                            draw_search(
-                                    info_bar_panels[1], search_ib_win, search);
-                        }
-                    } else {
-                        vrmr_error(-1, VR_ERR,
-                                gettext("search script was not ok, search is "
-                                        "disabled."));
-                    }
-                }
-                break;
-
-            /* emergency search stop */
-            case 'S':
-
-                if (control.search_mode)
-                    control.search_stop = true;
-                else
-                    status_print(status_win, gettext("No search in progress."));
-                break;
-
-            /* blocklist add */
-            case 'b':
-            case 'B':
-
-                if (zones_blocklist_reload(vctx, blocklist, zones) == 0)
-                    (void)zones_blocklist_add_one(vctx, blocklist, zones);
-                break;
-
-            case 'm':
-            case 'M':
-                if (traffic_log != 1) {
-                    vrmr_warning(VR_WARN, STR_LOGGING_OPTS_NOT_AVAIL);
-                    break;
-                }
-                statevent(vctx, cnf, STATEVENTTYPE_LOG, buffer_ptr,
-                        /* no ct */ NULL,
-                        /* no connreq*/ NULL, zones, blocklist, interfaces,
-                        services);
-
-                draw_top_menu(top_win, gettext("Logview"), key_choices_n,
-                        key_choices, cmd_choices_n, cmd_choices);
-                break;
-
-            case KEY_F(12):
-            case 'h':
-            case 'H':
-            case '?':
-
-                print_help(":[VUURMUUR:LOGVIEW]:");
-                break;
-
-        } /* end switch(ch) */
-
-        /* update buffer size */
-        buffer_size = buffer_ptr->len;
-
-        /* offset cannot be smaller than 0, or bigger than buffer_size -
-         * max_onscreen */
-        if (!control.use_filter) {
-            if (offset != 0 && offset > (buffer_size - max_onscreen))
-                offset = buffer_size - max_onscreen;
-
-            if (max_onscreen >= (int)buffer_size)
-                start_print = 0;
-            else
-                start_print = buffer_size - max_onscreen - offset;
-
-            if (vrmr_debug_level >= HIGH)
-                status_print(status_win,
-                        "buf_size: %u, max_onscr: %d, start: %d, o: %u, p: %d, "
-                        "q: %d, s: %d",
-                        buffer_size, max_onscreen, start_print, offset,
-                        control.print, control.queue, control.sleep);
-        }
-        /* if we're filtered, check for each line if it will be printed */
-        else {
-            for (d_node = buffer_ptr->bot, run_count = 0, delta = 0,
-                filtered_lines = 0;
-                    run_count < buffer_size;
-                    d_node = d_node->prev, run_count++) {
-                if (traffic_log) {
-                    vrmr_fatal_if_null(d_node->data);
-                    struct log_record *log_record = d_node->data;
-
-                    if (log_record->filtered == 0) {
-                        delta++;
-                        first_draw = buffer_size - run_count - 1;
-                    } else {
-                        filtered_lines++;
-                    }
-                } else {
-                    vrmr_fatal_if_null(d_node->data);
-                    struct plain_log_record *plainlog_record = d_node->data;
-
-                    if (plainlog_record->filtered == 0) {
-                        delta++;
-                        first_draw = buffer_size - run_count - 1;
-                    } else {
-                        filtered_lines++;
-                    }
-                }
-
-                if (delta == (int)(max_onscreen + offset)) {
-                    break;
-                }
-            }
-            start_print = first_draw;
-            if (delta < max_onscreen)
-                offset = 0;
-
-            if (vrmr_debug_level >= HIGH)
-                status_print(status_win,
-                        "filter :st: %d, max: %d, buf: %u, del: %d, fil: %d, "
-                        "run: %d, fir: %d, offset: %u",
-                        start_print, max_onscreen, buffer_size, delta,
-                        filtered_lines, run_count, first_draw, offset);
-        }
-
-        /* if the queue is getting too full, print */
-        if (control.queue > (max_onscreen / 3))
-            control.print = true;
-
-        /* display counters for debuging */
-        if (vrmr_debug_level >= LOW)
-            status_print(status_win,
-                    "buf_size: %u, max_onscr: %d, start: %d, o: %u, p: %d, q: "
-                    "%d, s: %d",
-                    buffer_size, max_onscreen, start_print, offset,
-                    control.print, control.queue, control.sleep);
-
-        /* print the list to the screen */
-        if (control.print) {
-            /* update the results printer if in search_mode - we do this here
-               because we come here less often because of the queue. */
-            if (control.search_mode) {
-                if (!control.pause)
-                    status_print(status_win,
-                            gettext("Search in progress: %u matches so far. "
-                                    "SPACE to pause, 'S' to stop."),
-                            control.search_results);
-                else
-                    status_print(status_win,
-                            gettext("Search PAUSED: %u matches so far. SPACE "
-                                    "to continue, 'S' to stop."),
-                            control.search_results);
-            }
-            /* clear the screen */
-            werase(log_win);
-
-            /* start the loop */
-            for (i = 0, d_node = buffer_ptr->top, drawn_lines = 0; d_node;
-                    d_node = d_node->next, i++) {
-                if (i >= start_print && drawn_lines < max_onscreen) {
-                    cur_logrule_length = 0;
-                    if (traffic_log) {
-                        vrmr_fatal_if_null(d_node->data);
-                        struct log_record *log_record = d_node->data;
-
-                        if (!control.use_filter ||
-                                (control.use_filter && !log_record->filtered)) {
-                            drawn_lines++;
-                            print_logrule(log_win, log_record,
-                                    max_logrule_length, cur_logrule_length,
-                                    hide_date, hide_action, hide_service,
-                                    hide_from, hide_to, hide_prefix,
-                                    hide_details);
-                        }
-                    } else {
-                        vrmr_fatal_if_null(d_node->data);
-                        struct plain_log_record *plainlog_record = d_node->data;
-
-                        if (!control.use_filter ||
-                                (control.use_filter &&
-                                        !plainlog_record->filtered)) {
-                            drawn_lines++;
-                            print_plainlogrule(log_win, plainlog_record->line,
-                                    max_logrule_length, cur_logrule_length);
-                        }
-                    }
-                }
-                /*  when we have drawn the entire screen, there is no
-                    use in keep running through the loop. So break out. */
-                else if (drawn_lines >= max_onscreen) {
-                    break;
-                }
-            }
-            /* here the screen is drawn */
-            update_panels();
-            doupdate();
-
-            /* reset the control stuff */
-            control.print = false;
-            control.queue = 0;
-            control.sleep = false;
-
-            /* if we are in search mode, there is no need to keep up with the
-               log in real-time. So we take some time to draw the screen. It
-               will slow down the printing and thereby the searching, but it
-               will keep the log better readable
-
-               furthermore it will decrease the load on the system during a
-               search */
-            if (control.search_mode)
-                usleep(90000);
-        }
-
-        /* sleep for 1 tenth of a second if we want to sleep */
-        if (control.sleep) {
-            usleep(100000);
-            control.sleep = false;
-        }
+            (int)ctx.buffer_ptr->len);
+
+    /* destroy the wait dialog */
+    (void)del_panel(wait_panel);
+    (void)ui_delwin(wait_win);
+    wait_panel = NULL;
+    wait_win = NULL;
+
+    ctx.show_banner = true;
+    ctx.control.print = (ctx.control.queue > 0);
+
+    view = ui_view_new(&logview_ops, &ctx, UI_LAYER_MODAL);
+    if (app->legacy_depth > 0) {
+        ui_app_legacy_leave(app);
+        left_legacy = true;
     }
+    (void)ui_app_modal_run(app, view);
+    if (left_legacy)
+        ui_app_legacy_enter(app);
+    if (!ctx.cleaned)
+        ui_view_free(view);
 
-    /*
-        EXIT: cleanup
-    */
-
-    /* filter clean up */
-    vrmr_filter_cleanup(&vfilter);
-    nodelay(log_win, FALSE);
-    vrmr_fatal_if(vrmr_list_cleanup(buffer_ptr) < 0);
-    /* fp aliases one of the two, so close them by name: quitting during a
-       search used to fclose() the pipe and pclose() it again. */
-    if (traffic_fp != NULL) {
-        (void)fclose(traffic_fp);
-    }
-
-    if (search_pipe) {
-        (void)pclose(search_pipe);
-    }
-
-    /* info bar stuff */
-    show_panel(info_bar_panels[0]);
-    show_panel(info_bar_panels[1]);
-    del_panel(info_bar_panels[0]);
-    del_panel(info_bar_panels[1]);
-    destroy_win(filter_ib_win);
-    destroy_win(search_ib_win);
-    /* the main panel and win */
-    del_panel(my_panels[0]);
-    destroy_win(log_win);
-    /* update the panels and windows */
-    update_panels();
-    doupdate();
     status_print(status_win, gettext("Ready."));
-    return (0);
+    return (ctx.fatal_error ? -1 : 0);
 }
