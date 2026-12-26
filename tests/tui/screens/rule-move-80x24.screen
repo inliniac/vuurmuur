@@ -2,12 +2,12 @@
 | F12:help  INS:new  DEL:del  RET:edit  m:move  f:filter  F10:back             |
 +------------------------------------------------------------------------------+
 +-------------------------------- Rules Section -------------------------------+
-|     Nr. Action   Service   Source            Destination       Options       |
+|     Nr.  Action   Service  Source            Destination       Options       |
 |------------------------------------------------------------------------------|
-| [x]  1  Accept   http      lan               dmz               -             |
-|      2  -------------------------------------------------------------------- |
-| [ ]  3  Drop     http      dmz               lan               -             |
-| [x]  4  Drop     h+-------------- Move Rule -------------+     comment="testd|
+| [x]  1   Accept   http     lan               dmz               -             |
+|      2   ------------------------------------------------------------------- |
+| [ ]  3   Drop     http     dmz               lan               -             |
+| [x]  4   Drop     +-------------- Move Rule -------------+     comment="testd|
 |                   |                                      |                   |
 |                   | Enter the new rule number:           |                   |
 |                   |                                      |                   |
