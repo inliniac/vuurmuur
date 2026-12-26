@@ -181,21 +181,27 @@ static void test_legacy_dialogs(
             &s, "Main Menu", "main menu returns after legacy dialogs");
     (void)tui_session_expect(&s, "Ready.", "main menu redrawn");
 
-    /* Returning from a legacy view after it consumed a resize below the
-     * minimum must reconcile dimensions and show the overlay. */
-    (void)tap_int_eq("legacy test resize to 80x24",
+    /* The converted blocklist view shows the overlay below the minimum,
+     * ignores input there and resumes its own state when grown back. */
+    (void)tap_int_eq("blocklist resize to 80x24",
             tui_session_resize(&s, 24, 80), 0);
     (void)tui_session_expect(&s, "Main Menu", "main menu at 80x24");
     tui_session_send(&s, "b");
     (void)tui_session_expect(&s, "192.0.2.1", "blocklist reopens");
-    (void)tap_int_eq("legacy view shrink below minimum",
+    (void)tap_int_eq("blocklist shrink below minimum",
             tui_session_resize(&s, 24, 79), 0);
-    tui_session_send(&s, TUI_F10);
     (void)tui_session_expect(&s, "Terminal too small",
-            "legacy return reconciles too-small overlay");
-    (void)tap_int_eq("legacy return grow to 80x24",
+            "blocklist shows too-small overlay");
+    tui_session_send(&s, TUI_F10);
+    tui_session_quiet(&s);
+    (void)tui_session_expect(&s, "Terminal too small",
+            "blocklist ignores F10 during too-small overlay");
+    (void)tap_int_eq("blocklist grow to 80x24",
             tui_session_resize(&s, 24, 80), 0);
-    (void)tui_session_expect(&s, "Main Menu", "main menu restored at 80x24");
+    (void)tui_session_expect(&s, "BlockList", "blocklist restored at 80x24");
+    (void)tui_session_expect(&s, "192.0.2.1", "blocklist state restored");
+    tui_session_send(&s, TUI_F10);
+    (void)tui_session_expect(&s, "Main Menu", "main menu returns after resize");
     (void)tui_session_expect(&s, "Ready.", "main menu ready after restore");
 
     tui_session_send(&s, "q");

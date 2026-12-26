@@ -10,9 +10,14 @@ pty-resize exercises the harness resize helpers independently of
 vuurmuur_conf: TIOCSWINSZ/SIGWINCH delivery to a child and screen-buffer
 resizing.
 
-conf-modals resizes the help/status/about/error dialogs and the legacy
-section selectbox/input/confirm dialogs (including the too-small overlay and
+conf-modals resizes the help/status/about/error dialogs and the blocklist
+selectbox/input/confirm dialogs (including the too-small overlay and
 restoring state after growing back), using fresh fixtures per group.
+
+conf-resize opens each migrated top-level screen at 80x24, resizes it to
+100x30 and back while checking content survives, files nine resized 100x30
+snapshots, and opens/resizes several full-screen editors. It also checks the
+too-small overlay and ignored input while a screen is open.
 
 conf-windows drives the real binary through each unique window/panel at both
 80x24 and 135x40, using a fresh fixture per case. Each screen or dialog gets a

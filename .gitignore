@@ -85,6 +85,7 @@ tests/unit/env
 tests/tui/conf-smoke
 tests/tui/conf-windows
 tests/tui/conf-modals
+tests/tui/conf-resize
 tests/tui/pty-resize
 tests/unit/linkedlist
 tests/unit/conntrack

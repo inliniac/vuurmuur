@@ -120,6 +120,13 @@ tui_conf_modals_LDADD = $(LIBVUURMUUR_LDADD)
 
 check_PROGRAMS += tui/conf-modals
 
+tui_conf_resize_SOURCES = tui/conf_resize.c tui/session.c tui/session.h \
+	tui/pty.c tui/pty.h tui/screen.c tui/screen.h tui/fixture.c \
+	tui/fixture.h lib/tap.c lib/tap.h
+tui_conf_resize_LDADD = $(LIBVUURMUUR_LDADD)
+
+check_PROGRAMS += tui/conf-resize
+
 unit_ui_rect_SOURCES = unit/ui_rect.c lib/tap.c lib/tap.h
 unit_ui_rect_LDADD = $(LIBVUURMUUR_LDADD)
 
@@ -201,8 +208,8 @@ TESTS = unit/rules-parse unit/rules-options unit/firewall-name unit/lineread \
 	unit/range-strcpy unit/textdir-group-list unit/blocklist-read \
 	unit/textdir-tell unit/proc unit/logrecord unit/lognames unit/linkedlist \
 	unit/conntrack unit/ui-rect \
-	tui/conf-smoke tui/conf-windows tui/conf-modals tui/pty-resize \
-	script/script-cli gen/ruleset.sh gen/help-coverage.sh
+	tui/conf-smoke tui/conf-windows tui/conf-modals tui/conf-resize \
+	tui/pty-resize script/script-cli gen/ruleset.sh gen/help-coverage.sh
 
 EXTRA_DIST = DESIGN.md unit/README tui/README script/README gen/ruleset.sh gen/help-coverage.sh \
 	cases/common/etc/state/interfaces/dmz.conf \
