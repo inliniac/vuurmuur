@@ -124,6 +124,12 @@ unit_blocklist_read_LDADD = $(LIBVUURMUUR_LDADD)
 
 check_PROGRAMS += unit/blocklist-read
 
+unit_proc_SOURCES = unit/proc.c lib/tap.c lib/tap.h lib/vrmr_test.c \
+	lib/vrmr_test.h
+unit_proc_LDADD = $(LIBVUURMUUR_LDADD)
+
+check_PROGRAMS += unit/proc
+
 # automake does not export srcdir to test programs, and the binaries live under
 # the libtool wrapper: the .sh finds the fixtures and execs the program
 AM_TESTS_ENVIRONMENT = abs_srcdir="$(abs_srcdir)"; export abs_srcdir; \
@@ -132,7 +138,7 @@ AM_TESTS_ENVIRONMENT = abs_srcdir="$(abs_srcdir)"; export abs_srcdir; \
 
 TESTS = unit/rules-parse unit/rules-options unit/lineread unit/ifstats \
 	unit/markers unit/exec-status unit/configfile unit/env unit/port-range \
-	unit/devicename unit/ipaddr unit/blocklist-read unit/logrecord \
+	unit/devicename unit/ipaddr unit/blocklist-read unit/proc unit/logrecord \
 	unit/lognames unit/linkedlist unit/conntrack tui/conf-smoke \
 	tui/conf-windows \
 	gen/ruleset.sh gen/help-coverage.sh

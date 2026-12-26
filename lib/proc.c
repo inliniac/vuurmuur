@@ -123,13 +123,23 @@ int vrmr_set_proc_entry(struct vrmr_config *cnf, const char *proc_entry,
                         total_entry, strerror(errno));
                 retval = -1;
             } else {
-                /* TODO: returncode */
-                fputc(proc_set + 48, fp);
-                vrmr_debug(MEDIUM,
-                        "setting '%d' to proc entry '%s' succesfull.", proc_set,
-                        total_entry);
-
-                fclose(fp);
+                if (fputc(proc_set + 48, fp) == EOF) {
+                    vrmr_error(-1, "Error",
+                            "writing to proc entry '%s' failed: %s",
+                            total_entry, strerror(errno));
+                    retval = -1;
+                }
+                if (fclose(fp) != 0) {
+                    vrmr_error(-1, "Error",
+                            "closing proc entry '%s' failed: %s", total_entry,
+                            strerror(errno));
+                    retval = -1;
+                }
+                if (retval == 0) {
+                    vrmr_debug(MEDIUM,
+                            "setting '%d' to proc entry '%s' succesfull.",
+                            proc_set, total_entry);
+                }
             }
         } else {
             /* for bash output */
@@ -144,12 +154,23 @@ int vrmr_set_proc_entry(struct vrmr_config *cnf, const char *proc_entry,
                         proc_entry, strerror(errno));
                 retval = -1;
             } else {
-                /* TODO: returncode */
-                fputc(proc_set + 48, fp);
-                vrmr_info("Info", "Setting '%d' to proc entry '%s' succesfull.",
-                        proc_set, proc_entry);
-
-                fclose(fp);
+                if (fputc(proc_set + 48, fp) == EOF) {
+                    vrmr_error(-1, "Error",
+                            "writing to proc entry '%s' failed: %s",
+                            proc_entry, strerror(errno));
+                    retval = -1;
+                }
+                if (fclose(fp) != 0) {
+                    vrmr_error(-1, "Error",
+                            "closing proc entry '%s' failed: %s", proc_entry,
+                            strerror(errno));
+                    retval = -1;
+                }
+                if (retval == 0) {
+                    vrmr_info("Info",
+                            "Setting '%d' to proc entry '%s' succesfull.",
+                            proc_set, proc_entry);
+                }
             }
         } else {
             /* for bash output */
