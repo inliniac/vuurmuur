@@ -439,6 +439,89 @@ static void test_crud(void)
             "list-blocked no longer shows the unblocked address");
 }
 
+/* A freshly created object is seeded with empty placeholders such as RULE=""
+ * and TCP="". Appending to those keys must replace the placeholder or write
+ * after a real value, not after the placeholder, or every multi-value reader
+ * stops at the empty line and never sees the appended value. */
+static void test_append_to_placeholder(void)
+{
+    char out[OUT_SIZE];
+    char *argv_create_zone[] = {(char *)"vuurmuur_script", (char *)"-C",
+            (char *)"-z", (char *)"appendzone", NULL};
+    char *argv_create_net[] = {(char *)"vuurmuur_script", (char *)"-C",
+            (char *)"-n", (char *)"home.appendzone", NULL};
+    char *argv_mod_iface[] = {(char *)"vuurmuur_script", (char *)"-M",
+            (char *)"-n", (char *)"home.appendzone", (char *)"-V",
+            (char *)"INTERFACE", (char *)"-S", (char *)"eth0", (char *)"-A",
+            NULL};
+    char *argv_mod_rule1[] = {(char *)"vuurmuur_script", (char *)"-M",
+            (char *)"-n", (char *)"home.appendzone", (char *)"-V",
+            (char *)"RULE", (char *)"-S",
+            (char *)"accept service http from any to any", (char *)"-A",
+            NULL};
+    char *argv_mod_rule2[] = {(char *)"vuurmuur_script", (char *)"-M",
+            (char *)"-n", (char *)"home.appendzone", (char *)"-V",
+            (char *)"RULE", (char *)"-S",
+            (char *)"accept service ssh from any to any", (char *)"-A",
+            NULL};
+    char *argv_print_net_iface[] = {(char *)"vuurmuur_script", (char *)"-P",
+            (char *)"-n", (char *)"home.appendzone", (char *)"-V",
+            (char *)"INTERFACE", NULL};
+    char *argv_print_net_rules[] = {(char *)"vuurmuur_script", (char *)"-P",
+            (char *)"-n", (char *)"home.appendzone", (char *)"-V",
+            (char *)"RULE", NULL};
+    char *argv_create_svc[] = {(char *)"vuurmuur_script", (char *)"-C",
+            (char *)"-s", (char *)"appendsvc", NULL};
+    char *argv_mod_tcp1[] = {(char *)"vuurmuur_script", (char *)"-M",
+            (char *)"-s", (char *)"appendsvc", (char *)"-V", (char *)"TCP",
+            (char *)"-S", (char *)"80", (char *)"-A", NULL};
+    char *argv_mod_tcp2[] = {(char *)"vuurmuur_script", (char *)"-M",
+            (char *)"-s", (char *)"appendsvc", (char *)"-V", (char *)"TCP",
+            (char *)"-S", (char *)"443", (char *)"-A", NULL};
+    char *argv_print_svc_tcp[] = {(char *)"vuurmuur_script", (char *)"-P",
+            (char *)"-s", (char *)"appendsvc", (char *)"-V", (char *)"TCP",
+            NULL};
+    int rc;
+
+    rc = run_script(argv_create_zone, out, sizeof(out));
+    (void)tap_int_eq("append setup: create zone exits 0", rc, 0);
+    rc = run_script(argv_create_net, out, sizeof(out));
+    (void)tap_int_eq("append setup: create network exits 0", rc, 0);
+
+    rc = run_script(argv_mod_iface, out, sizeof(out));
+    (void)tap_int_eq("append interface to a fresh network exits 0", rc, 0);
+    rc = run_script(argv_print_net_iface, out, sizeof(out));
+    (void)tap_int_eq("print network interface exits 0", rc, 0);
+    (void)tap_ok(out_has_line(out, "INTERFACE=\"eth0\""),
+            "the appended interface is visible to the reader");
+
+    rc = run_script(argv_mod_rule1, out, sizeof(out));
+    (void)tap_int_eq("append the first network rule exits 0", rc, 0);
+    rc = run_script(argv_mod_rule2, out, sizeof(out));
+    (void)tap_int_eq("append the second network rule exits 0", rc, 0);
+    rc = run_script(argv_print_net_rules, out, sizeof(out));
+    (void)tap_int_eq("print network rules exits 0", rc, 0);
+    (void)tap_ok(out_has_line(out,
+                        "RULE=\"accept service http from any to any\""),
+            "the first appended rule is visible to the reader");
+    (void)tap_ok(out_has_line(out,
+                        "RULE=\"accept service ssh from any to any\""),
+            "the second appended rule is visible to the reader");
+
+    rc = run_script(argv_create_svc, out, sizeof(out));
+    (void)tap_int_eq("append setup: create service exits 0", rc, 0);
+    rc = run_script(argv_mod_tcp1, out, sizeof(out));
+    (void)tap_int_eq("append the first service port exits 0", rc, 0);
+    rc = run_script(argv_mod_tcp2, out, sizeof(out));
+    (void)tap_int_eq("append the second service port exits 0", rc, 0);
+    rc = run_script(argv_print_svc_tcp, out, sizeof(out));
+    (void)tap_int_eq("print service ports exits 0", rc, 0);
+    (void)tap_ok(out_has_line(out, "TCP=\"80\""),
+            "the first appended service port is visible to the reader");
+    (void)tap_ok(out_has_line(out, "TCP=\"443\""),
+            "the second appended service port is visible to the reader");
+}
+
 static void test_errors_and_gate(void)
 {
     char out[OUT_SIZE];
@@ -559,6 +642,13 @@ int main(void)
         return EXIT_FAILURE;
     }
     test_crud();
+    fixture_close();
+
+    if (fixture_open() != 0) {
+        (void)fprintf(stderr, "fixture setup failed\n");
+        return EXIT_FAILURE;
+    }
+    test_append_to_placeholder();
     fixture_close();
 
     if (fixture_open() != 0) {

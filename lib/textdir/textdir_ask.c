@@ -163,8 +163,15 @@ int ask_textdir(void *backend, const char *name, const char *question,
         }
 
         /* only return when bigger than 0 */
-        if (strlen(answer) > 0)
+        if (strlen(answer) > 0) {
             retval = 1;
+            break;
+        }
+
+        /* An empty value is a placeholder in a multi-value list, not the end
+         * of it: keep scanning for the next match. */
+        if (multi == 1)
+            continue;
 
         /* break out of the loop so when we call multi again we continue where
          * we were */

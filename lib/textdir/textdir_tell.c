@@ -20,6 +20,27 @@
 
 #include "textdir_plugin.h"
 
+/* Match the whole key, so RULE does not match a key that merely starts with
+ * the same characters. */
+static int textdir_line_matches_key(const char *line, const char *key)
+{
+    size_t key_len = strlen(key);
+
+    return strncmp(line, key, key_len) == 0 && line[key_len] == '=';
+}
+
+/* A key with an empty value is a placeholder seeded by add_textdir(). */
+static int textdir_line_value_is_empty(const char *line, const char *key)
+{
+    const char *value = line + strlen(key) + 1;
+
+    if (*value == '"')
+        value++;
+
+    return *value == '"' || *value == '\n' || *value == '\r' ||
+            *value == '\0';
+}
+
 /*
 
 */
@@ -85,8 +106,7 @@ int tell_textdir(void *backend, const char *name, const char *question,
             return (-1);
         }
 
-        if (strncmp(question, line, strlen(question)) == 0 &&
-                line[strlen(question)] == '=') {
+        if (textdir_line_matches_key(line, question)) {
             if (overwrite && !found) {
                 snprintf(line_ptr, line_size, "%s=\"%s\"\n", question, answer);
                 found = 1;
@@ -127,6 +147,8 @@ int tell_textdir(void *backend, const char *name, const char *question,
        somewhere, we try to insert is just below the last one.
     */
     if (!overwrite && found) {
+        struct vrmr_list_node *empty_node = NULL;
+
         if (!(line_ptr = malloc(sizeof(line)))) {
             vrmr_error(-1, "Error", "malloc failed: %s", strerror(errno));
             /* cleanup */
@@ -140,7 +162,10 @@ int tell_textdir(void *backend, const char *name, const char *question,
         snprintf(line_ptr, sizeof(line), "%s=\"%s\"\n", question, answer);
 
         /*
-            loop the list bottom up so we match the last one first
+            loop the list bottom up so we match the last one first. Insert
+            after the last line with a value: appending after an empty
+            placeholder would hide the value from all multi-value readers.
+            If the key only has empty placeholders, replace the last one.
         */
         for (d_node = storelist.bot; d_node; d_node = d_node->prev) {
             if (!(tmp_line_ptr = d_node->data)) {
@@ -153,30 +178,44 @@ int tell_textdir(void *backend, const char *name, const char *question,
                 return (-1);
             }
 
+            if (!textdir_line_matches_key(tmp_line_ptr, question))
+                continue;
+
+            if (textdir_line_value_is_empty(tmp_line_ptr, question)) {
+                if (empty_node == NULL)
+                    empty_node = d_node;
+                continue;
+            }
+
             /*
                 check if the line is the same. If so insert after it.
             */
-            if (strncmp(question, tmp_line_ptr, strlen(question)) == 0) {
-                if (vrmr_list_insert_after(&storelist, d_node, line_ptr) ==
-                        NULL) {
-                    vrmr_error(-1, "Internal Error",
-                            "inserting line into temporary storage list "
-                            "failed");
-                    /* cleanup */
-                    vrmr_list_cleanup(&storelist);
-                    free(file_location);
-                    free(line_ptr);
-                    fclose(fp);
-                    return (-1);
-                }
-
-                /* after inserting we're done */
-                line_ptr = NULL;
-                break;
+            if (vrmr_list_insert_after(&storelist, d_node, line_ptr) ==
+                    NULL) {
+                vrmr_error(-1, "Internal Error",
+                        "inserting line into temporary storage list "
+                        "failed");
+                /* cleanup */
+                vrmr_list_cleanup(&storelist);
+                free(file_location);
+                free(line_ptr);
+                fclose(fp);
+                return (-1);
             }
+
+            /* after inserting we're done */
+            line_ptr = NULL;
+            break;
             /* Don't free line_ptr yet, because it might be used again in the
              * next iteration */
         }
+
+        if (line_ptr != NULL && empty_node != NULL) {
+            free(empty_node->data);
+            empty_node->data = line_ptr;
+            line_ptr = NULL;
+        }
+
         /* we no longer need these */
         tmp_line_ptr = NULL;
         free(line_ptr);
