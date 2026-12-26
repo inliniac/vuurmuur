@@ -504,6 +504,12 @@ void tui_screen_feed(struct tui_screen *s, const char *data, size_t len)
                         s->x = s->cols - 1;
                 } else if (c == '\a') {
                     /* ignore */
+                } else if (uc == 0x0e) {
+                    /* SO: shift out to the line-drawing charset */
+                    s->acs = 1;
+                } else if (uc == 0x0f) {
+                    /* SI: shift back in */
+                    s->acs = 0;
                 } else if (uc == 0x80) {
                     /* ncurses 6.2 terminates a REP run of blanks with this
                      * high-bit blank sentinel in C locale */

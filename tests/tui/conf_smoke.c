@@ -26,6 +26,7 @@
 
 #include <errno.h>
 #include <limits.h>
+#include <locale.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -277,6 +278,74 @@ static int expect_snapshot(const struct tui_screen *scr, const char *name,
     return ok;
 }
 
+/* Under a UTF-8 locale, screen/tmux advertise U8 and ncurses normally
+ * draws ACS borders as Unicode line-drawing characters.  vuurmuur_conf
+ * forces the terminal ACS mapping for those terminals so the output is
+ * locale-independent.  Run the smoke snapshot once with screen-256color
+ * to cover that path; screen sends ACS via SO/SI, which the VT parser
+ * handles. */
+static void screen_utf8_acs_test(
+        const char *tests_dir, const char *bin, int update)
+{
+    struct tui_fixture fx;
+    struct tui_pty pty;
+    struct tui_screen scr;
+    char *argv[] = {(char *)bin, NULL};
+    int ok = 0;
+
+    if (setlocale(LC_CTYPE, "C.UTF-8") == NULL) {
+        (void)tap_ok(1, "screen-256color UTF-8 ACS test skipped: "
+                        "C.UTF-8 locale unavailable");
+        return;
+    }
+    if (tui_fixture_create(&fx, tests_dir) != 0) {
+        (void)tap_ok(0, "screen-256color UTF-8 ACS fixture setup");
+        return;
+    }
+    if (tui_screen_init(&scr, 24, 80) != 0) {
+        (void)tap_ok(0, "screen-256color UTF-8 ACS screen init");
+        tui_fixture_destroy(&fx);
+        return;
+    }
+    if (setenv("LC_ALL", "C.UTF-8", 1) != 0 ||
+            setenv("TERM", "screen-256color", 1) != 0) {
+        (void)tap_ok(0, "screen-256color UTF-8 ACS environment");
+        tui_screen_free(&scr);
+        tui_fixture_destroy(&fx);
+        return;
+    }
+    if (tui_pty_spawn(&pty, bin, argv, 24, 80) != 0) {
+        (void)tap_ok(0, "screen-256color UTF-8 ACS pty spawn");
+        tui_screen_free(&scr);
+        tui_fixture_destroy(&fx);
+        return;
+    }
+
+    ok = pump_until(&pty, &scr, "Main Menu", 8000);
+    if (!ok && tui_pty_reap(&pty)) {
+        tap_note("screen-256color terminfo unavailable, skipping ACS test");
+        tui_pty_close(&pty);
+        tui_screen_free(&scr);
+        tui_fixture_destroy(&fx);
+        return;
+    }
+    (void)tap_ok(ok, "screen-256color UTF-8: main menu appears");
+    if (ok) {
+        (void)pump_until(&pty, &scr, "Quit", 3000);
+        pump_quiet(&pty, &scr);
+        (void)expect_snapshot(
+                &scr, "main-menu", 80, 24, tests_dir, update);
+    } else {
+        tui_screen_dump(&scr, "screen");
+    }
+
+    (void)tui_pty_send(&pty, "q", 1);
+    (void)wait_exit(&pty, &scr, 3000);
+    tui_pty_close(&pty);
+    tui_screen_free(&scr);
+    tui_fixture_destroy(&fx);
+}
+
 int main(void)
 {
     static const struct {
@@ -364,6 +433,8 @@ int main(void)
         tui_screen_free(&scr);
         tui_fixture_destroy(&fx);
     }
+
+    screen_utf8_acs_test(tests_dir, bin, update);
 
     return tap_finish();
 }

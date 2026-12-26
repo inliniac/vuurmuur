@@ -47,6 +47,22 @@ struct vrmr_gui_conf vccnf;
 
 WINDOW *status_frame_win, *status_win, *top_win, *main_win, *mainlog_win;
 
+/* tmux and screen advertise the U8 capability.  With a UTF-8 locale
+ * ncurses then draws ACS borders as Unicode line-drawing characters,
+ * which some tmux setups render incorrectly.  Tell ncurses to use the
+ * terminal's ACS mapping instead (the LANG=C output) while keeping the
+ * UTF-8 locale for translations and wide-character input. */
+static void tui_prefer_acs_line_drawing(void)
+{
+    const char *term = getenv("TERM");
+
+    if (term == NULL || getenv("NCURSES_NO_UTF8_ACS") != NULL)
+        return;
+    if (strncmp(term, "screen", 6) != 0 && strncmp(term, "tmux", 4) != 0)
+        return;
+    (void)setenv("NCURSES_NO_UTF8_ACS", "0", 0);
+}
+
 static void print_commandline_args(void)
 {
     fprintf(stdout, "Usage: vuurmuur_conf [OPTIONS]\n");
@@ -360,6 +376,8 @@ int main(int argc, char *argv[])
 
     /* init vuurmuur_conf config already to get background */
     (void)init_vcconfig(&vctx.conf, vccnf.configfile_location, &vccnf);
+
+    tui_prefer_acs_line_drawing();
 
     /* Initialize curses */
     (void)initscr();
