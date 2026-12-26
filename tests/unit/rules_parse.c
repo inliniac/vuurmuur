@@ -259,6 +259,50 @@ static const struct {
 };
 
 /*
+    A failed option parse must clear rule->opt and release everything the
+    earlier options allocated: remoteport/listenport populate port lists before
+    a later option can reject the line.
+*/
+static void test_option_parse_failure_cleanup(void)
+{
+    static const struct {
+        const char *line;
+        const char *what;
+    } cases[] = {
+            {"accept service ssh from lan to wan options "
+             "remoteport=1024,listenport=80,limit=1/minute\n",
+                    "options cleanup: failure after both port lists"},
+            {"accept service ssh from lan to wan options "
+             "remoteport=\"80,0\"\n",
+                    "options cleanup: partial remoteport list failure"},
+    };
+    size_t i = 0;
+
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        char line[VRMR_MAX_RULE_LENGTH] = "";
+        char desc[128] = "";
+        struct vrmr_rule *rule = vrmr_rule_malloc();
+
+        (void)snprintf(desc, sizeof(desc), "%s: rule allocated",
+                cases[i].what);
+        tap_non_null(desc, rule);
+        if (rule == NULL)
+            continue;
+
+        (void)strlcpy(line, cases[i].line, sizeof(line));
+        (void)snprintf(desc, sizeof(desc), "%s: parse is refused",
+                cases[i].what);
+        (void)tap_int_eq(desc,
+                vrmr_rules_parse_line(line, rule, &vrmr_test_ctx.reg) < 0, 1);
+        (void)snprintf(desc, sizeof(desc), "%s: opt is cleared",
+                cases[i].what);
+        tap_is_null(desc, rule->opt);
+
+        vrmr_test_rule_free(rule);
+    }
+}
+
+/*
     The keyword is "options " with a trailing space. Written as options= the
     line is accepted and every option in it is dropped without a word, which is
     the highest-impact behaviour in this file and needs no fixture to pin.
@@ -508,6 +552,7 @@ int main(void)
     test_ruletypes();
     test_protect_lines();
     test_bad_lines();
+    test_option_parse_failure_cleanup();
     test_options_keyword();
     test_overlong_tokens();
     test_encode_decode();

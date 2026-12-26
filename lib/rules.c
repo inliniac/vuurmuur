@@ -1146,7 +1146,7 @@ int vrmr_rules_parse_line(
                 vrmr_error(-1, "Error",
                         "parsing rule options failed for: '%s'.", line);
 
-                free(rule_ptr->opt);
+                vrmr_rules_free_options(rule_ptr->opt);
                 rule_ptr->opt = NULL;
 
                 return (-1);
