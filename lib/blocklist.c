@@ -64,6 +64,11 @@ static int blocklist_add_string_to_list(
 
     assert(blocklist && str);
 
+    if (str[0] == '\0') {
+        vrmr_error(-1, "Internal Error", "refusing to add an empty string");
+        return (-1);
+    }
+
     if (!(string = strdup(str))) {
         vrmr_error(-1, "Error", "strdup failed: %s", strerror(errno));
         return (-1);
@@ -90,6 +95,11 @@ int vrmr_blocklist_add_one(struct vrmr_zones *zones,
     struct vrmr_list_node *d_node = NULL;
 
     assert(zones && blocklist && line);
+
+    if (line[0] == '\0') {
+        vrmr_warning("Warning", "not adding an empty item to the blocklist.");
+        return (-1);
+    }
 
     /* call vrmr_check_ipv4address with the quiet flag */
     if (vrmr_check_ipv4address(NULL, NULL, line, 1) != 1) {
@@ -294,6 +304,7 @@ int vrmr_blocklist_init_list(struct vrmr_ctx *vctx,
     char value[128] = "";
     char rule_name[32] = "";
     int type = 0;
+    int consumed = 0;
     char blocklist_found = FALSE;
 
     assert(zones && blocklist);
@@ -332,16 +343,34 @@ int vrmr_blocklist_init_list(struct vrmr_ctx *vctx,
         if (line[len - 1] == '\n')
             line[len - 1] = '\0';
 
-        if (strncmp(line, "block", 5) == 0) {
-            sscanf(line, "block %120s", value);
-            if (strlen(value) > 0) {
-                /* add it to the list */
-                if (vrmr_blocklist_add_one(
-                            zones, blocklist, load_ips, no_refcnt, value) < 0) {
-                    vrmr_error(-1, "Error", "adding to the blocklist failed");
-                    return (-1);
-                }
-            }
+        if (strncmp(line, "block ", 6) != 0) {
+            vrmr_warning("Warning",
+                    "ignoring malformed blocklist rule '%s'.", line);
+            continue;
+        }
+
+        value[0] = '\0';
+        consumed = 0;
+        if (sscanf(line, "block %120s%n", value, &consumed) != 1) {
+            vrmr_warning("Warning",
+                    "ignoring malformed blocklist rule '%s'.", line);
+            continue;
+        }
+
+        const char *rest = line + consumed;
+        while (*rest == ' ' || *rest == '\t')
+            rest++;
+        if (*rest != '\0') {
+            vrmr_warning("Warning",
+                    "ignoring blocklist rule with extra tokens '%s'.", line);
+            continue;
+        }
+
+        /* add it to the list */
+        if (vrmr_blocklist_add_one(zones, blocklist, load_ips, no_refcnt,
+                    value) < 0) {
+            vrmr_error(-1, "Error", "adding to the blocklist failed");
+            return (-1);
         }
     }
 
@@ -362,6 +391,7 @@ int vrmr_blocklist_save_list(struct vrmr_ctx *vctx,
     int overwrite = 0;
     struct vrmr_list_node *d_node = NULL;
     char rule_str[128] = "";
+    size_t len = 0;
 
     assert(blocklist);
 
@@ -382,8 +412,9 @@ int vrmr_blocklist_save_list(struct vrmr_ctx *vctx,
                 return (-1);
             }
 
-            if (line[strlen(line) - 1] == '\n')
-                line[strlen(line) - 1] = '\0';
+            len = strlen(line);
+            if (len > 0 && line[len - 1] == '\n')
+                line[len - 1] = '\0';
 
             snprintf(rule_str, sizeof(rule_str), "block %s", line);
 

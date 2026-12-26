@@ -18,11 +18,11 @@
  *   59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.             *
  ***************************************************************************/
 
-/* Tier 0: vrmr_blocklist_init_list() over a backend that stops answering. The
- * loop asked until ask() was not 1, so a read that failed part way through read
+/* Tier 0: the blocklist file reader and writer over a stub backend. The loop
+ * asked until ask() was not 1, so a read that failed part way through read
  * exactly like the end of the file - and the caller then saved the short list
- * as the whole list, which un-blocks everything below the failure. No root, no
- * firewall: the answers are stubs. */
+ * as the whole list, which un-blocks everything below the failure. The same
+ * stub scripts malformed rule lines and the save path: no root, no firewall. */
 
 #include "config.h"
 #include "vuurmuur.h"
@@ -33,10 +33,25 @@
 #include "../lib/tap.h"
 #include "../lib/vrmr_test.h"
 
+#define MAX_ASK 4
+
 /* 1 for each rule line, then the value the stub was loaded with */
-static int ask_answer[4] = {0};
+static int ask_answer[MAX_ASK] = {0};
+static const char *ask_line[MAX_ASK] = {NULL};
 static int ask_pos = 0;
 static int add_calls = 0;
+static int tell_calls = 0;
+static char tell_last[128] = "";
+
+static void reset_stub(void)
+{
+    memset(ask_answer, 0, sizeof(ask_answer));
+    memset(ask_line, 0, sizeof(ask_line));
+    ask_pos = 0;
+    add_calls = 0;
+    tell_calls = 0;
+    memset(tell_last, 0, sizeof(tell_last));
+}
 
 static int stub_ask(void *backend ATTR_UNUSED, const char *name ATTR_UNUSED,
         const char *question, char *answer, size_t max_answer,
@@ -44,16 +59,29 @@ static int stub_ask(void *backend ATTR_UNUSED, const char *name ATTR_UNUSED,
 {
     int r;
 
-    if (strcmp(question, "RULE") != 0 || ask_pos >= 4)
+    if (strcmp(question, "RULE") != 0 || ask_pos >= MAX_ASK)
         return (-1);
 
-    r = ask_answer[ask_pos++];
+    r = ask_answer[ask_pos];
 
     if (r == 1) {
-        (void)strlcpy(answer, "block 10.0.0.9\n", max_answer);
+        const char *line = ask_line[ask_pos];
+        (void)strlcpy(answer, line != NULL ? line : "block 10.0.0.9\n",
+                max_answer);
     }
+    ask_pos++;
 
     return r;
+}
+
+static int stub_tell(void *backend ATTR_UNUSED, const char *name ATTR_UNUSED,
+        const char *question ATTR_UNUSED, const char *answer,
+        int overwrite ATTR_UNUSED, enum vrmr_objecttypes type ATTR_UNUSED)
+{
+    tell_calls++;
+    (void)strlcpy(tell_last, answer != NULL ? answer : "", sizeof(tell_last));
+
+    return 0;
 }
 
 static char *stub_list(void *backend ATTR_UNUSED, char *name ATTR_UNUSED,
@@ -73,29 +101,132 @@ static int stub_add(void *backend ATTR_UNUSED, const char *name ATTR_UNUSED,
 
 static struct vrmr_plugin_data stub_rf = {
         .ask = stub_ask,
-        .tell = NULL,
+        .tell = stub_tell,
         .list = stub_list,
         .add = stub_add,
 };
+
+static int read_with(const int *answers, const char * const *lines,
+        char load_ips, struct vrmr_blocklist *blocklist)
+{
+    size_t i;
+
+    reset_stub();
+    for (i = 0; i < MAX_ASK; i++) {
+        ask_answer[i] = answers[i];
+        if (answers[i] == 1 && lines != NULL)
+            ask_line[i] = lines[i];
+    }
+
+    memset(blocklist, 0, sizeof(*blocklist));
+
+    return vrmr_blocklist_init_list(&vrmr_test_ctx, &vrmr_test_ctx.conf,
+            &vrmr_test_ctx.zones, blocklist, load_ips, 1);
+}
 
 static int read_once(const int *answers)
 {
     struct vrmr_blocklist blocklist;
 
-    (void)memcpy(ask_answer, answers, sizeof(ask_answer));
-    ask_pos = 0;
-    add_calls = 0;
-
-    memset(&blocklist, 0, sizeof(blocklist));
-
-    int r = vrmr_blocklist_init_list(
-            &vrmr_test_ctx, &vrmr_test_ctx.conf, &vrmr_test_ctx.zones,
-            &blocklist, 1, 1);
+    int r = read_with(answers, NULL, 1, &blocklist);
 
     /* the list owns strdup'd ips and there is no blocklist teardown to call */
     (void)vrmr_list_cleanup(&blocklist.list);
 
     return r;
+}
+
+static void expect_lines(const char *what, const char * const *lines,
+        long want_len, const char *want_item)
+{
+    struct vrmr_blocklist blocklist;
+    char desc[256] = "";
+    int answers[MAX_ASK] = {0};
+    size_t i;
+
+    for (i = 0; i < MAX_ASK && lines[i] != NULL; i++)
+        answers[i] = 1;
+
+    int r = read_with(answers, lines, /*load_ips*/ FALSE, &blocklist);
+
+    (void)snprintf(desc, sizeof(desc), "%s: reader succeeds", what);
+    tap_int_eq(desc, r, 0);
+
+    (void)snprintf(desc, sizeof(desc), "%s: list length", what);
+    tap_int_eq(desc, (long)blocklist.list.len, want_len);
+
+    if (want_len == 1 && blocklist.list.top != NULL) {
+        (void)snprintf(desc, sizeof(desc), "%s: first item", what);
+        tap_str_eq(desc, blocklist.list.top->data, want_item);
+    } else if (want_len == 0) {
+        (void)snprintf(desc, sizeof(desc), "%s: no entry kept", what);
+        tap_is_null(desc, blocklist.list.top);
+    }
+
+    (void)vrmr_list_cleanup(&blocklist.list);
+}
+
+static void test_parse(void)
+{
+    const char *valid[] = {"block 1.2.3.4\n", NULL};
+    const char *bare_block[] = {"block 1.2.3.4\n", "block\n", NULL};
+    const char *block_space[] = {"block 1.2.3.4\n", "block \n", NULL};
+    const char *blocked[] = {"blocked\n", NULL};
+    const char *block_xyz[] = {"blockXYZ\n", NULL};
+    const char *extra_tokens[] = {"block 1.2.3.4 extra\n", NULL};
+
+    expect_lines("a well formed block rule", valid, 1, "1.2.3.4");
+    expect_lines("a bare block after a valid rule", bare_block, 1, "1.2.3.4");
+    expect_lines("a block with no item after a valid rule", block_space, 1,
+            "1.2.3.4");
+    expect_lines("a 'blocked' prefix", blocked, 0, NULL);
+    expect_lines("a 'blockXYZ' prefix", block_xyz, 0, NULL);
+    expect_lines("trailing tokens", extra_tokens, 0, NULL);
+}
+
+static void test_empty_item(void)
+{
+    struct vrmr_blocklist blocklist;
+    char *empty = NULL;
+
+    reset_stub();
+    memset(&blocklist, 0, sizeof(blocklist));
+    vrmr_list_setup(&blocklist.list, free);
+
+    tap_int_eq("add_one refuses an empty item",
+            vrmr_blocklist_add_one(&vrmr_test_ctx.zones, &blocklist,
+                    /*load_ips*/ FALSE, /*no_refcnt*/ FALSE, ""),
+            -1);
+    tap_int_eq("the empty item is not in the list",
+            (long)blocklist.list.len, 0);
+    tap_int_eq("saving the list after the refused item succeeds",
+            vrmr_blocklist_save_list(&vrmr_test_ctx, &vrmr_test_ctx.conf,
+                    &blocklist),
+            0);
+    tap_int_eq("the empty list clears the stored rule", tell_calls, 1);
+    tap_str_eq("the cleared rule is empty", tell_last, "");
+    (void)vrmr_list_cleanup(&blocklist.list);
+
+    /* an empty item carried in the list must not make save read before the
+       string: add_one refuses it now, so build that state directly */
+    reset_stub();
+    memset(&blocklist, 0, sizeof(blocklist));
+    vrmr_list_setup(&blocklist.list, free);
+    empty = strdup("");
+    tap_non_null("empty string allocated", empty);
+    if (empty == NULL) {
+        (void)vrmr_list_cleanup(&blocklist.list);
+        return;
+    }
+    tap_non_null("empty string appended", vrmr_list_append(&blocklist.list,
+            empty));
+    tap_int_eq("saving a list with an empty item succeeds",
+            vrmr_blocklist_save_list(&vrmr_test_ctx, &vrmr_test_ctx.conf,
+                    &blocklist),
+            0);
+    tap_int_eq("the empty item is written as a bare rule", tell_calls, 1);
+    tap_str_eq("the empty item stays empty", tell_last, "block ");
+    (void)vrmr_list_cleanup(&blocklist.list);
 }
 
 int main(void)
@@ -115,6 +246,9 @@ int main(void)
             read_once((const int[]){1, 1, -1, 0}), -1);
     (void)tap_int_eq("a failure before anything is read is an error",
             read_once((const int[]){-1, 0, 0, 0}), -1);
+
+    test_parse();
+    test_empty_item();
 
     vrmr_test_teardown();
 
