@@ -71,8 +71,8 @@ int script_unblock(struct vuurmuur_script *vr_script)
                             will not be added to this list) */
     int retval = VRS_SUCCESS;
 
+    memset(&blocklist, 0, sizeof(blocklist));
     vrmr_list_setup(&blocklist.list, free);
-    blocklist.old_blocklistfile_used = FALSE;
 
     int r = 0;
     while ((r = vr_script->vctx.rf->ask(vr_script->vctx.rule_backend,
