@@ -22,10 +22,12 @@
 #include "vuurmuur.h"
 #include "icmp.h"
 
-int vrmr_get_icmp_name_short(
-        int type, int code, char *name, size_t size, int only_code)
+int vrmr_get_icmp_name_short(int protocol, int type, int code, char *name,
+        size_t size, int only_code)
 {
     int i = 0, k = 0;
+    const struct vrmr_icmp_types_ *types = vrmr_icmp_types;
+    const struct vrmr_icmp_codes_ *codes = vrmr_icmp_codes;
 
     assert(name);
 
@@ -34,39 +36,51 @@ int vrmr_get_icmp_name_short(
         snprintf(name, size, "illegal icmp (%d.%d)", type, code);
         return (0);
     }
-#ifndef HAVE_IPV6
-    else if (type > 40 && type <= 255) {
+
+#ifdef IPV6_ENABLED
+    if (protocol == 58) {
+        types = vrmr_icmpv6_types;
+        codes = vrmr_icmpv6_codes;
+    } else if (type > 40) {
         snprintf(name, size, "reserved icmp (%d.%d)", type, code);
         return (0);
     }
-#endif /* HAVE_IPV6 */
+#else
+    if (type > 40) {
+        snprintf(name, size, "reserved icmp (%d.%d)", type, code);
+        return (0);
+    }
+    if (protocol == 58) {
+        snprintf(name, size, "unknown icmp (%d.%d)", type, code);
+        return (0);
+    }
+#endif /* IPV6_ENABLED */
 
-    /* loop trough vrmr_icmp_types until we reach the end (-1) */
-    for (i = 0; vrmr_icmp_types[i].type != -1; i++) {
-        if (vrmr_icmp_types[i].type == type) {
-            if (vrmr_icmp_types[i].has_code == 1) {
+    /* loop trough the selected table until we reach the end (-1) */
+    for (i = 0; types[i].type != -1; i++) {
+        if (types[i].type == type) {
+            if (types[i].has_code == 1) {
                 /*
                     if we called with code == -1, it means we don't want to know
                    about the code
                 */
                 if (code == -1) {
-                    (void)strlcpy(name, vrmr_icmp_types[i].short_name, size);
+                    (void)strlcpy(name, types[i].short_name, size);
                     return (0);
                 }
 
                 /*
                     now look for the code
                 */
-                for (k = 0; vrmr_icmp_codes[k].type != -1; k++) {
-                    if (vrmr_icmp_codes[k].type == type) {
-                        if (vrmr_icmp_codes[k].code == code) {
+                for (k = 0; codes[k].type != -1; k++) {
+                    if (codes[k].type == type) {
+                        if (codes[k].code == code) {
                             if (only_code == 0) {
                                 snprintf(name, size, "%s(%s)",
-                                        vrmr_icmp_types[i].short_name,
-                                        vrmr_icmp_codes[k].short_name);
+                                        types[i].short_name,
+                                        codes[k].short_name);
                             } else {
-                                (void)strlcpy(name,
-                                        vrmr_icmp_codes[k].short_name, size);
+                                (void)strlcpy(name, codes[k].short_name, size);
                             }
 
                             return (0);
@@ -74,11 +88,10 @@ int vrmr_get_icmp_name_short(
                     }
                 }
                 /* if we get here, the code was not found */
-                snprintf(name, size, "%s(err:%d)",
-                        vrmr_icmp_types[i].short_name, code);
+                snprintf(name, size, "%s(err:%d)", types[i].short_name, code);
                 return (0);
             } else {
-                (void)strlcpy(name, vrmr_icmp_types[i].short_name, size);
+                (void)strlcpy(name, types[i].short_name, size);
                 return (0);
             }
         }
@@ -90,14 +103,21 @@ int vrmr_get_icmp_name_short(
 
 // return 1 if found
 //        0 if done
-int vrmr_list_icmp_types(int *type, int *has_code, int *number)
+int vrmr_list_icmp_types(int protocol, int *type, int *has_code, int *number)
 {
-    if (vrmr_icmp_types[*number].type != -1) {
-        // fprintf(stdout, "icmp type: %d(%d), %s\n", *type,
-        // vrmr_icmp_types[*number].type, vrmr_icmp_types[*number].short_name);
+    const struct vrmr_icmp_types_ *types = vrmr_icmp_types;
 
-        *type = vrmr_icmp_types[*number].type;
-        *has_code = vrmr_icmp_types[*number].has_code;
+#ifdef IPV6_ENABLED
+    if (protocol == 58)
+        types = vrmr_icmpv6_types;
+#else
+    if (protocol == 58)
+        return (0);
+#endif /* IPV6_ENABLED */
+
+    if (types[*number].type != -1) {
+        *type = types[*number].type;
+        *has_code = types[*number].has_code;
 
         *number = *number + 1;
 
@@ -108,25 +128,27 @@ int vrmr_list_icmp_types(int *type, int *has_code, int *number)
 
 // return 1 if found
 //        0 if done
-int vrmr_list_icmp_codes(int type, int *code, int *number)
+int vrmr_list_icmp_codes(int protocol, int type, int *code, int *number)
 {
+    const struct vrmr_icmp_codes_ *codes = vrmr_icmp_codes;
+
+#ifdef IPV6_ENABLED
+    if (protocol == 58)
+        codes = vrmr_icmpv6_codes;
+#else
+    if (protocol == 58)
+        return (0);
+#endif /* IPV6_ENABLED */
+
     // find the first of our type
-    if (vrmr_icmp_codes[*number].type < type) {
-        // fprintf(stdout, "find first type match\n");
-
-        while (vrmr_icmp_codes[*number].type != type &&
-                vrmr_icmp_codes[*number].type != -1)
+    if (codes[*number].type < type) {
+        while (codes[*number].type != type && codes[*number].type != -1)
             *number = *number + 1;
-
-        // fprintf(stdout, "number: %d (%d %d)\n", *number, type,
-        // vrmr_icmp_codes[*number].type);
     }
 
-    if (vrmr_icmp_codes[*number].type != -1) {
-        // fprintf(stdout, "type match\n");
-
-        if (vrmr_icmp_codes[*number].type == type) {
-            *code = vrmr_icmp_codes[*number].code;
+    if (codes[*number].type != -1) {
+        if (codes[*number].type == type) {
+            *code = codes[*number].code;
 
             *number = *number + 1;
 

@@ -80,15 +80,33 @@ struct vrmr_icmp_types_ {
         {"Mobile Registration Reply", "mobile-reg-reply", 36, 0},
         {"SKIP", "skip", 39, 0},
         {"Photuris", "photuris", 40, 1}, // 8
-#ifdef HAVE_IPV6
-        {"Echo Request", "echo-request", 128, 0},
-        {"Echo Reply", "echo-reply", 129, 0},
-        {"Neighbor Solicitation", "neigh-sollicit", 135, 0},
-        {"Neighbor Advertisement", "neigh-advert", 136, 0},
-#endif /* HAVE_IPV6 */
         // last
         {"", "", -1, -1},
 };
+
+#ifdef IPV6_ENABLED
+/* ICMPv6 types (RFC 4443, RFC 4861, RFC 2710), selected for protocol 58. */
+struct vrmr_icmp_types_ vrmr_icmpv6_types[] = {
+        // longname                     shortname           type    has_code
+        //                               1234567890123456
+        {"Destination Unreachable", "dest-unreach", 1, 1},
+        {"Packet Too Big", "packet-too-big", 2, 0},
+        {"Time Exceeded", "time-exceeded", 3, 1},
+        {"Parameter Problem", "param-problem", 4, 1},
+        {"Echo Request", "echo-request", 128, 0},
+        {"Echo Reply", "echo-reply", 129, 0},
+        {"Multicast Listener Query", "mld-query", 130, 0},
+        {"Multicast Listener Report", "mld-report", 131, 0},
+        {"Multicast Listener Done", "mld-done", 132, 0},
+        {"Router Solicitation", "router-solicit", 133, 0},
+        {"Router Advertisement", "router-advert", 134, 0},
+        {"Neighbor Solicitation", "neigh-sollicit", 135, 0},
+        {"Neighbor Advertisement", "neigh-advert", 136, 0},
+        {"Redirect", "redirect", 137, 0},
+        // last
+        {"", "", -1, -1},
+};
+#endif /* IPV6_ENABLED */
 
 /*  Array containing structures with icmp codes:
 
@@ -167,5 +185,33 @@ struct vrmr_icmp_codes_ {
         // last
         {-1, -1, "", ""},
 };
+
+#ifdef IPV6_ENABLED
+/* ICMPv6 codes for the types marked has_code in vrmr_icmpv6_types. */
+struct vrmr_icmp_codes_ vrmr_icmpv6_codes[] = {
+        // type // code //long //short
+        {1, 0, "No route to destination", "no-route"},
+        {1, 1,
+                "Communication with destination administratively "
+                "prohibited",
+                "admin-prohibited"},
+        {1, 2, "Beyond scope of source address", "beyond-scope"},
+        {1, 3, "Address unreachable", "addr-unreach"},
+        {1, 4, "Port unreachable", "port"},
+        {1, 5, "Source address failed ingress/egress policy", "src-policy"},
+        {1, 6, "Reject route to destination", "reject-route"},
+
+        {3, 0, "Hop limit exceeded in transit", "hop-limit"},
+        {3, 1, "Fragment reassembly time exceeded", "frag-reassembly"},
+
+        {4, 0, "Erroneous header field encountered", "bad-header"},
+        {4, 1, "Unrecognized Next Header type encountered",
+                "unknown-next-hdr"},
+        {4, 2, "Unrecognized IPv6 option encountered", "unknown-option"},
+
+        // last
+        {-1, -1, "", ""},
+};
+#endif /* IPV6_ENABLED */
 
 #endif

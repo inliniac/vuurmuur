@@ -492,9 +492,10 @@ int vrmr_log_record_get_names(struct vrmr_log_record *log_record,
                     log_record->icmp_code);
 
             /* try to get the icmp-names */
-            if (vrmr_get_icmp_name_short(log_record->icmp_type,
-                        log_record->icmp_code, log_record->ser_name,
-                        sizeof(log_record->ser_name), 0) < 0) {
+            if (vrmr_get_icmp_name_short(log_record->protocol,
+                        log_record->icmp_type, log_record->icmp_code,
+                        log_record->ser_name, sizeof(log_record->ser_name),
+                        0) < 0) {
                 vrmr_error(-1, "Internal Error",
                         "vrmr_get_icmp_name_short failed");
                 return (-1);

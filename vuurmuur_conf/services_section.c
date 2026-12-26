@@ -472,8 +472,8 @@ static int icmp_choose_type(void)
     getmaxyx(stdscr, max_height, max_width);
 
     /* count the number of icmp types (maybe this could be a fixed number?) */
-    while (vrmr_list_icmp_types(
-                   &icmp_type, &icmp_type_has_code, &icmp_type_num) == 1)
+    while (vrmr_list_icmp_types(1, &icmp_type, &icmp_type_has_code,
+                   &icmp_type_num) == 1)
         n_items++;
 
     /* get memory */
@@ -486,13 +486,13 @@ static int icmp_choose_type(void)
 
     /* init */
     icmp_type_num = 0;
-    while (vrmr_list_icmp_types(
-                   &icmp_type, &icmp_type_has_code, &icmp_type_num) == 1) {
+    while (vrmr_list_icmp_types(1, &icmp_type, &icmp_type_has_code,
+                   &icmp_type_num) == 1) {
         /* set itemnames and itemnumbers */
         name = malloc(name_size);
         vrmr_fatal_alloc("malloc", name);
         vrmr_fatal_if(vrmr_get_icmp_name_short(
-                              icmp_type, -1, name, name_size, 0) < 0);
+                              1, icmp_type, -1, name, name_size, 0) < 0);
         itemnames[type_cnt] = name;
 
         /* now the typenumber string */
@@ -623,7 +623,7 @@ static int icmp_choose_code(const int icmp_type)
     getmaxyx(stdscr, max_height, max_width);
 
     /* count the number of icmp types (maybe this could be a fixed number?) */
-    while (vrmr_list_icmp_codes(icmp_type, &icmp_code, &icmp_code_num) == 1)
+    while (vrmr_list_icmp_codes(1, icmp_type, &icmp_code, &icmp_code_num) == 1)
         n_items++;
 
     if (n_items == 0) {
@@ -643,13 +643,15 @@ static int icmp_choose_code(const int icmp_type)
 
     /* init */
     icmp_code_num = 0;
-    while (vrmr_list_icmp_codes(icmp_type, &icmp_code, &icmp_code_num) == 1) {
+    while (vrmr_list_icmp_codes(1, icmp_type, &icmp_code, &icmp_code_num) ==
+            1) {
         /* set itemnames and itemnumbers */
         name = malloc(name_size);
         vrmr_fatal_alloc("malloc", name);
 
         vrmr_fatal_if(vrmr_get_icmp_name_short(
-                              icmp_type, icmp_code, name, name_size, 1) < 0);
+                              1, icmp_type, icmp_code, name, name_size, 1) <
+                0);
         itemnames[code_cnt] = name;
 
         name = malloc(code_size);
@@ -947,8 +949,9 @@ static void create_portrange_string(
         snprintf(src, sizeof(src), "TYPE=%2d", portrange_ptr->dst_low);
         snprintf(dst, sizeof(dst), "CODE=%2d", portrange_ptr->dst_high);
 
-        vrmr_get_icmp_name_short(portrange_ptr->dst_low,
-                portrange_ptr->dst_high, icmp_name, sizeof(icmp_name), 0);
+        vrmr_get_icmp_name_short(portrange_ptr->protocol,
+                portrange_ptr->dst_low, portrange_ptr->dst_high, icmp_name,
+                sizeof(icmp_name), 0);
         snprintf(buf, size, "ICMP: T:%d, C:%d (%s)", portrange_ptr->dst_low,
                 portrange_ptr->dst_high, icmp_name);
     } else if (portrange_ptr->protocol == 6)
@@ -1270,8 +1273,9 @@ static void edit_serv_portranges_init(struct vrmr_service *ser_ptr)
             snprintf(src, sizeof(src), "TYPE=%2d", portrange_ptr->dst_low);
             snprintf(dst, sizeof(dst), "CODE=%2d", portrange_ptr->dst_high);
 
-            vrmr_get_icmp_name_short(portrange_ptr->dst_low,
-                    portrange_ptr->dst_high, icmp_name, sizeof(icmp_name), 0);
+            vrmr_get_icmp_name_short(portrange_ptr->protocol,
+                    portrange_ptr->dst_low, portrange_ptr->dst_high, icmp_name,
+                    sizeof(icmp_name), 0);
             snprintf(port_string_ptr, rangestr_size, "ICMP: T:%2d, C:%2d (%s)",
                     portrange_ptr->dst_low, portrange_ptr->dst_high, icmp_name);
         } else if (portrange_ptr->protocol == 6) {

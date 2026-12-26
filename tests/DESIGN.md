@@ -1004,14 +1004,15 @@ destination.
 
 Two findings, both from running it rather than reading it:
 
-* `#ifndef HAVE_IPV6` at `lib/icmp.c:37` and its twins in `lib/icmp.h` are dead
+* `#ifndef HAVE_IPV6` at `lib/icmp.c:37` and its twins in `lib/icmp.h` were dead
   guards. configure defines `IPV6_ENABLED` (`configure.ac:45`); nothing defines
-  `HAVE_IPV6`, so the branch is always taken. Every icmp type above 40 - which is
-  every icmpv6 type - renders `reserved icmp (<type>.<code>)`, and the icmpv6 rows
-  of the table are compiled out of every build. Filed as product issue #27. The
-  test pins today's output with the issue named at the assertion, so when the
-  guards follow the rename those assertions go red on purpose and the values
-  become `echo-request` and friends.
+  `HAVE_IPV6`, so the branch was always taken. Every icmp type above 40 - which
+  is every icmpv6 type - rendered `reserved icmp (<type>.<code>)`, and the icmpv6
+  rows of the table were compiled out of every build. Filed as product issue #27.
+  The tables are now split by protocol: protocol 1 keeps the ICMPv4 names and the
+  reserved range above 40, and protocol 58 resolves ICMPv6 names and codes under
+  `IPV6_ENABLED`. The test covers both paths, including the shared numeric types
+  1-4 (`dest-unreach`, `packet-too-big`, `time-exceeded`, `param-problem`).
 * For a protocol that is not 1, 6 or 17, `vrmr_compare_ports` ends with "a proto
   match is a full match" (`lib/hash.c:284-287`) and never looks at ports. So one
   service entry for protocol 58 answers every icmpv6 record whatever it defines.

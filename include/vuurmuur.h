@@ -1846,10 +1846,10 @@ int vrmr_get_devices(struct vrmr_list *list);
 /*
     icmp.c
 */
-int vrmr_get_icmp_name_short(
-        int type, int code, char *name, size_t size, int only_code);
-int vrmr_list_icmp_types(int *type, int *has_code, int *number);
-int vrmr_list_icmp_codes(int type, int *code, int *number);
+int vrmr_get_icmp_name_short(int protocol, int type, int code, char *name,
+        size_t size, int only_code);
+int vrmr_list_icmp_types(int protocol, int *type, int *has_code, int *number);
+int vrmr_list_icmp_codes(int protocol, int type, int *code, int *number);
 
 /*
     conntrack.c

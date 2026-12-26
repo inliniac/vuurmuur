@@ -360,6 +360,9 @@ static void icmp_names(void)
     expect_service(&lr, "echo-reply");
 
     /* a type with codes, a code the table knows, and one it does not */
+    mk(&lr, 1, 0, 0, 3, 0);
+    expect_service(&lr, "dest-unreach(network)");
+
     mk(&lr, 1, 0, 0, 3, 3);
     expect_service(&lr, "dest-unreach(port)");
 
@@ -387,15 +390,9 @@ static void icmp_names(void)
     expect_service(&lr, "photuris");
 
     /*
-     * Above 40 the guard answers, and it answers in EVERY build: the branch is
-     * `#ifndef HAVE_IPV6` (lib/icmp.c:37) while configure defines IPV6_ENABLED
-     * (configure.ac:45), and nothing in the tree defines HAVE_IPV6 at all - a
-     * git grep finds four hits, all of them this pair of guards and their twins
-     * in lib/icmp.h. So the guard is always taken, "unknown icmp" is unreachable
-     * above 40, and the icmpv6 rows in lib/icmp.h sit behind an #ifdef that never
-     * resolves true, which is product issue #27. Pinned as-found, not as-intended:
-     * when #27 lands these three assertions go red and the values become
-     * echo-request / echo-reply / neigh-sollicit.
+     * Protocol 1 is ICMPv4: above the last IPv4 row (40) the reserved range
+     * answers, independently of whether the build has IPv6 support. Protocol 58
+     * is ICMPv6 and must not fall into this guard or the IPv4 table.
      */
     mk(&lr, 1, 0, 0, 41, 0);
     expect_service(&lr, "reserved icmp (41.0)");
@@ -406,6 +403,10 @@ static void icmp_names(void)
     mk(&lr, 1, 0, 0, 255, 7);
     expect_service(&lr, "reserved icmp (255.7)");
 
+    /* an ICMPv6 echo type is still out of range for protocol 1 */
+    mk(&lr, 1, 0, 0, 128, 0);
+    expect_service(&lr, "reserved icmp (128.0)");
+
     /* out of range types are refused by the first guard, which still writes a name */
     mk(&lr, 1, 0, 0, -1, 0);
     expect_service(&lr, "illegal icmp (-1.0)");
@@ -413,12 +414,59 @@ static void icmp_names(void)
     mk(&lr, 1, 0, 0, 300, 0);
     expect_service(&lr, "illegal icmp (300.0)");
 
-    /* icmpv6 through protocol 58: the names the table would give are compiled out */
+#ifdef IPV6_ENABLED
+    /* icmpv6 through protocol 58 resolves against the ICMPv6 table */
+    mk(&lr, 58, 0, 0, 128, 0);
+    expect_service(&lr, "echo-request");
+
+    mk(&lr, 58, 0, 0, 129, 0);
+    expect_service(&lr, "echo-reply");
+
+    mk(&lr, 58, 0, 0, 133, 0);
+    expect_service(&lr, "router-solicit");
+
+    mk(&lr, 58, 0, 0, 134, 0);
+    expect_service(&lr, "router-advert");
+
+    mk(&lr, 58, 0, 0, 135, 0);
+    expect_service(&lr, "neigh-sollicit");
+
+    mk(&lr, 58, 0, 0, 136, 0);
+    expect_service(&lr, "neigh-advert");
+
+    /* icmpv6 types 1-4 overlap IPv4 numbers but have ICMPv6 names and codes */
+    mk(&lr, 58, 0, 0, 1, 0);
+    expect_service(&lr, "dest-unreach(no-route)");
+
+    mk(&lr, 58, 0, 0, 1, 4);
+    expect_service(&lr, "dest-unreach(port)");
+
+    mk(&lr, 58, 0, 0, 1, -1);
+    expect_service(&lr, "dest-unreach");
+
+    mk(&lr, 58, 0, 0, 2, 0);
+    expect_service(&lr, "packet-too-big");
+
+    mk(&lr, 58, 0, 0, 3, 0);
+    expect_service(&lr, "time-exceeded(hop-limit)");
+
+    mk(&lr, 58, 0, 0, 3, -1);
+    expect_service(&lr, "time-exceeded");
+
+    mk(&lr, 58, 0, 0, 4, 1);
+    expect_service(&lr, "param-problem(unknown-next-hdr)");
+
+    /* an unassigned ICMPv6 type is unknown, not an IPv4 reserved type */
+    mk(&lr, 58, 0, 0, 200, 0);
+    expect_service(&lr, "unknown icmp (200.0)");
+#else
+    /* without IPv6 support protocol 58 has no ICMPv6 table to consult */
     mk(&lr, 58, 0, 0, 128, 0);
     expect_service(&lr, "reserved icmp (128.0)");
 
-    mk(&lr, 58, 0, 0, 135, 0);
-    expect_service(&lr, "reserved icmp (135.0)");
+    mk(&lr, 58, 0, 0, 1, 0);
+    expect_service(&lr, "unknown icmp (1.0)");
+#endif /* IPV6_ENABLED */
 
     /*
      * For protocol 1 the service key the library builds is the TYPE, so a service
@@ -433,13 +481,15 @@ static void icmp_names(void)
      * For protocol 58 the service key the library builds is the PROTOCOL NUMBER,
      * not the type: lib/hash.c:583 is what runs, because 58 is neither 6, 17 nor 1
      * in that function. So one entry filed under 58 would answer for every icmpv6
-     * record whatever its type - and today it would matter less than it looks,
-     * because the guard above returns "reserved icmp" before the name is ever
-     * consulted. Both facts are pinned here so #27 cannot fix one and lose the
-     * other quietly. Nothing is installed at 58 in this file.
+     * record whatever its type. Nothing is installed at 58 in this file yet, so
+     * the name comes from the ICMPv6 table.
      */
     mk(&lr, 58, 0, 0, 129, 0);
+#ifdef IPV6_ENABLED
+    expect_service(&lr, "echo-reply");
+#else
     expect_service(&lr, "reserved icmp (129.0)");
+#endif /* IPV6_ENABLED */
 
     /*
      * An icmpv6 record resolves against whatever service is filed for protocol
@@ -447,12 +497,88 @@ static void icmp_names(void)
      * "all other protos use no ports, so a proto match is a full match"
      * (lib/hash.c:284-287), so a table hit does not look at the type or the code
      * at all - one entry for 58 answers every icmpv6 record whatever it defines.
-     * That is not the issue #27 bug; it is the same shape as the protocol-1 case
-     * above, where the type at least is part of the key.
+     * That is independent of the ICMPv6 name table; it is the same shape as the
+     * protocol-1 case above, where the type at least is part of the key.
      */
     add_service(58, "sixtyeight", 58, 1, 65535, 0, 0);
     mk(&lr, 58, 0, 0, 128, 0);
     expect_service(&lr, "sixtyeight");
+}
+
+/* Direct checks on the protocol-aware helpers, independent of log.c. */
+static void icmp_helpers(void)
+{
+    char got[64] = "";
+    int type = 0, has_code = 0, number = 0;
+    int seen_v4 = 0, v4_has_128 = 0;
+#ifdef IPV6_ENABLED
+    int code = 0;
+    int found_128 = 0, found_129 = 0, found_135 = 0, found_136 = 0;
+    int found_code0 = 0, found_code4 = 0;
+#endif /* IPV6_ENABLED */
+
+    t_ok(vrmr_get_icmp_name_short(1, 3, 3, got, sizeof(got), 0) == 0 &&
+                    strcmp(got, "dest-unreach(port)") == 0,
+            "icmpv4 3.3 helper name is %s", got);
+
+    /* the TUI lister stays on ICMPv4 (protocol 1) and excludes ICMPv6 rows */
+    number = 0;
+    while (vrmr_list_icmp_types(1, &type, &has_code, &number) == 1) {
+        seen_v4++;
+        if (type == 128)
+            v4_has_128 = 1;
+    }
+    t_ok(seen_v4 == 39, "protocol 1 lists the 39 ICMPv4 types (%d)", seen_v4);
+    t_ok(v4_has_128 == 0, "protocol 1 listing does not include type 128");
+
+#ifdef IPV6_ENABLED
+    vrmr_get_icmp_name_short(58, 3, 0, got, sizeof(got), 0);
+    t_ok(strcmp(got, "time-exceeded(hop-limit)") == 0,
+            "icmpv6 3.0 helper name is %s", got);
+
+    vrmr_get_icmp_name_short(58, 1, 4, got, sizeof(got), 1);
+    t_ok(strcmp(got, "port") == 0, "icmpv6 1.4 helper code name is %s", got);
+
+    vrmr_get_icmp_name_short(58, 128, 0, got, sizeof(got), 0);
+    t_ok(strcmp(got, "echo-request") == 0,
+            "icmpv6 128.0 helper name is %s", got);
+
+    /* protocol 58 walks the ICMPv6 table */
+    number = 0;
+    while (vrmr_list_icmp_types(58, &type, &has_code, &number) == 1) {
+        if (type == 128) {
+            t_ok(has_code == 0, "ICMPv6 echo request has no codes");
+            found_128 = 1;
+        }
+        if (type == 129)
+            found_129 = 1;
+        if (type == 135)
+            found_135 = 1;
+        if (type == 136)
+            found_136 = 1;
+    }
+    t_ok(found_128 && found_129 && found_135 && found_136,
+            "protocol 58 listing reaches the ICMPv6 echo and neighbor rows");
+
+    /* protocol 58 lists the matching ICMPv6 code names */
+    number = 0;
+    while (vrmr_list_icmp_codes(58, 1, &code, &number) == 1) {
+        if (code == 0)
+            found_code0 = 1;
+        if (code == 4)
+            found_code4 = 1;
+    }
+    t_ok(found_code0 && found_code4,
+            "protocol 58 lists the ICMPv6 dest-unreach codes 0 and 4");
+
+    number = 0;
+    t_ok(vrmr_list_icmp_codes(58, 3, &code, &number) == 1 && code == 0,
+            "protocol 58 lists the ICMPv6 time-exceeded code 0");
+#else
+    number = 0;
+    t_ok(vrmr_list_icmp_types(58, &type, &has_code, &number) == 0,
+            "protocol 58 listing is empty without IPV6_ENABLED");
+#endif /* IPV6_ENABLED */
 }
 
 /* What the two ends of the line are called, which is the zone half. */
@@ -631,6 +757,7 @@ int main(void)
 
     service_renderings();
     icmp_names();
+    icmp_helpers();
     zone_names();
     edges();
 
