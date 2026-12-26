@@ -257,6 +257,21 @@ static void handle_csi(struct tui_screen *s, const char *csi, char final)
             s->x = 0;
             break;
         }
+        case 'I': {
+            int k = param_or(vals, n, 0, 1);
+            for (int i = 0; i < k; i++) {
+                s->x = (s->x / 8 + 1) * 8;
+                if (s->x >= s->cols)
+                    s->x = s->cols - 1;
+            }
+            break;
+        }
+        case 'Z': {
+            int k = param_or(vals, n, 0, 1);
+            for (int i = 0; i < k && s->x > 0; i++)
+                s->x = ((s->x - 1) / 8) * 8;
+            break;
+        }
         case 'F': {
             int k = param_or(vals, n, 0, 1);
             s->y -= k;

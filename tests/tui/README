@@ -57,4 +57,5 @@ refresh after an intended layout change with:
     make check UPDATE=--update
 
 Run a single conf-windows case with TUI_CASE=<name>. VRMR_TEST_KEEP=1 preserves
-the sandbox and prints its path for manual replay.
+the sandbox and prints its path for manual replay. On a snapshot mismatch the
+captured PTY bytes are dumped as hex for reproducing terminal output diffs.
