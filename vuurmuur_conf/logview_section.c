@@ -1015,7 +1015,6 @@ int logview_section(struct vrmr_ctx *vctx, struct vrmr_config *cnf,
                             status_print(status_win,
                                     gettext("Reopening rotated logfile "
                                             "failed."));
-                            quit = 1;
                             break;
                         }
                     } else if (truncated) {

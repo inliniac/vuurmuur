@@ -450,20 +450,17 @@ static int edit_tcpudp(struct vrmr_portdata *port_ptr)
         int ch = wgetch(win);
         if (ch == 27 || ch == 'q' || ch == 'Q') {
             canceled = 1;
-            quit = 1;
             break;
         }
         if (ch == KEY_F(10)) {
             form_driver_wrap(form, REQ_VALIDATION);
             accepted = 1;
-            quit = 1;
             break;
         }
         if ((ch == 10 || ch == KEY_ENTER) &&
                 cur == portrange_tcpudp_ctx.dst_hi_fld) {
             form_driver_wrap(form, REQ_VALIDATION);
             accepted = 1;
-            quit = 1;
             break;
         }
         int not_defined = !(nav_field_simpletext(form, ch));

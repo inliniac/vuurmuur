@@ -138,7 +138,7 @@ int VrWinGetOffset(int yj, int xj, int h, int w, int yo, int xo, int *y, int *x)
     return 0;
 }
 
-struct vrmr_gui_win *ATTR_RETURNS_NONNULL VrNewWin(
+struct vrmr_gui_win *VrNewWin(
         int h, int w, int y, int x, chtype cp)
 {
     struct vrmr_gui_win *win;

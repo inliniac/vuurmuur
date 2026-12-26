@@ -4544,7 +4544,6 @@ static int edit_rule_separator(
         int ch = wgetch(edit_win);
         if (ch == 27 || ch == KEY_F(10) || ch == 'q' || ch == 'Q') {
             /* cancel without applying the typed comment */
-            quit = 1;
             retval = 0;
             break;
         }
@@ -4554,7 +4553,6 @@ static int edit_rule_separator(
                     edit_seprule_fields_to_rule(fields, n_fields, rule_ptr, reg);
             if (result == 1)
                 retval = 1;
-            quit = 1;
             break;
         }
 
