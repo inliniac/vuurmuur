@@ -107,6 +107,12 @@ tui_conf_windows_LDADD = $(LIBVUURMUUR_LDADD)
 
 check_PROGRAMS += tui/conf-windows
 
+tui_pty_resize_SOURCES = tui/pty_resize.c tui/pty.c tui/pty.h \
+	tui/screen.c tui/screen.h lib/tap.c lib/tap.h
+tui_pty_resize_LDADD = $(LIBVUURMUUR_LDADD)
+
+check_PROGRAMS += tui/pty-resize
+
 # tier 2 CLI: real vuurmuur_script against the common sandbox fixture
 script_script_cli_SOURCES = script/script.c tui/fixture.c tui/fixture.h \
 	lib/tap.c lib/tap.h
@@ -183,7 +189,7 @@ TESTS = unit/rules-parse unit/rules-options unit/firewall-name unit/lineread \
 	unit/range-strcpy unit/textdir-group-list unit/blocklist-read \
 	unit/textdir-tell unit/proc unit/logrecord unit/lognames unit/linkedlist \
 	unit/conntrack \
-	tui/conf-smoke tui/conf-windows script/script-cli \
+	tui/conf-smoke tui/conf-windows tui/pty-resize script/script-cli \
 	gen/ruleset.sh gen/help-coverage.sh
 
 EXTRA_DIST = DESIGN.md unit/README tui/README script/README gen/ruleset.sh gen/help-coverage.sh \

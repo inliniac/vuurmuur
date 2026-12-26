@@ -38,6 +38,10 @@ int tui_pty_spawn(struct tui_pty *pty, const char *path, char *const argv[],
 /* Write all bytes to the child's terminal. Returns 0 or -1. */
 int tui_pty_send(struct tui_pty *pty, const char *data, size_t len);
 
+/* Change the pty window size (TIOCSWINSZ). The kernel delivers SIGWINCH to
+ * the controlling terminal's foreground process group. Returns 0 or -1. */
+int tui_pty_resize(struct tui_pty *pty, int rows, int cols);
+
 /* Read available output. Returns >0 bytes, 0 on timeout, -1 on EOF/error. */
 ssize_t tui_pty_read(
         struct tui_pty *pty, char *buf, size_t size, int timeout_ms);

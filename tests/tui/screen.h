@@ -44,6 +44,7 @@ struct tui_screen {
 };
 
 int tui_screen_init(struct tui_screen *s, int rows, int cols);
+int tui_screen_resize(struct tui_screen *s, int rows, int cols);
 void tui_screen_free(struct tui_screen *s);
 void tui_screen_feed(struct tui_screen *s, const char *data, size_t len);
 int tui_screen_contains(const struct tui_screen *s, const char *needle);

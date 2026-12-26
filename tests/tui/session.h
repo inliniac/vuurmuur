@@ -53,6 +53,7 @@ struct tui_session {
     struct tui_screen scr;
     int cols;
     int rows;
+    char name[64];
     char prefix[96];
     unsigned char *raw;
     size_t raw_len;
@@ -62,6 +63,7 @@ struct tui_session {
 int tui_session_start(struct tui_session *s, const char *tests_dir,
         const char *bin, int cols, int rows, const char *prefix);
 void tui_session_close(struct tui_session *s);
+int tui_session_resize(struct tui_session *s, int rows, int cols);
 
 int tui_session_wait(struct tui_session *s, const char *needle,
         int timeout_ms);

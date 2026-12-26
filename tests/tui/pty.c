@@ -135,6 +135,21 @@ int tui_pty_send(struct tui_pty *pty, const char *data, size_t len)
     return 0;
 }
 
+int tui_pty_resize(struct tui_pty *pty, int rows, int cols)
+{
+    struct winsize ws;
+
+    if (pty == NULL || pty->master < 0 || rows <= 0 || cols <= 0 ||
+            rows > 65535 || cols > 65535)
+        return -1;
+    memset(&ws, 0, sizeof(ws));
+    ws.ws_row = (unsigned short)rows;
+    ws.ws_col = (unsigned short)cols;
+    if (ioctl(pty->master, TIOCSWINSZ, &ws) != 0)
+        return -1;
+    return 0;
+}
+
 ssize_t tui_pty_read(
         struct tui_pty *pty, char *buf, size_t size, int timeout_ms)
 {

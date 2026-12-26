@@ -80,6 +80,7 @@ int tui_session_start(struct tui_session *s, const char *tests_dir,
     memset(s, 0, sizeof(*s));
     s->cols = cols;
     s->rows = rows;
+    (void)snprintf(s->name, sizeof(s->name), "%s", prefix);
     (void)snprintf(s->prefix, sizeof(s->prefix), "%s-%dx%d", prefix, cols,
             rows);
 
@@ -101,6 +102,21 @@ int tui_session_start(struct tui_session *s, const char *tests_dir,
     }
     (void)tui_session_wait(s, "Quit", 2000);
     tui_session_quiet(s);
+    return 0;
+}
+
+int tui_session_resize(struct tui_session *s, int rows, int cols)
+{
+    if (s == NULL || rows <= 0 || cols <= 0)
+        return -1;
+    if (tui_screen_resize(&s->scr, rows, cols) != 0)
+        return -1;
+    if (tui_pty_resize(&s->pty, rows, cols) != 0)
+        return -1;
+    s->rows = rows;
+    s->cols = cols;
+    (void)snprintf(s->prefix, sizeof(s->prefix), "%s-%dx%d", s->name, cols,
+            rows);
     return 0;
 }
 

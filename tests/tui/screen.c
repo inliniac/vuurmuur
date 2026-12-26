@@ -466,6 +466,51 @@ int tui_screen_init(struct tui_screen *s, int rows, int cols)
     return 0;
 }
 
+int tui_screen_resize(struct tui_screen *s, int rows, int cols)
+{
+    char **cells = NULL;
+
+    if (s == NULL || rows <= 0 || cols <= 0)
+        return -1;
+    cells = calloc((size_t)rows, sizeof(char *));
+    if (cells == NULL)
+        return -1;
+    for (int y = 0; y < rows; y++) {
+        cells[y] = malloc((size_t)cols + 1);
+        if (cells[y] == NULL) {
+            for (int i = 0; i < y; i++)
+                free(cells[i]);
+            free(cells);
+            return -1;
+        }
+        memset(cells[y], ' ', (size_t)cols);
+        cells[y][cols] = '\0';
+    }
+
+    if (s->cells != NULL) {
+        for (int y = 0; y < s->rows; y++)
+            free(s->cells[y]);
+        free(s->cells);
+    }
+    s->cells = cells;
+    s->rows = rows;
+    s->cols = cols;
+    if (s->y >= rows)
+        s->y = rows - 1;
+    if (s->x >= cols)
+        s->x = cols - 1;
+    if (s->saved_y >= rows)
+        s->saved_y = rows - 1;
+    if (s->saved_x >= cols)
+        s->saved_x = cols - 1;
+    s->scroll_top = 0;
+    s->scroll_bot = rows - 1;
+    s->state = SCREEN_STATE_GROUND;
+    s->csi_len = 0;
+    s->csi[0] = '\0';
+    return 0;
+}
+
 void tui_screen_free(struct tui_screen *s)
 {
     if (s == NULL)

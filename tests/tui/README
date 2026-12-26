@@ -4,6 +4,10 @@ conf-smoke starts the real vuurmuur_conf binary on a fixture tree inside a pty
 and checks the main menu at 80x24 and 135x40: the expected items are present,
 a canonical screen-grid snapshot matches, and q exits cleanly.
 
+pty-resize exercises the harness resize helpers independently of
+vuurmuur_conf: TIOCSWINSZ/SIGWINCH delivery to a child and screen-buffer
+resizing.
+
 conf-windows drives the real binary through each unique window/panel at both
 80x24 and 135x40, using a fresh fixture per case. Each screen or dialog gets a
 snapshot plus TAP assertions for the action it exercises:
