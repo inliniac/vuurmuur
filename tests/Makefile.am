@@ -99,6 +99,13 @@ tui_conf_windows_LDADD = $(LIBVUURMUUR_LDADD)
 
 check_PROGRAMS += tui/conf-windows
 
+# tier 2 CLI: real vuurmuur_script against the common sandbox fixture
+script_script_cli_SOURCES = script/script.c tui/fixture.c tui/fixture.h \
+	lib/tap.c lib/tap.h
+script_script_cli_LDADD = $(LIBVUURMUUR_LDADD)
+
+check_PROGRAMS += script/script-cli
+
 unit_port_range_SOURCES = unit/portrange.c lib/tap.c lib/tap.h \
 	lib/vrmr_test.c lib/vrmr_test.h
 unit_port_range_LDADD = $(LIBVUURMUUR_LDADD)
@@ -134,16 +141,17 @@ check_PROGRAMS += unit/proc
 # the libtool wrapper: the .sh finds the fixtures and execs the program
 AM_TESTS_ENVIRONMENT = abs_srcdir="$(abs_srcdir)"; export abs_srcdir; \
 	VUURMUUR_CONF_BIN="$(abs_top_builddir)/vuurmuur_conf/vuurmuur_conf"; export VUURMUUR_CONF_BIN; \
+	VUURMUUR_SCRIPT_BIN="$(abs_top_builddir)/vuurmuur_script/vuurmuur_script"; export VUURMUUR_SCRIPT_BIN; \
 	UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1"; export UBSAN_OPTIONS;
 
 TESTS = unit/rules-parse unit/rules-options unit/lineread unit/ifstats \
 	unit/markers unit/exec-status unit/configfile unit/env unit/port-range \
 	unit/devicename unit/ipaddr unit/blocklist-read unit/proc unit/logrecord \
 	unit/lognames unit/linkedlist unit/conntrack tui/conf-smoke \
-	tui/conf-windows \
+	tui/conf-windows script/script-cli \
 	gen/ruleset.sh gen/help-coverage.sh
 
-EXTRA_DIST = DESIGN.md unit/README tui/README gen/ruleset.sh gen/help-coverage.sh \
+EXTRA_DIST = DESIGN.md unit/README tui/README script/README gen/ruleset.sh gen/help-coverage.sh \
 	cases/common/etc/state/interfaces/dmz.conf \
 	cases/common/etc/state/interfaces/lan.conf \
 	cases/common/etc/state/services/http \

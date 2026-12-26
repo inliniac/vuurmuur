@@ -1,0 +1,21 @@
+Script CLI tests
+
+script-cli drives the real vuurmuur_script binary against a sandbox fixture
+created by the shared TUI fixture builder (tests/cases/common plus the
+tests/tui overlay for rules, blocklist, hosts and groups). It checks:
+
+  usage        --version, --help, --list-paths and the startup warnings
+  lists        -L for every object type, -P for a service and a ruleset
+  crud         zone/service add, modify, print, rename and delete; rules
+               append; blocklist --block/--unblock/--list-blocked
+  validation   duplicate/missing objects, invalid names, missing command,
+               missing type, and the non-root gate with and without
+               VUURMUUR_ALLOW_NONROOT=1
+  devices      --list-devices exits cleanly and shows loopback
+
+The non-root gate seam is VUURMUUR_ALLOW_NONROOT=1: it is read-only for the
+test harness and emits a warning at startup when active, like the other
+environment overrides. The fixture keeps everything under one sandbox root
+(VUURMUUR_SYSCONFDIR/DATADIR/RUNDIR, VUURMUUR_TRUSTED_UID=auto) and no
+daemon, firewall or root privileges are needed. The apply path is not
+exercised by these tests; block/unblock pass --no-apply.
