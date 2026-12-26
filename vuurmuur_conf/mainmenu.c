@@ -1227,11 +1227,7 @@ int vc_apply_changes(struct vrmr_ctx *vctx)
 /*
     the main menu, here you choose between rules, zones, config, logview, etc.
 */
-int main_menu(struct vrmr_ctx *vctx, struct vrmr_rules *rules,
-        struct vrmr_zones *zones, struct vrmr_interfaces *interfaces,
-        struct vrmr_services *services, struct vrmr_blocklist *blocklist,
-        struct vrmr_regex *reg)
-{
+
 #define MM_ITEM_RULES gettext("Rules")
 #define MM_ITEM_BLOCKLIST gettext("BlockList")
 #define MM_ITEM_ZONES gettext("Zones")
@@ -1247,47 +1243,123 @@ int main_menu(struct vrmr_ctx *vctx, struct vrmr_rules *rules,
 #define MM_ITEM_ABOUT gettext("About")
 #define MM_ITEM_QUIT gettext("Quit")
 
+struct mm_view_ctx {
+    struct vrmr_ctx *vctx;
+    struct vrmr_rules *rules;
+    struct vrmr_zones *zones;
+    struct vrmr_interfaces *interfaces;
+    struct vrmr_services *services;
+    struct vrmr_blocklist *blocklist;
+    struct vrmr_regex *reg;
+
+    ITEM **menu_items;
+    size_t n_choices;
+    MENU *main_menu;
+    WINDOW *mainmenu_win;
+    PANEL *mm_panel;
+    bool draw_status;
+    int cur_item;
+    struct ui_topbar topbar;
+    const char *key_choices[1];
+    const char *cmd_choices[1];
+};
+
+static void mm_view_destroy_widgets(struct mm_view_ctx *ctx)
+{
+    size_t i = 0;
+
+    if (ctx->main_menu != NULL) {
+        (void)unpost_menu(ctx->main_menu);
+        (void)free_menu(ctx->main_menu);
+        ctx->main_menu = NULL;
+    }
+    if (ctx->menu_items != NULL) {
+        for (i = 0; i < ctx->n_choices; i++) {
+            if (ctx->menu_items[i] != NULL)
+                (void)free_item(ctx->menu_items[i]);
+        }
+        free(ctx->menu_items);
+        ctx->menu_items = NULL;
+    }
+    if (StatusFlds.form != NULL) {
+        (void)unpost_form(StatusFlds.form);
+        (void)free_form(StatusFlds.form);
+        StatusFlds.form = NULL;
+    }
+    if (StatusFlds.fields != NULL) {
+        for (i = 0; i < StatusFlds.n_fields; i++) {
+            if (StatusFlds.fields[i] != NULL)
+                (void)free_field(StatusFlds.fields[i]);
+        }
+        free(StatusFlds.fields);
+    }
+    memset(&StatusFlds, 0, sizeof(StatusFlds));
+
+    if (ctx->mm_panel != NULL) {
+        (void)del_panel(ctx->mm_panel);
+        ctx->mm_panel = NULL;
+    }
+    if (ctx->mainmenu_win != NULL) {
+        (void)delwin(ctx->mainmenu_win);
+        ctx->mainmenu_win = NULL;
+    }
+}
+
+static int mm_view_enter(struct ui_view *view, struct ui_app *app)
+{
+    struct mm_view_ctx *ctx = view->ctx;
+
+    (void)app;
+    ctx->key_choices[0] = "F12";
+    ctx->cmd_choices[0] = gettext("help");
+    ctx->topbar.title = gettext("Main");
+    ctx->topbar.keys = (const char **)ctx->key_choices;
+    ctx->topbar.cmds = (const char **)ctx->cmd_choices;
+    ctx->topbar.n = 1;
+    return 0;
+}
+
+static void mm_view_leave(struct ui_view *view, struct ui_app *app)
+{
+    (void)view;
+    (void)app;
+}
+
+static void mm_view_layout(struct ui_view *view, struct ui_app *app,
+        struct ui_rect area)
+{
+    struct mm_view_ctx *ctx = view->ctx;
     size_t n_choices = 15, i = 0;
-    int ch = 0, quit = 0, retval = 0;
-    ITEM **menu_items = NULL;
-    MENU *main_menu = NULL;
-    WINDOW *mainmenu_win = NULL;
-    PANEL *mm_panels[1];
-
-    char *choice_ptr = NULL;
     char draw_status = vccnf.draw_status;
-
-    // this are the menu items
+    int x = 0, y = 0, startx = 0, starty = 0, maxx = 0, maxy = 0;
+    int cols = 0;
+    int rows = 0;
     const char *choices[] = {MM_ITEM_RULES, MM_ITEM_BLOCKLIST, MM_ITEM_ZONES,
             MM_ITEM_INTERFACES, MM_ITEM_SERVICES, MM_ITEM_VRCONFIG,
             MM_ITEM_LOGVIEW, MM_ITEM_STATUS, MM_ITEM_CONNECTIONS,
             MM_ITEM_TRAFVOL, MM_ITEM_SETTINGS, MM_ITEM_APPLYCHANGES,
             MM_ITEM_ABOUT, MM_ITEM_QUIT, NULL};
-
-    // with their descriptions
     const char *descriptions[] = {"(F9) ", "(b)  ",
-
             "(F7) ", "     ", "(F8) ",
-
             "(F6) ",
-
             "     ", "(s)  ", "(c)  ", "(a)  ",
-
             "     ",
-
             "(F11)", "     ",
-
             "(F10)", NULL};
 
-    const char *key_choices[] = {"F12"};
-    int key_choices_n = 1;
-    const char *cmd_choices[] = {gettext("help")};
-    int cmd_choices_n = 1;
+    (void)app;
+    (void)area;
 
-    int x = 0, y = 0, startx = 0, starty = 0, maxx = 0, maxy = 0;
-
-    int cols = 0;
-    int rows = 0;
+    /* remember selection across a rebuild */
+    if (ctx->main_menu != NULL) {
+        ITEM *cur = current_item(ctx->main_menu);
+        if (cur != NULL) {
+            int idx = item_index(cur);
+            if (idx >= 0)
+                ctx->cur_item = idx;
+        }
+    }
+    mm_view_destroy_widgets(ctx);
 
     /* update the status */
     mm_update_overall_status();
@@ -1297,6 +1369,7 @@ int main_menu(struct vrmr_ctx *vctx, struct vrmr_rules *rules,
     int show_status = draw_status && maxy >= 20 && maxx >= 76;
     if (!show_status)
         draw_status = FALSE;
+    ctx->draw_status = (draw_status != FALSE);
     /* main menu width */
     if (draw_status)
         x = 74;
@@ -1342,32 +1415,31 @@ int main_menu(struct vrmr_ctx *vctx, struct vrmr_rules *rules,
         sub_w = 1;
     int sy_off = (y < 20) ? -2 : 0;
 
-    /* alloc the items */
-    menu_items = (ITEM **)calloc(n_choices + 1, sizeof(ITEM *));
-    vrmr_fatal_alloc("calloc", menu_items);
-    /* set the items */
-    for (i = 0; i < n_choices; i++) {
-        menu_items[i] = new_item(choices[i], descriptions[i]);
-    }
-    menu_items[n_choices] = (ITEM *)NULL;
-    /* create menu */
-    main_menu = new_menu((ITEM **)menu_items);
+    ctx->n_choices = n_choices;
+    ctx->menu_items = (ITEM **)calloc(n_choices + 1, sizeof(ITEM *));
+    vrmr_fatal_alloc("calloc", ctx->menu_items);
+    for (i = 0; i < n_choices; i++)
+        ctx->menu_items[i] = new_item(choices[i], descriptions[i]);
+    ctx->menu_items[n_choices] = (ITEM *)NULL;
+    ctx->main_menu = new_menu((ITEM **)ctx->menu_items);
 
-    /* create the window and panel */
-    mainmenu_win = create_newwin(
+    ctx->mainmenu_win = create_newwin(
             y, x, starty, startx, gettext("Main Menu"), vccnf.color_win);
-    keypad(mainmenu_win, TRUE);
-    wrefresh(mainmenu_win);
-    mm_panels[0] = new_panel(mainmenu_win);
-    /* menu settings */
-    set_menu_win(main_menu, mainmenu_win);
-    set_menu_sub(main_menu, derwin(mainmenu_win, sub_h, sub_w, sub_y, sub_x));
+    keypad(ctx->mainmenu_win, TRUE);
+    ctx->mm_panel = new_panel(ctx->mainmenu_win);
 
-    set_menu_format(
-            main_menu, (y < 20) ? sub_h : y - 4, 1);
-    set_menu_back(main_menu, vccnf.color_win);
-    set_menu_fore(main_menu, vccnf.color_win_rev);
-    post_menu(main_menu);
+    set_menu_win(ctx->main_menu, ctx->mainmenu_win);
+    set_menu_sub(ctx->main_menu,
+            derwin(ctx->mainmenu_win, sub_h, sub_w, sub_y, sub_x));
+    set_menu_format(ctx->main_menu, (y < 20) ? sub_h : y - 4, 1);
+    set_menu_back(ctx->main_menu, vccnf.color_win);
+    set_menu_fore(ctx->main_menu, vccnf.color_win_rev);
+    post_menu(ctx->main_menu);
+    if (ctx->cur_item >= 0 && (size_t)ctx->cur_item < n_choices &&
+            ctx->menu_items[ctx->cur_item] != NULL) {
+        (void)set_current_item(
+                ctx->main_menu, ctx->menu_items[ctx->cur_item]);
+    }
 
     /* the form for the status */
     if (draw_status) {
@@ -1376,39 +1448,31 @@ int main_menu(struct vrmr_ctx *vctx, struct vrmr_rules *rules,
         StatusFlds.fields =
                 (FIELD **)calloc(StatusFlds.n_fields + 1, sizeof(FIELD *));
 
-        /* overall */
         StatusFlds.overallfld = (StatusFlds.fields[field_num] =
                                          new_field_wrap(1, 6, 5 + sy_off, 0, 0, 0));
         field_num++;
-        /* backend */
         StatusFlds.backendfld = (StatusFlds.fields[field_num] =
                                          new_field_wrap(1, 6, 8 + sy_off, 0, 0, 0));
         field_num++;
-        /* config */
         StatusFlds.configfld = (StatusFlds.fields[field_num] =
                                         new_field_wrap(1, 6, 9 + sy_off, 0, 0, 0));
         field_num++;
-        /* settings */
         StatusFlds.settingsfld = (StatusFlds.fields[field_num] =
                                           new_field_wrap(1, 6, 10 + sy_off, 0, 0, 0));
         field_num++;
-        /* shm */
         StatusFlds.shmfld = (StatusFlds.fields[field_num] =
                                      new_field_wrap(1, 6, 12 + sy_off, 0, 0, 0));
         field_num++;
-        /* system */
         StatusFlds.systemfld = (StatusFlds.fields[field_num] =
                                         new_field_wrap(1, 6, 14 + sy_off, 0, 0, 0));
         field_num++;
-        /* terminate */
         StatusFlds.fields[field_num] = NULL;
 
         mm_update_status_fields();
 
-        /* Create the form and post it */
         StatusFlds.form = new_form(StatusFlds.fields);
         scale_form(StatusFlds.form, &rows, &cols);
-        set_form_win(StatusFlds.form, mainmenu_win);
+        set_form_win(StatusFlds.form, ctx->mainmenu_win);
         int fw_sub_w = cols;
         if (60 + fw_sub_w > x - 1)
             fw_sub_w = x - 60 - 1;
@@ -1420,319 +1484,311 @@ int main_menu(struct vrmr_ctx *vctx, struct vrmr_rules *rules,
         if (fw_sub_h < 1)
             fw_sub_h = 1;
         set_form_sub(StatusFlds.form,
-                derwin(mainmenu_win, fw_sub_h, fw_sub_w, 1, 60));
+                derwin(ctx->mainmenu_win, fw_sub_h, fw_sub_w, 1, 60));
 
-        /* welcome message */
-        mvwprintw(mainmenu_win, 2, 19, gettext("Welcome to Vuurmuur_conf %s"),
+        mvwprintw(ctx->mainmenu_win, 2, 19,
+                gettext("Welcome to Vuurmuur_conf %s"),
                 VUURMUURCONF_VERSION);
 
-        mvwprintw(mainmenu_win, 6 + sy_off, 45, gettext("Overall"));
-        mvwprintw(mainmenu_win, 6 + sy_off, 59, "[      ]");
+        mvwprintw(ctx->mainmenu_win, 6 + sy_off, 45, gettext("Overall"));
+        mvwprintw(ctx->mainmenu_win, 6 + sy_off, 59, "[      ]");
 
-        mvwprintw(mainmenu_win, 9 + sy_off, 45, gettext("Backend"));
-        mvwprintw(mainmenu_win, 9 + sy_off, 59, "[      ]");
-        mvwprintw(mainmenu_win, 10 + sy_off, 45, gettext("Config"));
-        mvwprintw(mainmenu_win, 10 + sy_off, 59, "[      ]");
-        mvwprintw(mainmenu_win, 11 + sy_off, 45, gettext("Settings"));
-        mvwprintw(mainmenu_win, 11 + sy_off, 59, "[      ]");
+        mvwprintw(ctx->mainmenu_win, 9 + sy_off, 45, gettext("Backend"));
+        mvwprintw(ctx->mainmenu_win, 9 + sy_off, 59, "[      ]");
+        mvwprintw(ctx->mainmenu_win, 10 + sy_off, 45, gettext("Config"));
+        mvwprintw(ctx->mainmenu_win, 10 + sy_off, 59, "[      ]");
+        mvwprintw(ctx->mainmenu_win, 11 + sy_off, 45, gettext("Settings"));
+        mvwprintw(ctx->mainmenu_win, 11 + sy_off, 59, "[      ]");
 
-        mvwprintw(mainmenu_win, 13 + sy_off, 45, gettext("Daemons"));
-        mvwprintw(mainmenu_win, 13 + sy_off, 59, "[      ]");
+        mvwprintw(ctx->mainmenu_win, 13 + sy_off, 45, gettext("Daemons"));
+        mvwprintw(ctx->mainmenu_win, 13 + sy_off, 59, "[      ]");
 
-        mvwprintw(mainmenu_win, 15 + sy_off, 45, gettext("System"));
-        mvwprintw(mainmenu_win, 15 + sy_off, 59, "[      ]");
+        mvwprintw(ctx->mainmenu_win, 15 + sy_off, 45, gettext("System"));
+        mvwprintw(ctx->mainmenu_win, 15 + sy_off, 59, "[      ]");
 
         post_form(StatusFlds.form);
 
         if (vuurmuur_status.overall != 1) {
-            /* TRANSLATORS: max 27 chars. */
-            mvwprintw(mainmenu_win, (y >= 20) ? 17 : 15, 45,
+            mvwprintw(ctx->mainmenu_win, (y >= 20) ? 17 : 15, 45,
                     gettext("Press F5 for details."));
         }
 
         /* draw a nice box */
-        mvwhline(mainmenu_win, 5 + sy_off, 44, ACS_HLINE, 24);
-        mvwaddch(mainmenu_win, 5 + sy_off, 43, ACS_ULCORNER);
-        mvwaddch(mainmenu_win, 5 + sy_off, 67, ACS_URCORNER);
-        mvwvline(mainmenu_win, 6 + sy_off, 43, ACS_VLINE, 10);
-        mvwvline(mainmenu_win, 6 + sy_off, 67, ACS_VLINE, 10);
-        mvwhline(mainmenu_win, 16 + sy_off, 44, ACS_HLINE, 24);
-        mvwaddch(mainmenu_win, 16 + sy_off, 43, ACS_LLCORNER);
-        mvwaddch(mainmenu_win, 16 + sy_off, 67, ACS_LRCORNER);
-    } else /* dont print status */
-    {
-        mvwprintw(mainmenu_win, 2, 4, gettext("Welcome to Vuurmuur_conf %s"),
+        mvwhline(ctx->mainmenu_win, 5 + sy_off, 44, ACS_HLINE, 24);
+        mvwaddch(ctx->mainmenu_win, 5 + sy_off, 43, ACS_ULCORNER);
+        mvwaddch(ctx->mainmenu_win, 5 + sy_off, 67, ACS_URCORNER);
+        mvwvline(ctx->mainmenu_win, 6 + sy_off, 43, ACS_VLINE, 10);
+        mvwvline(ctx->mainmenu_win, 6 + sy_off, 67, ACS_VLINE, 10);
+        mvwhline(ctx->mainmenu_win, 16 + sy_off, 44, ACS_HLINE, 24);
+        mvwaddch(ctx->mainmenu_win, 16 + sy_off, 43, ACS_LLCORNER);
+        mvwaddch(ctx->mainmenu_win, 16 + sy_off, 67, ACS_LRCORNER);
+    } else {
+        mvwprintw(ctx->mainmenu_win, 2, 4,
+                gettext("Welcome to Vuurmuur_conf %s"),
                 VUURMUURCONF_VERSION);
     }
-    update_panels();
-    doupdate();
+}
 
-    /* restore the cursor */
-    pos_menu_cursor(main_menu);
+static void mm_view_draw(struct ui_view *view, struct ui_app *app)
+{
+    struct mm_view_ctx *ctx = view->ctx;
 
-    // enter loop
-    while (quit == 0) {
-        /* show the menu, it might be hidden */
-        show_panel(mm_panels[0]);
+    (void)view;
+    if (ctx->mm_panel != NULL)
+        (void)show_panel(ctx->mm_panel);
+    ui_shell_set_status(app, "%s", gettext("Ready."));
+}
 
-        draw_top_menu(top_win, gettext("Main"), key_choices_n, key_choices,
-                cmd_choices_n, cmd_choices);
+static void mm_view_cursor(struct ui_view *view, struct ui_app *app)
+{
+    struct mm_view_ctx *ctx = view->ctx;
 
-        status_print(status_win, gettext("Ready."));
+    (void)app;
+    if (ctx->main_menu != NULL)
+        pos_menu_cursor(ctx->main_menu);
+}
 
-        /* get user input */
-        ch = wgetch(mainmenu_win);
+static int mm_view_key(struct ui_view *view, struct ui_app *app, int ch)
+{
+    struct mm_view_ctx *ctx = view->ctx;
+    char *choice_ptr = NULL;
 
-        if (vrmr_debug_level >= LOW)
-            status_print(status_win, "ch: %d", ch);
+    if (ch == KEY_RESIZE) {
+        ui_app_request_layout(app);
+        return 0;
+    }
 
-        switch (ch) {
-            case KEY_RESIZE:
-                /* re-enter with fresh geometry */
-                retval = 1;
-                quit = 1;
-                break;
-            // navigation
-            case KEY_DOWN:
-                menu_driver(main_menu, REQ_DOWN_ITEM);
-                break;
-            case KEY_UP:
-                menu_driver(main_menu, REQ_UP_ITEM);
-                break;
-            case KEY_NPAGE:
-                if (menu_driver(main_menu, REQ_SCR_DPAGE) != E_OK) {
-                    while (menu_driver(main_menu, REQ_DOWN_ITEM) == E_OK)
-                        ;
-                }
-                break;
-            case KEY_PPAGE:
-                if (menu_driver(main_menu, REQ_SCR_UPAGE) != E_OK) {
-                    while (menu_driver(main_menu, REQ_UP_ITEM) == E_OK)
-                        ;
-                }
-                break;
-            case KEY_HOME:
-                menu_driver(main_menu, REQ_FIRST_ITEM); // page up
-                break;
-            case KEY_END:
-                menu_driver(main_menu, REQ_LAST_ITEM); // end
-                break;
-
-            // handle selecting an item in the menu
-            case KEY_RIGHT:
-            case 32: // space
-            case 10: // enter
-            {
-                ITEM *cur = current_item(main_menu);
-                vrmr_fatal_if_null(cur);
+    switch (ch) {
+        case KEY_DOWN:
+            menu_driver(ctx->main_menu, REQ_DOWN_ITEM);
+            break;
+        case KEY_UP:
+            menu_driver(ctx->main_menu, REQ_UP_ITEM);
+            break;
+        case KEY_NPAGE:
+            if (menu_driver(ctx->main_menu, REQ_SCR_DPAGE) != E_OK) {
+                while (menu_driver(ctx->main_menu, REQ_DOWN_ITEM) == E_OK)
+                    ;
+            }
+            break;
+        case KEY_PPAGE:
+            if (menu_driver(ctx->main_menu, REQ_SCR_UPAGE) != E_OK) {
+                while (menu_driver(ctx->main_menu, REQ_UP_ITEM) == E_OK)
+                    ;
+            }
+            break;
+        case KEY_HOME:
+            menu_driver(ctx->main_menu, REQ_FIRST_ITEM);
+            break;
+        case KEY_END:
+            menu_driver(ctx->main_menu, REQ_LAST_ITEM);
+            break;
+        case KEY_RIGHT:
+        case 32:
+        case 10: {
+            ITEM *cur = current_item(ctx->main_menu);
+            if (cur != NULL) {
                 choice_ptr = strdup((char *)item_name(cur));
                 vrmr_fatal_alloc("strdup", choice_ptr);
-                break;
             }
+            break;
+        }
+        case 27:
+        case 'q':
+        case 'Q':
+        case KEY_F(10):
+            ui_app_quit(app, 0);
+            return 0;
+        case KEY_F(5):
+            choice_ptr = strdup("printstatus");
+            vrmr_fatal_alloc("strdup", choice_ptr);
+            break;
+        case KEY_F(9):
+            choice_ptr = strdup(MM_ITEM_RULES);
+            vrmr_fatal_alloc("strdup", choice_ptr);
+            break;
+        case KEY_F(8):
+            choice_ptr = strdup(MM_ITEM_SERVICES);
+            vrmr_fatal_alloc("strdup", choice_ptr);
+            break;
+        case KEY_F(7):
+            choice_ptr = strdup(MM_ITEM_ZONES);
+            vrmr_fatal_alloc("strdup", choice_ptr);
+            break;
+        case KEY_F(6):
+            choice_ptr = strdup(MM_ITEM_VRCONFIG);
+            vrmr_fatal_alloc("strdup", choice_ptr);
+            break;
+        case KEY_F(11):
+            choice_ptr = strdup(MM_ITEM_APPLYCHANGES);
+            vrmr_fatal_alloc("strdup", choice_ptr);
+            break;
+        case 'l':
+        case 'L':
+            choice_ptr = strdup("traffic");
+            vrmr_fatal_alloc("strdup", choice_ptr);
+            break;
+        case 's':
+        case 'S':
+            choice_ptr = strdup(MM_ITEM_STATUS);
+            vrmr_fatal_alloc("strdup", choice_ptr);
+            break;
+        case 'c':
+        case 'C':
+            choice_ptr = strdup(MM_ITEM_CONNECTIONS);
+            vrmr_fatal_alloc("strdup", choice_ptr);
+            break;
+        case 'b':
+        case 'B':
+            choice_ptr = strdup(MM_ITEM_BLOCKLIST);
+            vrmr_fatal_alloc("strdup", choice_ptr);
+            break;
+        case 'a':
+        case 'A':
+            choice_ptr = strdup(MM_ITEM_TRAFVOL);
+            vrmr_fatal_alloc("strdup", choice_ptr);
+            break;
+        case KEY_F(12):
+        case '?':
+        case 'H':
+        case 'h':
+            choice_ptr = strdup("showhelp");
+            vrmr_fatal_alloc("strdup", choice_ptr);
+            break;
+    }
 
-            /* handle the keyboad shortcuts */
-            case 27:
-            case 'q':
-            case 'Q':
-            case KEY_F(10):
+    if (choice_ptr != NULL) {
+        if (ctx->mm_panel != NULL)
+            (void)hide_panel(ctx->mm_panel);
 
-                quit = 1;
-                break;
-
-            /* status */
-            case KEY_F(5):
-
-                choice_ptr = strdup("printstatus");
-                vrmr_fatal_alloc("strdup", choice_ptr);
-                break;
-
-            /* rules */
-            case KEY_F(9):
-
-                choice_ptr = strdup(MM_ITEM_RULES);
-                vrmr_fatal_alloc("strdup", choice_ptr);
-                break;
-
-            /* services */
-            case KEY_F(8):
-
-                choice_ptr = strdup(MM_ITEM_SERVICES);
-                vrmr_fatal_alloc("strdup", choice_ptr);
-                break;
-
-            /* zones */
-            case KEY_F(7):
-
-                choice_ptr = strdup(MM_ITEM_ZONES);
-                vrmr_fatal_alloc("strdup", choice_ptr);
-                break;
-
-            case KEY_F(6):
-
-                choice_ptr = strdup(MM_ITEM_VRCONFIG);
-                vrmr_fatal_alloc("strdup", choice_ptr);
-                break;
-
-            case KEY_F(11):
-
-                choice_ptr = strdup(MM_ITEM_APPLYCHANGES);
-                vrmr_fatal_alloc("strdup", choice_ptr);
-                break;
-
-            case 'l':
-            case 'L':
-
-                choice_ptr = strdup("traffic");
-                vrmr_fatal_alloc("strdup", choice_ptr);
-                break;
-
-            case 's':
-            case 'S':
-
-                choice_ptr = strdup(MM_ITEM_STATUS);
-                vrmr_fatal_alloc("strdup", choice_ptr);
-                break;
-
-            case 'c':
-            case 'C':
-
-                choice_ptr = strdup(MM_ITEM_CONNECTIONS);
-                vrmr_fatal_alloc("strdup", choice_ptr);
-                break;
-
-            /* BlockList */
-            case 'b':
-            case 'B':
-
-                choice_ptr = strdup(MM_ITEM_BLOCKLIST);
-                vrmr_fatal_alloc("strdup", choice_ptr);
-                break;
-
-            /* traffic volume */
-            case 'a':
-            case 'A':
-
-                choice_ptr = strdup(MM_ITEM_TRAFVOL);
-                vrmr_fatal_alloc("strdup", choice_ptr);
-                break;
-
-            case KEY_F(12):
-            case '?':
-            case 'H':
-            case 'h':
-
-                choice_ptr = strdup("showhelp");
-                vrmr_fatal_alloc("strdup", choice_ptr);
-                break;
+        if (strcmp(choice_ptr, MM_ITEM_RULES) == 0) {
+            rules_form(ctx->vctx, ctx->rules, ctx->zones, ctx->interfaces,
+                    ctx->services, ctx->reg);
+            mm_check_status_rules(&ctx->vctx->conf, ctx->rules);
+            mm_check_status_interfaces(NULL, ctx->interfaces);
+        } else if (strcmp(choice_ptr, MM_ITEM_ZONES) == 0) {
+            zones_section(ctx->vctx, ctx->zones, ctx->interfaces, ctx->rules,
+                    ctx->blocklist, ctx->reg);
+            mm_check_status_zones(NULL, ctx->zones);
+        } else if (strcmp(choice_ptr, MM_ITEM_INTERFACES) == 0) {
+            interfaces_section(ctx->vctx, ctx->interfaces, ctx->zones,
+                    ctx->rules, ctx->reg);
+            mm_check_status_interfaces(NULL, ctx->interfaces);
+        } else if (strcmp(choice_ptr, MM_ITEM_SERVICES) == 0) {
+            services_section(ctx->vctx, ctx->services, ctx->rules, ctx->reg);
+            mm_check_status_services(ctx->services);
+        } else if (strcmp(choice_ptr, MM_ITEM_VRCONFIG) == 0) {
+            config_menu(&ctx->vctx->conf);
+            mm_check_status_config(&ctx->vctx->conf, NULL);
+            mm_check_status_rules(&ctx->vctx->conf, ctx->rules);
+        } else if (strcmp(choice_ptr, "traffic") == 0) {
+            logview_section(ctx->vctx, &ctx->vctx->conf, ctx->zones,
+                    ctx->blocklist, ctx->interfaces, ctx->services, NULL);
+        } else if (strcmp(choice_ptr, MM_ITEM_LOGVIEW) == 0) {
+            mm_select_logfile(ctx->vctx, &ctx->vctx->conf, ctx->zones,
+                    ctx->blocklist, ctx->interfaces, ctx->services);
+        } else if (strcmp(choice_ptr, MM_ITEM_STATUS) == 0) {
+            status_section(&ctx->vctx->conf, ctx->interfaces);
+        } else if (strcmp(choice_ptr, MM_ITEM_CONNECTIONS) == 0) {
+            connections_section(ctx->vctx, &ctx->vctx->conf, ctx->zones,
+                    ctx->interfaces, ctx->services, ctx->blocklist);
+        } else if (strcmp(choice_ptr, MM_ITEM_BLOCKLIST) == 0) {
+            zones_blocklist(ctx->vctx, ctx->blocklist, ctx->zones, ctx->reg);
+        } else if (strcmp(choice_ptr, MM_ITEM_TRAFVOL) == 0) {
+            trafvol_section(&ctx->vctx->conf, ctx->interfaces);
+        } else if (strcmp(choice_ptr, MM_ITEM_SETTINGS) == 0) {
+            edit_vcconfig();
+            mm_check_status_settings(NULL);
+            ui_app_request_layout(app);
+        } else if (strcmp(choice_ptr, MM_ITEM_ABOUT) == 0) {
+            print_about();
+        } else if (strcmp(choice_ptr, "printstatus") == 0) {
+            mm_status_checkall(ctx->vctx, &vuurmuur_status.StatusList,
+                    ctx->rules, ctx->zones, ctx->interfaces, ctx->services);
+            print_status();
+        } else if (strncasecmp(choice_ptr, "showhelp", 8) == 0) {
+            print_help(":[VUURMUUR:GENERAL]:");
+        } else if (strcmp(choice_ptr, MM_ITEM_APPLYCHANGES) == 0) {
+            vc_apply_changes(ctx->vctx);
+        } else if (strcmp(choice_ptr, MM_ITEM_QUIT) == 0) {
+            ui_app_quit(app, 0);
         }
 
-        /* now act */
-        if (choice_ptr != NULL) {
-            hide_panel(mm_panels[0]);
+        free(choice_ptr);
+        choice_ptr = NULL;
 
-            if (strcmp(choice_ptr, MM_ITEM_RULES) == 0) {
-                rules_form(vctx, rules, zones, interfaces, services, reg);
-
-                mm_check_status_rules(&vctx->conf, rules);
-                mm_check_status_interfaces(NULL, interfaces);
-            } else if (strcmp(choice_ptr, MM_ITEM_ZONES) == 0) {
-                zones_section(vctx, zones, interfaces, rules, blocklist, reg);
-
-                /* check for active interfaces */
-                mm_check_status_zones(NULL, zones);
-            } else if (strcmp(choice_ptr, MM_ITEM_INTERFACES) == 0) {
-                interfaces_section(vctx, interfaces, zones, rules, reg);
-
-                /* check for active networks */
-                mm_check_status_interfaces(NULL, interfaces);
-            } else if (strcmp(choice_ptr, MM_ITEM_SERVICES) == 0) {
-                services_section(vctx, services, rules, reg);
-
-                mm_check_status_services(services);
-            } else if (strcmp(choice_ptr, MM_ITEM_VRCONFIG) == 0) {
-                config_menu(&vctx->conf);
-
-                mm_check_status_config(&vctx->conf, NULL);
-                mm_check_status_rules(&vctx->conf, rules);
-            } else if (strcmp(choice_ptr, "traffic") == 0) {
-                logview_section(vctx, &vctx->conf, zones, blocklist, interfaces,
-                        services, NULL);
-            } else if (strcmp(choice_ptr, MM_ITEM_LOGVIEW) == 0) {
-                mm_select_logfile(vctx, &vctx->conf, zones, blocklist,
-                        interfaces, services);
-            } else if (strcmp(choice_ptr, MM_ITEM_STATUS) == 0) {
-                status_section(&vctx->conf, interfaces);
-            } else if (strcmp(choice_ptr, MM_ITEM_CONNECTIONS) == 0) {
-                connections_section(vctx, &vctx->conf, zones, interfaces,
-                        services, blocklist);
-            } else if (strcmp(choice_ptr, MM_ITEM_BLOCKLIST) == 0) {
-                zones_blocklist(vctx, blocklist, zones, reg);
-            } else if (strcmp(choice_ptr, MM_ITEM_TRAFVOL) == 0) {
-                trafvol_section(&vctx->conf, interfaces);
-            } else if (strcmp(choice_ptr, MM_ITEM_SETTINGS) == 0) {
-                edit_vcconfig();
-                mm_check_status_settings(NULL);
-                retval = 1;
-                quit = 1;
-            } else if (strcmp(choice_ptr, MM_ITEM_ABOUT) == 0) {
-                print_about();
-            } else if (strcmp(choice_ptr, "printstatus") == 0) {
-                mm_status_checkall(vctx, &vuurmuur_status.StatusList, rules,
-                        zones, interfaces, services);
-                print_status();
-            } else if (strncasecmp(choice_ptr, "showhelp", 8) == 0) {
-                print_help(":[VUURMUUR:GENERAL]:");
-            } else if (strcmp(choice_ptr, MM_ITEM_APPLYCHANGES) == 0) {
-                vc_apply_changes(vctx);
-            } else if (strcmp(choice_ptr, MM_ITEM_QUIT) == 0) {
-                quit = 1;
-            }
-
-            free(choice_ptr);
-            choice_ptr = NULL;
-
-            /* status checks */
+        mm_check_status_shm(NULL);
+        if (vuurmuur_status.vuurmuur != 1) {
+            mm_shm_connect_vuurmuur();
             mm_check_status_shm(NULL);
-            if (vuurmuur_status.vuurmuur != 1) {
-                mm_shm_connect_vuurmuur();
-                mm_check_status_shm(NULL);
-            }
-            if (vuurmuur_status.vuurmuur_log != 1) {
-                mm_shm_connect_vuurmuurlog();
-                mm_check_status_shm(NULL);
-            }
-
-            mm_update_overall_status();
-
-            if (draw_status == TRUE)
-                mm_update_status_fields();
         }
-    }
+        if (vuurmuur_status.vuurmuur_log != 1) {
+            mm_shm_connect_vuurmuurlog();
+            mm_check_status_shm(NULL);
+        }
 
-    /*
-        exit the menu, so now remove the menu, window and form.
-    */
-    show_panel(mm_panels[0]);
-    unpost_menu(main_menu);
-    free_menu(main_menu);
-    for (i = 0; i < n_choices; ++i)
-        free_item(menu_items[i]);
-    free(menu_items);
-    /* cleanup status form */
-    if (draw_status) {
-        /* Un post form and free the memory */
-        unpost_form(StatusFlds.form);
-        free_form(StatusFlds.form);
-        for (i = 0; i < StatusFlds.n_fields; i++)
-            free_field(StatusFlds.fields[i]);
-        free(StatusFlds.fields);
+        mm_update_overall_status();
+
+        if (ctx->draw_status)
+            mm_update_status_fields();
     }
-    /* remove window and panel */
-    del_panel(mm_panels[0]);
-    destroy_win(mainmenu_win);
-    update_panels();
-    doupdate();
-    return (retval);
+    return 0;
+}
+
+static const struct ui_topbar *mm_view_topbar(struct ui_view *view)
+{
+    struct mm_view_ctx *ctx = view->ctx;
+
+    return &ctx->topbar;
+}
+
+static WINDOW *mm_view_focus_win(struct ui_view *view)
+{
+    struct mm_view_ctx *ctx = view->ctx;
+
+    return ctx->mainmenu_win;
+}
+
+static void mm_view_destroy(struct ui_view *view)
+{
+    struct mm_view_ctx *ctx = view->ctx;
+
+    if (ctx == NULL)
+        return;
+    mm_view_destroy_widgets(ctx);
+    free(ctx);
+}
+
+static const struct ui_view_ops mm_view_ops = {
+    .name = "main-menu",
+    .enter = mm_view_enter,
+    .leave = mm_view_leave,
+    .layout = mm_view_layout,
+    .draw = mm_view_draw,
+    .key = mm_view_key,
+    .topbar = mm_view_topbar,
+    .focus_win = mm_view_focus_win,
+    .cursor = mm_view_cursor,
+    .destroy = mm_view_destroy,
+};
+
+struct ui_view *main_menu_view_new(struct vrmr_ctx *vctx,
+        struct vrmr_rules *rules, struct vrmr_zones *zones,
+        struct vrmr_interfaces *interfaces, struct vrmr_services *services,
+        struct vrmr_blocklist *blocklist, struct vrmr_regex *reg)
+{
+    struct mm_view_ctx *ctx = calloc(1, sizeof(*ctx));
+
+    vrmr_fatal_alloc("calloc", ctx);
+    ctx->vctx = vctx;
+    ctx->rules = rules;
+    ctx->zones = zones;
+    ctx->interfaces = interfaces;
+    ctx->services = services;
+    ctx->blocklist = blocklist;
+    ctx->reg = reg;
+    ctx->cur_item = 0;
+    return ui_view_new(&mm_view_ops, ctx, UI_LAYER_CONTENT);
 }
 
 /*

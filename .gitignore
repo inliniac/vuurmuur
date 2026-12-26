@@ -88,6 +88,7 @@ tests/tui/pty-resize
 tests/unit/linkedlist
 tests/unit/conntrack
 tests/unit/proc
+tests/unit/ui-rect
 tests/script/script-cli
 
 # automake stamp files in build directories

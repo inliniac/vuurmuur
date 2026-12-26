@@ -2,7 +2,9 @@ TUI tests
 
 conf-smoke starts the real vuurmuur_conf binary on a fixture tree inside a pty
 and checks the main menu at 80x24 and 135x40: the expected items are present,
-a canonical screen-grid snapshot matches, and q exits cleanly.
+a canonical screen-grid snapshot matches, and q exits cleanly. It also resizes
+the main menu in place (100x30, 135x40), checks selection preservation, and
+exercises the below-minimum 70x20/79x24 too-small overlay and state restore.
 
 pty-resize exercises the harness resize helpers independently of
 vuurmuur_conf: TIOCSWINSZ/SIGWINCH delivery to a child and screen-buffer

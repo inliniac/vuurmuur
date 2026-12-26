@@ -67,6 +67,7 @@
 
 #include "common_strings.h"
 #include "gui.h"
+#include "ui.h"
 
 #ifndef LOCALEDIR
 #define LOCALEDIR "/usr/share/locale"
@@ -286,6 +287,8 @@ void setup_colors(void);
     topmenu
 */
 void topmenu_warn_hostname_env(void);
+void draw_top_menu_into(WINDOW *local_win, const char *title, int key_n,
+        const char **keys, int cmd_n, const char **cmds);
 void draw_top_menu(
         WINDOW *, const char *, int, const char **, int, const char **);
 
@@ -419,9 +422,10 @@ void vcconfig_use_defaults(struct vrmr_gui_conf *cnf);
 /*
     main menu
 */
-int main_menu(struct vrmr_ctx *, struct vrmr_rules *, struct vrmr_zones *,
-        struct vrmr_interfaces *, struct vrmr_services *,
-        struct vrmr_blocklist *, struct vrmr_regex *);
+struct ui_view *main_menu_view_new(struct vrmr_ctx *, struct vrmr_rules *,
+        struct vrmr_zones *, struct vrmr_interfaces *,
+        struct vrmr_services *, struct vrmr_blocklist *,
+        struct vrmr_regex *);
 void mm_status_checkall(struct vrmr_ctx *, struct vrmr_list *,
         struct vrmr_rules *, struct vrmr_zones *, struct vrmr_interfaces *,
         struct vrmr_services *);

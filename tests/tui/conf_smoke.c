@@ -71,7 +71,7 @@ static void pump_quiet(struct tui_pty *pty, struct tui_screen *scr)
 {
     char buf[4096];
 
-    for (int i = 0; i < 8; i++) {
+    for (int i = 0; i < 10000; i++) {
         ssize_t n = tui_pty_read(pty, buf, sizeof(buf), 50);
         if (n > 0)
             tui_screen_feed(scr, buf, (size_t)n);
@@ -278,6 +278,128 @@ static int expect_snapshot(const struct tui_screen *scr, const char *name,
     return ok;
 }
 
+static int resize_pty_and_screen(
+        struct tui_pty *pty, struct tui_screen *scr, int rows, int cols)
+{
+    if (tui_screen_resize(scr, rows, cols) != 0)
+        return -1;
+    if (tui_pty_resize(pty, rows, cols) != 0)
+        return -1;
+    return 0;
+}
+
+/* Phase 1: main menu resize, selection preservation across layouts, the
+ * below-minimum too-small overlay and restoration after growing back. */
+static void main_menu_resize_test(
+        const char *tests_dir, const char *bin, int update)
+{
+    struct tui_fixture fx;
+    struct tui_pty pty;
+    struct tui_screen scr;
+    char *argv[] = {(char *)bin, NULL};
+    int ok = 0;
+
+    if (tui_fixture_create(&fx, tests_dir) != 0) {
+        (void)tap_ok(0, "resize: fixture setup");
+        return;
+    }
+    if (tui_screen_init(&scr, 24, 80) != 0) {
+        (void)tap_ok(0, "resize: screen init");
+        tui_fixture_destroy(&fx);
+        return;
+    }
+    if (tui_pty_spawn(&pty, bin, argv, 24, 80) != 0) {
+        (void)tap_ok(0, "resize: pty spawn");
+        tui_screen_free(&scr);
+        tui_fixture_destroy(&fx);
+        return;
+    }
+
+    ok = pump_until(&pty, &scr, "Main Menu", 8000);
+    ok = ok && pump_until(&pty, &scr, "Ready.", 3000);
+    pump_quiet(&pty, &scr);
+    (void)tap_ok(ok, "resize: initial main menu at 80x24");
+
+    /* Select BlockList so state preservation is observable. */
+    (void)tui_pty_send(&pty, "\x1bOB", 3);
+    ok = pump_until(&pty, &scr, "-BlockList", 3000);
+    pump_quiet(&pty, &scr);
+    (void)tap_ok(ok, "resize: BlockList selected before resize");
+
+    (void)tap_int_eq("resize: grow 80x24 -> 100x30",
+            resize_pty_and_screen(&pty, &scr, 30, 100), 0);
+    ok = pump_until(&pty, &scr, "Main Menu", 5000);
+    ok = ok && pump_until(&pty, &scr, "Ready.", 3000);
+    pump_quiet(&pty, &scr);
+    (void)tap_ok(ok, "resize: main menu redrawn at 100x30");
+    (void)tap_ok(tui_screen_contains(&scr, "-BlockList"),
+            "resize: selection preserved at 100x30");
+    (void)expect_snapshot(&scr, "main-menu-resized", 100, 30, tests_dir,
+            update);
+
+    (void)tap_int_eq("resize: shrink 100x30 -> 70x20",
+            resize_pty_and_screen(&pty, &scr, 20, 70), 0);
+    ok = pump_until(&pty, &scr, "Terminal too small", 5000);
+    pump_quiet(&pty, &scr);
+    (void)tap_ok(ok, "resize: too-small overlay at 70x20");
+    (void)expect_snapshot(&scr, "too-small", 70, 20, tests_dir, update);
+
+    /* Grow back to the same 100x30 size that was active before the overlay:
+     * exercises the no-shell-rebuild restore path. */
+    (void)tap_int_eq("resize: grow 70x20 -> 100x30",
+            resize_pty_and_screen(&pty, &scr, 30, 100), 0);
+    ok = pump_until(&pty, &scr, "Main Menu", 5000);
+    ok = ok && pump_until(&pty, &scr, "Ready.", 3000);
+    pump_quiet(&pty, &scr);
+    (void)tap_ok(ok, "resize: main menu restored at 100x30");
+    (void)tap_ok(tui_screen_contains(&scr, "-BlockList"),
+            "resize: selection preserved after too-small overlay");
+    (void)expect_snapshot(&scr, "main-menu-resized", 100, 30, tests_dir,
+            update);
+
+    /* Boundary check: 79 columns is too small, 80x24 is valid. */
+    (void)tap_int_eq("resize: shrink 100x30 -> 79x24",
+            resize_pty_and_screen(&pty, &scr, 24, 79), 0);
+    ok = pump_until(&pty, &scr, "Terminal too small", 5000);
+    pump_quiet(&pty, &scr);
+    (void)tap_ok(ok, "resize: 79x24 is treated as too small");
+
+    (void)tap_int_eq("resize: grow 79x24 -> 80x24",
+            resize_pty_and_screen(&pty, &scr, 24, 80), 0);
+    ok = pump_until(&pty, &scr, "Main Menu", 5000);
+    ok = ok && pump_until(&pty, &scr, "Ready.", 3000);
+    pump_quiet(&pty, &scr);
+    (void)tap_ok(ok, "resize: main menu restored at 80x24");
+    (void)tap_ok(tui_screen_contains(&scr, "-BlockList"),
+            "resize: selection preserved at 80x24");
+
+    /* Restore default selection and verify the canonical 80x24 snapshot. */
+    (void)tui_pty_send(&pty, "\x1bOA", 3);
+    ok = pump_until(&pty, &scr, "-Rules", 3000);
+    pump_quiet(&pty, &scr);
+    (void)tap_ok(ok, "resize: selection returned to Rules");
+    (void)expect_snapshot(&scr, "main-menu", 80, 24, tests_dir, update);
+
+    (void)tap_int_eq("resize: grow 80x24 -> 135x40",
+            resize_pty_and_screen(&pty, &scr, 40, 135), 0);
+    ok = pump_until(&pty, &scr, "Main Menu", 5000);
+    ok = ok && pump_until(&pty, &scr, "Ready.", 3000);
+    pump_quiet(&pty, &scr);
+    (void)tap_ok(ok, "resize: main menu redrawn at 135x40");
+    (void)expect_snapshot(&scr, "main-menu", 135, 40, tests_dir, update);
+
+    (void)tui_pty_send(&pty, "q", 1);
+    ok = wait_exit(&pty, &scr, 3000);
+    (void)tap_ok(ok, "resize: q exits cleanly");
+    if (ok) {
+        (void)tap_int_eq("resize: exit status 0", tui_pty_exit_code(&pty), 0);
+    }
+
+    tui_pty_close(&pty);
+    tui_screen_free(&scr);
+    tui_fixture_destroy(&fx);
+}
+
 /* Under a UTF-8 locale, screen/tmux advertise U8 and ncurses normally
  * draws ACS borders as Unicode line-drawing characters.  vuurmuur_conf
  * forces the terminal ACS mapping for those terminals so the output is
@@ -435,6 +557,7 @@ int main(void)
     }
 
     screen_utf8_acs_test(tests_dir, bin, update);
+    main_menu_resize_test(tests_dir, bin, update);
 
     return tap_finish();
 }

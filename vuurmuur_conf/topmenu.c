@@ -94,7 +94,7 @@ static void setup_topmenu(WINDOW *local_win)
     wattroff(local_win, vccnf.color_bgd | A_BOLD);
 }
 
-void draw_top_menu(WINDOW *local_win, const char *title, int key_n,
+void draw_top_menu_into(WINDOW *local_win, const char *title, int key_n,
         const char **keys, int cmd_n, const char **cmds)
 {
     int pos = 2, i = 0;
@@ -116,6 +116,12 @@ void draw_top_menu(WINDOW *local_win, const char *title, int key_n,
     }
 
     setup_topmenu(local_win);
+}
+
+void draw_top_menu(WINDOW *local_win, const char *title, int key_n,
+        const char **keys, int cmd_n, const char **cmds)
+{
+    draw_top_menu_into(local_win, title, key_n, keys, cmd_n, cmds);
     update_panels();
     doupdate();
 }

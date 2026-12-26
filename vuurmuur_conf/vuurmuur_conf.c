@@ -229,7 +229,7 @@ int main(int argc, char *argv[])
     int longopt_index = 0;
 
     int debug_level = NONE;
-    PANEL *main_panels[5];
+    struct ui_app app;
 
     /* some defaults */
     vuurmuur_semid = -1;
@@ -389,39 +389,9 @@ int main(int argc, char *argv[])
     setup_colors();
     tui_setup_signal_handlers();
 
-    /* create the three main windows */
-    if (!(status_frame_win = create_newwin(
-                  3, COLS, LINES - 3, 0, NULL, vccnf.color_bgd)))
+    /* create the shell windows and panels */
+    if (ui_app_init(&app, &vctx) != 0)
         exit(EXIT_FAILURE);
-    if (!(status_win = create_newwin(
-                  1, COLS - 4, LINES - 2, 2, NULL, vccnf.color_bgd)))
-        exit(EXIT_FAILURE);
-    if (!(top_win = create_newwin(3, COLS, 0, 0, NULL, vccnf.color_bgd)))
-        exit(EXIT_FAILURE);
-    if (!(main_win = create_newwin(
-                  LINES - 6, COLS, 3, 0, NULL, vccnf.color_bgd)))
-        exit(EXIT_FAILURE);
-    if (!(mainlog_win = newwin(LINES - 8, COLS - 2, 4, 1)))
-        exit(EXIT_FAILURE);
-
-    (void)wbkgd(mainlog_win, vccnf.color_bgd);
-
-    wattron(status_frame_win, vccnf.color_bgd);
-    mvwprintw(status_frame_win, 0, 2, " %s ", gettext("Status"));
-    mvwprintw(status_frame_win, 2,
-            (int)(COLS - 4 - StrLen(vctx.user_data.realusername) - 6),
-            " user: %s ", vctx.user_data.realusername);
-    wattroff(status_frame_win, vccnf.color_bgd);
-
-    /* Attach a panel to each window */
-    main_panels[0] = new_panel(top_win);
-    main_panels[1] = new_panel(main_win);
-    main_panels[2] = new_panel(status_win);
-    main_panels[3] = new_panel(mainlog_win);
-    main_panels[4] = new_panel(status_frame_win);
-
-    (void)update_panels();
-    (void)doupdate();
 
     /* init the vrprint functions for the Gui */
     vrprint.error = vuumuurconf_print_error;
@@ -442,17 +412,7 @@ int main(int argc, char *argv[])
     if (startup_screen(&vctx, &vctx.rules, &vctx.zones, &vctx.services,
                 &vctx.interfaces, &vctx.blocklist, &vctx.reg) < 0) {
         /* failure! Lets quit. */
-
-        /* delete panels and windows */
-        (void)del_panel(main_panels[0]);
-        (void)del_panel(main_panels[1]);
-        (void)del_panel(main_panels[2]);
-        (void)del_panel(main_panels[3]);
-        (void)del_panel(main_panels[4]);
-        (void)destroy_win(top_win);
-        (void)destroy_win(main_win);
-        (void)destroy_win(status_win);
-        (void)destroy_win(status_frame_win);
+        ui_app_destroy(&app);
         /* clear screen */
         (void)refresh();
         /* end ncurses mode */
@@ -471,10 +431,15 @@ int main(int argc, char *argv[])
     /* main menu loop; signals unwind here so cleanup runs normally */
     if (sigsetjmp(tui_sigjmp_env, 1) == 0) {
         tui_sigjmp_active = 1;
-        while (tui_got_signal == 0 &&
-                main_menu(&vctx, &vctx.rules, &vctx.zones, &vctx.interfaces,
-                        &vctx.services, &vctx.blocklist, &vctx.reg) == 1)
-            ;
+        struct ui_view *main_view = main_menu_view_new(&vctx, &vctx.rules,
+                &vctx.zones, &vctx.interfaces, &vctx.services,
+                &vctx.blocklist, &vctx.reg);
+        if (main_view == NULL || ui_app_push(&app, main_view) != 0) {
+            retval = -1;
+            ui_app_quit(&app, -1);
+        } else {
+            retval = ui_app_run(&app);
+        }
         tui_sigjmp_active = 0;
     } else {
         tui_sigjmp_active = 0;
@@ -503,18 +468,8 @@ int main(int argc, char *argv[])
     /* destroy the global busywin */
     VrBusyWinDelete();
 
-    /* delete panels and windows */
-    (void)del_panel(main_panels[0]);
-    (void)del_panel(main_panels[1]);
-    (void)del_panel(main_panels[2]);
-    (void)del_panel(main_panels[3]);
-    (void)del_panel(main_panels[4]);
-
-    (void)destroy_win(mainlog_win);
-    (void)destroy_win(top_win);
-    (void)destroy_win(main_win);
-    (void)destroy_win(status_win);
-    (void)destroy_win(status_frame_win);
+    /* delete views, shell panels and windows */
+    ui_app_destroy(&app);
     /* clear screen */
     (void)refresh();
 
