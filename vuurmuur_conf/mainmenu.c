@@ -152,8 +152,6 @@ static int mm_logfile_key(struct ui_view *view, struct ui_app *app, int ch)
     char *choice_ptr = NULL;
 
     (void)app;
-    if (ch == KEY_RESIZE)
-        return 0;
     switch (ch) {
         case 27:
         case 'Q':
@@ -1676,10 +1674,6 @@ static int mm_view_key(struct ui_view *view, struct ui_app *app, int ch)
     struct mm_view_ctx *ctx = view->ctx;
     char *choice_ptr = NULL;
 
-    if (ch == KEY_RESIZE) {
-        ui_app_request_layout(app);
-        return 0;
-    }
 
     switch (ch) {
         case KEY_DOWN:

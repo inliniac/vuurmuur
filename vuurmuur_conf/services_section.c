@@ -583,8 +583,6 @@ static int tcpudp_key(struct ui_view *view, struct ui_app *app, int ch)
     (void)app;
     if (ctx->form == NULL)
         return 0;
-    if (ch == KEY_RESIZE)
-        return 0;
     cur = current_field(ctx->form);
     if (cur == NULL)
         return 0;
@@ -866,8 +864,6 @@ static int icmp_choose_key(struct ui_view *view, struct ui_app *app, int ch)
 
     (void)app;
     if (ctx->menu == NULL)
-        return 0;
-    if (ch == KEY_RESIZE)
         return 0;
     switch (ch) {
         case KEY_DOWN:
@@ -1309,8 +1305,6 @@ static int icmp_edit_key(struct ui_view *view, struct ui_app *app, int ch)
 
     (void)app;
     if (ctx->form == NULL)
-        return 0;
-    if (ch == KEY_RESIZE)
         return 0;
     cur_field = current_field(ctx->form);
     if (cur_field == NULL)
@@ -2122,8 +2116,6 @@ static int portrange_key(struct ui_view *view, struct ui_app *app, int ch)
     struct portrange_ctx *ctx = view->ctx;
     ITEM *cur = NULL;
 
-    if (ch == KEY_RESIZE)
-        return 0;
     if (ctx->menu == NULL)
         return 0;
     switch (ch) {
@@ -2835,8 +2827,6 @@ static int service_edit_key(struct ui_view *view, struct ui_app *app, int ch)
 
     if (ctx->form == NULL)
         return 0;
-    if (ch == KEY_RESIZE)
-        return 0;
     cur = current_field(ctx->form);
     if (cur == NULL)
         return 0;
@@ -3339,8 +3329,6 @@ static int services_list_key(struct ui_view *view, struct ui_app *app, int ch)
     char target_name[VRMR_MAX_SERVICE] = "";
     ITEM *cur = NULL;
 
-    if (ch == KEY_RESIZE)
-        return 0;
     if (ctx->menu == NULL)
         return 0;
     switch (ch) {

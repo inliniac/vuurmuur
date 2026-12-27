@@ -768,10 +768,6 @@ static int zones_edit_host_key(struct ui_view *view, struct ui_app *app, int ch)
     FIELD *cur = ctx->cur;
     int not_defined = 0;
 
-    if (ch == KEY_RESIZE) {
-        ui_app_request_layout(app);
-        return 0;
-    }
     vrmr_fatal_if_null(cur);
     if (cur == HostSec.commentfld) {
         not_defined = !(nav_field_comment(zonessec_ctx.edit_zone.form, ch));
@@ -1468,10 +1464,6 @@ static int zones_hosts_key(struct ui_view *view, struct ui_app *app, int ch)
     char *vrmr_new_zone_ptr = NULL, *temp_ptr = NULL, *cur_zonename_ptr = NULL;
     ITEM *cur = NULL;
 
-    if (ch == KEY_RESIZE) {
-        ui_app_request_layout(app);
-        return 0;
-    }
     switch (ch) {
         case 27:
         case KEY_LEFT:
@@ -2124,10 +2116,6 @@ static int zones_group_members_key(
     struct zones_group_members_ctx *ctx = view->ctx;
     ITEM *cur = NULL;
 
-    if (ch == KEY_RESIZE) {
-        ui_app_request_layout(app);
-        return 0;
-    }
     switch (ch) {
         case 27:
         case 'q':
@@ -2599,13 +2587,11 @@ static void zones_edit_group_draw(struct ui_view *view, struct ui_app *app)
 static int zones_edit_group_key(struct ui_view *view, struct ui_app *app, int ch)
 {
     struct zones_edit_group_ctx *ctx = view->ctx;
+
+    (void)app;
     FIELD *cur = ctx->cur;
     int not_defined = 0;
 
-    if (ch == KEY_RESIZE) {
-        ui_app_request_layout(app);
-        return 0;
-    }
     vrmr_fatal_if_null(cur);
     if (cur == GroupSec.commentfld) {
         not_defined = !(nav_field_comment(zonessec_ctx.edit_zone.form, ch));
@@ -3022,10 +3008,6 @@ static int zones_groups_key(struct ui_view *view, struct ui_app *app, int ch)
     char *vrmr_new_zone_ptr = NULL, *temp_ptr = NULL, *cur_zonename_ptr = NULL;
     ITEM *cur = NULL;
 
-    if (ch == KEY_RESIZE) {
-        ui_app_request_layout(app);
-        return 0;
-    }
     switch (ch) {
         case 27:
         case KEY_F(10):
@@ -3974,10 +3956,6 @@ static int zones_network_ifaces_key(
     ITEM *cur = NULL;
     char save_iface[VRMR_MAX_INTERFACE] = "";
 
-    if (ch == KEY_RESIZE) {
-        ui_app_request_layout(app);
-        return 0;
-    }
     switch (ch) {
         case 27:
         case KEY_LEFT:
@@ -5265,13 +5243,11 @@ static int zones_edit_network_key(
         struct ui_view *view, struct ui_app *app, int ch)
 {
     struct zones_edit_network_ctx *ctx = view->ctx;
+
+    (void)app;
     FIELD *cur = ctx->cur;
     int not_defined = 0;
 
-    if (ch == KEY_RESIZE) {
-        ui_app_request_layout(app);
-        return 0;
-    }
     vrmr_fatal_if_null(cur);
     if (cur == NetworkSec.commentfld) {
         not_defined = !(nav_field_comment(zonessec_ctx.edit_zone.form, ch));
@@ -5718,10 +5694,6 @@ static int zones_networks_key(struct ui_view *view, struct ui_app *app, int ch)
             gettext("Hosts"), gettext("Groups"), gettext("Network")};
     ITEM *cur = NULL;
 
-    if (ch == KEY_RESIZE) {
-        ui_app_request_layout(app);
-        return 0;
-    }
     switch (ch) {
         case 27:
         case KEY_F(10):
@@ -6363,13 +6335,11 @@ static void zones_edit_zone_draw(struct ui_view *view, struct ui_app *app)
 static int zones_edit_zone_key(struct ui_view *view, struct ui_app *app, int ch)
 {
     struct zones_edit_zone_ctx *ctx = view->ctx;
+
+    (void)app;
     FIELD *cur = ctx->cur;
     int not_defined = 0;
 
-    if (ch == KEY_RESIZE) {
-        ui_app_request_layout(app);
-        return 0;
-    }
     vrmr_fatal_if_null(cur);
     if (cur == ZoneSec.commentfld) {
         not_defined = !(nav_field_comment(zonessec_ctx.edit_zone.form, ch));
@@ -6751,10 +6721,6 @@ static int zones_list_key(struct ui_view *view, struct ui_app *app, int ch)
     char *vrmr_new_zone_ptr = NULL, save_zone_name[VRMR_MAX_ZONE] = "";
     ITEM *cur = NULL;
 
-    if (ch == KEY_RESIZE) {
-        ui_app_request_layout(app);
-        return 0;
-    }
     switch (ch) {
         case 27:
         case KEY_F(10):
@@ -7391,10 +7357,6 @@ static int zones_blocklist_key(struct ui_view *view, struct ui_app *app, int ch)
     char saveitemname[VRMR_MAX_HOST_NET_ZONE] = "";
     ITEM *cur = NULL;
 
-    if (ch == KEY_RESIZE) {
-        ui_app_request_layout(app);
-        return 0;
-    }
     switch (ch) {
         case 27:
         case KEY_LEFT:

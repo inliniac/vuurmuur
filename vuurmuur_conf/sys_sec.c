@@ -285,8 +285,6 @@ static int sysopt_view_key(struct ui_view *view, struct ui_app *app, int ch)
     (void)app;
     if (ctx->form == NULL)
         return 0;
-    if (ch == KEY_RESIZE)
-        return 0;
     cur = current_field(ctx->form);
     if (cur == NULL)
         return 0;

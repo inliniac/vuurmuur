@@ -487,8 +487,6 @@ static int genconfig_view_key(struct ui_view *view, struct ui_app *app, int ch)
     (void)app;
     if (config_section.form == NULL)
         return 0;
-    if (ch == KEY_RESIZE)
-        return 0;
     cur = current_field(config_section.form);
     if (cur == NULL)
         return 0;
@@ -769,8 +767,6 @@ static int intconfig_view_key(struct ui_view *view, struct ui_app *app, int ch)
 
     (void)app;
     if (config_section.form == NULL)
-        return 0;
-    if (ch == KEY_RESIZE)
         return 0;
     cur = current_field(config_section.form);
     if (cur == NULL)
@@ -1063,8 +1059,6 @@ static int modconfig_view_key(struct ui_view *view, struct ui_app *app, int ch)
     (void)app;
     if (config_section.form == NULL)
         return 0;
-    if (ch == KEY_RESIZE)
-        return 0;
     cur = current_field(config_section.form);
     if (cur == NULL)
         return 0;
@@ -1346,8 +1340,6 @@ static int plugconfig_view_key(struct ui_view *view, struct ui_app *app, int ch)
 
     (void)app;
     if (config_section.form == NULL)
-        return 0;
-    if (ch == KEY_RESIZE)
         return 0;
     cur = current_field(config_section.form);
     if (cur == NULL)
@@ -1724,8 +1716,6 @@ static int conconfig_view_key(struct ui_view *view, struct ui_app *app, int ch)
     (void)app;
     if (config_section.form == NULL)
         return 0;
-    if (ch == KEY_RESIZE)
-        return 0;
     cur = current_field(config_section.form);
     if (cur == NULL)
         return 0;
@@ -2089,8 +2079,6 @@ static int vcconfig_view_key(struct ui_view *view, struct ui_app *app, int ch)
 
     (void)app;
     if (config_section.form == NULL)
-        return 0;
-    if (ch == KEY_RESIZE)
         return 0;
     cur = current_field(config_section.form);
     if (cur == NULL)
@@ -2584,8 +2572,6 @@ static int logconfig_view_key(struct ui_view *view, struct ui_app *app, int ch)
     (void)app;
     if (config_section.form == NULL)
         return 0;
-    if (ch == KEY_RESIZE)
-        return 0;
     cur = current_field(config_section.form);
     if (cur == NULL)
         return 0;
@@ -2910,8 +2896,6 @@ static int conntrack_view_key(struct ui_view *view, struct ui_app *app, int ch)
     (void)app;
     if (ctx->form == NULL || ctx->form->f == NULL)
         return 0;
-    if (ch == KEY_RESIZE)
-        return 0;
 
     /* check OK/Cancel buttons */
     result = VrFormCheckOKCancel(ctx->form, ch);
@@ -3212,8 +3196,6 @@ static int caps_view_key(struct ui_view *view, struct ui_app *app, int ch)
     struct caps_view_ctx *ctx = view->ctx;
     int result = 0;
 
-    if (ch == KEY_RESIZE)
-        return 0;
     switch (ch) {
         case 27:
         case KEY_F(10):
@@ -3473,8 +3455,6 @@ static int config_menu_view_key(struct ui_view *view, struct ui_app *app, int ch
 
     (void)app;
     if (ctx->main_menu == NULL)
-        return 0;
-    if (ch == KEY_RESIZE)
         return 0;
 
     switch (ch) {

@@ -1263,6 +1263,8 @@ static int logview_key(struct ui_view *view, struct ui_app *app, int ch)
 {
     struct logview_ctx *ctx = view->ctx;
 
+    (void)app;
+
     if (ctx == NULL)
         return 0;
     if (ctx->fatal_error) {
@@ -1271,10 +1273,6 @@ static int logview_key(struct ui_view *view, struct ui_app *app, int ch)
     }
 
     switch (ch) {
-        case KEY_RESIZE:
-            ui_app_request_layout(app);
-            break;
-
         /* scrolling */
         case KEY_UP:
             ctx->offset++;

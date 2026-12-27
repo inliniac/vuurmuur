@@ -170,8 +170,6 @@ static int shape_unit_key(struct ui_view *view, struct ui_app *app, int ch)
 
     (void)app;
     switch (ch) {
-        case KEY_RESIZE:
-            break;
         case 27:
         case 'q':
         case 'Q':
@@ -733,8 +731,6 @@ static int shape_rule_key(struct ui_view *view, struct ui_app *app, int ch)
 
     (void)app;
     if (ctx->form == NULL)
-        return 0;
-    if (ch == KEY_RESIZE)
         return 0;
     cur = current_field(ctx->form);
     if (cur == NULL)
@@ -1310,8 +1306,6 @@ static int move_rule_key(struct ui_view *view, struct ui_app *app, int ch)
 
     (void)app;
     if (ctx->form == NULL)
-        return 0;
-    if (ch == KEY_RESIZE)
         return 0;
 
     switch (ch) {
@@ -2543,8 +2537,6 @@ static int rules_view_key(struct ui_view *view, struct ui_app *app, int ch)
     struct vrmr_rule *rule_ptr = NULL;
 
     (void)app;
-    if (ch == KEY_RESIZE)
-        return 0;
     if (ctx->form == NULL)
         return 0;
 
@@ -4854,8 +4846,6 @@ static int edit_rule_normal_key(struct ui_view *view, struct ui_app *app, int ch
     FIELD *cur = NULL;
 
     (void)app;
-    if (ch == KEY_RESIZE)
-        return 0;
     if (ctx->form == NULL)
         return 0;
     cur = current_field(ctx->form);
@@ -5805,8 +5795,6 @@ static int sep_rule_key(struct ui_view *view, struct ui_app *app, int ch)
     int result = 0;
 
     (void)app;
-    if (ch == KEY_RESIZE)
-        return 0;
     if (ctx->form == NULL)
         return 0;
 

@@ -352,8 +352,6 @@ static int tcpmss_view_key(struct ui_view *view, struct ui_app *app, int ch)
     (void)app;
     if (ctx->form == NULL)
         return 0;
-    if (ch == KEY_RESIZE)
-        return 0;
     ctx->form->cur = current_field(ctx->form->f);
 
     /* check OK/Cancel buttons */
@@ -758,8 +756,6 @@ static int shape_unit_key(struct ui_view *view, struct ui_app *app, int ch)
     (void)app;
     if (ctx->menu == NULL || ctx->menu->m == NULL)
         return 0;
-    if (ch == KEY_RESIZE)
-        return 0;
     switch (ch) {
         case 27:
         case 'q':
@@ -851,8 +847,6 @@ static int shape_view_key(struct ui_view *view, struct ui_app *app, int ch)
 
     (void)app;
     if (ctx->form == NULL)
-        return 0;
-    if (ch == KEY_RESIZE)
         return 0;
     ctx->form->cur = current_field(ctx->form->f);
 
@@ -2053,8 +2047,6 @@ static int edit_iface_key(struct ui_view *view, struct ui_app *app, int ch)
     (void)app;
     if (ctx->form == NULL || ctx->fields == NULL)
         return 0;
-    if (ch == KEY_RESIZE)
-        return 0;
     cur = current_field(ctx->form);
     vrmr_fatal_if_null(cur);
 
@@ -2582,8 +2574,6 @@ static int list_key(struct ui_view *view, struct ui_app *app, int ch)
     ITEM *cur = NULL;
     char name_buf[VRMR_MAX_INTERFACE] = "";
 
-    if (ch == KEY_RESIZE)
-        return 0;
     if (ctx->menu == NULL)
         return 0;
 

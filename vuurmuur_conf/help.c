@@ -771,8 +771,6 @@ static int print_list_key(struct ui_view *view, struct ui_app *app, int ch)
 
     (void)app;
     switch (ch) {
-        case KEY_RESIZE:
-            break;
         case KEY_DOWN:
             if (ctx->list->len > 0) {
                 size_t maxline = print_list_last_line(ctx->list, ctx->wide);

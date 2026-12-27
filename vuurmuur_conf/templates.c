@@ -218,8 +218,6 @@ static int confirm_key(struct ui_view *view, struct ui_app *app, int ch)
             view->result = 0;
             view->done = true;
             break;
-        case KEY_RESIZE:
-            break;
     }
     return 0;
 }
@@ -468,8 +466,6 @@ static int input_box_key(struct ui_view *view, struct ui_app *app, int ch)
         case KEY_DC:
             form_driver_wrap(ctx->form, REQ_DEL_CHAR);
             break;
-        case KEY_RESIZE:
-            break;
         default:
             form_driver_wrap(ctx->form, ch);
             break;
@@ -636,8 +632,7 @@ static void msg_layout(struct ui_view *view, struct ui_app *app,
 static int msg_key(struct ui_view *view, struct ui_app *app, int ch)
 {
     (void)app;
-    if (ch == KEY_RESIZE)
-        return 0;
+    (void)ch;
     view->result = 0;
     view->done = true;
     return 0;
@@ -1046,8 +1041,6 @@ static int selectbox_key(struct ui_view *view, struct ui_app *app, int ch)
         case 'Q':
             view->done = true;
             view->result = 0;
-            break;
-        case KEY_RESIZE:
             break;
     }
     return 0;
