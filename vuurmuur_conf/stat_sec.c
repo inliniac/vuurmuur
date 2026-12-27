@@ -96,7 +96,7 @@ static int get_sys_load(float *load_s, float *load_m, float *load_l)
         return (-1);
 
     if (fgets(line, (int)sizeof(line), fp) != NULL) {
-        if (sscanf(line, "%f %f %f", load_s, load_m, load_l) == 0) {
+        if (sscanf(line, "%f %f %f", load_s, load_m, load_l) != 3) {
             fclose(fp);
             return (-1);
         }
@@ -167,7 +167,8 @@ static int get_meminfo(uint32_t *mem_total, uint32_t *mem_free,
         uint32_t *mem_cached, uint32_t *mem_buffers)
 {
     FILE *fp = NULL;
-    char proc_meminfo[] = "/proc/meminfo", line[128], variable[64], value[64];
+    char proc_meminfo[] = "/proc/meminfo";
+    char line[128] = "", variable[64] = "", value[64] = "";
 
     // open the proc entry
     if (!(fp = fopen(proc_meminfo, "r"))) {
@@ -178,7 +179,17 @@ static int get_meminfo(uint32_t *mem_total, uint32_t *mem_free,
 
     // loop trough the file and get the info
     while (fgets(line, (int)sizeof(line), fp) != NULL) {
-        sscanf(line, "%63s %63s", variable, value);
+        if (strchr(line, '\n') == NULL) {
+            int c = 0;
+            while ((c = fgetc(fp)) != '\n' && c != EOF)
+                ;
+            (void)fclose(fp);
+            return (-1);
+        }
+        if (sscanf(line, "%63s %63s", variable, value) != 2) {
+            (void)fclose(fp);
+            return (-1);
+        }
 
         if (strcmp(variable, "MemTotal:") == 0)
             *mem_total = atoi(value);
@@ -200,7 +211,7 @@ static int get_system_uptime(
         char *s_day, char *s_hour, char *s_minute, char *s_second)
 {
     FILE *fp = NULL;
-    char proc_uptime[] = "/proc/uptime", line[512];
+    char proc_uptime[] = "/proc/uptime", line[512] = "";
     int upt_i = 0, day = 0, hour = 0, min = 0, sec = 0;
 
     // param check
@@ -208,8 +219,11 @@ static int get_system_uptime(
     if (!(fp = fopen(proc_uptime, "r")))
         return (-1);
 
-    if (fgets(line, (int)sizeof(line), fp) != NULL)
-        sscanf(line, "%d", &upt_i);
+    if (fgets(line, (int)sizeof(line), fp) == NULL ||
+            sscanf(line, "%d", &upt_i) != 1) {
+        (void)fclose(fp);
+        return (-1);
+    }
 
     day = upt_i / 86400;
     hour = (upt_i - (day * 86400)) / 3600;
