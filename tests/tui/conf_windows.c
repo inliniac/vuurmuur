@@ -836,17 +836,46 @@ static void case_traffic_volume(struct tui_session *s, const char *tests_dir,
 static void case_connections(struct tui_session *s, const char *tests_dir,
         int update)
 {
-    (void)update;
     (void)tests_dir;
     tui_session_send(s, "c");
     (void)tui_session_expect(s, "m:manage", "connections section opens");
     (void)tui_session_expect(s, "3: https", "connections panel groups flows");
     (void)tui_session_expect(s, "home.lan", "connections panel shows zone name");
-    (void)tui_session_expect(s, "pc1.dmznet.dmz",
-            "connections panel shows host name");
+    if (s->cols >= 135)
+        (void)tui_session_expect(s, "pc1.dmznet.dmz",
+                "connections panel shows host name");
+    else
+        (void)tui_session_expect(s, "pc~mz",
+                "connections panel shortens host name on narrow width");
+    (void)tui_session_expect_occurrences(
+            s, "B/s", 6, "connections panel shows bytes/sec per direction");
+    (void)tui_session_expect_occurrences(
+            s, "0 B/s", 6, "connections panel first-sample rates are zero");
+    (void)tui_session_absolutely_not_contains(
+            s, "p/s", "connections pps is hidden by default");
     (void)tui_session_absolutely_not_contains(
             s, "Press any key to continue...", "connections has no error popup");
     SNAP("connections-panel");
+
+    tui_session_send(s, "r");
+    (void)tui_session_expect_occurrences(
+            s, "0 p/s", 6, "connections pps toggle shows packet rates");
+    SNAP("connections-panel-pps");
+    tui_session_send(s, "r");
+    (void)tui_session_wait_absent(s, "p/s", 2000);
+    (void)tui_session_quiet(s);
+    (void)tui_session_absolutely_not_contains(
+            s, "p/s", "connections pps toggles back off");
+    SNAP("connections-panel");
+
+    tui_session_send(s, "a");
+    (void)tui_session_wait_absent(s, "B/s", 2000);
+    (void)tui_session_quiet(s);
+    (void)tui_session_absolutely_not_contains(
+            s, "B/s", "account toggle hides totals and rates");
+    tui_session_send(s, "a");
+    (void)tui_session_expect_occurrences(
+            s, "B/s", 6, "account toggle restores totals and rates");
 }
 
 static void case_apply_error(struct tui_session *s, const char *tests_dir,

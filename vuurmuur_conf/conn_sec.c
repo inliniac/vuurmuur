@@ -19,6 +19,7 @@
  ***************************************************************************/
 
 #include "main.h"
+#include "../lib/conn_rate.h"
 
 #define CONN_SERVICE_NAME_SIZE 32
 #define CONN_ZONE_NAME_SIZE 46
@@ -48,15 +49,18 @@ struct conn_view_ctx {
     int service_width;
 
     bool paused;
+    bool draw_pps;
     bool cursor_hidden;
     bool have_geometry;
     int update_interval;
     int slept_us;
     int retval;
 
+    struct vrmr_conn_rate_table *rate_table;
+
     struct ui_topbar topbar;
-    const char *key_choices[10];
-    const char *cmd_choices[10];
+    const char *key_choices[11];
+    const char *cmd_choices[11];
 };
 
 /* taken from suricata:src/util-device.c
@@ -137,6 +141,45 @@ static int get_space(WINDOW *w, int size)
     return left;
 }
 
+static void format_total_bytes(uint64_t bytes, char *buf, size_t size)
+{
+    if (bytes == 0)
+        (void)snprintf(buf, size, "  0 b");
+    /* 1 byte - 999 bytes */
+    else if (bytes < 1000)
+        (void)snprintf(buf, size, "%3u b", (unsigned int)bytes);
+    /* 1kb - 999kb */
+    else if (bytes < 1000000)
+        (void)snprintf(buf, size, "%3.0f k", (float)bytes / 1024);
+    /* 1mb - 10mb */
+    else if (bytes < 10000000)
+        (void)snprintf(buf, size, "%1.1f M",
+                (float)bytes / (1024 * 1024));
+    /* 10mb - 1000mb */
+    else if (bytes < 1000000000)
+        (void)snprintf(buf, size, "%3.0f M",
+                (float)bytes / (1024 * 1024));
+    else if (bytes < 10000000000ULL)
+        (void)snprintf(buf, size, "%1.1f G",
+                (float)bytes / (1024 * 1024 * 1024));
+    else if (bytes < 100000000000ULL)
+        (void)snprintf(buf, size, "%3.0f G",
+                (float)bytes / (1024 * 1024 * 1024));
+    else
+        (void)snprintf(buf, size, "%3.0f G",
+                (float)bytes / (1024 * 1024 * 1024));
+}
+
+static void format_rate_bps(uint64_t value, char *buf, size_t size)
+{
+    vrmr_conn_rate_format_bps(value, buf, size);
+}
+
+static void format_rate_pps(uint64_t value, char *buf, size_t size)
+{
+    vrmr_conn_rate_format_pps(value, buf, size);
+}
+
 /**
  *  \param acct print accounting is enabled
  */
@@ -151,8 +194,11 @@ static int print_connection(struct conn_view_ctx *ctx, WINDOW *local_win,
     int printline_width = printline_max;
     char servicename[CONN_SERVICE_NAME_SIZE] = "";
     char zonename[CONN_ZONE_NAME_SIZE] = "";
-    char bw_str[9] = "";
+    char total_str[16] = "";
+    char rate_str[16] = "";
+    char pps_str[16] = "";
     const bool start_with_service = (connreq->group_conns == FALSE);
+    const bool show_pps = ctx->draw_pps;
 
     if (printline_max < 1)
         return 1;
@@ -313,82 +359,54 @@ static int print_connection(struct conn_view_ctx *ctx, WINDOW *local_win,
         return (1);
 
     if (connreq->draw_acc_data == TRUE && acct == TRUE) {
-        if (cd_ptr->use_acc == FALSE)
-            snprintf(bw_str, sizeof(bw_str), "  n/a");
-        else if (cd_ptr->to_src_bytes == 0)
-            snprintf(bw_str, sizeof(bw_str), "  0 b");
-        /* 1 byte - 999 bytes */
-        else if (cd_ptr->to_src_bytes > 0 && cd_ptr->to_src_bytes < 1000)
-            snprintf(bw_str, sizeof(bw_str), "%3u b",
-                    (unsigned int)cd_ptr->to_src_bytes);
-        /* 1kb - 999kb */
-        else if (cd_ptr->to_src_bytes >= 1000 && cd_ptr->to_src_bytes < 1000000)
-            snprintf(bw_str, sizeof(bw_str), "%3.0f k",
-                    (float)cd_ptr->to_src_bytes / 1024);
-        /* 1mb - 10mb */
-        else if (cd_ptr->to_src_bytes >= 1000000 &&
-                 cd_ptr->to_src_bytes < 10000000)
-            snprintf(bw_str, sizeof(bw_str), "%1.1f M",
-                    (float)cd_ptr->to_src_bytes / (1024 * 1024));
-        /* 10mb - 1000mb */
-        else if (cd_ptr->to_src_bytes >= 10000000 &&
-                 cd_ptr->to_src_bytes < 1000000000)
-            snprintf(bw_str, sizeof(bw_str), "%3.0f M",
-                    (float)cd_ptr->to_src_bytes / (1024 * 1024));
-        else if (cd_ptr->to_src_bytes >= 1000000000 &&
-                 cd_ptr->to_src_bytes < 10000000000ULL)
-            snprintf(bw_str, sizeof(bw_str), "%1.1f G",
-                    (float)cd_ptr->to_src_bytes / (1024 * 1024 * 1024));
-        else if (cd_ptr->to_src_bytes >= 10000000000ULL &&
-                 cd_ptr->to_src_bytes < 100000000000ULL)
-            snprintf(bw_str, sizeof(bw_str), "%3.0f G",
-                    (float)cd_ptr->to_src_bytes / (1024 * 1024 * 1024));
-        else
-            snprintf(bw_str, sizeof(bw_str), "%3.0f G",
-                    (float)cd_ptr->to_src_bytes / (1024 * 1024 * 1024));
+        if (cd_ptr->use_acc == FALSE) {
+            (void)strlcpy(total_str, "  n/a", sizeof(total_str));
+            (void)strlcpy(rate_str, "n/a", sizeof(rate_str));
+            if (show_pps)
+                (void)strlcpy(pps_str, "n/a", sizeof(pps_str));
+        } else {
+            format_total_bytes(cd_ptr->to_src_bytes, total_str,
+                    sizeof(total_str));
+            format_rate_bps(cd_ptr->to_src_bytes_sec, rate_str,
+                    sizeof(rate_str));
+            if (show_pps)
+                format_rate_pps(cd_ptr->to_src_packets_sec, pps_str,
+                        sizeof(pps_str));
+        }
 
-        snprintf(printline, printline_width, "<- %-5s ", bw_str);
+        if (show_pps)
+            (void)snprintf(printline, printline_width,
+                    "<- %-5s %-8s %-8s ", total_str, rate_str, pps_str);
+        else
+            (void)snprintf(printline, printline_width, "<- %-5s %-8s ",
+                    total_str, rate_str);
         wprintw(local_win, "%s", printline);
 
         printline_width = get_space(local_win, printline_max);
         if (printline_width <= 0)
             return (1);
 
-        if (cd_ptr->use_acc == FALSE)
-            snprintf(bw_str, sizeof(bw_str), "  n/a");
-        else if (cd_ptr->to_dst_bytes == 0)
-            snprintf(bw_str, sizeof(bw_str), "  0 b");
-        /* 1 byte - 999 bytes */
-        else if (cd_ptr->to_dst_bytes > 0 && cd_ptr->to_dst_bytes < 1000)
-            snprintf(bw_str, sizeof(bw_str), "%3u b",
-                    (unsigned int)cd_ptr->to_dst_bytes);
-        /* 1kb - 999kb */
-        else if (cd_ptr->to_dst_bytes >= 1000 && cd_ptr->to_dst_bytes < 1000000)
-            snprintf(bw_str, sizeof(bw_str), "%3.0f k",
-                    (float)cd_ptr->to_dst_bytes / 1024);
-        /* 1mb - 10mb */
-        else if (cd_ptr->to_dst_bytes >= 1000000 &&
-                 cd_ptr->to_dst_bytes < 10000000)
-            snprintf(bw_str, sizeof(bw_str), "%1.1f M",
-                    (float)cd_ptr->to_dst_bytes / (1024 * 1024));
-        /* 10mb - 1000mb */
-        else if (cd_ptr->to_dst_bytes >= 10000000 &&
-                 cd_ptr->to_dst_bytes < 1000000000)
-            snprintf(bw_str, sizeof(bw_str), "%3.0f M",
-                    (float)cd_ptr->to_dst_bytes / (1024 * 1024));
-        else if (cd_ptr->to_dst_bytes >= 1000000000 &&
-                 cd_ptr->to_dst_bytes < 10000000000ULL)
-            snprintf(bw_str, sizeof(bw_str), "%1.1f G",
-                    (float)cd_ptr->to_dst_bytes / (1024 * 1024 * 1024));
-        else if (cd_ptr->to_dst_bytes >= 10000000000ULL &&
-                 cd_ptr->to_dst_bytes < 100000000000ULL)
-            snprintf(bw_str, sizeof(bw_str), "%3.0f G",
-                    (float)cd_ptr->to_dst_bytes / (1024 * 1024 * 1024));
-        else
-            snprintf(bw_str, sizeof(bw_str), "%3.0f G",
-                    (float)cd_ptr->to_dst_bytes / (1024 * 1024 * 1024));
+        if (cd_ptr->use_acc == FALSE) {
+            (void)strlcpy(total_str, "  n/a", sizeof(total_str));
+            (void)strlcpy(rate_str, "n/a", sizeof(rate_str));
+            if (show_pps)
+                (void)strlcpy(pps_str, "n/a", sizeof(pps_str));
+        } else {
+            format_total_bytes(cd_ptr->to_dst_bytes, total_str,
+                    sizeof(total_str));
+            format_rate_bps(cd_ptr->to_dst_bytes_sec, rate_str,
+                    sizeof(rate_str));
+            if (show_pps)
+                format_rate_pps(cd_ptr->to_dst_packets_sec, pps_str,
+                        sizeof(pps_str));
+        }
 
-        snprintf(printline, printline_width, "%5s -> ", bw_str);
+        if (show_pps)
+            (void)snprintf(printline, printline_width,
+                    "%5s %8s %8s -> ", total_str, rate_str, pps_str);
+        else
+            (void)snprintf(printline, printline_width, "%5s %8s -> ",
+                    total_str, rate_str);
         wprintw(local_win, "%s", printline);
     }
 
@@ -440,14 +458,21 @@ static int clamp_name_width(int want, int request, int max_size)
 }
 
 static void update_draw_size(struct conn_view_ctx *ctx, int width,
-        int service_request, int from_request, int to_request)
+        int service_request, int from_request, int to_request,
+        bool account_visible)
 {
     /* max: cnt sp ser sp from sp arrow sp to sp stat sp dir
      *        5  1   15 1   46  1     2  1 46  1    5  1   4 = 129 */
 #define FIXED 20
-    int left = width - FIXED;
+#define ACCOUNT_BYTES_WIDTH 36
+#define ACCOUNT_PPS_WIDTH 54
+    int fixed = FIXED;
+    int left = 0;
     int serw = 0, fromw = 0, tow = 0;
 
+    if (account_visible)
+        fixed += ctx->draw_pps ? ACCOUNT_PPS_WIDTH : ACCOUNT_BYTES_WIDTH;
+    left = width - fixed;
     if (left < 0)
         left = 0;
     serw = clamp_name_width(
@@ -606,8 +631,13 @@ static void connections_cleanup(struct conn_view_ctx *ctx)
         return;
     connections_cleanup_window(ctx);
     if (ctx->connreq_ready) {
+        ctx->connreq.rate_table = NULL;
         vrmr_connreq_cleanup(&ctx->connreq);
         ctx->connreq_ready = false;
+    }
+    if (ctx->rate_table != NULL) {
+        vrmr_conn_rate_cleanup(ctx->rate_table);
+        ctx->rate_table = NULL;
     }
     if (ctx->ct != NULL) {
         conn_free_ct(&ctx->ct, ctx->zones);
@@ -619,7 +649,7 @@ static void connections_cleanup(struct conn_view_ctx *ctx)
     }
 }
 
-static void connections_refresh(struct conn_view_ctx *ctx)
+static void connections_refresh(struct conn_view_ctx *ctx, bool sample_rates)
 {
     struct conntrack *ct = ctx->ct;
     struct vrmr_conntrack_request *connreq = &ctx->connreq;
@@ -634,6 +664,7 @@ static void connections_refresh(struct conn_view_ctx *ctx)
     vrmr_debug(LOW, "now update: slept_us '%d'.", ctx->slept_us);
     ctx->slept_us = 0;
 
+    ctx->connreq.sample_rates = sample_rates ? TRUE : FALSE;
     /* TODO retval */
     conn_ct_get_connections(ctx->cnf, ct, connreq);
 
@@ -643,7 +674,8 @@ static void connections_refresh(struct conn_view_ctx *ctx)
         print_accounting = 0;
 
     update_draw_size(ctx, max_width - 2, ct->conn_stats.sername_max + 1,
-            ct->conn_stats.fromname_max + 1, ct->conn_stats.toname_max + 1);
+            ct->conn_stats.fromname_max + 1, ct->conn_stats.toname_max + 1,
+            print_accounting == 1 && ctx->connreq.draw_acc_data == TRUE);
 
     /* determine how many lines we can draw for each section */
     if (connreq->sort_conn_status) {
@@ -885,7 +917,8 @@ static int connections_enter(struct ui_view *view, struct ui_app *app)
     ctx->key_choices[6] = "f";
     ctx->key_choices[7] = "a";
     ctx->key_choices[8] = "d";
-    ctx->key_choices[9] = "F10";
+    ctx->key_choices[9] = "r";
+    ctx->key_choices[10] = "F10";
     ctx->cmd_choices[0] = gettext("help");
     ctx->cmd_choices[1] = gettext("manage");
     ctx->cmd_choices[2] = gettext("in/out/fw");
@@ -895,14 +928,16 @@ static int connections_enter(struct ui_view *view, struct ui_app *app)
     ctx->cmd_choices[6] = gettext("filter");
     ctx->cmd_choices[7] = gettext("account");
     ctx->cmd_choices[8] = gettext("details");
-    ctx->cmd_choices[9] = gettext("back");
+    ctx->cmd_choices[9] = gettext("pps");
+    ctx->cmd_choices[10] = gettext("back");
     ctx->topbar.title = gettext("Connections");
     ctx->topbar.keys = (const char **)ctx->key_choices;
     ctx->topbar.cmds = (const char **)ctx->cmd_choices;
-    ctx->topbar.n = 10;
+    ctx->topbar.n = 11;
     ctx->update_interval = 1000000;
     ctx->slept_us = 0;
     ctx->paused = false;
+    ctx->draw_pps = false;
     ctx->retval = 0;
 
     /* init filter */
@@ -916,6 +951,10 @@ static int connections_enter(struct ui_view *view, struct ui_app *app)
     /* drawing */
     ctx->connreq.draw_acc_data = TRUE;
     ctx->connreq.draw_details = TRUE;
+    ctx->rate_table = vrmr_conn_rate_setup();
+    vrmr_fatal_if_null(ctx->rate_table);
+    ctx->connreq.rate_table = ctx->rate_table;
+    ctx->connreq.sample_rates = FALSE;
 
     /* dont display the cursor */
     curs_set(0);
@@ -941,6 +980,7 @@ static void connections_layout(struct ui_view *view, struct ui_app *app,
             ctx->max_width == max_width)
         return;
 
+    bool first_layout = !ctx->have_geometry;
     connections_cleanup_window(ctx);
     ctx->max_height = max_height;
     ctx->max_width = max_width;
@@ -964,7 +1004,7 @@ static void connections_layout(struct ui_view *view, struct ui_app *app,
         return;
     }
 
-    connections_refresh(ctx);
+    connections_refresh(ctx, first_layout);
 }
 
 static int connections_tick(struct ui_view *view, struct ui_app *app)
@@ -977,7 +1017,7 @@ static int connections_tick(struct ui_view *view, struct ui_app *app)
         ctx->slept_us += 100000;
     if (ctx->slept_us >= ctx->update_interval) {
         ctx->slept_us = 0;
-        connections_refresh(ctx);
+        connections_refresh(ctx, true);
         ui_app_mark_dirty(app);
     }
     return 0;
@@ -987,6 +1027,7 @@ static int connections_key(struct ui_view *view, struct ui_app *app, int ch)
 {
     struct conn_view_ctx *ctx = view->ctx;
     bool no_sleep = false;
+    bool sample_rates = false;
 
     switch (ch) {
         /* QUIT */
@@ -1055,12 +1096,20 @@ static int connections_key(struct ui_view *view, struct ui_app *app, int ch)
             no_sleep = true;
             break;
 
+        case 'r':
+        case 'R':
+            ctx->draw_pps = !ctx->draw_pps;
+            no_sleep = true;
+            break;
+
         // PAUSE
         case 'p':
         case 32: // space
             if (ctx->paused) {
                 ui_status_print("%s", "");
                 ctx->paused = false;
+                vrmr_conn_rate_reset(ctx->rate_table);
+                sample_rates = true;
             } else {
                 ctx->paused = true;
                 ui_status_print(
@@ -1094,14 +1143,19 @@ static int connections_key(struct ui_view *view, struct ui_app *app, int ch)
         /* manage / kill */
         case 'm':
         case 'M':
-        case 'k':
+        case 'k': {
+            char saved_sample_rates = ctx->connreq.sample_rates;
+
+            ctx->connreq.sample_rates = FALSE;
             conn_ct_get_connections(ctx->cnf, ctx->ct, &ctx->connreq);
             statevent(ctx->vctx, ctx->cnf, STATEVENTTYPE_CONN,
                     &ctx->ct->conn_list, ctx->ct, &ctx->connreq, ctx->zones,
                     ctx->blocklist, ctx->interfaces, ctx->services);
+            ctx->connreq.sample_rates = saved_sample_rates;
             conn_ct_clear_connections(ctx->ct);
             ui_app_mark_dirty(app);
             break;
+        }
 
         case KEY_F(12):
         case 'h':
@@ -1120,7 +1174,7 @@ static int connections_key(struct ui_view *view, struct ui_app *app, int ch)
     if (no_sleep) {
         ctx->slept_us = ctx->update_interval;
         if (!ctx->paused) {
-            connections_refresh(ctx);
+            connections_refresh(ctx, sample_rates);
             ui_app_mark_dirty(app);
         }
     }
