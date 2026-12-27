@@ -154,6 +154,11 @@ void setup_colors()
     init_pair(CP_BGD_YELLOW, COLOR_YELLOW, vccnf.bgd_back);
     init_pair(CP_BGD_MAGENTA, COLOR_MAGENTA, vccnf.bgd_back);
     init_pair(CP_BGD_CYAN, COLOR_CYAN, vccnf.bgd_back);
+    /* Blue on the default blue background would be invisible; use the
+     * window's white background there, and the normal panel background
+     * when the configured background is black. */
+    init_pair(CP_BGD_BLUE, COLOR_BLUE,
+            vccnf.background == 0 ? vccnf.win_back : vccnf.bgd_back);
 
     vccnf.color_win = (chtype)COLOR_PAIR(CP_WIN);
     vccnf.color_win_rev = (chtype)COLOR_PAIR(CP_WIN_REV);
@@ -181,6 +186,7 @@ void setup_colors()
     vccnf.color_bgd_yellow = (chtype)COLOR_PAIR(CP_BGD_YELLOW);
     vccnf.color_bgd_magenta = (chtype)COLOR_PAIR(CP_BGD_MAGENTA);
     vccnf.color_bgd_cyan = (chtype)COLOR_PAIR(CP_BGD_CYAN);
+    vccnf.color_bgd_blue = (chtype)COLOR_PAIR(CP_BGD_BLUE);
 
     vccnf.color_rule_bar = (chtype)COLOR_PAIR(CP_RULE_BAR);
 }

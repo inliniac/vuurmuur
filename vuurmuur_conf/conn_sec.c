@@ -380,13 +380,26 @@ static int print_connection(struct conn_view_ctx *ctx, WINDOW *local_win,
         if (printline_width <= 0)
             return (1);
 
-        (void)snprintf(printline, printline_width, "%-5s %-8s", total_str,
-                rate_str);
-        if (cd_ptr->to_src_changed)
-            wattron(local_win, A_BOLD);
+        (void)snprintf(printline, printline_width, "%-5s", total_str);
+        wattron(local_win, vccnf.color_bgd_blue |
+                (cd_ptr->to_src_changed ? A_BOLD : 0));
         wprintw(local_win, "%s", printline);
-        if (cd_ptr->to_src_changed)
-            wattroff(local_win, A_BOLD);
+        wattroff(local_win, vccnf.color_bgd_blue | A_BOLD);
+        printline_width = get_space(local_win, printline_max);
+        if (printline_width <= 0)
+            return (1);
+
+        (void)snprintf(printline, printline_width, " ");
+        wprintw(local_win, "%s", printline);
+        printline_width = get_space(local_win, printline_max);
+        if (printline_width <= 0)
+            return (1);
+
+        (void)snprintf(printline, printline_width, "%-8s", rate_str);
+        wattron(local_win, vccnf.color_bgd_yellow |
+                (cd_ptr->to_src_changed ? A_BOLD : 0));
+        wprintw(local_win, "%s", printline);
+        wattroff(local_win, vccnf.color_bgd_yellow | A_BOLD);
         printline_width = get_space(local_win, printline_max);
         if (printline_width <= 0)
             return (1);
@@ -395,7 +408,11 @@ static int print_connection(struct conn_view_ctx *ctx, WINDOW *local_win,
             (void)snprintf(printline, printline_width, " %-8s ", pps_str);
         else
             (void)snprintf(printline, printline_width, " ");
+        if (show_pps)
+            wattron(local_win, vccnf.color_bgd_yellow);
         wprintw(local_win, "%s", printline);
+        if (show_pps)
+            wattroff(local_win, vccnf.color_bgd_yellow);
 
         printline_width = get_space(local_win, printline_max);
         if (printline_width <= 0)
@@ -416,19 +433,34 @@ static int print_connection(struct conn_view_ctx *ctx, WINDOW *local_win,
                         sizeof(pps_str));
         }
 
-        (void)snprintf(printline, printline_width, "%5s %8s", total_str,
-                rate_str);
-        if (cd_ptr->to_dst_changed)
-            wattron(local_win, A_BOLD);
+        (void)snprintf(printline, printline_width, "%5s", total_str);
+        wattron(local_win, vccnf.color_bgd_blue |
+                (cd_ptr->to_dst_changed ? A_BOLD : 0));
         wprintw(local_win, "%s", printline);
-        if (cd_ptr->to_dst_changed)
-            wattroff(local_win, A_BOLD);
+        wattroff(local_win, vccnf.color_bgd_blue | A_BOLD);
+        printline_width = get_space(local_win, printline_max);
+        if (printline_width <= 0)
+            return (1);
+
+        (void)snprintf(printline, printline_width, " ");
+        wprintw(local_win, "%s", printline);
+        printline_width = get_space(local_win, printline_max);
+        if (printline_width <= 0)
+            return (1);
+
+        (void)snprintf(printline, printline_width, "%8s", rate_str);
+        wattron(local_win, vccnf.color_bgd_yellow |
+                (cd_ptr->to_dst_changed ? A_BOLD : 0));
+        wprintw(local_win, "%s", printline);
+        wattroff(local_win, vccnf.color_bgd_yellow | A_BOLD);
         if (show_pps) {
             printline_width = get_space(local_win, printline_max);
             if (printline_width <= 0)
                 return (1);
             (void)snprintf(printline, printline_width, " %8s", pps_str);
+            wattron(local_win, vccnf.color_bgd_yellow);
             wprintw(local_win, "%s", printline);
+            wattroff(local_win, vccnf.color_bgd_yellow);
         }
         printline_width = get_space(local_win, printline_max);
         if (printline_width <= 0)
