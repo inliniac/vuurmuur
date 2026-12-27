@@ -301,6 +301,8 @@ int main(void)
             make_service("web-exact-src", "TCP", "4444*443"),
             make_service("icmp6echo", "RANGE", "58;128:0*0"),
             make_service("icmp6reply", "RANGE", "58;129:0*0"),
+            make_service("icmp6param", "RANGE", "58;4:1*0"),
+            make_service("icmp4reply", "ICMP", "0:0*0:0"),
         };
         struct vrmr_list svc_list;
         struct vrmr_hash_table hash;
@@ -393,6 +395,18 @@ int main(void)
         found = vrmr_search_service_in_hash(128, 1, 58, &hash);
         (void)tap_ok(found == NULL,
                 "hash: protocol 58 service rejects another code");
+
+        found = vrmr_search_service_in_hash(4, 1, 58, &hash);
+        (void)tap_str_eq("hash: protocol 58 nonzero-code service matches",
+                found ? found->name : "(not found)", "icmp6param");
+
+        found = vrmr_search_service_in_hash(4, 0, 58, &hash);
+        (void)tap_ok(found == NULL,
+                "hash: protocol 58 nonzero-code service rejects code 0");
+
+        found = vrmr_search_service_in_hash(0, 0, 1, &hash);
+        (void)tap_str_eq("hash: protocol 1 type 0 service matches",
+                found ? found->name : "(not found)", "icmp4reply");
 
         (void)vrmr_hash_cleanup(&hash);
         (void)vrmr_list_cleanup(&svc_list);

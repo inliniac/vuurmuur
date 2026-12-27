@@ -435,6 +435,7 @@ int vrmr_init_services_hashtable(unsigned int n_rows,
                 ser_ptr, ser_ptr->PortrangeList.len);
 
         if (ser_ptr->PortrangeList.len > 0) {
+            unsigned char icmp_type_seen[256] = {0};
             for (d_node = ser_ptr->PortrangeList.top; d_node;
                     d_node = d_node->next) {
                 vrmr_debug(HIGH,
@@ -449,17 +450,54 @@ int vrmr_init_services_hashtable(unsigned int n_rows,
                     return (-1);
                 }
 
-                if (portrange_ptr->dst_high == 0) {
+                if (portrange_ptr->protocol == 1 ||
+                        portrange_ptr->protocol == 58) {
+                    /* ICMP and ICMPv6 services are indexed by message type;
+                     * the comparator checks both type and code. Insert the
+                     * service once per type, including type 0 and nonzero
+                     * codes. */
+                    if (portrange_ptr->dst_low >= 0 &&
+                            portrange_ptr->dst_low < 256 &&
+                            icmp_type_seen[portrange_ptr->dst_low]) {
+                        vrmr_debug(HIGH,
+                                "dupe! service '%s': hashport: %d, prot: %d, "
+                                "src_low: %d, src_high: %d, dst_low: %d, "
+                                "dst_high: %d",
+                                ser_ptr->name, ser_ptr->vrmr_hash_port,
+                                portrange_ptr->protocol, portrange_ptr->src_low,
+                                portrange_ptr->src_high, portrange_ptr->dst_low,
+                                portrange_ptr->dst_high);
+                    } else {
+                        if (portrange_ptr->dst_low >= 0 &&
+                                portrange_ptr->dst_low < 256)
+                            icmp_type_seen[portrange_ptr->dst_low] = 1;
+
+                        ser_ptr->vrmr_hash_port = portrange_ptr->dst_low;
+
+                        vrmr_debug(HIGH,
+                                "(icmp): service '%s': hashport: %d, prot: %d, "
+                                "src_low: %d, src_high: %d, dst_low: %d, "
+                                "dst_high: %d",
+                                ser_ptr->name, ser_ptr->vrmr_hash_port,
+                                portrange_ptr->protocol, portrange_ptr->src_low,
+                                portrange_ptr->src_high, portrange_ptr->dst_low,
+                                portrange_ptr->dst_high);
+
+                        if (vrmr_hash_insert(hash_table, ser_ptr) != 0) {
+                            vrmr_error(-1, "Internal Error",
+                                    "inserting into hashtable failed");
+                            return (1);
+                        }
+                    }
+                } else if (portrange_ptr->dst_high == 0) {
                     /*  once a service is inserted into the hash, we dont need
                        to insert it again under the same hash
 
                         we don't do this check for GRE, because dst_low and
                        vrmr_hash_port are both 0
                     */
-                    if ((portrange_ptr->protocol == 1 ||
-                                portrange_ptr->protocol == 6 ||
-                                portrange_ptr->protocol == 17 ||
-                                portrange_ptr->protocol == 58) &&
+                    if ((portrange_ptr->protocol == 6 ||
+                                portrange_ptr->protocol == 17) &&
                             portrange_ptr->dst_low == ser_ptr->vrmr_hash_port) {
                         vrmr_debug(HIGH,
                                 "dupe! service '%s': hashport: %d, prot: %d, "
@@ -470,10 +508,8 @@ int vrmr_init_services_hashtable(unsigned int n_rows,
                                 portrange_ptr->src_high, portrange_ptr->dst_low,
                                 portrange_ptr->dst_high);
                     } else {
-                        if (!(portrange_ptr->protocol == 1 ||
-                                    portrange_ptr->protocol == 6 ||
-                                    portrange_ptr->protocol == 17 ||
-                                    portrange_ptr->protocol == 58))
+                        if (!(portrange_ptr->protocol == 6 ||
+                                    portrange_ptr->protocol == 17))
                             ser_ptr->vrmr_hash_port = portrange_ptr->protocol;
                         else
                             ser_ptr->vrmr_hash_port = portrange_ptr->dst_low;
