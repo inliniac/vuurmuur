@@ -33,6 +33,10 @@ struct vrmr_traffic_dev {
     bool seen;
     bool dirty;
 
+    /* device left /proc/net/dev while its day could not be written; keep the
+     * pending day in memory and let the periodic flush retry it */
+    bool retired;
+
     struct vrmr_traffic_counters last;
 
     int year;
@@ -598,6 +602,7 @@ int vrmr_traffic_sample(struct vrmr_traffic *traffic, time_t now)
             continue;
         }
         dev->seen = true;
+        dev->retired = false;
 
         if (dev->year != year || dev->month != month || dev->day != day) {
             struct vrmr_traffic_counters loaded[24];
@@ -666,15 +671,33 @@ int vrmr_traffic_sample(struct vrmr_traffic *traffic, time_t now)
     free(cur);
 
     /* devices that disappeared from /proc/net/dev: flush their current day and
-     * drop the in-memory baseline so a later re-appearance starts fresh */
+     * drop the in-memory baseline so a later re-appearance starts fresh. If the
+     * flush fails, keep the pending day instead of discarding it; the periodic
+     * flush retries it and a re-appearing device reuses the same state. */
     for (size_t i = 0; i < traffic->n_devs;) {
-        if (traffic->devs[i].seen) {
+        struct vrmr_traffic_dev *dev = &traffic->devs[i];
+
+        if (dev->seen) {
             i++;
             continue;
         }
-        if (traffic->devs[i].dirty &&
-                traffic_write_day(traffic, &traffic->devs[i]) < 0)
-            ret = -1;
+        dev->have_last = false;
+
+        if (dev->dirty) {
+            if (dev->retired) {
+                /* already failed once; wait for the periodic flush */
+                i++;
+                continue;
+            }
+            if (traffic_write_day(traffic, dev) < 0) {
+                ret = -1;
+                dev->retired = true;
+                i++;
+                continue;
+            }
+            dev->dirty = false;
+        }
+
         traffic->devs[i] = traffic->devs[traffic->n_devs - 1];
         traffic->n_devs--;
     }

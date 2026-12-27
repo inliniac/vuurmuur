@@ -596,6 +596,177 @@ static void test_prune(void)
     fixture_cleanup(&fx);
 }
 
+static void test_failed_disappearance_flush_preserves_delta(void)
+{
+    struct traffic_fixture fx;
+    struct vrmr_traffic *t = NULL;
+    struct vrmr_traffic_counters c;
+    char devpath[PATH_MAX];
+    FILE *fp = NULL;
+    time_t t0 = make_time(2026, 12, 27, 10, 0, 0);
+
+    if (fixture_setup(&fx,
+                "  eth0: 100 1 0 0 0 0 0 0 200 2 0 0 0 0 0 0\n") != 0) {
+        tap_ok(0, "traffic: disappearance fixture setup");
+        return;
+    }
+    t = vrmr_traffic_new(&vrmr_test_ctx.conf);
+    if (t == NULL) {
+        tap_ok(0, "traffic: disappearance tracker allocated");
+        fixture_cleanup(&fx);
+        return;
+    }
+
+    (void)vrmr_traffic_sample(t, t0);
+    (void)write_proc(&fx,
+            "  eth0: 110 2 0 0 0 0 0 0 210 3 0 0 0 0 0 0\n");
+    (void)vrmr_traffic_sample(t, t0 + 1);
+
+    /* make the device directory a regular file so creating the temp day file
+     * fails even when the test runs as root */
+    if (mkdir(fx.traffic, 0700) != 0 && errno != EEXIST) {
+        tap_ok(0, "traffic: disappearance traffic dir");
+        vrmr_traffic_free(t);
+        fixture_cleanup(&fx);
+        return;
+    }
+    (void)strlcpy(devpath, fx.traffic, sizeof(devpath));
+    (void)strlcat(devpath, "/eth0", sizeof(devpath));
+    fp = fopen(devpath, "w");
+    if (fp == NULL) {
+        tap_ok(0, "traffic: disappearance blocker file");
+        vrmr_traffic_free(t);
+        fixture_cleanup(&fx);
+        return;
+    }
+    (void)fputs("not a directory\n", fp);
+    (void)fclose(fp);
+
+    /* device disappears: its dirty day cannot be flushed, but the pending
+     * delta must stay in memory */
+    (void)write_proc(&fx, "");
+    tap_int_eq("traffic: disappearance flush failure reported",
+            vrmr_traffic_sample(t, t0 + 2), -1);
+    tap_int_eq("traffic: repeated absence keeps waiting",
+            vrmr_traffic_sample(t, t0 + 3), 0);
+
+    /* repair the directory and let the periodic flush write the pending day */
+    if (unlink(devpath) != 0 || mkdir(devpath, 0700) != 0) {
+        tap_ok(0, "traffic: disappearance repair");
+        vrmr_traffic_free(t);
+        fixture_cleanup(&fx);
+        return;
+    }
+    tap_int_eq("traffic: periodic flush writes deferred day",
+            vrmr_traffic_flush(t), 0);
+    tap_int_eq("traffic: deferred delta preserved",
+            vrmr_traffic_read_days(&vrmr_test_ctx.conf, "eth0", 2026, 12, 27,
+                    1, &c),
+            1);
+    tap_int_eq("traffic: deferred rx_bytes", (long)c.rx_bytes, 10);
+
+    /* absent + clean state is dropped on the next sample */
+    (void)vrmr_traffic_sample(t, t0 + 4);
+
+    /* re-appearance starts a fresh baseline but keeps the persisted history */
+    (void)write_proc(&fx,
+            "  eth0: 120 3 0 0 0 0 0 0 220 4 0 0 0 0 0 0\n");
+    (void)vrmr_traffic_sample(t, t0 + 5);
+    (void)write_proc(&fx,
+            "  eth0: 130 4 0 0 0 0 0 0 230 5 0 0 0 0 0 0\n");
+    (void)vrmr_traffic_sample(t, t0 + 6);
+    tap_int_eq("traffic: reappearance flush", vrmr_traffic_flush(t), 0);
+    tap_int_eq("traffic: reappearance history read",
+            vrmr_traffic_read_days(&vrmr_test_ctx.conf, "eth0", 2026, 12, 27,
+                    1, &c),
+            1);
+    tap_int_eq("traffic: old and new delta both kept", (long)c.rx_bytes, 20);
+    tap_int_eq("traffic: old and new delta packets kept",
+            (long)c.rx_packets, 2);
+    tap_int_eq("traffic: old and new tx delta kept", (long)c.tx_bytes, 20);
+    tap_int_eq("traffic: old and new tx packets kept",
+            (long)c.tx_packets, 2);
+
+    vrmr_traffic_free(t);
+    fixture_cleanup(&fx);
+}
+
+static void test_reappear_before_flush_keeps_delta(void)
+{
+    struct traffic_fixture fx;
+    struct vrmr_traffic *t = NULL;
+    struct vrmr_traffic_counters c;
+    char devpath[PATH_MAX];
+    FILE *fp = NULL;
+    time_t t0 = make_time(2026, 12, 27, 11, 0, 0);
+
+    if (fixture_setup(&fx,
+                "  eth0: 100 1 0 0 0 0 0 0 200 2 0 0 0 0 0 0\n") != 0) {
+        tap_ok(0, "traffic: reappear-before-flush setup");
+        return;
+    }
+    t = vrmr_traffic_new(&vrmr_test_ctx.conf);
+    if (t == NULL) {
+        tap_ok(0, "traffic: reappear-before-flush tracker");
+        fixture_cleanup(&fx);
+        return;
+    }
+    (void)vrmr_traffic_sample(t, t0);
+    (void)write_proc(&fx,
+            "  eth0: 110 2 0 0 0 0 0 0 210 3 0 0 0 0 0 0\n");
+    (void)vrmr_traffic_sample(t, t0 + 1);
+
+    if (mkdir(fx.traffic, 0700) != 0 && errno != EEXIST) {
+        tap_ok(0, "traffic: reappear-before-flush dir");
+        vrmr_traffic_free(t);
+        fixture_cleanup(&fx);
+        return;
+    }
+    (void)strlcpy(devpath, fx.traffic, sizeof(devpath));
+    (void)strlcat(devpath, "/eth0", sizeof(devpath));
+    fp = fopen(devpath, "w");
+    if (fp == NULL) {
+        tap_ok(0, "traffic: reappear-before-flush blocker");
+        vrmr_traffic_free(t);
+        fixture_cleanup(&fx);
+        return;
+    }
+    (void)fputs("not a directory\n", fp);
+    (void)fclose(fp);
+
+    (void)write_proc(&fx, "");
+    tap_int_eq("traffic: reappear-before-flush disappearance fails",
+            vrmr_traffic_sample(t, t0 + 2), -1);
+
+    /* device comes back before any periodic flush; the kept pending day must
+     * merge with the new delta rather than being lost */
+    if (unlink(devpath) != 0 || mkdir(devpath, 0700) != 0) {
+        tap_ok(0, "traffic: reappear-before-flush repair");
+        vrmr_traffic_free(t);
+        fixture_cleanup(&fx);
+        return;
+    }
+    (void)write_proc(&fx,
+            "  eth0: 120 3 0 0 0 0 0 0 220 4 0 0 0 0 0 0\n");
+    (void)vrmr_traffic_sample(t, t0 + 3);
+    (void)write_proc(&fx,
+            "  eth0: 130 4 0 0 0 0 0 0 230 5 0 0 0 0 0 0\n");
+    (void)vrmr_traffic_sample(t, t0 + 4);
+    tap_int_eq("traffic: reappear-before-flush flush",
+            vrmr_traffic_flush(t), 0);
+    tap_int_eq("traffic: reappear-before-flush read",
+            vrmr_traffic_read_days(&vrmr_test_ctx.conf, "eth0", 2026, 12, 27,
+                    1, &c),
+            1);
+    tap_int_eq("traffic: reappear-before-flush rx kept",
+            (long)c.rx_bytes, 20);
+    tap_int_eq("traffic: reappear-before-flush tx kept",
+            (long)c.tx_bytes, 20);
+
+    vrmr_traffic_free(t);
+    fixture_cleanup(&fx);
+}
+
 static void test_failed_load_preserves_history(void)
 {
     struct traffic_fixture fx;
@@ -756,6 +927,8 @@ int main(void)
     test_counter_reset_and_hourly_buckets();
     test_day_rollover_restart_and_reappear();
     test_reader_ranges_and_validation();
+    test_failed_disappearance_flush_preserves_delta();
+    test_reappear_before_flush_keeps_delta();
     test_failed_load_preserves_history();
     test_failed_rollover_preserves_history();
     test_prune();
