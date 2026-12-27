@@ -99,7 +99,8 @@
 #define CP_BGD_YELLOW 16
 #define CP_BGD_MAGENTA 17
 #define CP_BGD_CYAN 18
-#define CP_BGD_BLUE 25
+#define CP_BGD_TOTAL 25
+#define CP_BGD_RATE 26
 
 #define CP_WIN_INIT 19
 #define CP_WIN_WARN 20
@@ -181,7 +182,8 @@ struct vrmr_gui_conf {
     chtype color_bgd_yellow;
     chtype color_bgd_magenta;
     chtype color_bgd_cyan;
-    chtype color_bgd_blue;
+    chtype color_bgd_total;
+    chtype color_bgd_rate;
 
     chtype color_rule_bar;
 };

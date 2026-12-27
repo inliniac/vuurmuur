@@ -104,6 +104,12 @@ static int setup_logview_malformed(const char *root)
             1);
 }
 
+static int setup_connections_256(const char *root)
+{
+    (void)root;
+    return setenv("TERM", "xterm-256color", 1) == 0 ? 0 : -1;
+}
+
 static int setup_connections_long_name(const char *root)
 {
     static const char zone_name[] = "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzz";
@@ -161,6 +167,22 @@ static void case_logview_malformed(struct tui_session *s,
     (void)tui_session_expect(s, "DROP", "valid line still renders");
     tui_session_send(s, TUI_F10);
     (void)tui_session_expect(s, "Main Menu", "malformed logview closes");
+}
+
+static void case_connections_256(struct tui_session *s, const char *tests_dir,
+        int update)
+{
+    (void)tests_dir;
+    (void)update;
+    tui_session_send(s, "c");
+    (void)tui_session_expect(s, "m:manage", "256-color connections opens");
+    (void)tui_session_expect(s, "3: https", "256-color connections draws");
+    (void)tui_session_raw_contains(s, "\x1b[38;5;75m",
+            "256-color totals use light blue");
+    (void)tui_session_raw_contains(s, "\x1b[38;5;114m",
+            "256-color rates use light green");
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_expect(s, "Main Menu", "256-color connections closes");
 }
 
 static void case_connections_long_name(struct tui_session *s,
@@ -913,6 +935,8 @@ int main(void)
             {"status", case_status, NULL},
             {"traffic-volume", case_traffic_volume, NULL},
             {"connections", case_connections, NULL},
+            {"connections-256", case_connections_256,
+                    setup_connections_256},
             {"connections-long-name", case_connections_long_name,
                     setup_connections_long_name},
             {"apply-error", case_apply_error, NULL},

@@ -977,9 +977,10 @@ a: draw accounting data (if available, depends on kernel).
    Cumulative totals are shown alongside bytes/sec rates (B/s, K/s, M/s,
    G/s) for both directions. The left arrow is client-bound traffic
    (server to client); the right arrow is server-bound traffic (client to
-   server). Rates are in bytes per second, not bits. Totals are blue,
-   byte and packet rates are yellow, and totals/byte rates are bold when
-   they changed since the previous sampled refresh.
+   server). Rates are in bytes per second, not bits. On 256-color
+   terminals totals are light blue and rates are light green; otherwise
+   they are white. Totals and byte rates are bold when they changed since
+   the previous sampled refresh.
 r: toggle packets/sec rates (p/s, Kp/s, Mp/s) alongside the totals.
    Packet rates are disabled by default.
 d: draw connection details.
