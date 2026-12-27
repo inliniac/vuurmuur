@@ -20,6 +20,9 @@
 
 #include "main.h"
 
+#define CONN_SERVICE_NAME_SIZE 32
+#define CONN_ZONE_NAME_SIZE 46
+
 struct conntrack conntrack;
 
 struct conn_view_ctx {
@@ -61,37 +64,63 @@ struct conn_view_ctx {
  * if output_size is even (so available space odd because of nul byte,
  * we prefer the start: "abcd~ghi"
  */
-void shorten_name(const char *input, char *output, size_t output_size)
+static void shorten_name(
+        const char *input, char *output, size_t output_size)
 {
-    const size_t str_len = StrLen(input);
-    const size_t half = (output_size - 1) / 2;
-    size_t lhalf = half;       // left half
-    const size_t rhalf = half; // right half
+    size_t str_len = 0;
+    size_t half = 0;
+    size_t lhalf = 0;
+    size_t rhalf = 0;
+
+    if (output == NULL || output_size == 0)
+        return;
+    if (output_size == 1 || input == NULL) {
+        output[0] = '\0';
+        return;
+    }
+    str_len = StrLen(input);
+    half = (output_size - 1) / 2;
+    lhalf = half; // left half
+    rhalf = half; // right half
 
     /* If the output size is an even number */
     if (half * 2 == (output_size - 1)) {
         lhalf--;
     }
+    if (lhalf > str_len)
+        lhalf = str_len;
+    if (rhalf > str_len)
+        rhalf = str_len;
 
     /* Add the first half to the new string */
     snprintf(output, lhalf + 1, "%s", input);
 
     /* Add the amount of spaces wanted */
     size_t length = strlcat(output, "~", output_size);
+    if (length >= output_size)
+        return;
 
     snprintf(output + length, rhalf + 1, "%s", input + (str_len - rhalf));
 }
 
 /* wrapper for strlcpy, that truncates a string a little nicer */
-static void copy_name(char *dst, char *src, size_t size)
+static void copy_name(char *dst, const char *src, size_t size)
 {
-    size_t srclen = StrLen(src);
+    size_t srclen = 0;
+
+    if (dst == NULL || size == 0)
+        return;
+    if (size == 1 || src == NULL) {
+        dst[0] = '\0';
+        return;
+    }
+    srclen = StrLen(src);
     if (srclen < size) {
         (void)strlcpy(dst, src, size);
         /* pad with spaces */
         size_t left = size - srclen + 1;
         while (left) {
-            strlcat(dst, " ", size);
+            (void)strlcat(dst, " ", size);
             left--;
         }
     } else {
@@ -120,10 +149,13 @@ static int print_connection(struct conn_view_ctx *ctx, WINDOW *local_win,
     char printline[256] = "";
     const int printline_max = MIN((int)sizeof(printline), screen_width);
     int printline_width = printline_max;
-    char servicename[32] = "";
-    char zonename[46] = "";
+    char servicename[CONN_SERVICE_NAME_SIZE] = "";
+    char zonename[CONN_ZONE_NAME_SIZE] = "";
     char bw_str[9] = "";
     const bool start_with_service = (connreq->group_conns == FALSE);
+
+    if (printline_max < 1)
+        return 1;
 
     /* determine the position where we are going to write */
     if (connreq->sort_conn_status) {
@@ -160,7 +192,8 @@ static int print_connection(struct conn_view_ctx *ctx, WINDOW *local_win,
 
     /* SERVICE name */
     wattron(local_win, vccnf.color_bgd_cyan | A_BOLD);
-    copy_name(servicename, cd_ptr->sername, ctx->service_width);
+    copy_name(servicename, cd_ptr->sername,
+            MIN((size_t)ctx->service_width, sizeof(servicename)));
     strlcpy(printline, servicename, printline_width);
     if (start_with_service) {
         mvwprintw(local_win, start_print, 0, "%s ", printline);
@@ -177,7 +210,8 @@ static int print_connection(struct conn_view_ctx *ctx, WINDOW *local_win,
         wattron(local_win, vccnf.color_bgd_yellow | A_BOLD);
     else
         wattron(local_win, vccnf.color_bgd | A_BOLD);
-    copy_name(zonename, cd_ptr->fromname, ctx->fromzone_width);
+    copy_name(zonename, cd_ptr->fromname,
+            MIN((size_t)ctx->fromzone_width, sizeof(zonename)));
     strlcpy(printline, zonename, printline_width);
     wprintw(local_win, "%s ", printline);
     if (strncmp(cd_ptr->fromname, "firewall", 8) == 0)
@@ -200,7 +234,8 @@ static int print_connection(struct conn_view_ctx *ctx, WINDOW *local_win,
         wattron(local_win, vccnf.color_bgd_yellow | A_BOLD);
     else
         wattron(local_win, vccnf.color_bgd | A_BOLD);
-    copy_name(zonename, cd_ptr->toname, ctx->tozone_width);
+    copy_name(zonename, cd_ptr->toname,
+            MIN((size_t)ctx->tozone_width, sizeof(zonename)));
     strlcpy(printline, zonename, printline_width);
     wprintw(local_win, "%s ", printline);
     if (strncmp(cd_ptr->toname, "firewall", 8) == 0)
@@ -393,6 +428,17 @@ static int print_connection(struct conn_view_ctx *ctx, WINDOW *local_win,
     return (1);
 }
 
+static int clamp_name_width(int want, int request, int max_size)
+{
+    int w = MIN(want, request);
+
+    if (w > max_size)
+        w = max_size;
+    if (w < 2)
+        w = 2;
+    return w;
+}
+
 static void update_draw_size(struct conn_view_ctx *ctx, int width,
         int service_request, int from_request, int to_request)
 {
@@ -400,18 +446,21 @@ static void update_draw_size(struct conn_view_ctx *ctx, int width,
      *        5  1   15 1   46  1     2  1 46  1    5  1   4 = 129 */
 #define FIXED 20
     int left = width - FIXED;
-    int serw = left * 0.3;
-    serw = MIN(serw, service_request);
+    int serw = 0, fromw = 0, tow = 0;
+
+    if (left < 0)
+        left = 0;
+    serw = clamp_name_width(
+            (int)(left * 0.3), service_request, CONN_SERVICE_NAME_SIZE);
     left -= serw;
-
-    int fromw = left * 0.4;
-    fromw = MIN(fromw, from_request);
+    if (left < 0)
+        left = 0;
+    fromw = clamp_name_width(
+            (int)(left * 0.4), from_request, CONN_ZONE_NAME_SIZE);
     left -= fromw;
-
-    int tow = left;
-    tow = MIN(tow, to_request);
-    left -= tow;
-    (void)left;
+    if (left < 0)
+        left = 0;
+    tow = clamp_name_width(left, to_request, CONN_ZONE_NAME_SIZE);
 
     ctx->service_width = serw;
     ctx->fromzone_width = fromw;
@@ -1314,28 +1363,39 @@ int block_and_kill(struct vrmr_ctx *vctx, struct conntrack *ct,
         return (-1);
     }
 
-    /* add to list */
-    if (vrmr_blocklist_add_one(zones, blocklist, /*load_ips*/ FALSE,
-                /*no_refcnt*/ FALSE, ip) < 0) {
-        vrmr_error(-1, VR_INTERR, "blocklist_add_one() failed");
-        ui_busy_hide(app);
-        return (-1);
+    bool already_blocked = false;
+    for (struct vrmr_list_node *n = blocklist->list.top; n != NULL;
+            n = n->next) {
+        if (n->data != NULL && strcmp((const char *)n->data, ip) == 0) {
+            already_blocked = true;
+            break;
+        }
     }
 
-    /* save the list */
-    if (vrmr_blocklist_save_list(vctx, &vctx->conf, blocklist) < 0) {
-        vrmr_error(-1, VR_INTERR, "blocklist_save_list() failed");
-        (void)vrmr_blocklist_rem_one(zones, blocklist, ip);
-        ui_busy_hide(app);
-        return (-1);
+    if (!already_blocked) {
+        /* add to list */
+        if (vrmr_blocklist_add_one(zones, blocklist, /*load_ips*/ FALSE,
+                    /*no_refcnt*/ FALSE, ip) < 0) {
+            vrmr_error(-1, VR_INTERR, "blocklist_add_one() failed");
+            ui_busy_hide(app);
+            return (-1);
+        }
+
+        /* save the list */
+        if (vrmr_blocklist_save_list(vctx, &vctx->conf, blocklist) < 0) {
+            vrmr_error(-1, VR_INTERR, "blocklist_save_list() failed");
+            (void)vrmr_blocklist_rem_one(zones, blocklist, ip);
+            ui_busy_hide(app);
+            return (-1);
+        }
+
+        /* audit logging */
+        vrmr_audit("%s '%s' %s.", STR_IPADDRESS, ip,
+                STR_HAS_BEEN_ADDED_TO_THE_BLOCKLIST);
+
+        /* apply the changes */
+        vc_apply_changes(vctx);
     }
-
-    /* audit logging */
-    vrmr_audit("%s '%s' %s.", STR_IPADDRESS, ip,
-            STR_HAS_BEEN_ADDED_TO_THE_BLOCKLIST);
-
-    /* apply the changes */
-    vc_apply_changes(vctx);
 
     /* kill all connections for this ip */
     kill_connections_by_ip(ct, NULL, ip, NULL, VRMR_CONN_UNUSED);
