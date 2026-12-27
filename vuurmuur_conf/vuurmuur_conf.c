@@ -155,9 +155,11 @@ void setup_colors()
     init_pair(CP_BGD_MAGENTA, COLOR_MAGENTA, vccnf.bgd_back);
     init_pair(CP_BGD_CYAN, COLOR_CYAN, vccnf.bgd_back);
     if (COLORS >= 256) {
-        /* lighter blue for totals and lighter green for rates */
+        /* lighter blue for totals, lighter green for byte rates, purple for
+         * packet rates */
         init_pair(CP_BGD_TOTAL, 75, vccnf.bgd_back);
         init_pair(CP_BGD_RATE, 114, vccnf.bgd_back);
+        init_pair(CP_BGD_PPS, 141, vccnf.bgd_back);
     }
 
     vccnf.color_win = (chtype)COLOR_PAIR(CP_WIN);
@@ -189,9 +191,11 @@ void setup_colors()
     if (COLORS >= 256) {
         vccnf.color_bgd_total = (chtype)COLOR_PAIR(CP_BGD_TOTAL);
         vccnf.color_bgd_rate = (chtype)COLOR_PAIR(CP_BGD_RATE);
+        vccnf.color_bgd_pps = (chtype)COLOR_PAIR(CP_BGD_PPS);
     } else {
         vccnf.color_bgd_total = vccnf.color_bgd;
         vccnf.color_bgd_rate = vccnf.color_bgd;
+        vccnf.color_bgd_pps = vccnf.color_bgd_magenta;
     }
 
     vccnf.color_rule_bar = (chtype)COLOR_PAIR(CP_RULE_BAR);

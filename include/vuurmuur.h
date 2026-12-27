@@ -1088,6 +1088,8 @@ struct vrmr_conntrack_entry {
     uint64_t to_dst_packets_sec;
     char to_src_changed;
     char to_dst_changed;
+    char to_src_pps_changed;
+    char to_dst_pps_changed;
 
     char helper[30];
 };

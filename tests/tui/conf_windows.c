@@ -180,7 +180,17 @@ static void case_connections_256(struct tui_session *s, const char *tests_dir,
     (void)tui_session_raw_contains(s, "\x1b[38;5;75m",
             "256-color totals use light blue");
     (void)tui_session_raw_contains(s, "\x1b[38;5;114m",
-            "256-color rates use light green");
+            "256-color byte rates use light green");
+    if (s->cols < 100) {
+        tui_session_send(s, "r");
+        (void)tui_session_expect_occurrences(
+                s, "0 p/s", 6, "256-color pps toggles on");
+    } else {
+        (void)tui_session_expect_occurrences(
+                s, "0 p/s", 6, "256-color pps auto-enabled");
+    }
+    (void)tui_session_raw_contains(s, "\x1b[38;5;141m",
+            "256-color packet rates use purple");
     tui_session_send(s, TUI_F10);
     (void)tui_session_expect(s, "Main Menu", "256-color connections closes");
 }
@@ -858,6 +868,9 @@ static void case_traffic_volume(struct tui_session *s, const char *tests_dir,
 static void case_connections(struct tui_session *s, const char *tests_dir,
         int update)
 {
+    const bool wide = s->cols >= 100;
+
+    (void)update;
     (void)tests_dir;
     tui_session_send(s, "c");
     (void)tui_session_expect(s, "m:manage", "connections section opens");
@@ -873,31 +886,55 @@ static void case_connections(struct tui_session *s, const char *tests_dir,
             s, "B/s", 6, "connections panel shows bytes/sec per direction");
     (void)tui_session_expect_occurrences(
             s, "0 B/s", 6, "connections panel first-sample rates are zero");
-    (void)tui_session_absolutely_not_contains(
-            s, "p/s", "connections pps is hidden by default");
+    if (wide) {
+        (void)tui_session_expect_occurrences(s, "0 p/s", 6,
+                "connections pps auto-enabled when space allows");
+    } else {
+        (void)tui_session_absolutely_not_contains(
+                s, "p/s", "connections pps is hidden when space is tight");
+    }
     (void)tui_session_absolutely_not_contains(
             s, "Press any key to continue...", "connections has no error popup");
     SNAP("connections-panel");
 
-    tui_session_send(s, "r");
-    (void)tui_session_expect_occurrences(
-            s, "0 p/s", 6, "connections pps toggle shows packet rates");
-    SNAP("connections-panel-pps");
-    tui_session_send(s, "r");
-    (void)tui_session_wait_absent(s, "p/s", 2000);
-    (void)tui_session_quiet(s);
-    (void)tui_session_absolutely_not_contains(
-            s, "p/s", "connections pps toggles back off");
-    SNAP("connections-panel");
+    if (wide) {
+        tui_session_send(s, "r");
+        (void)tui_session_wait_absent(s, "p/s", 2000);
+        (void)tui_session_quiet(s);
+        (void)tui_session_absolutely_not_contains(
+                s, "p/s", "connections pps toggle hides packet rates");
+        SNAP("connections-panel-nopss");
+        tui_session_send(s, "r");
+        (void)tui_session_expect_occurrences(
+                s, "0 p/s", 6, "connections pps toggle restores packet rates");
+    } else {
+        tui_session_send(s, "r");
+        (void)tui_session_expect_occurrences(
+                s, "0 p/s", 6, "connections pps toggle shows packet rates");
+        SNAP("connections-panel-pps");
+        tui_session_send(s, "r");
+        (void)tui_session_wait_absent(s, "p/s", 2000);
+        (void)tui_session_quiet(s);
+        (void)tui_session_absolutely_not_contains(
+                s, "p/s", "connections pps toggles back off");
+    }
 
     tui_session_send(s, "a");
     (void)tui_session_wait_absent(s, "B/s", 2000);
     (void)tui_session_quiet(s);
     (void)tui_session_absolutely_not_contains(
             s, "B/s", "account toggle hides totals and rates");
+    if (wide) {
+        (void)tui_session_absolutely_not_contains(
+                s, "p/s", "account toggle hides packet rates");
+    }
     tui_session_send(s, "a");
     (void)tui_session_expect_occurrences(
             s, "B/s", 6, "account toggle restores totals and rates");
+    if (wide) {
+        (void)tui_session_expect_occurrences(
+                s, "0 p/s", 6, "account toggle restores packet rates");
+    }
 }
 
 static void case_apply_error(struct tui_session *s, const char *tests_dir,

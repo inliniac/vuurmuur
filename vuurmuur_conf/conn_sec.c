@@ -23,6 +23,14 @@
 
 #define CONN_SERVICE_NAME_SIZE 32
 #define CONN_ZONE_NAME_SIZE 46
+/* Minimum terminal width for automatically showing the pps columns. */
+#define CONN_PPS_MIN_WIDTH 100
+
+enum conn_pps_mode {
+    CONN_PPS_AUTO,
+    CONN_PPS_ON,
+    CONN_PPS_OFF,
+};
 
 struct conntrack conntrack;
 
@@ -50,6 +58,7 @@ struct conn_view_ctx {
 
     bool paused;
     bool draw_pps;
+    enum conn_pps_mode pps_mode;
     bool cursor_hidden;
     bool have_geometry;
     int update_interval;
@@ -409,10 +418,11 @@ static int print_connection(struct conn_view_ctx *ctx, WINDOW *local_win,
         else
             (void)snprintf(printline, printline_width, " ");
         if (show_pps)
-            wattron(local_win, vccnf.color_bgd_rate);
+            wattron(local_win, vccnf.color_bgd_pps |
+                    (cd_ptr->to_src_pps_changed ? A_BOLD : 0));
         wprintw(local_win, "%s", printline);
         if (show_pps)
-            wattroff(local_win, vccnf.color_bgd_rate);
+            wattroff(local_win, vccnf.color_bgd_pps | A_BOLD);
 
         printline_width = get_space(local_win, printline_max);
         if (printline_width <= 0)
@@ -458,9 +468,10 @@ static int print_connection(struct conn_view_ctx *ctx, WINDOW *local_win,
             if (printline_width <= 0)
                 return (1);
             (void)snprintf(printline, printline_width, " %8s", pps_str);
-            wattron(local_win, vccnf.color_bgd_rate);
+            wattron(local_win, vccnf.color_bgd_pps |
+                    (cd_ptr->to_dst_pps_changed ? A_BOLD : 0));
             wprintw(local_win, "%s", printline);
-            wattroff(local_win, vccnf.color_bgd_rate);
+            wattroff(local_win, vccnf.color_bgd_pps | A_BOLD);
         }
         printline_width = get_space(local_win, printline_max);
         if (printline_width <= 0)
@@ -998,6 +1009,7 @@ static int connections_enter(struct ui_view *view, struct ui_app *app)
     ctx->slept_us = 0;
     ctx->paused = false;
     ctx->draw_pps = false;
+    ctx->pps_mode = CONN_PPS_AUTO;
     ctx->retval = 0;
 
     /* init filter */
@@ -1035,6 +1047,8 @@ static void connections_layout(struct ui_view *view, struct ui_app *app,
     (void)area;
     getmaxyx(stdscr, max_height, max_width);
     max_onscreen = max_height - 8;
+    if (ctx->pps_mode == CONN_PPS_AUTO)
+        ctx->draw_pps = max_width >= CONN_PPS_MIN_WIDTH;
 
     if (ctx->have_geometry && ctx->max_height == max_height &&
             ctx->max_width == max_width)
@@ -1159,6 +1173,7 @@ static int connections_key(struct ui_view *view, struct ui_app *app, int ch)
         case 'r':
         case 'R':
             ctx->draw_pps = !ctx->draw_pps;
+            ctx->pps_mode = ctx->draw_pps ? CONN_PPS_ON : CONN_PPS_OFF;
             no_sleep = true;
             break;
 

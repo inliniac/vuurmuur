@@ -978,11 +978,13 @@ a: draw accounting data (if available, depends on kernel).
    G/s) for both directions. The left arrow is client-bound traffic
    (server to client); the right arrow is server-bound traffic (client to
    server). Rates are in bytes per second, not bits. On 256-color
-   terminals totals are light blue and rates are light green; otherwise
-   they are white. Totals and byte rates are bold when they changed since
-   the previous sampled refresh.
+   terminals totals are light blue and byte rates are light green;
+   otherwise totals and byte rates are white. Packet rates are purple in
+   both modes. Totals, byte rates and packet rates are bold when they
+   changed since the previous sampled refresh.
 r: toggle packets/sec rates (p/s, Kp/s, Mp/s) alongside the totals.
-   Packet rates are disabled by default.
+   Packet rates are shown by default when the terminal is at least 100
+   columns wide; r overrides that until leaving the screen.
 d: draw connection details.
 f: filter.
 

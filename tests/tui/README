@@ -69,8 +69,9 @@ snapshot plus TAP assertions for the action it exercises:
                 memory and statistics are environment-dependent)
   traffic-volume traffic volume table rows
   connections   bytes/sec rates alongside byte totals (white by default,
-                light blue/green on 256-color terminals; changed totals/rates
-                in bold), optional pps toggle (off by default), optional
+                light blue totals and light green byte rates on 256-color
+                terminals, purple packet rates), auto pps on terminals >=100
+                columns with r override, changed fields in bold, optional
                 conntrack error popup, empty panel, and a long three-part host
                 name at both sizes
   apply-error   apply changes daemon error dialog (assertions; error text

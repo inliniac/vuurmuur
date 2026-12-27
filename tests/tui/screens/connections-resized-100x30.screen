@@ -2,9 +2,9 @@
 | F12:help  m:manage  i:in/out/fw  c:connect  g:grp  u:unknown ip  f:filter  a:account  d:details  |
 +--------------------------------------------------------------------------------------------------+
 +--------------------------------------------------------------------------------------------------+
-|   3: https       pc1.d~t.dmz -> home.lan       ESTA FWD <-   2 k 0 B/s      2 k    0 B/s ->      |
-|   1: 5353 -> 53  pc1.d~t.dmz -> firewall(lan)  ESTA IN  <- 150 b 0 B/s    250 b    0 B/s ->      |
-|   1: 51000 -> 22 firew~(lan) -> pc1.dmznet.dmz ESTA OUT <-  40 b 0 B/s     60 b    0 B/s ->      |
+|   3: https  pc~mz -> home.lan   ESTA FWD <-   2 k 0 B/s    0 p/s      2 k    0 B/s    0 p/s ->   |
+|   1: 53~ 53 pc~mz -> fire~(lan) ESTA IN  <- 150 b 0 B/s    0 p/s    250 b    0 B/s    0 p/s ->   |
+|   1: 51~ 22 fi~n) -> pc1.~t.dmz ESTA OUT <-  40 b 0 B/s    0 p/s     60 b    0 B/s    0 p/s ->   |
 |                                                                                                  |
 |                                                                                                  |
 |                                                                                                  |
