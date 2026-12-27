@@ -4630,6 +4630,19 @@ int pre_rules(struct vrmr_config *conf, /*@null@*/ struct rule_set *ruleset,
         retval = -1;
 #endif
 
+    /* blocklist and antispoof jumps must precede the conntrack state accept
+     * rules: an established or related flow must not bypass them */
+    if (pre_rules_blocklist_ipv4(conf, ruleset, iptcap) < 0)
+        retval = -1;
+
+    if (pre_rules_antispoof_ipv4(conf, ruleset) < 0)
+        retval = -1;
+
+#ifdef IPV6_ENABLED
+    if (pre_rules_antispoof_ipv6(conf, ruleset, iptcap) < 0)
+        retval = -1;
+#endif
+
     /* create the conntrack rules */
     if (pre_rules_conntrack(conf, ruleset, iptcap, VRMR_IPV4) < 0)
         retval = -1;
@@ -4659,23 +4672,11 @@ int pre_rules(struct vrmr_config *conf, /*@null@*/ struct rule_set *ruleset,
                 conf, "net.netfilter.nf_conntrack_acct", "0", conf->bash_out);
     }
 
-    /* set up blocklist targets */
-    if (pre_rules_blocklist_ipv4(conf, ruleset, iptcap) < 0)
-        retval = -1;
-
     /* create the conntrack invalid log & drop rules */
     if (pre_rules_tcpreset(conf, ruleset, VRMR_IPV4) < 0)
         retval = -1;
 #ifdef IPV6_ENABLED
     if (pre_rules_tcpreset(conf, ruleset, VRMR_IPV6) < 0)
-        retval = -1;
-#endif
-
-    if (pre_rules_antispoof_ipv4(conf, ruleset) < 0)
-        retval = -1;
-
-#ifdef IPV6_ENABLED
-    if (pre_rules_antispoof_ipv6(conf, ruleset, iptcap) < 0)
         retval = -1;
 #endif
 

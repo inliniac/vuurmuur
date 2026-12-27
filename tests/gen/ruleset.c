@@ -217,6 +217,137 @@ static int fixture_problems(const char *artifact)
     return n;
 }
 
+/* The pre-rule order is a control-flow property, not just a line order in a
+ * golden: a blocklist or antispoof jump after the conntrack state accepts lets
+ * an established flow bypass the chain. Check the generated chains directly,
+ * for both filter tables, so a golden update cannot quietly move it back. */
+struct filter_order {
+    int rules;
+    int accept;
+    int blocklist;
+    int antispoof;
+};
+
+static int line_contains(const char *line, size_t len, const char *needle)
+{
+    size_t i, n = strlen(needle);
+
+    if (n == 0 || n > len)
+        return 0;
+    for (i = 0; i + n <= len; i++) {
+        if (memcmp(line + i, needle, n) == 0)
+            return 1;
+    }
+    return 0;
+}
+
+static int chain_slot(const char *line, size_t len)
+{
+    static const char *const chains[] = {"INPUT", "FORWARD", "OUTPUT"};
+    size_t n = 0;
+    int i;
+
+    if (len < 4 || memcmp(line, "-A ", 3) != 0)
+        return -1;
+    while (3 + n < len && line[3 + n] != ' ' && line[3 + n] != '\t')
+        n++;
+    for (i = 0; i < 3; i++) {
+        if (strlen(chains[i]) == n && memcmp(line + 3, chains[i], n) == 0)
+            return i;
+    }
+    return -1;
+}
+
+static void check_filter_order(const char *name, const char *artifact)
+{
+    static const char *const chains[] = {"INPUT", "FORWARD", "OUTPUT"};
+    struct filter_order order[3];
+    char detail[256] = "";
+    const char *p = artifact;
+    int ok = 1, in_filter = 0, sections = 0;
+
+    memset(order, 0, sizeof(order));
+
+    while (*p != '\0') {
+        const char *nl = strchr(p, '\n');
+        size_t len = (nl != NULL) ? (size_t)(nl - p) : strlen(p);
+        const char *next = (nl != NULL) ? nl + 1 : p + len;
+
+        if (len == 7 && memcmp(p, "*filter", 7) == 0) {
+            memset(order, 0, sizeof(order));
+            in_filter = 1;
+            sections++;
+        } else if (in_filter && len == 6 && memcmp(p, "COMMIT", 6) == 0) {
+            const char *ipv = (sections == 1) ? "IPv4" : "IPv6";
+            int c;
+
+            for (c = 0; c < 3; c++) {
+                if (ok && order[c].accept == 0) {
+                    ok = 0;
+                    snprintf(detail, sizeof(detail),
+                            "%s %s: no stateful ACCEPT/RELATED rule found",
+                            ipv, chains[c]);
+                } else if (ok && sections == 1 &&
+                           order[c].blocklist == 0) {
+                    ok = 0;
+                    snprintf(detail, sizeof(detail),
+                            "%s %s: BLOCKLIST jump missing", ipv,
+                            chains[c]);
+                } else if (ok && order[c].antispoof == 0) {
+                    ok = 0;
+                    snprintf(detail, sizeof(detail),
+                            "%s %s: ANTISPOOF jump missing", ipv,
+                            chains[c]);
+                } else if (ok && order[c].blocklist != 0 &&
+                           order[c].blocklist > order[c].accept) {
+                    ok = 0;
+                    snprintf(detail, sizeof(detail),
+                            "%s %s: BLOCKLIST jump (rule %d) after "
+                            "stateful accept (rule %d)", ipv, chains[c],
+                            order[c].blocklist, order[c].accept);
+                } else if (ok && order[c].antispoof > order[c].accept) {
+                    ok = 0;
+                    snprintf(detail, sizeof(detail),
+                            "%s %s: ANTISPOOF jump (rule %d) after "
+                            "stateful accept (rule %d)", ipv, chains[c],
+                            order[c].antispoof, order[c].accept);
+                }
+            }
+            in_filter = 0;
+        } else if (in_filter) {
+            int c = chain_slot(p, len);
+
+            if (c >= 0) {
+                order[c].rules++;
+                if (order[c].accept == 0 &&
+                        ((line_contains(p, len, "--ctstate ESTABLISHED") &&
+                                 line_contains(p, len, "-j ACCEPT")) ||
+                                (line_contains(p, len, "--ctstate RELATED") &&
+                                        line_contains(
+                                                p, len, "-j NEWACCEPT"))))
+                    order[c].accept = order[c].rules;
+                if (order[c].blocklist == 0 &&
+                        line_contains(p, len, " -j BLOCKLIST"))
+                    order[c].blocklist = order[c].rules;
+                if (order[c].antispoof == 0 &&
+                        line_contains(p, len, " -j ANTISPOOF"))
+                    order[c].antispoof = order[c].rules;
+            }
+        }
+        p = next;
+    }
+
+    if (ok && sections < 2) {
+        ok = 0;
+        snprintf(detail, sizeof(detail),
+                "expected IPv4 and IPv6 filter tables, found %d", sections);
+    }
+
+    t_ok(ok, "%s: blocklist/antispoof jumps precede stateful accepts", name);
+    if (!ok)
+        tap_note("%s", detail);
+}
+
 /* One artifact per case from the forward pass, kept for the reverse pass in
  * main(). Only the text is reused, never the sandbox. */
 struct kept {
@@ -293,6 +424,8 @@ static int run_case(const char *cases_dir, const char *golden_dir,
     t_ok(len2 == len && memcmp(first, actual, (size_t)len) == 0,
         "%s: two generations of one fixture are byte-identical (%d vs %d bytes)",
         name, len, len2);
+
+    check_filter_order(name, actual);
 
     if (len > 0)
         keep_artifact(name, first, len);
