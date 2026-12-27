@@ -86,6 +86,25 @@ static char *create_state_string(
     }
 }
 
+/* Whether the connmark state scheme can work for this address family:
+ * setting mark 1 needs the mangle table and the CONNMARK target, while
+ * matching it needs the connmark match. Emitting mark-guarded rules without
+ * a setter makes every accepted/ESTABLISHED packet fall through to DROP. */
+static bool connmark_usable(struct vrmr_config *conf,
+        struct vrmr_iptcaps *iptcap, int ipv)
+{
+    if (conf->vrmr_check_iptcaps == FALSE)
+        return true;
+    if (VR_CAP(ipv, iptcap->table_mangle, iptcap->table_ip6_mangle) == FALSE)
+        return false;
+    if (VR_CAP(ipv, iptcap->match_connmark, iptcap->match_ip6_connmark) == FALSE)
+        return false;
+    if (VR_CAP(ipv, iptcap->target_connmark, iptcap->target_ip6_connmark) ==
+            FALSE)
+        return false;
+    return true;
+}
+
 /*
     this function empties the string if either ipaddress and/or netmask are
    empty.
@@ -540,12 +559,10 @@ int create_rule_input(struct vrmr_config *conf, struct rule_scratch *rule,
             connmark = 1;
 
         /* check cap */
-        if (conf->vrmr_check_iptcaps == TRUE) {
-            if (VR_CAP(rule->ipv, iptcap->target_connmark, iptcap->target_ip6_connmark) == FALSE) {
-                vrmr_warning("Warning", "connmark rules not created: CONNMARK "
-                                        "not supported by this system.");
-                return (0); /* this is not an error */
-            }
+        if (!connmark_usable(conf, iptcap, rule->ipv)) {
+            vrmr_warning("Warning", "connmark rules not created: CONNMARK "
+                                    "not supported by this system.");
+            return (0); /* this is not an error */
         }
 
         /* swap devices, check if non empty device first */
@@ -1002,12 +1019,10 @@ int create_rule_output(struct vrmr_config *conf, struct rule_scratch *rule,
             connmark = 1;
 
         /* check cap */
-        if (conf->vrmr_check_iptcaps == TRUE) {
-            if (VR_CAP(rule->ipv, iptcap->target_connmark, iptcap->target_ip6_connmark) == FALSE) {
-                vrmr_warning("Warning", "connmark rules not created: CONNMARK "
-                                        "not supported by this system.");
-                return (0); /* this is not an error */
-            }
+        if (!connmark_usable(conf, iptcap, rule->ipv)) {
+            vrmr_warning("Warning", "connmark rules not created: CONNMARK "
+                                    "not supported by this system.");
+            return (0); /* this is not an error */
         }
 
         /* swap devices, check if non empty device first */
@@ -1473,12 +1488,10 @@ int create_rule_forward(struct vrmr_config *conf, struct rule_scratch *rule,
             connmark = 1;
 
         /* check cap */
-        if (conf->vrmr_check_iptcaps == TRUE) {
-            if (VR_CAP(rule->ipv, iptcap->target_connmark, iptcap->target_ip6_connmark) == FALSE) {
-                vrmr_warning("Warning", "connmark rules not created: CONNMARK "
-                                        "not supported by this system.");
-                return (0); /* this is not an error */
-            }
+        if (!connmark_usable(conf, iptcap, rule->ipv)) {
+            vrmr_warning("Warning", "connmark rules not created: CONNMARK "
+                                    "not supported by this system.");
+            return (0); /* this is not an error */
         }
 
         /* swap source ports and dest ports for the rules in the opposite
@@ -2101,10 +2114,14 @@ int create_rule_portfw(struct vrmr_config *conf, struct rule_scratch *rule,
         if (rule->serverip[0] == '\0') {
             /* from=any has no interface IP; without a -d match the
              * PREROUTING DNAT would rewrite all incoming traffic of
-             * that protocol, including transit traffic */
+             * that protocol, including transit traffic. The DNAT half
+             * is skipped, so the matching FORWARD accept must be too:
+             * it would accept the target host/port from any ingress
+             * without a preceding DNAT. */
             vrmr_warning("Warning",
                     "PREROUTING rule not created: from=any has no "
                     "interface IP to match.");
+            return (retval);
         } else {
         /* src & dst */
         create_srcdst_string(SRCDST_SOURCE, rule->from_ip, rule->from_netmask,
@@ -2872,67 +2889,149 @@ static const char *log_limit_match(struct vrmr_config *conf,
     return ("-m limit --limit 1/s --limit-burst 5");
 }
 
+static int pre_rules_flush_builtin(struct vrmr_config *conf,
+        const char *location, const char *table, const char *chain)
+{
+    char cmd[VRMR_MAX_PIPE_COMMAND] = "";
+
+    if (table != NULL && table[0] != '\0')
+        snprintf(cmd, sizeof(cmd), "%s -t %s --flush %s", location, table,
+                chain);
+    else
+        snprintf(cmd, sizeof(cmd), "%s --flush %s", location, chain);
+
+    if (vrmr_pipe_command(conf, cmd, VRMR_PIPE_VERBOSE) < 0)
+        return (-1);
+    return (0);
+}
+
+/* Vuurmuur-owned chains can be absent on the first run; the flush is
+ * best-effort like the existing chain creation commands. */
+static void pre_rules_flush_internal(struct vrmr_config *conf,
+        const char *location, const char *table, const char *chain)
+{
+    char cmd[VRMR_MAX_PIPE_COMMAND] = "";
+
+    if (table != NULL && table[0] != '\0')
+        snprintf(cmd, sizeof(cmd), "%s -t %s --flush %s 2>/dev/null",
+                location, table, chain);
+    else
+        snprintf(cmd, sizeof(cmd), "%s --flush %s 2>/dev/null", location,
+                chain);
+
+    (void)vrmr_pipe_command(conf, cmd, VRMR_PIPE_QUIET);
+}
+
+static int pre_rules_flush_builtins(struct vrmr_config *conf,
+        const char *location, const char *table,
+        const char *const *chains)
+{
+    int retval = 0;
+    size_t i;
+
+    for (i = 0; chains[i] != NULL; i++) {
+        if (pre_rules_flush_builtin(
+                    conf, location, table, chains[i]) < 0)
+            retval = -1;
+    }
+    return (retval);
+}
+
+static void pre_rules_flush_internals(struct vrmr_config *conf,
+        const char *location, const char *table,
+        const char *const *chains)
+{
+    size_t i;
+
+    for (i = 0; chains[i] != NULL; i++)
+        pre_rules_flush_internal(conf, location, table, chains[i]);
+}
+
 /**
  *  \brief Flush chains (bash output mode)
+ *
+ *  The restore path only flushes the built-in hook chains and its own
+ *  internal chains, leaving PRE-VRMR-* and unrelated user chains alone.
+ *  The legacy command stream must do the same: a table-wide --flush would
+ *  empty operator chains and then have the subsequent -N fail silently.
  */
 static int pre_rules_flush_chains(struct vrmr_config *conf,
-        /*@null@*/ struct rule_set *ruleset, struct vrmr_iptcaps *iptcap)
+        /*@null@*/ struct rule_set *ruleset, struct vrmr_iptcaps *iptcap,
+        struct vrmr_interfaces *interfaces)
 {
+    static const char *const filter_builtins[] = {"INPUT", "FORWARD",
+            "OUTPUT", NULL};
+    static const char *const nat_builtins[] = {"PREROUTING", "OUTPUT",
+            "POSTROUTING", NULL};
+    static const char *const mangle_builtins[] = {"PREROUTING", "INPUT",
+            "FORWARD", "OUTPUT", "POSTROUTING", NULL};
+    static const char *const raw_builtins[] = {"PREROUTING", "OUTPUT", NULL};
+    static const char *const filter_internal[] = {"ANTISPOOF", "BLOCKLIST",
+            "BLOCK", "NEWACCEPT", "NEWQUEUE", "ESTRELNFQUEUE", "NEWNFQUEUE",
+            "ESTRELNFLOG", "NEWNFLOG", "SYNLIMIT", "UDPLIMIT", "TCPRESET",
+            NULL};
+    static const char *const mangle_internal_ipv4[] = {"SHAPEIN", "SHAPEOUT",
+            "SHAPEFW", NULL};
+
     if (ruleset == NULL) {
-        char cmd[VRMR_MAX_PIPE_COMMAND] = "";
-        int result = 0;
+        struct vrmr_list_node *d_node = NULL;
+        struct vrmr_interface *iface_ptr = NULL;
 
         if (conf->bash_out == TRUE)
             fprintf(stdout,
-                    "\n# Flushing chains... except PRE-VRMR-CHAINS...\n");
+                    "\n# Flushing built-in and Vuurmuur chains, keeping "
+                    "PRE-VRMR and user chains...\n");
         vrmr_debug(LOW, "Flushing chains...");
 
-        snprintf(cmd, VRMR_MAX_PIPE_COMMAND, "%s --flush",
-                conf->iptables_location);
-        result = vrmr_pipe_command(conf, cmd, VRMR_PIPE_VERBOSE);
-        if (result < 0)
+        if (pre_rules_flush_builtins(conf, conf->iptables_location, NULL,
+                    filter_builtins) < 0)
             return (-1);
-
-        snprintf(cmd, VRMR_MAX_PIPE_COMMAND, "%s -t nat --flush",
-                conf->iptables_location);
-        result = vrmr_pipe_command(conf, cmd, VRMR_PIPE_VERBOSE);
-        if (result < 0)
+        if (pre_rules_flush_builtins(conf, conf->iptables_location, "nat",
+                    nat_builtins) < 0)
             return (-1);
-
-        snprintf(cmd, VRMR_MAX_PIPE_COMMAND, "%s -t mangle --flush",
-                conf->iptables_location);
-        result = vrmr_pipe_command(conf, cmd, VRMR_PIPE_VERBOSE);
-        if (result < 0)
+        if (pre_rules_flush_builtins(conf, conf->iptables_location, "mangle",
+                    mangle_builtins) < 0)
             return (-1);
-
         if (conf->vrmr_check_iptcaps == FALSE || iptcap->table_raw) {
-            snprintf(cmd, VRMR_MAX_PIPE_COMMAND, "%s -t raw --flush",
-                    conf->iptables_location);
-            result = vrmr_pipe_command(conf, cmd, VRMR_PIPE_VERBOSE);
-            if (result < 0)
+            if (pre_rules_flush_builtins(conf, conf->iptables_location, "raw",
+                        raw_builtins) < 0)
                 return (-1);
+        }
+
+        pre_rules_flush_internals(
+                conf, conf->iptables_location, NULL, filter_internal);
+        pre_rules_flush_internals(conf, conf->iptables_location, "mangle",
+                mangle_internal_ipv4);
+
+        /* accounting chains are named after the device */
+        for (d_node = interfaces != NULL ? interfaces->list.top : NULL;
+                d_node; d_node = d_node->next) {
+            char chain[32] = "";
+
+            if (!(iface_ptr = d_node->data))
+                continue;
+            if (iface_ptr->device[0] == '\0' ||
+                    iface_ptr->device_virtual)
+                continue;
+            snprintf(chain, sizeof(chain), "ACC-%s", iface_ptr->device);
+            pre_rules_flush_internal(
+                    conf, conf->iptables_location, NULL, chain);
         }
 
 #ifdef IPV6_ENABLED
-        snprintf(cmd, VRMR_MAX_PIPE_COMMAND, "%s --flush",
-                conf->ip6tables_location);
-        result = vrmr_pipe_command(conf, cmd, VRMR_PIPE_VERBOSE);
-        if (result < 0)
+        if (pre_rules_flush_builtins(conf, conf->ip6tables_location, NULL,
+                    filter_builtins) < 0)
             return (-1);
-
-        snprintf(cmd, VRMR_MAX_PIPE_COMMAND, "%s -t mangle --flush",
-                conf->ip6tables_location);
-        result = vrmr_pipe_command(conf, cmd, VRMR_PIPE_VERBOSE);
-        if (result < 0)
+        if (pre_rules_flush_builtins(conf, conf->ip6tables_location, "mangle",
+                    mangle_builtins) < 0)
             return (-1);
-
         if (conf->vrmr_check_iptcaps == FALSE || iptcap->table_ip6_raw) {
-            snprintf(cmd, VRMR_MAX_PIPE_COMMAND, "%s -t raw --flush",
-                    conf->ip6tables_location);
-            result = vrmr_pipe_command(conf, cmd, VRMR_PIPE_VERBOSE);
-            if (result < 0)
+            if (pre_rules_flush_builtins(conf, conf->ip6tables_location, "raw",
+                        raw_builtins) < 0)
                 return (-1);
         }
+        pre_rules_flush_internals(
+                conf, conf->ip6tables_location, NULL, filter_internal);
 #endif
     }
     return (0);
@@ -2953,12 +3052,7 @@ static int pre_rules_conntrack(struct vrmr_config *conf,
          end mark:      16777216
     */
 
-    if (conf->vrmr_check_iptcaps == FALSE ||
-            (iptcap->match_connmark == TRUE && ipv == VRMR_IPV4)
-#ifdef IPV6_ENABLED
-            || (iptcap->match_ip6_connmark == TRUE && ipv == VRMR_IPV6)
-#endif
-    ) {
+    if (connmark_usable(conf, iptcap, ipv)) {
         if (conf->bash_out == TRUE)
             fprintf(stdout, "\n# Setting up connection-tracking...\n");
         vrmr_debug(LOW, "Setting up connection-tracking...");
@@ -3997,6 +4091,76 @@ static int pre_rules_blocklist_ipv4(struct vrmr_config *conf,
     return (retval);
 }
 
+#ifdef IPV6_ENABLED
+static int pre_rules_blocklist_ipv6(struct vrmr_config *conf,
+        /*@null@*/ struct rule_set *ruleset, struct vrmr_iptcaps *iptcap)
+{
+    int retval = 0;
+    char cmd[VRMR_MAX_PIPE_COMMAND] = "";
+    char logprefix[64] = "";
+
+    /* BLOCKLIST/BLOCK land in the IPv6 filter table; without it the
+       ip6tables commands would fail and take the whole update with them */
+    if (conf->vrmr_check_iptcaps == TRUE &&
+            iptcap->table_ip6_filter == FALSE) {
+        vrmr_warning("Warning", "blocklist IPv6 rules not created: "
+                                "ip6tables filter table not available.");
+        return (0); /* this is not an error */
+    }
+
+    if (conf->bash_out == TRUE)
+        fprintf(stdout, "\n# Setting up blocklist (IPv6)...\n");
+    vrmr_debug(LOW, "Setting up blocklist (IPv6)...");
+
+    if (ruleset == NULL) {
+        snprintf(cmd, sizeof(cmd), "%s -N BLOCKLIST 2>/dev/null",
+                conf->ip6tables_location);
+        (void)vrmr_pipe_command(conf, cmd, VRMR_PIPE_QUIET);
+    }
+
+    snprintf(cmd, sizeof(cmd), "-j BLOCKLIST");
+    if (process_rule(conf, ruleset, VRMR_IPV6, TB_FILTER, CH_INPUT, cmd, 0, 0) <
+            0)
+        retval = -1;
+    if (process_rule(
+                conf, ruleset, VRMR_IPV6, TB_FILTER, CH_OUTPUT, cmd, 0, 0) < 0)
+        retval = -1;
+    if (process_rule(
+                conf, ruleset, VRMR_IPV6, TB_FILTER, CH_FORWARD, cmd, 0, 0) < 0)
+        retval = -1;
+
+    if (ruleset == NULL) {
+        if (conf->bash_out == TRUE)
+            fprintf(stdout, "\n# Setting up BLOCK target (IPv6)...\n");
+        vrmr_debug(LOW, "Setting up BLOCK target (IPv6)...");
+
+        snprintf(cmd, sizeof(cmd), "%s -N BLOCK 2>/dev/null",
+                conf->ip6tables_location);
+        (void)vrmr_pipe_command(conf, cmd, VRMR_PIPE_QUIET);
+    }
+
+    if (conf->log_blocklist && (conf->vrmr_check_iptcaps == FALSE ||
+                                       iptcap->target_ip6_nflog == TRUE)) {
+        create_logprefix_string(conf, logprefix, sizeof(logprefix),
+                VRMR_RT_INPUT, "DROP", "BLOCKED");
+
+        snprintf(cmd, sizeof(cmd), "%s -j NFLOG %s --nflog-group %u", limit,
+                logprefix, conf->nfgrp);
+
+        if (process_rule(conf, ruleset, VRMR_IPV6, TB_FILTER, CH_BLOCKTARGET,
+                    cmd, 0, 0) < 0)
+            retval = -1;
+    }
+
+    snprintf(cmd, sizeof(cmd), "-j DROP");
+    if (process_rule(conf, ruleset, VRMR_IPV6, TB_FILTER, CH_BLOCKTARGET, cmd,
+                0, 0) < 0)
+        retval = -1;
+
+    return (retval);
+}
+#endif
+
 static int pre_rules_synlimit(struct vrmr_config *conf,
         /*@null@*/ struct rule_set *ruleset, struct vrmr_iptcaps *iptcap,
         int ipv)
@@ -4096,14 +4260,8 @@ static int pre_rules_newaccept(struct vrmr_config *conf,
     }
     char connmark[] = "-m connmark --mark 1";
 
-    if (conf->vrmr_check_iptcaps == TRUE && ipv == VRMR_IPV4 &&
-            iptcap->match_connmark == FALSE)
+    if (!connmark_usable(conf, iptcap, ipv))
         memset(connmark, 0, sizeof(connmark));
-#ifdef IPV6_ENABLED
-    if (conf->vrmr_check_iptcaps == TRUE && ipv == VRMR_IPV6 &&
-            iptcap->match_ip6_connmark == FALSE)
-        memset(connmark, 0, sizeof(connmark));
-#endif
 
     snprintf(cmd, sizeof(cmd), "%s -p tcp -m tcp --syn -j SYNLIMIT", connmark);
     if (process_rule(conf, ruleset, ipv, TB_FILTER, CH_NEWACCEPT, cmd, 0, 0) <
@@ -4171,7 +4329,7 @@ static int pre_rules_nfqueue(struct vrmr_config *conf,
 
     if (conf->vrmr_check_iptcaps == FALSE ||
             (VR_CAP(ipv, iptcap->target_nfqueue, iptcap->target_ip6_nfqueue) == TRUE &&
-                    VR_CAP(ipv, iptcap->match_connmark, iptcap->match_ip6_connmark) == TRUE)) {
+                    connmark_usable(conf, iptcap, ipv))) {
         if (ruleset == NULL) {
             /* create the chain and insert it into input, output and forward.
              *
@@ -4259,7 +4417,8 @@ static int pre_rules_nflog(struct vrmr_config *conf,
     vrmr_debug(LOW, "Setting up connection-tracking for NFLOG targets...");
 
     if (conf->vrmr_check_iptcaps == FALSE ||
-            (VR_CAP(ipv, iptcap->target_nflog, iptcap->target_ip6_nflog) == TRUE && VR_CAP(ipv, iptcap->match_connmark, iptcap->match_ip6_connmark) == TRUE)) {
+            (VR_CAP(ipv, iptcap->target_nflog, iptcap->target_ip6_nflog) == TRUE &&
+                    connmark_usable(conf, iptcap, ipv))) {
         if (ruleset == NULL) {
             /* create the chain and insert it into input, output and forward.
              *
@@ -4430,30 +4589,47 @@ static int pre_rules_antispoof_ipv6(struct vrmr_config *conf,
 #endif
 
 #ifdef IPV6_ENABLED
+static int pre_rules_icmpv6_accept(struct vrmr_config *conf,
+        /*@null@*/ struct rule_set *ruleset, char *chain, int type)
+{
+    char cmd[VRMR_MAX_PIPE_COMMAND] = "";
+
+    snprintf(cmd, sizeof(cmd),
+            "-p icmpv6 -m icmpv6 --icmpv6-type %d -j ACCEPT", type);
+    return process_rule(
+            conf, ruleset, VRMR_IPV6, TB_FILTER, chain, cmd, 0, 0);
+}
+
 static int pre_rules_icmp_ipv6(struct vrmr_config *conf,
         /*@null@*/ struct rule_set *ruleset)
 {
     int retval = 0;
-    char cmd[VRMR_MAX_PIPE_COMMAND] = "";
+    /* Neighbor Discovery (RS, RA, NS, NA) and Packet Too Big are required
+     * for IPv6 to operate; every other ICMPv6 type stays under operator
+     * control instead of being accepted before the user rules. NDP is
+     * link-local and is not forwarded, so only PTB is allowed in FORWARD. */
+    static const int local_types[] = {2, 133, 134, 135, 136};
+    static const int forward_types[] = {2};
+    size_t i;
 
-    /*
-        anti spoof rules
-    */
     if (ruleset == NULL) {
         if (conf->bash_out == TRUE)
             fprintf(stdout, "\n# Setting up ICMPv6 rules...\n");
     }
 
-    snprintf(cmd, sizeof(cmd), "-p icmpv6 -j ACCEPT");
-    if (process_rule(conf, ruleset, VRMR_IPV6, TB_FILTER, CH_INPUT, cmd, 0, 0) <
-            0)
-        retval = -1;
-    if (process_rule(
-                conf, ruleset, VRMR_IPV6, TB_FILTER, CH_OUTPUT, cmd, 0, 0) < 0)
-        retval = -1;
-    if (process_rule(
-                conf, ruleset, VRMR_IPV6, TB_FILTER, CH_FORWARD, cmd, 0, 0) < 0)
-        retval = -1;
+    for (i = 0; i < sizeof(local_types) / sizeof(local_types[0]); i++) {
+        if (pre_rules_icmpv6_accept(
+                    conf, ruleset, CH_INPUT, local_types[i]) < 0)
+            retval = -1;
+        if (pre_rules_icmpv6_accept(
+                    conf, ruleset, CH_OUTPUT, local_types[i]) < 0)
+            retval = -1;
+    }
+    for (i = 0; i < sizeof(forward_types) / sizeof(forward_types[0]); i++) {
+        if (pre_rules_icmpv6_accept(
+                    conf, ruleset, CH_FORWARD, forward_types[i]) < 0)
+            retval = -1;
+    }
 
     return (retval);
 }
@@ -4491,7 +4667,7 @@ int pre_rules(struct vrmr_config *conf, /*@null@*/ struct rule_set *ruleset,
     }
 
     /* first flush the chains */
-    if (pre_rules_flush_chains(conf, ruleset, iptcap) < 0) {
+    if (pre_rules_flush_chains(conf, ruleset, iptcap, interfaces) < 0) {
         return (-1);
     }
 
@@ -4575,6 +4751,11 @@ int pre_rules(struct vrmr_config *conf, /*@null@*/ struct rule_set *ruleset,
      * rules: an established or related flow must not bypass them */
     if (pre_rules_blocklist_ipv4(conf, ruleset, iptcap) < 0)
         retval = -1;
+
+#ifdef IPV6_ENABLED
+    if (pre_rules_blocklist_ipv6(conf, ruleset, iptcap) < 0)
+        retval = -1;
+#endif
 
     if (pre_rules_antispoof_ipv4(conf, ruleset) < 0)
         retval = -1;
@@ -5812,17 +5993,35 @@ int create_block_rules(struct vrmr_config *conf,
         }
         vrmr_debug(HIGH, "ipaddress to add: '%s'.", ipaddress);
 
-        /* ip is source */
-        snprintf(cmd, sizeof(cmd), "-s %s/255.255.255.255 -j BLOCK", ipaddress);
-        if (process_rule(conf, ruleset, VRMR_IPV4, TB_FILTER, CH_BLOCKLIST, cmd,
-                    0, 0) < 0)
-            retval = -1;
+        if (vrmr_check_ipv6address(NULL, NULL, ipaddress, 1) == 1) {
+#ifdef IPV6_ENABLED
+            /* ip is source */
+            snprintf(cmd, sizeof(cmd), "-s %s/128 -j BLOCK", ipaddress);
+            if (process_rule(conf, ruleset, VRMR_IPV6, TB_FILTER, CH_BLOCKLIST,
+                        cmd, 0, 0) < 0)
+                retval = -1;
 
-        /* ip is dst */
-        snprintf(cmd, sizeof(cmd), "-d %s/255.255.255.255 -j BLOCK", ipaddress);
-        if (process_rule(conf, ruleset, VRMR_IPV4, TB_FILTER, CH_BLOCKLIST, cmd,
-                    0, 0) < 0)
-            retval = -1;
+            /* ip is dst */
+            snprintf(cmd, sizeof(cmd), "-d %s/128 -j BLOCK", ipaddress);
+            if (process_rule(conf, ruleset, VRMR_IPV6, TB_FILTER, CH_BLOCKLIST,
+                        cmd, 0, 0) < 0)
+                retval = -1;
+#endif
+        } else {
+            /* ip is source */
+            snprintf(cmd, sizeof(cmd), "-s %s/255.255.255.255 -j BLOCK",
+                    ipaddress);
+            if (process_rule(conf, ruleset, VRMR_IPV4, TB_FILTER, CH_BLOCKLIST,
+                        cmd, 0, 0) < 0)
+                retval = -1;
+
+            /* ip is dst */
+            snprintf(cmd, sizeof(cmd), "-d %s/255.255.255.255 -j BLOCK",
+                    ipaddress);
+            if (process_rule(conf, ruleset, VRMR_IPV4, TB_FILTER, CH_BLOCKLIST,
+                        cmd, 0, 0) < 0)
+                retval = -1;
+        }
     }
 
     return (retval);
@@ -5858,10 +6057,9 @@ int create_estrelnfqueue_rules(struct vrmr_config *conf,
     /* the mangle table, conntrack, connmark and NFQUEUE target are needed for the ESTABLISHED/RELATED NFQUEUE state rules
      */
     if (conf->vrmr_check_iptcaps == TRUE &&
-            (VR_CAP(ipv, iptcap->table_mangle, iptcap->table_ip6_mangle) == FALSE
-            || VR_CAP(ipv, iptcap->match_conntrack, iptcap->match_ip6_conntrack) == FALSE
-            || VR_CAP(ipv, iptcap->match_connmark, iptcap->match_ip6_connmark) == FALSE
-            || VR_CAP(ipv, iptcap->target_nfqueue, iptcap->target_ip6_nfqueue) == FALSE)) {
+            (VR_CAP(ipv, iptcap->match_conntrack, iptcap->match_ip6_conntrack) == FALSE
+            || VR_CAP(ipv, iptcap->target_nfqueue, iptcap->target_ip6_nfqueue) == FALSE
+            || !connmark_usable(conf, iptcap, ipv))) {
         vrmr_warning("Warning", "ESTABLISHED/RELATED NFQUEUE state rules not created: not all needed iptables functionality is supported for this address family.");
         return (0); /* this is not an error */
     }
@@ -5955,10 +6153,9 @@ int create_newnfqueue_rules(struct vrmr_config *conf,
     /* the mangle table, conntrack, connmark and NFQUEUE target are
      * needed for the NEW NFQUEUE state rules */
     if (conf->vrmr_check_iptcaps == TRUE &&
-            (VR_CAP(ipv, iptcap->table_mangle, iptcap->table_ip6_mangle) == FALSE
-            || VR_CAP(ipv, iptcap->match_conntrack, iptcap->match_ip6_conntrack) == FALSE
-            || VR_CAP(ipv, iptcap->match_connmark, iptcap->match_ip6_connmark) == FALSE
-            || VR_CAP(ipv, iptcap->target_nfqueue, iptcap->target_ip6_nfqueue) == FALSE)) {
+            (VR_CAP(ipv, iptcap->match_conntrack, iptcap->match_ip6_conntrack) == FALSE
+            || VR_CAP(ipv, iptcap->target_nfqueue, iptcap->target_ip6_nfqueue) == FALSE
+            || !connmark_usable(conf, iptcap, ipv))) {
         vrmr_warning("Warning", "NEW NFQUEUE state rules not created: not all needed iptables functionality is supported for this address family.");
         return (0); /* this is not an error */
     }
@@ -6031,10 +6228,9 @@ int create_estrelnflog_rules(struct vrmr_config *conf,
     /* the mangle table, conntrack, connmark and NFLOG target are needed for the ESTABLISHED/RELATED NFLOG state rules
      */
     if (conf->vrmr_check_iptcaps == TRUE &&
-            (VR_CAP(ipv, iptcap->table_mangle, iptcap->table_ip6_mangle) == FALSE
-            || VR_CAP(ipv, iptcap->match_conntrack, iptcap->match_ip6_conntrack) == FALSE
-            || VR_CAP(ipv, iptcap->match_connmark, iptcap->match_ip6_connmark) == FALSE
-            || VR_CAP(ipv, iptcap->target_nflog, iptcap->target_ip6_nflog) == FALSE)) {
+            (VR_CAP(ipv, iptcap->match_conntrack, iptcap->match_ip6_conntrack) == FALSE
+            || VR_CAP(ipv, iptcap->target_nflog, iptcap->target_ip6_nflog) == FALSE
+            || !connmark_usable(conf, iptcap, ipv))) {
         vrmr_warning("Warning", "ESTABLISHED/RELATED NFLOG state rules not created: not all needed iptables functionality is supported for this address family.");
         return (0); /* this is not an error */
     }
@@ -6148,10 +6344,9 @@ int create_newnflog_rules(struct vrmr_config *conf,
     /* the mangle table, conntrack, connmark and NFLOG target are
      * needed for the NEW NFLOG state rules */
     if (conf->vrmr_check_iptcaps == TRUE &&
-            (VR_CAP(ipv, iptcap->table_mangle, iptcap->table_ip6_mangle) == FALSE
-            || VR_CAP(ipv, iptcap->match_conntrack, iptcap->match_ip6_conntrack) == FALSE
-            || VR_CAP(ipv, iptcap->match_connmark, iptcap->match_ip6_connmark) == FALSE
-            || VR_CAP(ipv, iptcap->target_nflog, iptcap->target_ip6_nflog) == FALSE)) {
+            (VR_CAP(ipv, iptcap->match_conntrack, iptcap->match_ip6_conntrack) == FALSE
+            || VR_CAP(ipv, iptcap->target_nflog, iptcap->target_ip6_nflog) == FALSE
+            || !connmark_usable(conf, iptcap, ipv))) {
         vrmr_warning("Warning", "NEW NFLOG state rules not created: not all needed iptables functionality is supported for this address family.");
         return (0); /* this is not an error */
     }

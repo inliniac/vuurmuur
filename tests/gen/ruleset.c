@@ -178,6 +178,7 @@ static int generate_once(const char *name)
     }
 
     (void)vrmr_backends_unload(&vctx.conf, &vctx);
+    (void)vrmr_list_cleanup(&vctx.blocklist.list);
     vrmr_rules_cleanup_list(&vctx.rules);
     vrmr_destroy_zonedatalist(&vctx.zones);
     vrmr_destroy_interfaceslist(&vctx.interfaces);
@@ -287,8 +288,7 @@ static void check_filter_order(const char *name, const char *artifact)
                     snprintf(detail, sizeof(detail),
                             "%s %s: no stateful ACCEPT/RELATED rule found",
                             ipv, chains[c]);
-                } else if (ok && sections == 1 &&
-                           order[c].blocklist == 0) {
+                } else if (ok && order[c].blocklist == 0) {
                     ok = 0;
                     snprintf(detail, sizeof(detail),
                             "%s %s: BLOCKLIST jump missing", ipv,
@@ -346,6 +346,75 @@ static void check_filter_order(const char *name, const char *artifact)
     t_ok(ok, "%s: blocklist/antispoof jumps precede stateful accepts", name);
     if (!ok)
         tap_note("%s", detail);
+}
+
+/* Properties that must hold for every generated ruleset regardless of the
+ * golden: a prerule cannot whitelist all of a protocol before the operator's
+ * rules, an IPv6 address cannot carry an IPv4 /32 netmask, and portfw
+ * from=any must not turn into an unscoped FORWARD accept. */
+static void check_generation_invariants(const char *name, const char *artifact)
+{
+    const char *p = artifact;
+    int bare_icmpv6 = 0, bad_mask = 0;
+    int unscoped_pf = 0;
+    int v6_block_s = 0, v6_block_d = 0;
+    char detail[256] = "";
+
+    while (*p != '\0') {
+        const char *nl = strchr(p, '\n');
+        size_t len = (nl != NULL) ? (size_t)(nl - p) : strlen(p);
+        const char *next = (nl != NULL) ? nl + 1 : p + len;
+
+        if (len > 3 && memcmp(p, "-A ", 3) == 0 &&
+                line_contains(p, len, "-p icmpv6 -j ACCEPT")) {
+            bare_icmpv6 = 1;
+            snprintf(detail, sizeof(detail), "%.*s", (int)len, p);
+        }
+        if (len > 3 && memcmp(p, "-A ", 3) == 0) {
+            const char *a = strstr(p, " -s ");
+            const char *b = strstr(p, " -d ");
+            const char *q = (a != NULL && (b == NULL || a < b)) ? a : b;
+
+            if (q != NULL && q + 4 < p + len) {
+                const char *e = q + 4;
+
+                while (e < p + len && *e != ' ' && *e != '\t')
+                    e++;
+                if (memchr(q + 4, ':', (size_t)(e - (q + 4))) != NULL &&
+                        (size_t)(e - (q + 4)) > strlen("/255.255.255.255") &&
+                        memcmp(e - strlen("/255.255.255.255"),
+                                "/255.255.255.255",
+                                strlen("/255.255.255.255")) == 0)
+                    bad_mask = 1;
+            }
+        }
+        if (strcmp(name, "portfw_any") == 0 && len > 10 &&
+                memcmp(p, "-A FORWARD ", 11) == 0 &&
+                line_contains(p, len, " -d 10.0.0.10/255.255.255.255") &&
+                line_contains(p, len, " -j NEWACCEPT") &&
+                !line_contains(p, len, " -i "))
+            unscoped_pf = 1;
+        if (line_contains(p, len, "-s 2001:db8::1/128 -j BLOCK"))
+            v6_block_s = 1;
+        if (line_contains(p, len, "-d 2001:db8::1/128 -j BLOCK"))
+            v6_block_d = 1;
+        p = next;
+    }
+
+    t_ok(!bare_icmpv6, "%s: no unrestricted ICMPv6 accept prerule", name);
+    if (bare_icmpv6)
+        tap_note("%s", detail);
+    t_ok(!bad_mask, "%s: IPv6 blocklist addresses use IPv6 prefix masks", name);
+    if (strcmp(name, "portfw_any") == 0) {
+        t_ok(!unscoped_pf,
+                "%s: portfw from=any emits no unscoped FORWARD NEWACCEPT",
+                name);
+    }
+    if (strcmp(name, "blocklist6") == 0) {
+        t_ok(v6_block_s && v6_block_d,
+                "%s: IPv6 blocklist entries emit source and destination rules",
+                name);
+    }
 }
 
 /* One artifact per case from the forward pass, kept for the reverse pass in
@@ -426,6 +495,7 @@ static int run_case(const char *cases_dir, const char *golden_dir,
         name, len, len2);
 
     check_filter_order(name, actual);
+    check_generation_invariants(name, actual);
 
     if (len > 0)
         keep_artifact(name, first, len);

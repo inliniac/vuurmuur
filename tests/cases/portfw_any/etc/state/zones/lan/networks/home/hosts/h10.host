@@ -1,0 +1,4 @@
+ACTIVE="Yes"
+IPADDRESS="10.0.0.10"
+MACADDRESS=""
+COMMENT="portfw target"

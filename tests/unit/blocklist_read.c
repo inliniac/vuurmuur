@@ -266,6 +266,48 @@ static void test_duplicates(void)
     (void)vrmr_list_cleanup(&blocklist.list);
 }
 
+/* The daemon loads the blocklist with load_ips=TRUE: an IPv6 entry must
+ * survive validation and land in the list as an address, not be dropped with
+ * a warning while the save path keeps reporting success. */
+static void test_ipv6_entries(void)
+{
+    struct vrmr_blocklist blocklist;
+    const char *v6[] = {"block 2001:db8::1\n", NULL};
+    const char *expanded[] = {"block 2001:0db8:0000:0000:0000:0000:0000:0001\n", NULL};
+    int answers[MAX_ASK] = {1, 0, 0, 0};
+    int r;
+
+    r = read_with(answers, v6, /*load_ips*/ TRUE, &blocklist);
+    tap_int_eq("IPv6 blocklist line loads with load_ips", r, 0);
+    tap_int_eq("IPv6 address is in the loaded list", (long)blocklist.list.len, 1);
+    if (blocklist.list.top != NULL)
+        tap_str_eq("loaded IPv6 address is kept", blocklist.list.top->data,
+                "2001:db8::1");
+    (void)vrmr_list_cleanup(&blocklist.list);
+
+    r = read_with(answers, expanded, /*load_ips*/ TRUE, &blocklist);
+    tap_int_eq("expanded IPv6 blocklist line loads with load_ips", r, 0);
+    tap_int_eq("expanded IPv6 address is in the loaded list",
+            (long)blocklist.list.len, 1);
+    if (blocklist.list.top != NULL)
+        tap_str_eq("expanded IPv6 address is kept", blocklist.list.top->data,
+                "2001:0db8:0000:0000:0000:0000:0000:0001");
+    (void)vrmr_list_cleanup(&blocklist.list);
+
+    reset_stub();
+    memset(&blocklist, 0, sizeof(blocklist));
+    vrmr_list_setup(&blocklist.list, free);
+    tap_int_eq("direct IPv6 add with load_ips succeeds",
+            vrmr_blocklist_add_one(&vrmr_test_ctx.zones, &blocklist, TRUE,
+                    FALSE, "2001:db8::1"),
+            0);
+    tap_int_eq("direct IPv6 add is in the list", (long)blocklist.list.len, 1);
+    if (blocklist.list.top != NULL)
+        tap_str_eq("direct IPv6 add stores the address",
+                blocklist.list.top->data, "2001:db8::1");
+    (void)vrmr_list_cleanup(&blocklist.list);
+}
+
 int main(void)
 {
     if (vrmr_test_setup() < 0) {
@@ -287,6 +329,7 @@ int main(void)
     test_parse();
     test_empty_item();
     test_duplicates();
+    test_ipv6_entries();
 
     vrmr_test_teardown();
 

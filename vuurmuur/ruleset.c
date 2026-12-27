@@ -1494,323 +1494,319 @@ static void ruleset_load_helper_modules(struct vrmr_ctx *vctx)
     }
 }
 
+/* State for one address family while both families are staged before any
+ * state-changing command runs. */
+struct ruleset_stage {
+    struct rule_set ruleset;
+    int ruleset_setup;
+    char ruleset_path[PATH_MAX];
+    char result_path[PATH_MAX];
+    char shape_path[PATH_MAX];
+    int ruleset_fd;
+    int result_fd;
+    int shape_fd;
+};
+
+static void load_ruleset_stage_destroy(struct ruleset_stage *st)
+{
+    load_ruleset_free_fds(st->ruleset_fd, st->result_fd, st->shape_fd);
+    if (st->ruleset_setup)
+        ruleset_cleanup(&st->ruleset);
+    st->ruleset_fd = 0;
+    st->result_fd = 0;
+    st->shape_fd = 0;
+    st->ruleset_setup = 0;
+}
+
+static int load_ruleset_stage_unlink(struct ruleset_stage *st, int ipv)
+{
+    int retval = 0;
+
+    if (st->ruleset_path[0] != '\0' && unlink(st->ruleset_path) == -1) {
+        vrmr_error(-1, "Error", "removing tempfile failed: %s",
+                strerror(errno));
+        retval = -1;
+    }
+    if (st->result_path[0] != '\0' && unlink(st->result_path) == -1) {
+        vrmr_error(-1, "Error", "removing tempfile failed: %s",
+                strerror(errno));
+        retval = -1;
+    }
+    if (ipv == VRMR_IPV4 && st->shape_path[0] != '\0' &&
+            unlink(st->shape_path) == -1) {
+        vrmr_error(-1, "Error", "removing tempfile failed: %s",
+                strerror(errno));
+        retval = -1;
+    }
+    return (retval);
+}
+
 /** \internal
  *
- *  \brief load the ipv4 ruleset
+ *  \brief generate the ruleset and shape script for one family
+ *
+ *  No iptables-restore, ip6tables-restore or tc command is run here: the
+ *  caller stages every family first, validates both restore files and only
+ *  then applies them, so a failure in one family leaves the other untouched.
  *
  *  \param vctx Vuurmuur context
+ *  \param ipv VRMR_IPV4 or VRMR_IPV6
+ *  \param st staged files and fds, closed and cleaned on failure
  *
  *  \retval 0 ok
  *  \retval -1 error
  */
-static int load_ruleset_ipv4(struct vrmr_ctx *vctx)
+static int load_ruleset_prepare(struct vrmr_ctx *vctx, int ipv,
+        struct ruleset_stage *st)
 {
-    struct rule_set ruleset;
-    char cur_ruleset_path[PATH_MAX] = "", cur_result_path[PATH_MAX] = "",
-         cur_shape_path[PATH_MAX] = "";
-    int ruleset_fd = 0, result_fd = 0, shape_fd = 0;
+    const char *failed_path = NULL;
 
-    vrmr_tmpfile(cur_ruleset_path, sizeof(cur_ruleset_path), "vuurmuur");
-    vrmr_tmpfile(
-            cur_result_path, sizeof(cur_result_path), "vuurmuur-load-result");
-    vrmr_tmpfile(cur_shape_path, sizeof(cur_shape_path), "vuurmuur-shape");
+    memset(st, 0, sizeof(*st));
+
+    vrmr_tmpfile(st->ruleset_path, sizeof(st->ruleset_path), "vuurmuur");
+    vrmr_tmpfile(st->result_path, sizeof(st->result_path),
+            "vuurmuur-load-result");
+    if (ipv == VRMR_IPV4)
+        vrmr_tmpfile(st->shape_path, sizeof(st->shape_path), "vuurmuur-shape");
 
     /* setup the ruleset */
-    if (ruleset_setup(&ruleset) != 0) {
+    if (ruleset_setup(&st->ruleset) != 0) {
         vrmr_error(-1, "Internal Error", "setting up ruleset failed");
         return (-1);
     }
-
-    ruleset.ipv = VRMR_IPV4;
+    st->ruleset_setup = 1;
+    st->ruleset.ipv = ipv;
 
     /* store counters */
     if (ruleset_save_interface_counters(&vctx->conf, &vctx->interfaces) < 0) {
         vrmr_error(-1, "Error", "saving interface counters failed");
-        ruleset_cleanup(&ruleset);
-        return (-1);
+        goto fail;
     }
 
     /* create the ruleset */
-    if (ruleset_create_ruleset(vctx, &ruleset) < 0) {
+    if (ruleset_create_ruleset(vctx, &st->ruleset) < 0) {
         vrmr_error(-1, "Error", "creating ruleset failed");
-        ruleset_cleanup(&ruleset);
-        return (-1);
+        goto fail;
     }
 
     /* clear the counters again */
     if (ruleset_clear_interface_counters(&vctx->interfaces) < 0) {
         vrmr_error(-1, "Error", "clearing interface counters failed");
-        ruleset_cleanup(&ruleset);
-        return (-1);
+        goto fail;
     }
 
     /* create the tempfile */
-    ruleset_fd = vrmr_create_tempfile(cur_ruleset_path);
-    if (ruleset_fd == -1) {
+    st->ruleset_fd = vrmr_create_tempfile(st->ruleset_path);
+    if (st->ruleset_fd == -1) {
         vrmr_error(-1, "Error", "creating rulesetfile failed");
-        ruleset_cleanup(&ruleset);
-        return (-1);
+        goto fail;
     }
 
     /* create the tempfile */
-    result_fd = vrmr_create_tempfile(cur_result_path);
-    if (result_fd == -1) {
+    st->result_fd = vrmr_create_tempfile(st->result_path);
+    if (st->result_fd == -1) {
         vrmr_error(-1, "Error", "creating resultfile failed");
-        ruleset_cleanup(&ruleset);
-        load_ruleset_free_fds(ruleset_fd, result_fd, shape_fd);
-        return (-1);
+        goto fail;
     }
 
-    /* create the tempfile */
-    shape_fd = vrmr_create_tempfile(cur_shape_path);
-    if (shape_fd == -1) {
-        vrmr_error(-1, "Error", "creating shape script file failed");
-        ruleset_cleanup(&ruleset);
-        load_ruleset_free_fds(ruleset_fd, result_fd, shape_fd);
-        return (-1);
+    if (ipv == VRMR_IPV4) {
+        st->shape_fd = vrmr_create_tempfile(st->shape_path);
+        if (st->shape_fd == -1) {
+            vrmr_error(-1, "Error", "creating shape script file failed");
+            goto fail;
+        }
     }
 
     /* get the custom chains we have to create */
     if (vrmr_rules_get_custom_chains(&vctx->rules) < 0) {
         vrmr_error(-1, "Internal Error", "rules_get_chains() failed");
         vrmr_list_cleanup(&vctx->rules.custom_chain_list);
-        ruleset_cleanup(&ruleset);
-        load_ruleset_free_fds(ruleset_fd, result_fd, shape_fd);
-        return (-1);
+        goto fail;
     }
-    /* now create the currentrulesetfile */
-    if (ruleset_fill_file(vctx, &ruleset, ruleset_fd, VRMR_IPV4) < 0) {
+    /* now create the current ruleset file */
+    if (ruleset_fill_file(vctx, &st->ruleset, st->ruleset_fd, ipv) < 0) {
         vrmr_error(-1, "Error", "filling rulesetfile failed");
         vrmr_list_cleanup(&vctx->rules.custom_chain_list);
-        ruleset_cleanup(&ruleset);
-        load_ruleset_free_fds(ruleset_fd, result_fd, shape_fd);
-        (void)ruleset_store_failed_set(cur_ruleset_path);
-        return (-1);
+        failed_path = st->ruleset_path;
+        goto fail;
     }
-    /* cleanup */
     vrmr_list_cleanup(&vctx->rules.custom_chain_list);
 
-    /* now create the shape file */
-    if (ruleset_fill_shaping_file(&ruleset, shape_fd) < 0) {
-        vrmr_error(-1, "Error", "filling rulesetfile failed");
-        ruleset_cleanup(&ruleset);
-        load_ruleset_free_fds(ruleset_fd, result_fd, shape_fd);
-        (void)ruleset_store_failed_set(cur_ruleset_path);
-        return (-1);
-    }
+    /* accounting_chain_names is file-global and consumed while filling this
+     * family's file; the sibling family's ruleset_setup() would otherwise
+     * reinitialize it and leak these entries before the first cleanup. */
+    (void)vrmr_list_cleanup(&accounting_chain_names);
 
-    if (vrmr_debug_level >= HIGH) {
-        vrmr_debug(HIGH, "sleeping so you can look into the tmpfile.");
-        sleep(15);
-    }
-
-    ruleset_load_helper_modules(vctx);
-
-    /* load the shaping rules */
-    if (ruleset_load_shape_ruleset(
-                cur_shape_path, cur_result_path, &vctx->conf) != 0) {
-        /* oops, something went wrong */
-        vrmr_error(-1, "Error",
-                "shape rulesetfile will be stored as '%s.failed'",
-                cur_shape_path);
-        (void)ruleset_store_failed_set(cur_shape_path);
-        (void)ruleset_log_resultfile(cur_result_path);
-        load_ruleset_free_fds(ruleset_fd, result_fd, shape_fd);
-        ruleset_cleanup(&ruleset);
-        return (-1);
-    }
-    /* now load the iptables ruleset */
-    if (ruleset_load_ruleset(cur_ruleset_path, cur_result_path, &vctx->conf,
-                VRMR_IPV4) != 0) {
-        /* oops, something went wrong */
-        vrmr_error(-1, "Error", "rulesetfile will be stored as '%s.failed'",
-                cur_ruleset_path);
-        (void)ruleset_store_failed_set(cur_ruleset_path);
-        (void)ruleset_log_resultfile(cur_result_path);
-        load_ruleset_free_fds(ruleset_fd, result_fd, shape_fd);
-        ruleset_cleanup(&ruleset);
-        return (-1);
-    }
-    load_ruleset_free_fds(ruleset_fd, result_fd, shape_fd);
-
-    if (cmdline.keep_file == FALSE) {
-        /* remove the rules tempfile */
-        if (unlink(cur_ruleset_path) == -1) {
-            vrmr_error(-1, "Error", "removing tempfile failed: %s",
-                    strerror(errno));
-            ruleset_cleanup(&ruleset);
-            return (-1);
-        }
-
-        /* remove the result tempfile */
-        if (unlink(cur_result_path) == -1) {
-            vrmr_error(-1, "Error", "removing tempfile failed: %s",
-                    strerror(errno));
-            ruleset_cleanup(&ruleset);
-            return (-1);
-        }
-
-        /* remove the shape tempfile */
-        if (unlink(cur_shape_path) == -1) {
-            vrmr_error(-1, "Error", "removing tempfile failed: %s",
-                    strerror(errno));
-            ruleset_cleanup(&ruleset);
-            return (-1);
+    if (ipv == VRMR_IPV4) {
+        /* now create the shape file */
+        if (ruleset_fill_shaping_file(&st->ruleset, st->shape_fd) < 0) {
+            vrmr_error(-1, "Error", "filling shape file failed");
+            failed_path = st->ruleset_path;
+            goto fail;
         }
     }
 
-    /* finaly clean up the mess */
-    ruleset_cleanup(&ruleset);
-
-    vrmr_info("Info", "ruleset loading completed successfully.");
     return (0);
+
+fail:
+    load_ruleset_stage_destroy(st);
+    if (failed_path != NULL)
+        (void)ruleset_store_failed_set(failed_path);
+    return (-1);
 }
 
+/* Validate one restore file without committing it. iptables-restore --test
+ * parses the complete file and probes extensions/capabilities, so syntax and
+ * unsupported-feature failures are caught before the other family or shaping
+ * is touched. */
+static int ruleset_test_ruleset(char *path_to_ruleset, char *path_to_resultfile,
+        struct vrmr_config *cnf, int ipver)
+{
+    char cmd[512] = "";
+
+    assert(path_to_ruleset && cnf);
+
+    if (!(vrmr_stat_ok(cnf, path_to_ruleset, VRMR_STATOK_WANT_FILE,
+                VRMR_STATOK_VERBOSE, VRMR_STATOK_MUST_EXIST))) {
+        vrmr_error(-1, "Error", "serious file problem");
+        return (-1);
+    }
+
+    if (ipver == VRMR_IPV4) {
+        if (snprintf(cmd, sizeof(cmd),
+                    "%s --test --counters --noflush < %s 2>> %s",
+                    cnf->iptablesrestore_location, path_to_ruleset,
+                    path_to_resultfile) >= (int)sizeof(cmd)) {
+            vrmr_error(-1, "Error", "command string overflow");
+            return (-1);
+        }
+    } else if (ipver == VRMR_IPV6) {
 #ifdef IPV6_ENABLED
-/** \internal
- *
- *  \brief load the ipv6 ruleset
- *
- *  \param vctx Vuurmuur context
- *
- *  \retval 0 ok
- *  \retval -1 error
- */
-static int load_ruleset_ipv6(struct vrmr_ctx *vctx)
-{
-    struct rule_set ruleset;
-    char cur_ruleset_path[PATH_MAX] = "", cur_result_path[PATH_MAX] = "";
-    int ruleset_fd = 0, result_fd = 0;
-
-    vrmr_tmpfile(cur_ruleset_path, sizeof(cur_ruleset_path), "vuurmuur");
-    vrmr_tmpfile(
-            cur_result_path, sizeof(cur_result_path), "vuurmuur-load-result");
-
-    /* setup the ruleset */
-    if (ruleset_setup(&ruleset) != 0) {
-        vrmr_error(-1, "Internal Error", "setting up ruleset failed");
-        return (-1);
-    }
-
-    ruleset.ipv = VRMR_IPV6;
-
-    /* store counters */
-    if (ruleset_save_interface_counters(&vctx->conf, &vctx->interfaces) < 0) {
-        vrmr_error(-1, "Error", "saving interface counters failed");
-        ruleset_cleanup(&ruleset);
-        return (-1);
-    }
-
-    /* create the ruleset */
-    if (ruleset_create_ruleset(vctx, &ruleset) < 0) {
-        vrmr_error(-1, "Error", "creating ruleset failed");
-        ruleset_cleanup(&ruleset);
-        return (-1);
-    }
-
-    /* clear the counters again */
-    if (ruleset_clear_interface_counters(&vctx->interfaces) < 0) {
-        vrmr_error(-1, "Error", "clearing interface counters failed");
-        ruleset_cleanup(&ruleset);
-        return (-1);
-    }
-
-    /* create the tempfile */
-    ruleset_fd = vrmr_create_tempfile(cur_ruleset_path);
-    if (ruleset_fd == -1) {
-        vrmr_error(-1, "Error", "creating rulesetfile failed");
-        ruleset_cleanup(&ruleset);
-        return (-1);
-    }
-
-    /* create the tempfile */
-    result_fd = vrmr_create_tempfile(cur_result_path);
-    if (result_fd == -1) {
-        vrmr_error(-1, "Error", "creating resultfile failed");
-        ruleset_cleanup(&ruleset);
-        load_ruleset_free_fds(ruleset_fd, result_fd, 0);
-        return (-1);
-    }
-
-    /* get the custom chains we have to create */
-    if (vrmr_rules_get_custom_chains(&vctx->rules) < 0) {
-        vrmr_error(-1, "Internal Error", "rules_get_chains() failed");
-        vrmr_list_cleanup(&vctx->rules.custom_chain_list);
-        ruleset_cleanup(&ruleset);
-        load_ruleset_free_fds(ruleset_fd, result_fd, 0);
-        return (-1);
-    }
-    /* now create the currentrulesetfile */
-    if (ruleset_fill_file(vctx, &ruleset, ruleset_fd, VRMR_IPV6) < 0) {
-        vrmr_error(-1, "Error", "filling rulesetfile failed");
-        vrmr_list_cleanup(&vctx->rules.custom_chain_list);
-        ruleset_cleanup(&ruleset);
-        load_ruleset_free_fds(ruleset_fd, result_fd, 0);
-        (void)ruleset_store_failed_set(cur_ruleset_path);
-        return (-1);
-    }
-    /* cleanup */
-    vrmr_list_cleanup(&vctx->rules.custom_chain_list);
-
-    if (vrmr_debug_level >= HIGH) {
-        vrmr_debug(HIGH, "sleeping so you can look into the tmpfile.");
-        sleep(15);
-    }
-
-    /* now load the iptables ruleset */
-    if (ruleset_load_ruleset(cur_ruleset_path, cur_result_path, &vctx->conf,
-                VRMR_IPV6) != 0) {
-        /* oops, something went wrong */
-        vrmr_error(-1, "Error", "rulesetfile will be stored as '%s.failed'",
-                cur_ruleset_path);
-        (void)ruleset_store_failed_set(cur_ruleset_path);
-        (void)ruleset_log_resultfile(cur_result_path);
-        load_ruleset_free_fds(ruleset_fd, result_fd, 0);
-        ruleset_cleanup(&ruleset);
-        return (-1);
-    }
-    load_ruleset_free_fds(ruleset_fd, result_fd, 0);
-
-    if (cmdline.keep_file == FALSE) {
-        /* remove the rules tempfile */
-        if (unlink(cur_ruleset_path) == -1) {
-            vrmr_error(-1, "Error", "removing tempfile failed: %s",
-                    strerror(errno));
-            ruleset_cleanup(&ruleset);
+        if (snprintf(cmd, sizeof(cmd),
+                    "%s --test --counters --noflush < %s 2>> %s",
+                    cnf->ip6tablesrestore_location, path_to_ruleset,
+                    path_to_resultfile) >= (int)sizeof(cmd)) {
+            vrmr_error(-1, "Error", "command string overflow");
             return (-1);
         }
-
-        /* remove the result tempfile */
-        if (unlink(cur_result_path) == -1) {
-            vrmr_error(-1, "Error", "removing tempfile failed: %s",
-                    strerror(errno));
-            ruleset_cleanup(&ruleset);
-            return (-1);
-        }
+#endif
     }
 
-    /* finaly clean up the mess */
-    ruleset_cleanup(&ruleset);
+    if (vrmr_pipe_command(cnf, cmd, VRMR_PIPE_VERBOSE) < 0) {
+        vrmr_error(-1, "Error", "testing the ruleset failed");
+        return (-1);
+    }
 
-    vrmr_info("Info", "ruleset loading completed successfully.");
     return (0);
 }
-#endif
+
+static int load_ruleset_stage_validate(struct vrmr_ctx *vctx,
+        struct ruleset_stage *st, int ipv)
+{
+    if (ruleset_test_ruleset(st->ruleset_path, st->result_path, &vctx->conf,
+                ipv) != 0) {
+        vrmr_error(-1, "Error", "rulesetfile will be stored as '%s.failed'",
+                st->ruleset_path);
+        (void)ruleset_store_failed_set(st->ruleset_path);
+        (void)ruleset_log_resultfile(st->result_path);
+        return (-1);
+    }
+    return (0);
+}
 
 int load_ruleset(struct vrmr_ctx *vctx)
 {
-    int r = load_ruleset_ipv4(vctx);
-    if (r == -1) {
+    struct ruleset_stage v4;
+#ifdef IPV6_ENABLED
+    struct ruleset_stage v6;
+#endif
+    int r = 0;
+
+    /* Stage both address families first: generation, tempfiles and the
+     * shaping script are all prepared before any restore or tc command runs. */
+    if (load_ruleset_prepare(vctx, VRMR_IPV4, &v4) != 0)
         return (-1);
-    }
 
 #ifdef IPV6_ENABLED
     vrmr_info("Info", "loading ipv6 ruleset");
-    r = load_ruleset_ipv6(vctx);
-    if (r == -1) {
+    if (load_ruleset_prepare(vctx, VRMR_IPV6, &v6) != 0) {
+        load_ruleset_stage_destroy(&v4);
         return (-1);
     }
 #endif
 
-    return (0);
+    ruleset_load_helper_modules(vctx);
+
+    /* Validate both restore files before changing any kernel state. A
+     * malformed or unsupported family is rejected here with IPv4, IPv6 and tc
+     * still untouched. */
+    if (load_ruleset_stage_validate(vctx, &v4, VRMR_IPV4) != 0)
+        goto fail;
+#ifdef IPV6_ENABLED
+    if (load_ruleset_stage_validate(vctx, &v6, VRMR_IPV6) != 0)
+        goto fail;
+#endif
+
+    if (vrmr_debug_level >= HIGH) {
+        vrmr_debug(HIGH, "sleeping so you can look into the tmpfile.");
+        sleep(15);
+    }
+
+#ifdef IPV6_ENABLED
+    /* Apply IPv6 first: it is the family that can fail on older kernels or
+     * missing extensions, and a failure here leaves IPv4/shaping untouched. */
+    if (ruleset_load_ruleset(v6.ruleset_path, v6.result_path, &vctx->conf,
+                VRMR_IPV6) != 0) {
+        vrmr_error(-1, "Error", "rulesetfile will be stored as '%s.failed'",
+                v6.ruleset_path);
+        (void)ruleset_store_failed_set(v6.ruleset_path);
+        (void)ruleset_log_resultfile(v6.result_path);
+        goto fail;
+    }
+#endif
+
+    if (ruleset_load_ruleset(v4.ruleset_path, v4.result_path, &vctx->conf,
+                VRMR_IPV4) != 0) {
+        vrmr_error(-1, "Error", "rulesetfile will be stored as '%s.failed'",
+                v4.ruleset_path);
+        (void)ruleset_store_failed_set(v4.ruleset_path);
+        (void)ruleset_log_resultfile(v4.result_path);
+        goto fail;
+    }
+
+    /* tc shaping only after both firewall families are in place */
+    if (ruleset_load_shape_ruleset(
+                v4.shape_path, v4.result_path, &vctx->conf) != 0) {
+        vrmr_error(-1, "Error",
+                "shape rulesetfile will be stored as '%s.failed'",
+                v4.shape_path);
+        (void)ruleset_store_failed_set(v4.shape_path);
+        (void)ruleset_log_resultfile(v4.result_path);
+        goto fail;
+    }
+
+    load_ruleset_stage_destroy(&v4);
+#ifdef IPV6_ENABLED
+    load_ruleset_stage_destroy(&v6);
+#endif
+
+    if (cmdline.keep_file == FALSE) {
+        if (load_ruleset_stage_unlink(&v4, VRMR_IPV4) < 0)
+            r = -1;
+#ifdef IPV6_ENABLED
+        if (load_ruleset_stage_unlink(&v6, VRMR_IPV6) < 0)
+            r = -1;
+#endif
+    }
+
+    if (r == 0)
+        vrmr_info("Info", "ruleset loading completed successfully.");
+    return (r);
+
+fail:
+    load_ruleset_stage_destroy(&v4);
+#ifdef IPV6_ENABLED
+    load_ruleset_stage_destroy(&v6);
+#endif
+    return (-1);
 }

@@ -96,6 +96,17 @@ unit_mark2str_LDADD = $(LIBVUURMUUR_LDADD)
 
 check_PROGRAMS += unit/mark2str
 
+# runtime properties of rule generation: staged/validated load_ruleset(),
+# legacy bash chain preservation and the connmark capability fallback
+unit_rules_runtime_SOURCES = unit/rules_runtime.c lib/tap.c lib/tap.h \
+	lib/vrmr_test.c lib/vrmr_test.h lib/sandbox.c lib/sandbox.h
+unit_rules_runtime_LDADD = \
+	$(top_builddir)/vuurmuur/libvuurmuur_engine.la \
+	$(top_builddir)/lib/libvuurmuur.la \
+	$(LIBINTL)
+
+check_PROGRAMS += unit/rules-runtime
+
 # tier 1: drives the split-out engine over a fixture tree
 gen_ruleset_SOURCES = lib/tap.c lib/tap.h lib/vrmr_test.c lib/vrmr_test.h \
 	lib/sandbox.c lib/sandbox.h gen/ruleset.c
@@ -306,6 +317,7 @@ TESTS = unit/rules-parse unit/rules-options unit/firewall-name unit/lineread \
 	unit/lognames unit/linkedlist unit/conntrack unit/ui-rect unit/mark2str \
 	unit/logfile-perms unit/textdir-ask unit/stats unit/rules-read-stopped \
 	unit/zones-membership unit/pidfile unit/shm-lock unit/reload unit/startup \
+	unit/rules-runtime \
 	tui/conf-smoke tui/conf-windows tui/conf-modals tui/conf-resize \
 	tui/pty-resize script/script-cli gen/ruleset.sh gen/help-coverage.sh
 
@@ -375,6 +387,10 @@ EXTRA_DIST = DESIGN.md unit/README tui/README script/README gen/ruleset.sh gen/h
 	cases/badaddress/etc/state/interfaces/lan.conf \
 	cases/badaddress/etc/state/interfaces/dmz.conf \
 	cases/simple/etc/state/rules/rules.conf \
+	cases/blocklist6/etc/state/rules/blocklist.conf \
+	cases/blocklist6/etc/state/rules/rules.conf \
+	cases/portfw_any/etc/state/rules/rules.conf \
+	cases/portfw_any/etc/state/zones/lan/networks/home/hosts/h10.host \
 	cases/virtspoof/etc/state/interfaces/lan0.conf \
 	cases/virtspoof/etc/state/interfaces/lan1.conf \
 	cases/virtspoof/etc/state/rules/rules.conf \

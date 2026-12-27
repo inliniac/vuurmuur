@@ -442,6 +442,22 @@ static int dump_ref(struct effect *e, const char *path)
     }
 
     (void)strlcpy(token, tmpfile_token(path), sizeof(token));
+    vrmr_test_normalize(content, len + 256, content);
+
+    /* The same file can be referenced by a check command and by the restore
+     * that consumes it. Pin its content once: a duplicate copy would double
+     * every golden for no extra evidence. Two different rulesets (v4 vs v6)
+     * still differ in content and keep their own numbered tokens. */
+    for (i = 0; i < n_effects; i++) {
+        int r;
+        for (r = 0; r < effects[i].n_ref; r++) {
+            if (strcmp(effects[i].ref[r].content, content) == 0) {
+                free(content);
+                return 0;
+            }
+        }
+    }
+
     for (i = 0; i < n_effects; i++) {
         int r;
         for (r = 0; r < effects[i].n_ref; r++) {
@@ -456,7 +472,6 @@ static int dump_ref(struct effect *e, const char *path)
         (void)strlcpy(token, numbered, sizeof(token));
     }
 
-    vrmr_test_normalize(content, len + 256, content);
     (void)strlcpy(e->ref[e->n_ref].token, token, sizeof(e->ref[0].token));
     e->ref[e->n_ref].content = content;
     e->n_ref++;

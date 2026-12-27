@@ -115,6 +115,9 @@ tests/unit/rules-read-stopped
 tests/unit/rules-read-stopped.log
 tests/unit/rules-read-stopped.trs
 tests/unit/rule-errors
+tests/unit/rules-runtime
+tests/unit/rules-runtime.log
+tests/unit/rules-runtime.trs
 tests/unit/textdir-tell
 tests/unit/textdir-tell.log
 tests/unit/textdir-tell.trs

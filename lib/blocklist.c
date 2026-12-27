@@ -33,9 +33,10 @@ static int blocklist_add_ip_to_list(
 
     assert(blocklist && ip);
 
-    /* get the length */
+    /* get the length: IPv4 is 15, an IPv6 literal (including an
+       IPv4-embedded form) is at most INET6_ADDRSTRLEN - 1 */
     size_t len = strlen(ip);
-    if (len <= 0 || len > 15) {
+    if (len <= 0 || len > INET6_ADDRSTRLEN - 1) {
         vrmr_error(-1, "Internal Error", "weird ipaddress size %u",
                 (unsigned int)len);
         return (-1);
@@ -83,6 +84,40 @@ static int blocklist_add_string_to_list(
     return (0);
 }
 
+static int blocklist_is_address(const char *value)
+{
+    if (vrmr_check_ipv4address(NULL, NULL, value, 1) == 1)
+        return 1;
+    if (vrmr_check_ipv6address(NULL, NULL, value, 1) == 1)
+        return 1;
+    return 0;
+}
+
+/* Add the addresses of an active host (one host pointer) to the list. A
+ * host can carry an IPv4 address, an IPv6 address, or both. */
+static int blocklist_add_host_ips(struct vrmr_blocklist *blocklist,
+        struct vrmr_zone *host_ptr)
+{
+    if (host_ptr->ipv4.ipaddress[0] != '\0' &&
+            blocklist_is_address(host_ptr->ipv4.ipaddress)) {
+        if (blocklist_add_ip_to_list(
+                    blocklist, host_ptr->ipv4.ipaddress) < 0) {
+            vrmr_error(-1, "Internal Error",
+                    "adding ipaddress to blocklist failed");
+            return (-1);
+        }
+    }
+    if (host_ptr->ipv6.ip6[0] != '\0' &&
+            blocklist_is_address(host_ptr->ipv6.ip6)) {
+        if (blocklist_add_ip_to_list(blocklist, host_ptr->ipv6.ip6) < 0) {
+            vrmr_error(-1, "Internal Error",
+                    "adding ipv6 address to blocklist failed");
+            return (-1);
+        }
+    }
+    return (0);
+}
+
 /*  the no_refcnt flag is for disabling the 'added more than once' warning,
     and for preventing the updating of the refcnt. It is annoying when
     we reload in vuurmuur.
@@ -109,8 +144,8 @@ int vrmr_blocklist_add_one(struct vrmr_zones *zones,
             return (0);
     }
 
-    /* call vrmr_check_ipv4address with the quiet flag */
-    if (vrmr_check_ipv4address(NULL, NULL, line, 1) != 1) {
+    /* valid IPv4 or IPv6 literal? check both with the quiet flag */
+    if (!blocklist_is_address(line)) {
         /* search for the name in the zones list */
         if ((zone_ptr = vrmr_search_zonedata(zones, line))) {
             if (zone_ptr->type != VRMR_TYPE_HOST &&
@@ -168,11 +203,9 @@ int vrmr_blocklist_add_one(struct vrmr_zones *zones,
                                 return (-1);
                             }
                         } else {
-                            /* add the hosts ipaddress */
-                            if (blocklist_add_ip_to_list(blocklist,
-                                        zone_ptr->ipv4.ipaddress) < 0) {
-                                vrmr_error(-1, "Internal Error",
-                                        "adding ipaddress to blocklist failed");
+                            /* add the host addresses */
+                            if (blocklist_add_host_ips(blocklist, zone_ptr) <
+                                    0) {
                                 return (-1);
                             }
                         }
@@ -203,13 +236,9 @@ int vrmr_blocklist_add_one(struct vrmr_zones *zones,
                                             "blocklist.",
                                             member_ptr->name, zone_ptr->name);
                                 } else {
-                                    /* add the groupmembers ipaddress */
-                                    if (blocklist_add_ip_to_list(blocklist,
-                                                member_ptr->ipv4.ipaddress) <
-                                            0) {
-                                        vrmr_error(-1, "Internal Error",
-                                                "adding ipaddress to blocklist "
-                                                "failed");
+                                    /* add the group member addresses */
+                                    if (blocklist_add_host_ips(
+                                                blocklist, member_ptr) < 0) {
                                         return (-1);
                                     }
                                 }
@@ -270,8 +299,8 @@ int vrmr_blocklist_rem_one(struct vrmr_zones *zones,
         }
 
         if (strcmp(listitemname, itemname) == 0) {
-            /* call vrmr_check_ipv4address with the quiet flag */
-            if (vrmr_check_ipv4address(NULL, NULL, itemname, 1) != 1) {
+            /* only a valid address is not a zone name */
+            if (!blocklist_is_address(itemname)) {
                 /* search for the name in the zones list */
                 if ((zone_ptr = vrmr_search_zonedata(zones, itemname))) {
                     /* decrease refcnt */
