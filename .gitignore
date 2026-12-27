@@ -110,6 +110,9 @@ tests/failures/
 tests/unit/blocklist-read
 tests/unit/blocklist-read.log
 tests/unit/blocklist-read.trs
+tests/unit/rules-read-stopped
+tests/unit/rules-read-stopped.log
+tests/unit/rules-read-stopped.trs
 tests/unit/textdir-tell
 tests/unit/textdir-tell.log
 tests/unit/textdir-tell.trs

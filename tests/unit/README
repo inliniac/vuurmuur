@@ -25,6 +25,8 @@ env              test-only startup, rundir and username environment seams
 max-permission   vrmr_init_config: MAX_PERMISSION accepts only 0..0777 octal
 port-range       vrmr_process_portrange: ports and ranges as rules write them
                  (the source is portrange.c, the binary is port-range)
+ui-rect          ui_rect_center/inset/fits: frame geometry clamps oversized
+                 sizes and offsets
 devicename       vrmr_validate_devicename: what an interface may call its device
 ipaddr           vrmr_check_ipv4address, ipv6address and ipv6cidr: address shapes
 range-strcpy     range_strcpy() bounds and 32-character zone/network/host names

@@ -609,6 +609,7 @@ int vrmr_rules_init_list(struct vrmr_ctx *vctx,
         struct vrmr_regex *reg)
 {
     int retval = 0;
+    int ask_result = 0;
     char line[VRMR_MAX_RULE_LENGTH] = "";
     struct vrmr_rule *rule_ptr = NULL;
     char protect_warning_shown = FALSE;
@@ -640,12 +641,13 @@ int vrmr_rules_init_list(struct vrmr_ctx *vctx,
     if (rules_found == FALSE) {
         if (vctx->rf->add(vctx->rule_backend, "rules", VRMR_TYPE_RULE) < 0) {
             vrmr_error(-1, "Internal Error", "rf->add() failed");
+            (void)vrmr_rules_cleanup_list(rules);
             return (-1);
         }
     }
 
-    while ((vctx->rf->ask(vctx->rule_backend, "rules", "RULE", line,
-                   sizeof(line), VRMR_TYPE_RULE, 1)) == 1) {
+    while ((ask_result = vctx->rf->ask(vctx->rule_backend, "rules", "RULE",
+                    line, sizeof(line), VRMR_TYPE_RULE, 1)) == 1) {
         /* check if the line is a comment */
         // TODO what? what? what?
         if ((strlen(line) <= 1) || (line[0] == '#')) {
@@ -658,6 +660,7 @@ int vrmr_rules_init_list(struct vrmr_ctx *vctx,
             if (!(rule_ptr = vrmr_rule_malloc())) {
                 vrmr_error(-1, "Internal Error",
                         "vrmr_rule_malloc() failed: %s", strerror(errno));
+                (void)vrmr_rules_cleanup_list(rules);
                 return (-1);
             }
 
@@ -690,6 +693,7 @@ int vrmr_rules_init_list(struct vrmr_ctx *vctx,
                         vrmr_rules_free_options(rule_ptr->opt);
                         free(rule_ptr);
                         rule_ptr = NULL;
+                        (void)vrmr_rules_cleanup_list(rules);
                         return (-1);
                     }
 
@@ -701,6 +705,14 @@ int vrmr_rules_init_list(struct vrmr_ctx *vctx,
         }
 
         vrmr_info("Info", "%u rules loaded.", count - 1);
+    }
+
+    /* a failure part way through the file is not the end of it: the rules we
+     * never read would silently stop being enforced */
+    if (ask_result < 0) {
+        vrmr_error(-1, "Error", "reading the rules failed");
+        (void)vrmr_rules_cleanup_list(rules);
+        return (-1);
     }
 
     return (retval);
