@@ -189,14 +189,9 @@ Verbose mode: messages go to stdout as well as to the log files.
 \fB\-c\fR \fIfile\fR, \fB\-\-configfile\fR \fIfile\fR
 Use \fIfile\fR instead of the default configuration file.
 .TP
-\fB\-d\fR \fIlevel\fR
-Enable debugging, 1 low, 3 high. The \fB\-\-debug\fR spelling is declared as
-taking no argument while the handler reads one, so it is unusable:
-\fB\-\-debug 3\fR dereferences a null pointer and dies with \fBSIGSEGV\fR (shell
-status 139) - it would otherwise leave the \fI3\fR to be parsed as a non-option
-argument - and \fB\-\-debug=3\fR takes the unrecognised-option path and prints
-the help. Use
-the short form \fB\-d\fR \fI3\fR.
+\fB\-d\fR \fIlevel\fR, \fB\-\-debug\fR \fIlevel\fR
+Enable debugging, 1 low, 3 high. A missing, empty, non-numeric or
+out-of-range level is rejected with exit status 1.
 .TP
 \fB\-V\fR, \fB\-\-version\fR
 Print the version of vuurmuur_script and libvuurmuur in use and exit.
@@ -231,10 +226,10 @@ the backend holds data this tool cannot make sense of
 254
 internal error
 .PP
-An option the parser does not recognise at all prints the help and exits 0, so
-a script that typos a flag will look like it succeeded. Check for it explicitly
-if it matters. A letter that is in the option string but has no handler, such
-as \fB\-B\fR, takes the other path: an error message and exit status 1.
+An option the parser does not recognise at all, or a missing or unusable
+option argument, is a command-line error: the tool prints an error message and
+exits 1 instead of printing the help. A letter that is in the option string
+but has no handler, such as \fB\-B\fR, is reported the same way.
 .SH EXAMPLES
 .TP
 .B Give a list of all groups:
@@ -299,9 +294,8 @@ use, which is the point when pointing at a scratch install and the hazard when
 it is forgotten.
 .SH HISTORY
 The \fB\-B\fR letter is in the option string but has no handler: it is reported
-as an unknown option and the tool exits 1. The long option \fB\-\-debug\fR is
-declared without an argument while its handler reads one, so it cannot be used;
-both are candidates for removal. The debug handler also prints
+as an unknown option and the tool exits 1, so it is a candidate for removal.
+The debug handler also prints
 \fIvuurmuur: debugging enabled.\fR from inside this program, in \fBmain()\fR of
 \fIvuurmuur_script/vuurmuur_script.c\fR, which matters when the question
 is which of the two binaries is the one misbehaving.

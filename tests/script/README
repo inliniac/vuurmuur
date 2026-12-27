@@ -13,6 +13,9 @@ tests/tui overlay for rules, blocklist, hosts and groups). It checks:
   validation   duplicate/missing objects, invalid names, missing command,
                missing type, and the non-root gate with and without
                VUURMUUR_ALLOW_NONROOT=1
+  debug        -d/--debug/--debug=level set the same level; a missing, empty,
+               non-numeric or out-of-range level and unknown long/short
+               options exit 1 instead of crashing or printing the help
   devices      --list-devices exits cleanly and shows loopback
 
 The non-root gate seam is VUURMUUR_ALLOW_NONROOT=1: it is read-only for the

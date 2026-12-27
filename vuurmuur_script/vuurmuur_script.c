@@ -82,7 +82,8 @@ int main(int argc, char *argv[])
             /* print options */
             {"rule-numbers", 0, &print_linenum_flag, 1},
 
-            {"verbose", 0, NULL, 'v'}, {"debug", 0, NULL, 'd'},
+            {"verbose", 0, NULL, 'v'},
+            {"debug", required_argument, NULL, 'd'},
             {"version", 0, &version_flag, 1}, {"help", 0, NULL, 'h'},
             {NULL, 0, NULL, 0}};
     int opt = 0, longopt_index = 0;
@@ -268,25 +269,50 @@ int main(int argc, char *argv[])
                 }
                 break;
 
-            case 'd':
+            case 'd': {
+                char *end = NULL;
+                long level = 0;
 
                 /* debugging */
                 fprintf(stdout, "vuurmuur: debugging enabled.\n");
 
                 /* convert the debug string and check the result */
-                debug_level = atoi(optarg);
-                if (debug_level < 0 || debug_level > HIGH) {
+                if (optarg == NULL || optarg[0] == '\0') {
                     vrmr_error(VRS_ERR_COMMANDLINE, VR_ERR,
-                            "illegal debug level: %d, max: %d", debug_level,
+                            "illegal debug level: '%s', max: %d",
+                            optarg != NULL ? optarg : "", HIGH);
+                    exit(VRS_ERR_COMMANDLINE);
+                }
+                errno = 0;
+                level = strtol(optarg, &end, 10);
+                if (end == optarg || *end != '\0') {
+                    vrmr_error(VRS_ERR_COMMANDLINE, VR_ERR,
+                            "illegal debug level: '%s', max: %d", optarg,
                             HIGH);
                     exit(VRS_ERR_COMMANDLINE);
                 }
+                if (errno != 0 || level < NONE || level > HIGH) {
+                    vrmr_error(VRS_ERR_COMMANDLINE, VR_ERR,
+                            "illegal debug level: %s, max: %d", optarg, HIGH);
+                    exit(VRS_ERR_COMMANDLINE);
+                }
+                debug_level = (int)level;
                 vrmr_debug_level = debug_level;
 
                 fprintf(stdout, "vuurmuur: debug level: %d\n", debug_level);
                 break;
+            }
 
             case '?':
+
+                /* getopt already explained the bad option or missing argument
+                 * on stderr, so fail instead of printing the help and exiting
+                 * as if the run had succeeded. */
+                vrmr_error(VRS_ERR_COMMANDLINE, VR_ERR,
+                        "invalid command line option. See --help for valid "
+                        "options.");
+                exit(VRS_ERR_COMMANDLINE);
+
             case 'h':
 
                 /* help */
@@ -294,7 +320,8 @@ int main(int argc, char *argv[])
                 fprintf(stdout, "\n");
                 fprintf(stdout, "Options:\n");
                 fprintf(stdout,
-                        " -d [1 - 3]\t\t\tenables debugging, 1 low, 3 high\n");
+                        " -d, --debug [1 - 3]\t\tenables debugging, 1 low, 3 "
+                        "high\n");
                 fprintf(stdout, " -h, --help\t\t\tgives this help\n");
                 fprintf(stdout, " -v, --verbose\t\t\tverbose mode.\n");
                 fprintf(stdout, "\n");

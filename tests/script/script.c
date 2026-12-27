@@ -625,6 +625,85 @@ static void test_errors_and_gate(void)
     (void)tap_ok(out_has(out, "lo "), "list-devices includes loopback");
 }
 
+/* The long --debug spelling was declared without an argument while its handler
+ * read optarg, so --debug and --debug 3 dereferenced NULL and died with
+ * SIGSEGV, while --debug=3 and unknown options printed the help and exited 0.
+ * Both spellings must work like -d and option errors must fail with status 1. */
+static void test_debug_and_option_errors(void)
+{
+    char out[OUT_SIZE];
+    char *argv_debug_short[] = {(char *)"vuurmuur_script", (char *)"-d",
+            (char *)"3", (char *)"--version", NULL};
+    char *argv_debug_long[] = {(char *)"vuurmuur_script", (char *)"--debug",
+            (char *)"3", (char *)"--version", NULL};
+    char *argv_debug_eq[] = {(char *)"vuurmuur_script", (char *)"--debug=3",
+            (char *)"--version", NULL};
+    char *argv_debug_missing[] = {(char *)"vuurmuur_script",
+            (char *)"--debug", NULL};
+    char *argv_debug_empty[] = {(char *)"vuurmuur_script",
+            (char *)"--debug=", (char *)"--version", NULL};
+    char *argv_debug_word[] = {(char *)"vuurmuur_script", (char *)"--debug",
+            (char *)"loud", (char *)"--version", NULL};
+    char *argv_debug_range[] = {(char *)"vuurmuur_script", (char *)"-d",
+            (char *)"4", (char *)"--version", NULL};
+    char *argv_unknown_long[] = {(char *)"vuurmuur_script",
+            (char *)"--no-such-option", NULL};
+    char *argv_unknown_short[] = {(char *)"vuurmuur_script", (char *)"-Q",
+            NULL};
+    int rc;
+
+    rc = run_script(argv_debug_short, out, sizeof(out));
+    (void)tap_int_eq("short -d 3 with --version exits 0", rc, 0);
+    (void)tap_ok(out_has(out, "debug level: 3"),
+            "short -d 3 reports the debug level");
+
+    rc = run_script(argv_debug_long, out, sizeof(out));
+    (void)tap_int_eq("--debug 3 with --version exits 0", rc, 0);
+    (void)tap_ok(out_has(out, "debug level: 3"),
+            "--debug 3 reports the debug level");
+
+    rc = run_script(argv_debug_eq, out, sizeof(out));
+    (void)tap_int_eq("--debug=3 with --version exits 0", rc, 0);
+    (void)tap_ok(out_has(out, "debug level: 3"),
+            "--debug=3 reports the debug level");
+
+    rc = run_script(argv_debug_missing, out, sizeof(out));
+    (void)tap_int_eq("--debug without a level exits 1", rc, 1);
+    (void)tap_ok(!out_has(out, "Usage: vuurmuur_script"),
+            "--debug without a level does not print the help");
+    (void)tap_ok(out_has(out, "invalid command line option"),
+            "--debug without a level reports a command-line error");
+
+    rc = run_script(argv_debug_empty, out, sizeof(out));
+    (void)tap_int_eq("--debug= with an empty level exits 1", rc, 1);
+    (void)tap_ok(out_has(out, "illegal debug level"),
+            "an empty debug level is rejected");
+
+    rc = run_script(argv_debug_word, out, sizeof(out));
+    (void)tap_int_eq("--debug with a non-numeric level exits 1", rc, 1);
+    (void)tap_ok(out_has(out, "illegal debug level"),
+            "a non-numeric debug level is rejected");
+
+    rc = run_script(argv_debug_range, out, sizeof(out));
+    (void)tap_int_eq("-d 4 exits 1", rc, 1);
+    (void)tap_ok(out_has(out, "illegal debug level: 4, max: 3"),
+            "an out-of-range debug level is reported");
+
+    rc = run_script(argv_unknown_long, out, sizeof(out));
+    (void)tap_int_eq("an unknown long option exits 1", rc, 1);
+    (void)tap_ok(out_has(out, "invalid command line option"),
+            "an unknown long option reports a command-line error");
+    (void)tap_ok(!out_has(out, "Usage: vuurmuur_script"),
+            "an unknown long option does not print the help");
+
+    rc = run_script(argv_unknown_short, out, sizeof(out));
+    (void)tap_int_eq("an unknown short option exits 1", rc, 1);
+    (void)tap_ok(out_has(out, "invalid command line option"),
+            "an unknown short option reports a command-line error");
+    (void)tap_ok(!out_has(out, "Usage: vuurmuur_script"),
+            "an unknown short option does not print the help");
+}
+
 int main(void)
 {
     script_bin = getenv("VUURMUUR_SCRIPT_BIN");
@@ -656,6 +735,13 @@ int main(void)
         return EXIT_FAILURE;
     }
     test_errors_and_gate();
+    fixture_close();
+
+    if (fixture_open() != 0) {
+        (void)fprintf(stderr, "fixture setup failed\n");
+        return EXIT_FAILURE;
+    }
+    test_debug_and_option_errors();
     fixture_close();
 
     return tap_finish() != 0 ? 1 : 0;
