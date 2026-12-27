@@ -39,6 +39,23 @@ static void list_free(struct vrmr_list *list)
     (void)vrmr_list_cleanup(list);
 }
 
+/* what vrmr_services_save_portranges() asked the backend to write */
+static char saved_question[32] = "";
+static char saved_answer[64] = "";
+static int saved_tell_calls = 0;
+
+static int capture_tell(void *backend ATTR_UNUSED, const char *name ATTR_UNUSED,
+        const char *question, const char *answer, int overwrite ATTR_UNUSED,
+        enum vrmr_objecttypes type ATTR_UNUSED)
+{
+    saved_tell_calls++;
+    (void)snprintf(saved_question, sizeof(saved_question), "%s",
+            question != NULL ? question : "");
+    (void)snprintf(saved_answer, sizeof(saved_answer), "%s",
+            answer != NULL ? answer : "");
+    return 0;
+}
+
 /* one parsed service, for the hash-lookup assertions below */
 static struct vrmr_service *make_service(
         const char *name, const char *proto, const char *portrange)
@@ -282,6 +299,8 @@ int main(void)
             make_service("range-any", "RANGE", "6;6060*0"),
             make_service("web-range", "TCP", "8080:8081*1024:65535"),
             make_service("web-exact-src", "TCP", "4444*443"),
+            make_service("icmp6echo", "RANGE", "58;128:0*0"),
+            make_service("icmp6reply", "RANGE", "58;129:0*0"),
         };
         struct vrmr_list svc_list;
         struct vrmr_hash_table hash;
@@ -354,10 +373,67 @@ int main(void)
         (void)tap_ok(found == NULL,
                 "hash: explicit single source port is not treated as any");
 
+        /* protocol 58 services are keyed by and compared on type/code */
+        found = vrmr_search_service_in_hash(128, 0, 58, &hash);
+        (void)tap_str_eq("hash: protocol 58 service matches its type/code",
+                found ? found->name : "(not found)", "icmp6echo");
+
+        found = vrmr_search_service_in_hash(129, 0, 58, &hash);
+        (void)tap_str_eq("hash: protocol 58 service distinguishes types",
+                found ? found->name : "(not found)", "icmp6reply");
+
+        found = vrmr_search_service_in_hash(134, 0, 58, &hash);
+        (void)tap_ok(found == NULL,
+                "hash: protocol 58 service rejects router-advert type 134");
+
+        found = vrmr_search_service_in_hash(135, 0, 58, &hash);
+        (void)tap_ok(found == NULL,
+                "hash: protocol 58 service rejects neighbor-solicit type 135");
+
+        found = vrmr_search_service_in_hash(128, 1, 58, &hash);
+        (void)tap_ok(found == NULL,
+                "hash: protocol 58 service rejects another code");
+
         (void)vrmr_hash_cleanup(&hash);
         (void)vrmr_list_cleanup(&svc_list);
         for (i = 0; i < sizeof(svcs) / sizeof(svcs[0]); i++)
             free_service(svcs[i]);
+    }
+
+    /* saving a service keeps protocol-58 type/code instead of 0*0 */
+    {
+        struct vrmr_ctx vctx;
+        struct vrmr_plugin_data sf;
+        struct vrmr_service *svc =
+                make_service("icmp6echo", "RANGE", "58;128:0*0");
+
+        memset(&vctx, 0, sizeof(vctx));
+        memset(&sf, 0, sizeof(sf));
+        sf.tell = capture_tell;
+        vctx.sf = &sf;
+        saved_tell_calls = 0;
+        saved_question[0] = '\0';
+        saved_answer[0] = '\0';
+
+        (void)tap_int_eq("save: protocol 58 service saves",
+                svc != NULL ? vrmr_services_save_portranges(&vctx, svc) : -1,
+                0);
+        (void)tap_int_eq("save: one RANGE line written", saved_tell_calls, 1);
+        (void)tap_str_eq(
+                "save: RANGE is the question", saved_question, "RANGE");
+        (void)tap_str_eq("save: protocol 58 type/code is preserved",
+                saved_answer, "58;128:0*0:0");
+        free_service(svc);
+
+        svc = make_service("icmp4echo", "ICMP", "8:0*0");
+        saved_tell_calls = 0;
+        saved_answer[0] = '\0';
+        (void)tap_int_eq("save: protocol 1 service saves",
+                svc != NULL ? vrmr_services_save_portranges(&vctx, svc) : -1,
+                0);
+        (void)tap_str_eq("save: protocol 1 type/code is unchanged",
+                saved_answer, "1;8:0*0:0");
+        free_service(svc);
     }
 
     vrmr_test_teardown();

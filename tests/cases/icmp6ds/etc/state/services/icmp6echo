@@ -1,0 +1,3 @@
+ACTIVE="Yes"
+RANGE="58;128:0*0"
+COMMENT="ICMPv6 echo request"

@@ -499,6 +499,14 @@ static int create_rule_set_ports(
             snprintf(rule->temp_dst_port, sizeof(rule->temp_dst_port),
                     "--icmp-type %d/%d", portrange_ptr->dst_low,
                     portrange_ptr->dst_high);
+    } else if (portrange_ptr->protocol == 58) {
+        if (portrange_ptr->dst_high == -1)
+            snprintf(rule->temp_dst_port, sizeof(rule->temp_dst_port),
+                    "--icmpv6-type %d", portrange_ptr->dst_low);
+        else
+            snprintf(rule->temp_dst_port, sizeof(rule->temp_dst_port),
+                    "--icmpv6-type %d/%d", portrange_ptr->dst_low,
+                    portrange_ptr->dst_high);
     }
     /* same for the destination side */
     else
@@ -523,6 +531,10 @@ static int create_rule_set_proto(
         /* icmp */
         else if (rule->portrange_ptr->protocol == 1)
             (void)strlcpy(rule->proto, "-p icmp -m icmp", sizeof(rule->proto));
+        /* icmpv6 */
+        else if (rule->portrange_ptr->protocol == 58)
+            (void)strlcpy(
+                    rule->proto, "-p icmpv6 -m icmpv6", sizeof(rule->proto));
         /* gre */
         else if (rule->portrange_ptr->protocol == 47)
             (void)strlcpy(rule->proto, "-p gre", sizeof(rule->proto));

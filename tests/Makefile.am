@@ -256,6 +256,12 @@ EXTRA_DIST = DESIGN.md unit/README tui/README script/README gen/ruleset.sh gen/h
 	cases/dynamic/etc/state/rules/rules.conf \
 	cases/dyndown/etc/state/interfaces/lan.conf \
 	cases/dyndown/etc/state/rules/rules.conf \
+	cases/icmp6ds/etc/state/interfaces/dmz.conf \
+	cases/icmp6ds/etc/state/interfaces/lan.conf \
+	cases/icmp6ds/etc/state/rules/rules.conf \
+	cases/icmp6ds/etc/state/services/icmp6echo \
+	cases/icmp6ds/etc/state/zones/dmz/networks/dmznet/network.config \
+	cases/icmp6ds/etc/state/zones/lan/networks/home/network.config \
 	$(wildcard cases/*/net/*.txt) \
 	$(wildcard cases/common/iptables/*.txt) \
 	$(wildcard cases/*/iptables/*.txt) \

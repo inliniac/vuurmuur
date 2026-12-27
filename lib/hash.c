@@ -243,11 +243,14 @@ int vrmr_compare_ports(const void *serv_hash, const void *serv_req)
         if (table_port_ptr->protocol != search_port_ptr->protocol)
             continue;
 
-        /* icmp uses type and code */
-        if (table_port_ptr->protocol == 1 &&
-                table_port_ptr->dst_low == search_port_ptr->dst_low &&
-                table_port_ptr->dst_high == search_port_ptr->dst_high) {
-            return (1);
+        /* icmp and icmpv6 use type and code */
+        if (table_port_ptr->protocol == 1 ||
+                table_port_ptr->protocol == 58) {
+            if (table_port_ptr->dst_low == search_port_ptr->dst_low &&
+                    table_port_ptr->dst_high == search_port_ptr->dst_high) {
+                return (1);
+            }
+            continue;
         }
         /* now compare the tcp/udp ports
 
@@ -455,7 +458,8 @@ int vrmr_init_services_hashtable(unsigned int n_rows,
                     */
                     if ((portrange_ptr->protocol == 1 ||
                                 portrange_ptr->protocol == 6 ||
-                                portrange_ptr->protocol == 17) &&
+                                portrange_ptr->protocol == 17 ||
+                                portrange_ptr->protocol == 58) &&
                             portrange_ptr->dst_low == ser_ptr->vrmr_hash_port) {
                         vrmr_debug(HIGH,
                                 "dupe! service '%s': hashport: %d, prot: %d, "
@@ -468,7 +472,8 @@ int vrmr_init_services_hashtable(unsigned int n_rows,
                     } else {
                         if (!(portrange_ptr->protocol == 1 ||
                                     portrange_ptr->protocol == 6 ||
-                                    portrange_ptr->protocol == 17))
+                                    portrange_ptr->protocol == 17 ||
+                                    portrange_ptr->protocol == 58))
                             ser_ptr->vrmr_hash_port = portrange_ptr->protocol;
                         else
                             ser_ptr->vrmr_hash_port = portrange_ptr->dst_low;
@@ -577,7 +582,7 @@ void *vrmr_search_service_in_hash(const int src, const int dst,
         vrmr_hash_port = dst;
         src_port = src;
         dst_port = dst;
-    } else if (protocol == 1) {
+    } else if (protocol == 1 || protocol == 58) {
         /* hashport is the icmptype */
         vrmr_hash_port = src;
         src_port = src;
@@ -605,7 +610,7 @@ void *vrmr_search_service_in_hash(const int src, const int dst,
 
     /* populate the portrange */
     portrange_ptr->protocol = protocol;
-    if (protocol == 1) {
+    if (protocol == 1 || protocol == 58) {
         portrange_ptr->dst_low = src_port;
         portrange_ptr->dst_high = dst_port;
     } else {

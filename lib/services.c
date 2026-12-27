@@ -914,8 +914,8 @@ int vrmr_services_save_portranges(
                     return (-1);
                 }
             }
-            /* icmp */
-            else if (port_ptr->protocol == 1) {
+            /* icmp and icmpv6 */
+            else if (port_ptr->protocol == 1 || port_ptr->protocol == 58) {
                 /* assemble the string */
                 if (port_ptr->dst_high == -1)
                     snprintf(frmt_dst, sizeof(frmt_dst), "%d",

@@ -478,12 +478,14 @@ static void icmp_names(void)
     expect_service(&lr, "ping");
 
     /*
-     * For protocol 58 the service key the library builds is the PROTOCOL NUMBER,
-     * not the type: lib/hash.c:583 is what runs, because 58 is neither 6, 17 nor 1
-     * in that function. So one entry filed under 58 would answer for every icmpv6
-     * record whatever its type. Nothing is installed at 58 in this file yet, so
-     * the name comes from the ICMPv6 table.
+     * For protocol 58 the service key is the ICMPv6 type, and the comparator
+     * matches both type and code like protocol 1. An entry filed at 128 answers
+     * echo requests only; another type falls through to the ICMPv6 name table.
      */
+    add_service(128, "icmp6echo", 58, 1, 65535, 128, 0);
+    mk(&lr, 58, 0, 0, 128, 0);
+    expect_service(&lr, "icmp6echo");
+
     mk(&lr, 58, 0, 0, 129, 0);
 #ifdef IPV6_ENABLED
     expect_service(&lr, "echo-reply");
@@ -491,18 +493,12 @@ static void icmp_names(void)
     expect_service(&lr, "reserved icmp (129.0)");
 #endif /* IPV6_ENABLED */
 
-    /*
-     * An icmpv6 record resolves against whatever service is filed for protocol
-     * 58, and the match ignores ports entirely: vrmr_compare_ports() ends with
-     * "all other protos use no ports, so a proto match is a full match"
-     * (lib/hash.c:284-287), so a table hit does not look at the type or the code
-     * at all - one entry for 58 answers every icmpv6 record whatever it defines.
-     * That is independent of the ICMPv6 name table; it is the same shape as the
-     * protocol-1 case above, where the type at least is part of the key.
-     */
-    add_service(58, "sixtyeight", 58, 1, 65535, 0, 0);
-    mk(&lr, 58, 0, 0, 128, 0);
-    expect_service(&lr, "sixtyeight");
+    mk(&lr, 58, 0, 0, 134, 0);
+#ifdef IPV6_ENABLED
+    expect_service(&lr, "router-advert");
+#else
+    expect_service(&lr, "reserved icmp (134.0)");
+#endif /* IPV6_ENABLED */
 }
 
 /* Direct checks on the protocol-aware helpers, independent of log.c. */

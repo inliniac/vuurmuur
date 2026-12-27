@@ -1013,10 +1013,12 @@ Two findings, both from running it rather than reading it:
   reserved range above 40, and protocol 58 resolves ICMPv6 names and codes under
   `IPV6_ENABLED`. The test covers both paths, including the shared numeric types
   1-4 (`dest-unreach`, `packet-too-big`, `time-exceeded`, `param-problem`).
-* For a protocol that is not 1, 6 or 17, `vrmr_compare_ports` ends with "a proto
-  match is a full match" (`lib/hash.c:284-287`) and never looks at ports. So one
-  service entry for protocol 58 answers every icmpv6 record whatever it defines.
-  Not #27, and not a bug the page describes - it is just what the field means.
+* Protocol 58 is handled like protocol 1 in the service hash: its ICMPv6 type is
+  the hash key and `vrmr_compare_ports` compares the type/code pair. The test files
+  an echo request service under 128 and asserts that type 128 resolves to it while
+  echo reply, router advertisement and neighbor solicitation fall through to the
+  ICMPv6 name table. Before that, the same "proto match is a full match" fallback
+  let any protocol-58 service answer every ICMPv6 record.
 
 The `%d.%d(icmp)` form the source writes first is never seen: the short-name
 helper overwrites the buffer on every one of its return paths, including for a

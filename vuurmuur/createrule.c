@@ -115,6 +115,33 @@ static void create_srcdst_string(char mode, const char *ipaddress,
     }
 }
 
+/* ICMP and ICMPv6 match type/code instead of ports, so the reverse rule
+ * cannot swap --sport/--dport: mirror the type match and map the echo
+ * request to the echo reply. */
+static int rule_proto_is_icmp(const struct rule_scratch *rule)
+{
+    assert(rule);
+
+    return strcmp(rule->proto, "-p icmp -m icmp") == 0 ||
+           strcmp(rule->proto, "-p icmpv6 -m icmpv6") == 0;
+}
+
+static void create_icmp_reverse_type(
+        const struct rule_scratch *rule, char *dst, size_t size)
+{
+    assert(rule && dst);
+
+    if (strcmp(rule->proto, "-p icmp -m icmp") == 0 &&
+            strcmp(rule->temp_dst_port, "--icmp-type 8/0") == 0) {
+        (void)strlcpy(dst, "--icmp-type 0/0", size);
+    } else if (strcmp(rule->proto, "-p icmpv6 -m icmpv6") == 0 &&
+            strcmp(rule->temp_dst_port, "--icmpv6-type 128/0") == 0) {
+        (void)strlcpy(dst, "--icmpv6-type 129/0", size);
+    } else {
+        (void)strlcpy(dst, rule->temp_dst_port, size);
+    }
+}
+
 static int pipe_iptables_command(
         struct vrmr_config *conf, char *table, char *chain, char *cmd)
 {
@@ -423,7 +450,7 @@ int create_rule_input(struct vrmr_config *conf, struct rule_scratch *rule,
 {
     int retval = 0;
     char cmd[VRMR_MAX_PIPE_COMMAND] = "",
-         stripped_proto[16] = ""; /* proto stripped from --syn */
+         stripped_proto[sizeof(rule->proto)] = ""; /* stripped of --syn */
     char temp_src_port[sizeof(rule->temp_src_port)] = "",
          temp_dst_port[sizeof(rule->temp_dst_port)] = "";
     char input_device[sizeof(rule->from_int) + 3] = "";
@@ -548,7 +575,7 @@ int create_rule_input(struct vrmr_config *conf, struct rule_scratch *rule,
         if (queue_rule(rule, TB_MANGLE, CH_INPUT, cmd, 0, 0) < 0)
             return (-1);
 
-        if (strcmp(rule->proto, "-p icmp -m icmp") != 0) {
+        if (!rule_proto_is_icmp(rule)) {
             /* related, established */
             /* swap the ports for the opposite direction */
             (void)strlcpy(temp_src_port, rule->temp_src_port,
@@ -642,19 +669,9 @@ int create_rule_input(struct vrmr_config *conf, struct rule_scratch *rule,
 
         /* swap source ports and dest ports for the rules in the opposite
          * direction */
-        if (strcmp(rule->proto, "-p icmp -m icmp") == 0) {
-            /* really, really ugly hack to make this work for icmp ping-pong */
-            if (strcmp(rule->temp_dst_port, "--icmp-type 8/0") == 0) {
-                (void)strlcpy(temp_dst_port, rule->temp_dst_port,
-                        sizeof(temp_dst_port));
-                temp_dst_port[12] = '0';
-            } else {
-                /* no request/reply pair for the other types; keep the
-                 * original icmp-type match, the state match does the
-                 * scoping */
-                (void)strlcpy(temp_dst_port, rule->temp_dst_port,
-                        sizeof(temp_dst_port));
-            }
+        if (rule_proto_is_icmp(rule)) {
+            create_icmp_reverse_type(
+                    rule, temp_dst_port, sizeof(temp_dst_port));
         } else {
             (void)strlcpy(
                     temp_src_port, rule->temp_src_port, sizeof(temp_src_port));
@@ -775,19 +792,9 @@ int create_rule_input(struct vrmr_config *conf, struct rule_scratch *rule,
         }
         /* swap source ports and dest ports for the rules in the opposite
          * direction */
-        if (strcmp(rule->proto, "-p icmp -m icmp") == 0) {
-            /* really, really ugly hack to make this work for icmp ping-pong */
-            if (strcmp(rule->temp_dst_port, "--icmp-type 8/0") == 0) {
-                (void)strlcpy(temp_dst_port, rule->temp_dst_port,
-                        sizeof(temp_dst_port));
-                temp_dst_port[12] = '0';
-            } else {
-                /* no request/reply pair for the other types; keep the
-                 * original icmp-type match, the state match does the
-                 * scoping */
-                (void)strlcpy(temp_dst_port, rule->temp_dst_port,
-                        sizeof(temp_dst_port));
-            }
+        if (rule_proto_is_icmp(rule)) {
+            create_icmp_reverse_type(
+                    rule, temp_dst_port, sizeof(temp_dst_port));
         } else {
             (void)strlcpy(
                     temp_src_port, rule->temp_src_port, sizeof(temp_src_port));
@@ -913,7 +920,7 @@ int create_rule_output(struct vrmr_config *conf, struct rule_scratch *rule,
 {
     int retval = 0;
     char cmd[VRMR_MAX_PIPE_COMMAND] = "",
-         stripped_proto[16] = ""; /* proto stripped from --syn */
+         stripped_proto[sizeof(rule->proto)] = ""; /* stripped of --syn */
     char temp_src_port[sizeof(rule->temp_src_port)] = "",
          temp_dst_port[sizeof(rule->temp_dst_port)] = "";
     char output_device[sizeof(rule->to_int) + 3] = "";
@@ -1033,7 +1040,7 @@ int create_rule_output(struct vrmr_config *conf, struct rule_scratch *rule,
             return (-1);
 
         /* REVERSE! related */
-        if (strcmp(rule->proto, "-p icmp -m icmp") != 0) {
+        if (!rule_proto_is_icmp(rule)) {
             /* swap the ports for the opposite direction */
             (void)strlcpy(temp_src_port, rule->temp_src_port,
                     sizeof(temp_src_port));
@@ -1127,19 +1134,9 @@ int create_rule_output(struct vrmr_config *conf, struct rule_scratch *rule,
 
         /* swap source ports and dest ports for the rules in the opposite
          * direction */
-        if (strcmp(rule->proto, "-p icmp -m icmp") == 0) {
-            /* really, really ugly hack to make this work for icmp ping-pong */
-            if (strcmp(rule->temp_dst_port, "--icmp-type 8/0") == 0) {
-                (void)strlcpy(temp_dst_port, rule->temp_dst_port,
-                        sizeof(temp_dst_port));
-                temp_dst_port[12] = '0';
-            } else {
-                /* no request/reply pair for the other types; keep the
-                 * original icmp-type match, the state match does the
-                 * scoping */
-                (void)strlcpy(temp_dst_port, rule->temp_dst_port,
-                        sizeof(temp_dst_port));
-            }
+        if (rule_proto_is_icmp(rule)) {
+            create_icmp_reverse_type(
+                    rule, temp_dst_port, sizeof(temp_dst_port));
         } else {
             (void)strlcpy(
                     temp_src_port, rule->temp_src_port, sizeof(temp_src_port));
@@ -1262,19 +1259,9 @@ int create_rule_output(struct vrmr_config *conf, struct rule_scratch *rule,
         }
         /* swap source ports and dest ports for the rules in the opposite
          * direction */
-        if (strcmp(rule->proto, "-p icmp -m icmp") == 0) {
-            /* really, really ugly hack to make this work for icmp ping-pong */
-            if (strcmp(rule->temp_dst_port, "--icmp-type 8/0") == 0) {
-                (void)strlcpy(temp_dst_port, rule->temp_dst_port,
-                        sizeof(temp_dst_port));
-                temp_dst_port[12] = '0';
-            } else {
-                /* no request/reply pair for the other types; keep the
-                 * original icmp-type match, the state match does the
-                 * scoping */
-                (void)strlcpy(temp_dst_port, rule->temp_dst_port,
-                        sizeof(temp_dst_port));
-            }
+        if (rule_proto_is_icmp(rule)) {
+            create_icmp_reverse_type(
+                    rule, temp_dst_port, sizeof(temp_dst_port));
         } else {
             (void)strlcpy(
                     temp_src_port, rule->temp_src_port, sizeof(temp_src_port));
@@ -1397,7 +1384,7 @@ int create_rule_forward(struct vrmr_config *conf, struct rule_scratch *rule,
 {
     int retval = 0;
     char cmd[VRMR_MAX_PIPE_COMMAND] = "",
-         stripped_proto[16] = ""; /* proto stripped from --syn */
+         stripped_proto[sizeof(rule->proto)] = ""; /* stripped of --syn */
     char temp_src_port[sizeof(rule->temp_src_port)] = "",
          temp_dst_port[sizeof(rule->temp_dst_port)] = "";
     char input_device[sizeof(rule->from_int) +
@@ -1502,19 +1489,9 @@ int create_rule_forward(struct vrmr_config *conf, struct rule_scratch *rule,
 
         /* swap source ports and dest ports for the rules in the opposite
          * direction */
-        if (strcmp(rule->proto, "-p icmp -m icmp") == 0) {
-            /* really, really ugly hack to make this work for icmp ping-pong */
-            if (strcmp(rule->temp_dst_port, "--icmp-type 8/0") == 0) {
-                (void)strlcpy(temp_dst_port, rule->temp_dst_port,
-                        sizeof(temp_dst_port));
-                temp_dst_port[12] = '0';
-            } else {
-                /* no request/reply pair for the other types; keep the
-                 * original icmp-type match, the state match does the
-                 * scoping */
-                (void)strlcpy(temp_dst_port, rule->temp_dst_port,
-                        sizeof(temp_dst_port));
-            }
+        if (rule_proto_is_icmp(rule)) {
+            create_icmp_reverse_type(
+                    rule, temp_dst_port, sizeof(temp_dst_port));
         } else {
             (void)strlcpy(
                     temp_src_port, rule->temp_src_port, sizeof(temp_src_port));
@@ -1564,7 +1541,7 @@ int create_rule_forward(struct vrmr_config *conf, struct rule_scratch *rule,
             return (-1);
 
         /* REVERSE! related */
-        if (strcmp(rule->proto, "-p icmp -m icmp") != 0) {
+        if (!rule_proto_is_icmp(rule)) {
             create_srcdst_string(SRCDST_SOURCE, rule->to_ip, rule->to_netmask,
                     rule->temp_src, sizeof(rule->temp_src));
             create_srcdst_string(SRCDST_DESTINATION, rule->from_ip,
@@ -1650,19 +1627,9 @@ int create_rule_forward(struct vrmr_config *conf, struct rule_scratch *rule,
 
         /* swap source ports and dest ports for the rules in the opposite
          * direction */
-        if (strcmp(rule->proto, "-p icmp -m icmp") == 0) {
-            /* really, really ugly hack to make this work for icmp ping-pong */
-            if (strcmp(rule->temp_dst_port, "--icmp-type 8/0") == 0) {
-                (void)strlcpy(temp_dst_port, rule->temp_dst_port,
-                        sizeof(temp_dst_port));
-                temp_dst_port[12] = '0';
-            } else {
-                /* no request/reply pair for the other types; keep the
-                 * original icmp-type match, the state match does the
-                 * scoping */
-                (void)strlcpy(temp_dst_port, rule->temp_dst_port,
-                        sizeof(temp_dst_port));
-            }
+        if (rule_proto_is_icmp(rule)) {
+            create_icmp_reverse_type(
+                    rule, temp_dst_port, sizeof(temp_dst_port));
         } else {
             (void)strlcpy(
                     temp_src_port, rule->temp_src_port, sizeof(temp_src_port));
@@ -1792,19 +1759,9 @@ int create_rule_forward(struct vrmr_config *conf, struct rule_scratch *rule,
 
         /* swap source ports and dest ports for the rules in the opposite
          * direction */
-        if (strcmp(rule->proto, "-p icmp -m icmp") == 0) {
-            /* really, really ugly hack to make this work for icmp ping-pong */
-            if (strcmp(rule->temp_dst_port, "--icmp-type 8/0") == 0) {
-                (void)strlcpy(temp_dst_port, rule->temp_dst_port,
-                        sizeof(temp_dst_port));
-                temp_dst_port[12] = '0';
-            } else {
-                /* no request/reply pair for the other types; keep the
-                 * original icmp-type match, the state match does the
-                 * scoping */
-                (void)strlcpy(temp_dst_port, rule->temp_dst_port,
-                        sizeof(temp_dst_port));
-            }
+        if (rule_proto_is_icmp(rule)) {
+            create_icmp_reverse_type(
+                    rule, temp_dst_port, sizeof(temp_dst_port));
         } else {
             (void)strlcpy(
                     temp_src_port, rule->temp_src_port, sizeof(temp_src_port));
@@ -2640,7 +2597,7 @@ int create_rule_input_broadcast(struct vrmr_config *conf,
 {
     int retval = 0;
     char cmd[VRMR_MAX_PIPE_COMMAND] = "",
-         stripped_proto[16] = ""; /* proto stripped from --syn */
+         stripped_proto[sizeof(rule->proto)] = ""; /* stripped of --syn */
     char input_device[sizeof(rule->from_int) + 3] = "";
     unsigned long nfmark = 0;
 
@@ -2750,7 +2707,7 @@ int create_rule_output_broadcast(struct vrmr_config *conf,
 {
     int retval = 0;
     char cmd[VRMR_MAX_PIPE_COMMAND] = "",
-         stripped_proto[16] = ""; /* proto stripped from --syn */
+         stripped_proto[sizeof(rule->proto)] = ""; /* stripped of --syn */
     char output_device[sizeof(rule->to_int) + 3] = "";
     unsigned long nfmark = 0;
 
