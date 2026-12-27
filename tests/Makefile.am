@@ -382,6 +382,9 @@ EXTRA_DIST = DESIGN.md unit/README tui/README script/README gen/ruleset.sh gen/h
 	cases/shaping/etc/state/rules/rules.conf \
 	cases/shaping-nodev/etc/state/interfaces/lan.conf \
 	cases/shaping-nodev/etc/state/rules/rules.conf \
+	cases/shaping-helper/etc/state/interfaces/lan.conf \
+	cases/shaping-helper/etc/state/services/ftp \
+	cases/shaping-helper/etc/state/rules/rules.conf \
 	cases/baddevice/etc/state/interfaces/lan.conf \
 	cases/baddevice/etc/state/rules/rules.conf \
 	cases/badaddress/etc/state/interfaces/lan.conf \

@@ -912,7 +912,7 @@ int create_rule_input(struct vrmr_config *conf, struct rule_scratch *rule,
                         reverse_input_device, stripped_proto, rule->temp_src,
                         rule->temp_dst, rule->helper,
                         create_state_string(conf, rule->ipv, iptcap),
-                        rule->from_if_ptr->shape_handle, rule->shape_class_out);
+                        rule->from_if_ptr->shape_handle, rule->shape_class_in);
 
                 if (queue_rule(rule, TB_MANGLE, CH_SHAPE_OUT, cmd, 0, 0) < 0)
                     return (-1);

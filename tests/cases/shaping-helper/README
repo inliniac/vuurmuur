@@ -1,0 +1,8 @@
+A helper service with a shaping rule from a shaped interface to the firewall.
+
+The shaping helper CLASSIFY rule in the reverse direction must target the
+shape_class_in minor on the source interface, the same class the non-helper
+reverse rule classifies into and the tc script actually creates. Using
+shape_class_out points at a class that is never created on that device (when
+only the source interface is shaped), so the helper's related traffic falls to
+the default class or is dropped.
