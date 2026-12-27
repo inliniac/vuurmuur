@@ -3,31 +3,23 @@ Instructions for creating Debian packages for Vuurmuur
 
 Dependencies declared in debian/control's Build-Depends:
 
-debhelper
+debhelper (>= 9)
+autoconf
+automake
+gettext
 libtool
-libnfnetlink-dev
 libmnl-dev
 libnetfilter-log-dev
 libnetfilter-conntrack-dev
 libncurses-dev
 
-That list is not enough to build the package, for two separate reasons.
-debian/rules starts by running 'sh autogen.sh', which calls libtoolize, aclocal,
-autoheader, automake and autoconf. And po/ compiles the translations with
-msgfmt, which comes from gettext. Install these as well:
-
-autoconf
-automake
-gettext
-gcc and make (from build-essential, which also brings dpkg-dev and the libc
-headers)
-
-None of the three appears in Build-Depends, and build-essential does not provide
-them, so a clean chroot build stops in the autogen step on the missing autotools
-and, if those are present, later in po/ on a missing msgfmt - until they are
-added there or installed by hand. ('bash autogen.sh' no longer runs gettextize,
-so gettext belongs on this list for msgfmt rather than for regenerating the
-build system.)
+That list covers what the build runs: debian/rules starts with 'sh autogen.sh',
+which calls libtoolize, aclocal, autoheader, automake and autoconf (hence
+libtool, autoconf and automake), and po/ compiles the translations with msgfmt
+from gettext. gcc and make come from build-essential, which also brings
+dpkg-dev and the libc headers. 'bash autogen.sh' no longer runs gettextize, so
+gettext is needed for msgfmt rather than for regenerating the build system.
+debhelper (>= 9) matches debian/compat.
 
 First unpack the source:
 

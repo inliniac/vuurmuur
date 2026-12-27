@@ -3,7 +3,7 @@ Priority: optional
 Maintainer: Victor Julien <victor@vuurmuur.org>
 Section: contrib/net
 Standards-Version: 3.6.2.1
-Build-Depends: debhelper, libtool, libmnl-dev, libnetfilter-log-dev, libnetfilter-conntrack-dev, libncurses-dev
+Build-Depends: debhelper (>= 9), autoconf, automake, gettext, libtool, libmnl-dev, libnetfilter-log-dev, libnetfilter-conntrack-dev, libncurses-dev
 
 Package: vuurmuur
 Architecture: any
