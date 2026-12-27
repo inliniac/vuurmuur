@@ -178,6 +178,13 @@ int ask_textdir(void *backend, const char *name, const char *question,
         break;
     }
 
+    if (ferror(tb->file)) {
+        int saved_errno = errno != 0 ? errno : EIO;
+        vrmr_error(-1, "Error", "reading file '%s' failed: %s",
+                file_location, strerror(saved_errno));
+        retval = -1;
+    }
+
     /* cleanup */
     if ((multi == 1 && retval != 1) || multi == 0) {
         vrmr_debug(HIGH, "close the file.");

@@ -23,11 +23,16 @@
  * the end of the file: the loader reported success and left a partial
  * ruleset for the caller to install. No backend, no root, no firewall. */
 
+#define _GNU_SOURCE 1
 #include "config.h"
 #include "vuurmuur.h"
 
+#include <errno.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#include "textdir/textdir_plugin.h"
 
 #include "../lib/tap.h"
 #include "../lib/vrmr_test.h"
@@ -121,6 +126,75 @@ static int load_with(const int *answers, const char * const *lines,
     return r;
 }
 
+struct error_cookie {
+    int lines_served;
+};
+
+static ssize_t error_cookie_read(void *cookie, char *buf, size_t size)
+{
+    struct error_cookie *state = cookie;
+    static const char rule[] =
+            "RULE=\"accept service http from lan to dmz\"\n";
+
+    if (state->lines_served == 0) {
+        size_t n = strlen(rule);
+
+        if (n > size)
+            n = size;
+        memcpy(buf, rule, n);
+        state->lines_served++;
+        return (ssize_t)n;
+    }
+
+    errno = EIO;
+    return (-1);
+}
+
+static int load_with_textdir_read_error(unsigned int *loaded)
+{
+    struct vrmr_rules rules;
+    struct textdir_backend tb;
+    struct vrmr_plugin_data td_rf;
+    struct error_cookie cookie = {0};
+    cookie_io_functions_t io = {0};
+    int r = 0;
+
+    memset(&rules, 0, sizeof(rules));
+    memset(&tb, 0, sizeof(tb));
+    memset(&td_rf, 0, sizeof(td_rf));
+
+    tb.backend_open = true;
+    if (snprintf(tb.textdirlocation, sizeof(tb.textdirlocation), "%s",
+                "/tmp") >= (int)sizeof(tb.textdirlocation))
+        return (-1);
+
+    io.read = error_cookie_read;
+    tb.file = fopencookie(&cookie, "r", io);
+    if (tb.file == NULL)
+        return (-1);
+
+    td_rf.ask = ask_textdir;
+    td_rf.list = stub_list;
+    td_rf.add = stub_add;
+
+    vrmr_test_ctx.rf = &td_rf;
+    vrmr_test_ctx.rule_backend = &tb;
+
+    r = vrmr_rules_init_list(&vrmr_test_ctx, &vrmr_test_ctx.conf, &rules,
+            &vrmr_test_ctx.reg);
+
+    *loaded = rules.list.len;
+
+    if (tb.file != NULL)
+        (void)fclose(tb.file);
+    (void)vrmr_rules_cleanup_list(&rules);
+
+    vrmr_test_ctx.rf = &stub_rf;
+    vrmr_test_ctx.rule_backend = NULL;
+
+    return r;
+}
+
 int main(void)
 {
     unsigned int loaded = 0;
@@ -161,6 +235,12 @@ int main(void)
     r = load_with((const int[]){1, 1, 0, 0}, with_bad, &loaded);
     (void)tap_int_eq("a malformed rule line is still ignored", r, 0);
     (void)tap_int_eq("only the valid rule is kept", (long)loaded, 1);
+
+    r = load_with_textdir_read_error(&loaded);
+    (void)tap_int_eq("textdir read error after a rule fails the load",
+            r, -1);
+    (void)tap_int_eq("textdir read error keeps no partial rules",
+            (long)loaded, 0);
 
     vrmr_test_teardown();
 
