@@ -402,6 +402,9 @@ int main(int argc, char *argv[])
                 case 0:
                     usleep(100000);
                     break;
+                case 2:
+                    vrmr_debug(NONE, "invalid or truncated nflog record");
+                    break;
             }
         }
 

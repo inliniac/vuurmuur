@@ -42,6 +42,11 @@
 #include <netinet/icmp6.h>
 #endif /* IPV6_ENABLED */
 
+/* nflog_set_mode() asks for up to NFLOG_SNAPLEN payload bytes, so the receive
+ * buffer must leave room for the netlink, nfgenmsg and attribute headers. */
+#define NFLOG_SNAPLEN 0xffff
+#define NFLOG_RECV_BUF_SIZE (NFLOG_SNAPLEN + 4096)
+
 static int fd = -1;
 static struct nflog_handle *h = NULL;
 
@@ -215,43 +220,46 @@ static int createlogrule_callback(struct nflog_g_handle *gh ATTR_UNUSED,
                 protoh = (uint8_t *)payload + l4off;
                 log_record->protocol = iph->protocol;
                 log_record->packet_len = tot_len - l4off;
-                switch (log_record->protocol) {
-                    case IPPROTO_TCP:
-                        if ((size_t)tot_len >=
-                                        l4off + sizeof(struct tcphdr) &&
-                                (size_t)payload_len >=
-                                        l4off + sizeof(struct tcphdr)) {
-                            tcph = (struct tcphdr *)protoh;
-                            log_record->src_port = ntohs(tcph->source);
-                            log_record->dst_port = ntohs(tcph->dest);
-                            log_record->syn = tcph->syn;
-                            log_record->fin = tcph->fin;
-                            log_record->rst = tcph->rst;
-                            log_record->ack = tcph->ack;
-                            log_record->psh = tcph->psh;
-                            log_record->urg = tcph->urg;
-                        }
-                        break;
-                    case IPPROTO_ICMP:
-                        if ((size_t)tot_len >=
-                                        l4off + sizeof(struct icmphdr) &&
-                                (size_t)payload_len >=
-                                        l4off + sizeof(struct icmphdr)) {
-                            icmph = (struct icmphdr *)protoh;
-                            log_record->icmp_type = icmph->type;
-                            log_record->icmp_code = icmph->code;
-                        }
-                        break;
-                    case IPPROTO_UDP:
-                        if ((size_t)tot_len >=
-                                        l4off + sizeof(struct udphdr) &&
-                                (size_t)payload_len >=
-                                        l4off + sizeof(struct udphdr)) {
-                            udph = (struct udphdr *)protoh;
-                            log_record->src_port = ntohs(udph->source);
-                            log_record->dst_port = ntohs(udph->dest);
-                        }
-                        break;
+                /* second and further fragments have no transport header */
+                if ((ntohs(iph->frag_off) & IP_OFFMASK) == 0) {
+                    switch (log_record->protocol) {
+                        case IPPROTO_TCP:
+                            if ((size_t)tot_len >=
+                                            l4off + sizeof(struct tcphdr) &&
+                                    (size_t)payload_len >=
+                                            l4off + sizeof(struct tcphdr)) {
+                                tcph = (struct tcphdr *)protoh;
+                                log_record->src_port = ntohs(tcph->source);
+                                log_record->dst_port = ntohs(tcph->dest);
+                                log_record->syn = tcph->syn;
+                                log_record->fin = tcph->fin;
+                                log_record->rst = tcph->rst;
+                                log_record->ack = tcph->ack;
+                                log_record->psh = tcph->psh;
+                                log_record->urg = tcph->urg;
+                            }
+                            break;
+                        case IPPROTO_ICMP:
+                            if ((size_t)tot_len >=
+                                            l4off + sizeof(struct icmphdr) &&
+                                    (size_t)payload_len >=
+                                            l4off + sizeof(struct icmphdr)) {
+                                icmph = (struct icmphdr *)protoh;
+                                log_record->icmp_type = icmph->type;
+                                log_record->icmp_code = icmph->code;
+                            }
+                            break;
+                        case IPPROTO_UDP:
+                            if ((size_t)tot_len >=
+                                            l4off + sizeof(struct udphdr) &&
+                                    (size_t)payload_len >=
+                                            l4off + sizeof(struct udphdr)) {
+                                udph = (struct udphdr *)protoh;
+                                log_record->src_port = ntohs(udph->source);
+                                log_record->dst_port = ntohs(udph->dest);
+                            }
+                            break;
+                    }
                 }
                 ip.saddr = iph->saddr;
                 snprintf(log_record->src_ip, sizeof(log_record->src_ip),
@@ -377,7 +385,7 @@ int subscribe_nflog(
         return (-1);
     }
 
-    if (nflog_set_mode(qh, NFULNL_COPY_PACKET, 0xffff) < 0) {
+    if (nflog_set_mode(qh, NFULNL_COPY_PACKET, NFLOG_SNAPLEN) < 0) {
         vrmr_error(-1, "Internal Error", "nflog_set_mode error %s",
                 strerror(errno));
         return (-1);
@@ -394,16 +402,21 @@ int subscribe_nflog(
 int readnflog(void)
 {
     int rv;
-    char buf[4096];
+    ssize_t n;
+    char buf[NFLOG_RECV_BUF_SIZE];
 
-    if ((rv = recv(fd, buf, sizeof(buf), MSG_DONTWAIT)) == -1) {
+    n = recv(fd, buf, sizeof(buf), MSG_DONTWAIT | MSG_TRUNC);
+    if (n == -1) {
         if (errno == EAGAIN || errno == EWOULDBLOCK) {
             return 0;
         } else if (errno == ENOBUFS) {
             vrmr_error(-1, "Error",
                     "ENOBUFS on recv, may need to "
                     "increase netlink_socket_buffer_size");
-            return -1;
+            return 0;
+        } else if (errno == EINTR) {
+            vrmr_debug(LOW, "recv interrupted by a signal");
+            return 0;
         } else {
             vrmr_error(
                     -1, "Internal Error", "cannot recv: %s", strerror(errno));
@@ -411,8 +424,15 @@ int readnflog(void)
         }
     }
 
+    if ((size_t)n > sizeof(buf)) {
+        vrmr_error(-1, "Error",
+                "NFLOG record of %ld bytes does not fit in %zu-byte buffer",
+                (long)n, sizeof(buf));
+        return (2); /* truncated record */
+    }
+
     errno = 0;
-    rv = nflog_handle_packet(h, buf, rv);
+    rv = nflog_handle_packet(h, buf, (int)n);
     if (rv != 0) {
         if (errno != 0)
             vrmr_debug(NONE, "nflog_handle_packet() returned %d: %s", rv,

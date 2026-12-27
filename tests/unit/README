@@ -9,8 +9,12 @@ ifstats          counter parsing of an iptables -S listing, from a fixture
 markers          the sandbox's own guards: fixture problems, refused path joins
 logrecord        the nflog prefix decoder and the traffic-log line builder
 nflog-bounds     the NFLOG packet decoder: truncated IPv4 headers, IPv6 UDP
-                 datagrams shorter than 20 bytes, and short hardware headers
-                 stay in bounds
+                 datagrams shorter than 20 bytes and short hardware headers
+                 stay in bounds, and non-first IPv4 fragments are not decoded
+                 as transport headers
+nflog-recv       the NFLOG receive path: the receive buffer covers the 0xffff
+                 snaplen, oversized records are reported, and ENOBUFS/EINTR
+                 are recoverable while real socket errors still fail
 lognames         what get_names() writes as the service name, and what the
                  two ends of the line are called
 conntrack        vrmr_conn_hash_name: the connection grouping hash adds
@@ -51,8 +55,8 @@ The list above is the unit check_PROGRAMs; TESTS also runs the five TUI programs
 (tui/conf-smoke, tui/conf-windows, tui/conf-modals, tui/conf-resize,
 tui/pty-resize), the script CLI program (script/script-cli) and the two gen
 shell drivers (gen/ruleset.sh over the gen/ruleset check_PROGRAM, and
-gen/help-coverage.sh). With 28 unit programs, five TUI programs, one script CLI
-program and two drivers, `# TOTAL: 36` is not program-count evidence in either
+gen/help-coverage.sh). With 29 unit programs, five TUI programs, one script CLI
+program and two drivers, `# TOTAL: 37` is not program-count evidence in either
 direction.
 
 Each is a check_PROGRAM and runs under `make check` with no root, no

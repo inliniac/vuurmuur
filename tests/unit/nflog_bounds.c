@@ -5,7 +5,8 @@
  * a malformed peer) put into an NFLOG record. These cases drive the real
  * createlogrule_callback() with crafted IPv4, IPv6 and hardware headers and
  * pin the lengths it may rely on: it must not read past the payload or
- * hardware-header bounds and must still decode valid packets normally.
+ * hardware-header bounds, must not decode fragment payload as a transport
+ * header, and must still decode valid packets normally.
  *
  * (c) Victor Julien <victor@vuurmuur.org>
  */
@@ -228,6 +229,104 @@ static void fill_ipv6(unsigned char *pkt, size_t len, uint16_t plen,
     ip6h->ip6_hlim = 64;
 }
 #endif
+
+/* non-first IPv4 fragments carry payload, not a transport header */
+static void test_ipv4_fragments(void)
+{
+    unsigned char pkt[20 + sizeof(struct tcphdr)];
+    struct iphdr *iph;
+    struct nflog_data nd;
+
+    /* second fragment (offset 185 * 8): payload starts with bytes that look
+     * like ports 80 -> 443 and TCP flags SYN+ACK */
+    fill_ipv4(pkt, sizeof(pkt), 5, sizeof(pkt), IPPROTO_TCP);
+    iph = (struct iphdr *)pkt;
+    iph->frag_off = htons(185);
+    pkt[20] = 0x00;
+    pkt[21] = 0x50;
+    pkt[22] = 0x01;
+    pkt[23] = 0xbb;
+    pkt[33] = 0x12;
+
+    nd_init(&nd);
+    nd.payload = (char *)pkt;
+    nd.payload_len = (int)sizeof(pkt);
+    run_callback(&nd);
+
+    tap_int_eq("IPv4 non-first TCP fragment: protocol", captured.protocol,
+            IPPROTO_TCP);
+    tap_int_eq("IPv4 non-first TCP fragment: source port stays zero",
+            captured.src_port, 0);
+    tap_int_eq("IPv4 non-first TCP fragment: dest port stays zero",
+            captured.dst_port, 0);
+    tap_ok(captured.syn == 0 && captured.ack == 0 && captured.psh == 0 &&
+                    captured.rst == 0 && captured.urg == 0 &&
+                    captured.fin == 0,
+            "IPv4 non-first TCP fragment: TCP flags stay clear");
+    tap_int_eq("IPv4 non-first TCP fragment: packet length",
+            captured.packet_len, 20);
+    tap_int_eq("IPv4 non-first TCP fragment: ttl", captured.ttl, 64);
+    tap_str_eq("IPv4 non-first TCP fragment: source address",
+            captured.src_ip, "192.0.2.1");
+    tap_str_eq("IPv4 non-first TCP fragment: dest address", captured.dst_ip,
+            "198.51.100.2");
+
+    /* non-first UDP fragment: payload looks like ports 53 -> 5353 */
+    fill_ipv4(pkt, sizeof(pkt), 5, 20 + sizeof(struct udphdr), IPPROTO_UDP);
+    iph = (struct iphdr *)pkt;
+    iph->frag_off = htons(2);
+    pkt[20] = 0x00;
+    pkt[21] = 0x35;
+    pkt[22] = 0x14;
+    pkt[23] = 0xe9;
+
+    nd_init(&nd);
+    nd.payload = (char *)pkt;
+    nd.payload_len = 20 + (int)sizeof(struct udphdr);
+    run_callback(&nd);
+
+    tap_int_eq("IPv4 non-first UDP fragment: protocol", captured.protocol,
+            IPPROTO_UDP);
+    tap_int_eq("IPv4 non-first UDP fragment: source port stays zero",
+            captured.src_port, 0);
+    tap_int_eq("IPv4 non-first UDP fragment: dest port stays zero",
+            captured.dst_port, 0);
+
+    /* non-first ICMP fragment: payload looks like echo request */
+    fill_ipv4(pkt, 20 + sizeof(struct icmphdr), 5,
+            20 + sizeof(struct icmphdr), IPPROTO_ICMP);
+    iph = (struct iphdr *)pkt;
+    iph->frag_off = htons(1);
+    pkt[20] = 8;
+    pkt[21] = 0;
+
+    nd_init(&nd);
+    nd.payload = (char *)pkt;
+    nd.payload_len = 20 + (int)sizeof(struct icmphdr);
+    run_callback(&nd);
+
+    tap_int_eq("IPv4 non-first ICMP fragment: protocol", captured.protocol,
+            IPPROTO_ICMP);
+    tap_int_eq("IPv4 non-first ICMP fragment: type stays zero",
+            captured.icmp_type, 0);
+    tap_int_eq("IPv4 non-first ICMP fragment: code stays zero",
+            captured.icmp_code, 0);
+
+    /* first fragment (MF set, offset zero) still carries the L4 header */
+    fill_ipv4(pkt, sizeof(pkt), 5, sizeof(pkt), IPPROTO_TCP);
+    iph = (struct iphdr *)pkt;
+    iph->frag_off = htons(IP_MF);
+    fill_tcp(pkt + 20, 1234, 5678, 1);
+
+    nd_init(&nd);
+    nd.payload = (char *)pkt;
+    nd.payload_len = (int)sizeof(pkt);
+    run_callback(&nd);
+
+    tap_int_eq("IPv4 first TCP fragment: source port", captured.src_port, 1234);
+    tap_int_eq("IPv4 first TCP fragment: dest port", captured.dst_port, 5678);
+    tap_int_eq("IPv4 first TCP fragment: SYN flag", captured.syn, 1);
+}
 
 /* an IPv4 TCP packet with tot_len=20 has no room for a TCP header */
 static void test_ipv4_no_l4_header(void)
@@ -599,6 +698,7 @@ int main(void)
     test_ipv4_tot_len_bound();
     test_ipv4_udp_icmp_payload_bound();
     test_ipv4_header_bounds();
+    test_ipv4_fragments();
     test_ipv4_valid_packets();
 #ifdef IPV6_ENABLED
     test_ipv6_udp_bounds();
