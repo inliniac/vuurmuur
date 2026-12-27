@@ -6,6 +6,7 @@ libvuurmuur_la_SOURCES = \
 backendapi.c \
 blocklist.c \
 config.c \
+conn_rate.c conn_rate.h \
 conntrack.c conntrack.h \
 filter.c \
 hash.c \
@@ -28,6 +29,6 @@ util.c \
 zones.c
 
 AM_CFLAGS = -DLIBDIR=$(libdir) -DSYSCONFDIR=$(sysconfdir)
-noinst_HEADERS = conntrack.h icmp.h vrmr_exec_priv.h
+noinst_HEADERS = conn_rate.h conntrack.h icmp.h vrmr_exec_priv.h
 SUBDIRS=textdir
 

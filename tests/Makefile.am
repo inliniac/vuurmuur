@@ -91,6 +91,11 @@ unit_conntrack_LDADD = $(top_builddir)/vuurmuur_log/libvuurmuur_log_conv.la \
 
 check_PROGRAMS += unit/conntrack
 
+unit_conn_rates_SOURCES = unit/conn_rates.c lib/tap.c lib/tap.h
+unit_conn_rates_LDADD = $(LIBVUURMUUR_LDADD)
+
+check_PROGRAMS += unit/conn-rates
+
 unit_mark2str_SOURCES = unit/mark2str.c lib/tap.c lib/tap.h
 unit_mark2str_LDADD = $(LIBVUURMUUR_LDADD)
 
@@ -314,10 +319,10 @@ TESTS = unit/rules-parse unit/rules-options unit/firewall-name unit/lineread \
 	unit/max-permission unit/port-range unit/devicename unit/ipaddr \
 	unit/range-strcpy unit/textdir-group-list unit/blocklist-read \
 	unit/textdir-tell unit/proc unit/nflog-bounds unit/nflog-recv unit/logrecord \
-	unit/lognames unit/linkedlist unit/conntrack unit/ui-rect unit/mark2str \
-	unit/logfile-perms unit/textdir-ask unit/stats unit/rules-read-stopped \
-	unit/zones-membership unit/pidfile unit/shm-lock unit/reload unit/startup \
-	unit/rules-runtime \
+	unit/lognames unit/linkedlist unit/conntrack unit/conn-rates unit/ui-rect \
+	unit/mark2str unit/logfile-perms unit/textdir-ask unit/stats \
+	unit/rules-read-stopped unit/zones-membership unit/pidfile unit/shm-lock \
+	unit/reload unit/startup unit/rules-runtime \
 	tui/conf-smoke tui/conf-windows tui/conf-modals tui/conf-resize \
 	tui/pty-resize script/script-cli gen/ruleset.sh gen/help-coverage.sh
 

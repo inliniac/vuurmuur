@@ -1031,6 +1031,8 @@ enum
     VRMR_CONN_FW,
 };
 
+struct vrmr_conn_rate_table;
+
 struct vrmr_conntrack_entry {
     int protocol;
     int ipv6;
@@ -1080,6 +1082,10 @@ struct vrmr_conntrack_entry {
     uint64_t to_src_bytes;
     uint64_t to_dst_packets;
     uint64_t to_dst_bytes;
+    uint64_t to_src_bytes_sec;
+    uint64_t to_dst_bytes_sec;
+    uint64_t to_src_packets_sec;
+    uint64_t to_dst_packets_sec;
 
     char helper[30];
 };
@@ -1124,6 +1130,10 @@ struct vrmr_conntrack_request {
     char draw_acc_data;
     char draw_details;
     char ipv6;
+
+    /* optional connection rate sampling */
+    struct vrmr_conn_rate_table *rate_table;
+    char sample_rates;
 };
 
 /*

@@ -21,6 +21,9 @@
 #include "config.h"
 #include "conntrack.h"
 #include "vuurmuur.h"
+#include "conn_rate.h"
+
+#include <time.h>
 
 char *conn_status[] = {
         "UNDEFINED",
@@ -475,7 +478,8 @@ static int conn_data_to_entry(const struct vrmr_conntrack_api_entry *cae,
     ce->to_src_bytes = cae->toclient_bytes;
     ce->to_dst_packets = cae->toserver_packets;
     ce->to_dst_bytes = cae->toserver_bytes;
-    ce->use_acc = (ce->to_src_packets || ce->to_dst_packets);
+    ce->use_acc = (ce->to_src_packets || ce->to_dst_packets ||
+            ce->to_src_bytes || ce->to_dst_bytes);
 
     strlcpy(ce->helper, cae->helper, sizeof(ce->helper));
     return (0);
@@ -746,7 +750,25 @@ struct dump_cb_ctx {
     struct vrmr_conntrack_stats *connstat_ptr;
     struct vrmr_list *conn_dlist;
     struct vrmr_hash_table *conn_hash;
+    uint64_t now_ns;
 };
+
+static uint64_t conn_rate_monotonic_ns(void)
+{
+    struct timespec ts;
+
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+        return 0;
+    return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
+}
+
+static void conn_rate_make_key(const struct vrmr_conntrack_api_entry *cae,
+        char *buf, size_t size)
+{
+    (void)snprintf(buf, size, "%u|%u|%s|%s|%s|%u|%u|%u|%u", cae->family,
+            cae->protocol, cae->src_ip, cae->dst_ip, cae->orig_dst_ip,
+            cae->sp, cae->dp, cae->alt_sp, cae->alt_dp);
+}
 
 static const char *conn_fixture_path(void)
 {
@@ -772,6 +794,22 @@ static int conn_process_api_entry(struct dump_cb_ctx *ctx,
         return -1;
     }
 
+    if (ctx->req->rate_table != NULL) {
+        char rate_key[384] = "";
+
+        conn_rate_make_key(cae, rate_key, sizeof(rate_key));
+        if (vrmr_conn_rate_update(ctx->req->rate_table, rate_key,
+                    cae->toclient_packets, cae->toclient_bytes,
+                    cae->toserver_packets, cae->toserver_bytes, ctx->now_ns,
+                    ctx->req->sample_rates != FALSE,
+                    &ce->to_src_bytes_sec, &ce->to_dst_bytes_sec,
+                    &ce->to_src_packets_sec, &ce->to_dst_packets_sec) != 0) {
+            vrmr_error(-1, "Error", "updating connection rates failed");
+            free_conntrack_entry(ce);
+            return -1;
+        }
+    }
+
     /*  we ignore the local loopback connections
         and connections that are filtered */
     if ((strncmp(ce->fromname, "127.", 4) == 0 ||
@@ -794,6 +832,10 @@ static int conn_process_api_entry(struct dump_cb_ctx *ctx,
         found->to_src_bytes += ce->to_src_bytes;
         found->to_dst_packets += ce->to_dst_packets;
         found->to_dst_bytes += ce->to_dst_bytes;
+        found->to_src_bytes_sec += ce->to_src_bytes_sec;
+        found->to_dst_bytes_sec += ce->to_dst_bytes_sec;
+        found->to_src_packets_sec += ce->to_src_packets_sec;
+        found->to_dst_packets_sec += ce->to_dst_packets_sec;
         found->cnt++;
 
         free_conntrack_entry(ce);
@@ -959,6 +1001,7 @@ static int vrmr_conn_get_connections_api(struct vrmr_config *cnf,
             .req = req,
             .connstat_ptr = connstat_ptr,
             .conn_hash = conn_hash,
+            .now_ns = conn_rate_monotonic_ns(),
     };
 
     const char *fixture = conn_fixture_path();
@@ -1017,13 +1060,14 @@ int vrmr_conn_get_connections(struct vrmr_config *cnf,
         return (-1);
     }
 
+    bool sample_rates = req->rate_table != NULL && req->sample_rates != FALSE;
+    if (sample_rates)
+        vrmr_conn_rate_begin(req->rate_table);
+
     retval = vrmr_conn_get_connections_api(cnf, serv_hash, zone_hash,
             conn_dlist, &conn_hash, zone_list, req, connstat_ptr);
-    if (retval == 0) {
-        vrmr_hash_cleanup(&conn_hash);
-        return (retval);
-    }
-
+    if (retval == 0 && sample_rates)
+        vrmr_conn_rate_prune(req->rate_table);
     vrmr_hash_cleanup(&conn_hash);
     return (retval);
 }
