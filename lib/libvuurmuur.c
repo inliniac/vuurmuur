@@ -153,14 +153,25 @@ void *vrmr_interface_malloc()
 int vrmr_shm_lock(int lock, int sem_id)
 {
     int z;
-    static struct sembuf sops = {0, -1, 0};
+    static struct sembuf sops = {0, -1, SEM_UNDO};
 
     sops.sem_num = 0;
     sops.sem_op = (short int)(lock ? -1 : 1);
+    /* both lock and unlock carry SEM_UNDO so a normal pair cancels its undo
+       entry; if the holder dies the kernel restores the count. */
+    sops.sem_flg = SEM_UNDO;
 
-    do {
+    if (lock) {
+        /* do not retry EINTR: a blocking waiter has to observe SIGTERM/SIGINT
+           so a signalled daemon can shut down instead of spinning in semop */
         z = semop(sem_id, &sops, 1);
-    } while (z == -1 && errno == EINTR);
+    } else {
+        /* releasing can never block on the count; keep retrying so an
+           interrupted unlock still releases the semaphore */
+        do {
+            z = semop(sem_id, &sops, 1);
+        } while (z == -1 && errno == EINTR);
+    }
 
     if (z == -1) {
         return (0);

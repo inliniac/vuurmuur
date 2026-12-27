@@ -21,6 +21,9 @@
 #include "config.h"
 #include "vuurmuur.h"
 
+#include <ctype.h>
+#include <limits.h>
+
 #include "vrmr_exec_priv.h"
 
 /* The harness swaps these out; every call below falls through to the real
@@ -357,36 +360,69 @@ int vrmr_check_pidfile(char *pidfile_location, pid_t *thepid)
 {
     FILE *fp;
     pid_t pid;
-    char pid_char[32], pid_small[17];
+    char pid_char[32];
+    char *p = NULL, *end = NULL;
+    long value = 0;
 
-    if (!pidfile_location)
+    if (!pidfile_location || !thepid)
         return (-1);
 
     fp = fopen(pidfile_location, "r");
-    if (fp) {
-        if (fgets(pid_char, (int)sizeof(pid_char), fp) != NULL) {
-            sscanf(pid_char, "%16s", pid_small);
-            pid = atol(pid_small);
-            /* We found a PID in a pidfile. Let's check if it's non stale */
-            if (kill(pid, 0) != 0) {
-                if (errno == ESRCH) /* process didn't exist */
-                {
-                    fclose(fp);
+    if (fp == NULL)
+        return (0);
 
-                    if (unlink(pidfile_location) != 0) {
-                        fprintf(stderr, "Cannot unlink stale PID file %s: %s\n",
-                                pidfile_location, strerror(errno));
-                        return (-1);
-                    }
-
-                    return 0;
-                }
-            }
-            *thepid = pid;
-            fclose(fp);
-            return (-1);
-        }
+    if (fgets(pid_char, (int)sizeof(pid_char), fp) == NULL) {
         fclose(fp);
+        goto invalid;
+    }
+    fclose(fp);
+
+    /* accept plain decimal digits with surrounding whitespace only: a pid of
+       0 or -1 would make the -K callers signal the whole process group or
+       every signalable process. */
+    p = pid_char;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')
+        p++;
+
+    if (!isdigit((unsigned char)*p))
+        goto invalid;
+
+    errno = 0;
+    value = strtol(p, &end, 10);
+    if (errno == ERANGE || end == p || value <= 1 || value > INT_MAX)
+        goto invalid;
+
+    while (*end == ' ' || *end == '\t' || *end == '\r' || *end == '\n')
+        end++;
+    if (*end != '\0')
+        goto invalid;
+
+    pid = (pid_t)value;
+
+    /* We found a valid PID in a pidfile. Let's check if it's non stale */
+    if (kill(pid, 0) != 0) {
+        if (errno == ESRCH) /* process didn't exist */
+        {
+            if (unlink(pidfile_location) != 0) {
+                fprintf(stderr, "Cannot unlink stale PID file %s: %s\n",
+                        pidfile_location, strerror(errno));
+                return (-1);
+            }
+            return 0;
+        }
+        /* EPERM (and other probe errors) mean we cannot say the process is
+           gone: treat the validated pid as alive. */
+    }
+
+    *thepid = pid;
+    return (-1);
+
+invalid:
+    vrmr_warning("Warning",
+            "invalid pid in pidfile '%s', removing it.", pidfile_location);
+    if (unlink(pidfile_location) != 0) {
+        fprintf(stderr, "Cannot unlink invalid PID file %s: %s\n",
+                pidfile_location, strerror(errno));
     }
     return (0);
 }

@@ -284,7 +284,8 @@ int vrmr_get_group_info(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
                 answer_ptr->network_name, answer_ptr->zone_name);
 
         zone_ptr = vrmr_search_zonedata(zones, total_zone);
-        if (zone_ptr == NULL) {
+        if (zone_ptr == NULL || (zone_ptr->status == VRMR_ST_REMOVED &&
+                                        zone_ptr->active == FALSE)) {
             vrmr_debug(NONE,
                     "the member '%s' of group '%s' was not found in memory.",
                     total_zone, groupname);

@@ -5075,6 +5075,10 @@ int create_interface_rules(struct vrmr_config *conf,
             return (-1);
         }
 
+        if (iface_ptr->status == VRMR_ST_REMOVED &&
+                iface_ptr->active == FALSE)
+            continue;
+
         /* now loop through the ruleslist */
         for (if_d_node = iface_ptr->ProtectList.top; if_d_node;
                 if_d_node = if_d_node->next) {
@@ -5698,6 +5702,10 @@ int create_network_protect_rules(struct vrmr_config *conf,
             vrmr_error(-1, "Internal Error", "NULL pointer");
             return (-1);
         }
+
+        if (zone_ptr->status == VRMR_ST_REMOVED &&
+                zone_ptr->active == FALSE)
+            continue;
 
         if (zone_ptr->type == VRMR_TYPE_NETWORK) {
             /* now loop through the ruleslist */

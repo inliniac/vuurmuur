@@ -143,6 +143,10 @@ int analyze_interface_rules(struct vrmr_config *conf, struct vrmr_rules *rules,
             return (-1);
         }
 
+        if (iface_ptr->status == VRMR_ST_REMOVED &&
+                iface_ptr->active == FALSE)
+            continue;
+
         for (if_d_node = iface_ptr->ProtectList.top; if_d_node;
                 if_d_node = if_d_node->next) {
             if (!(rule_ptr = if_d_node->data)) {
@@ -180,6 +184,10 @@ int analyze_network_protect_rules(struct vrmr_config *conf,
             vrmr_error(-1, "Internal Error", "NULL pointer");
             return (-1);
         }
+
+        if (zone_ptr->status == VRMR_ST_REMOVED &&
+                zone_ptr->active == FALSE)
+            continue;
 
         if (zone_ptr->type == VRMR_TYPE_NETWORK) {
             for (net_d_node = zone_ptr->ProtectList.top; net_d_node;

@@ -211,6 +211,37 @@ unit_blocklist_read_LDADD = $(LIBVUURMUUR_LDADD)
 
 check_PROGRAMS += unit/blocklist-read
 
+# the pidfile check: malformed contents must never look like a live process
+unit_pidfile_SOURCES = unit/pidfile.c lib/tap.c lib/tap.h lib/vrmr_test.c \
+	lib/vrmr_test.h
+unit_pidfile_LDADD = $(LIBVUURMUUR_LDADD)
+
+check_PROGRAMS += unit/pidfile
+
+# the IPC semaphore: SEM_UNDO survives a killed holder, EINTR does not spin
+unit_shm_lock_SOURCES = unit/shm_lock.c lib/tap.c lib/tap.h
+unit_shm_lock_LDADD = $(LIBVUURMUUR_LDADD)
+
+check_PROGRAMS += unit/shm-lock
+
+# tier 1 reload semantics over the sandbox corpus: deleted objects, validation
+# deactivation, protect rule changes, failed backend reload and empty rules
+unit_reload_SOURCES = unit/reload.c lib/tap.c lib/tap.h lib/vrmr_test.c \
+	lib/vrmr_test.h lib/sandbox.c lib/sandbox.h
+unit_reload_LDADD = $(top_builddir)/vuurmuur/libvuurmuur_engine.la \
+	$(LIBVUURMUUR_LDADD) $(top_builddir)/lib/libvuurmuur.la
+
+check_PROGRAMS += unit/reload
+
+# startup handling: -c applies before the first load; a failed blocklist load
+# is fatal and leaves no partial list
+unit_startup_SOURCES = unit/startup.c lib/tap.c lib/tap.h lib/vrmr_test.c \
+	lib/vrmr_test.h lib/sandbox.c lib/sandbox.h
+unit_startup_LDADD = $(top_builddir)/vuurmuur/libvuurmuur_engine.la \
+	$(LIBVUURMUUR_LDADD) $(top_builddir)/lib/libvuurmuur.la
+
+check_PROGRAMS += unit/startup
+
 # a rules read that fails part way is not a short ruleset
 unit_rules_read_stopped_SOURCES = unit/rules_read_stopped.c lib/tap.c \
 	lib/tap.h lib/vrmr_test.c lib/vrmr_test.h
@@ -266,7 +297,7 @@ TESTS = unit/rules-parse unit/rules-options unit/firewall-name unit/lineread \
 	unit/textdir-tell unit/proc unit/nflog-bounds unit/nflog-recv unit/logrecord \
 	unit/lognames unit/linkedlist unit/conntrack unit/ui-rect unit/mark2str \
 	unit/logfile-perms unit/textdir-ask unit/stats unit/rules-read-stopped \
-	unit/zones-membership \
+	unit/zones-membership unit/pidfile unit/shm-lock unit/reload unit/startup \
 	tui/conf-smoke tui/conf-windows tui/conf-modals tui/conf-resize \
 	tui/pty-resize script/script-cli gen/ruleset.sh gen/help-coverage.sh
 

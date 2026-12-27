@@ -1261,7 +1261,10 @@ int vrmr_zones_network_add_iface(struct vrmr_interfaces *interfaces,
     }
 
     /* search the interface in the interface list */
-    if (!(iface_ptr = vrmr_search_interface(interfaces, interfacename))) {
+    iface_ptr = vrmr_search_interface(interfaces, interfacename);
+    if (iface_ptr == NULL ||
+            (iface_ptr->status == VRMR_ST_REMOVED &&
+                    iface_ptr->active == FALSE)) {
         vrmr_warning("Warning",
                 "the interface '%s' of network '%s' was not found in memory.",
                 interfacename, network_ptr->name);

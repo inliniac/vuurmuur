@@ -352,6 +352,8 @@ int process_queued_rules(struct vrmr_config *conf,
 
 /* misc.c */
 void send_hup_to_vuurmuurlog(void);
+int startup_load_blocklist(struct vrmr_ctx *vctx);
+void cmdline_override_configfile(struct vrmr_config *conf);
 void cmdline_override_config(struct vrmr_config *conf);
 int sysctl_exec(struct vrmr_config *cnf, char *key, char *value, int bash_out);
 

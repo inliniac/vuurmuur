@@ -155,9 +155,12 @@ int main(int argc, char *argv[])
             case 'K':
                 vrmr_debug(NONE, "%s asked to stop", SVCNAME);
                 if (vrmr_check_pidfile(PIDFILE, &pid) == -1) {
-                    printf("%s is running. Killing process %u because of -k\n",
-                            SVCNAME, pid);
-                    kill(pid, 15);
+                    if (pid > 1) {
+                        printf("%s is running. Killing process %ld because of "
+                               "-k\n",
+                                SVCNAME, (long)pid);
+                        kill(pid, 15);
+                    }
                     exit(EXIT_SUCCESS);
                 }
                 break;
@@ -282,6 +285,10 @@ int main(int argc, char *argv[])
         fprintf(stdout, "Error: you are not root! Exitting.\n");
         exit(EXIT_FAILURE);
     }
+
+    /* apply -c before the first config load, otherwise the initial settings
+       come from the compiled-in default and only change on the first reload */
+    cmdline_override_configfile(&vctx.conf);
 
     /* init the config */
     vrmr_debug(MEDIUM, "initializing config... calling vrmr_init_config()");
@@ -412,12 +419,10 @@ int main(int argc, char *argv[])
     if (result == -1)
         exit(EXIT_FAILURE);
 
-    /* load the blockfile if any */
-    /* call it with load_ips == TRUE */
-    if (vrmr_blocklist_init_list(&vctx, &vctx.conf, &vctx.zones,
-                &vctx.blocklist, /*load_ips*/ TRUE, /*no_refcnt*/ FALSE) < 0) {
-        vrmr_error(-1, "Error", "blocklist_read_file failed.");
-    }
+    /* load the blockfile if any; a failed/partial load is fatal like a failed
+       rules load, so the daemon never starts with silently unblocked hosts */
+    if (startup_load_blocklist(&vctx) < 0)
+        exit(EXIT_FAILURE);
 
     /* load the rulesfile into memory */
     vrmr_info("Info", "Loading rulesfile...");

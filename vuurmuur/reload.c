@@ -25,6 +25,22 @@ int reload_blocklist(struct vrmr_ctx *, struct vrmr_config *,
 int reload_rules(struct vrmr_ctx *, struct vrmr_regex *);
 int check_for_changed_networks(struct vrmr_zones *);
 
+/* Every field a protect rule is parsed/analyzed/created from is relevant to
+ * reload: dhcp-client and dhcp-server share empty danger/source and differ
+ * only in service/action. */
+static int protect_rule_differs(const struct vrmr_rule *org,
+        const struct vrmr_rule *new_rule)
+{
+    if (org->action != new_rule->action || org->type != new_rule->type)
+        return TRUE;
+    if (strcmp(org->service, new_rule->service) != 0 ||
+            strcmp(org->who, new_rule->who) != 0 ||
+            strcmp(org->danger, new_rule->danger) != 0 ||
+            strcmp(org->source, new_rule->source) != 0)
+        return TRUE;
+    return FALSE;
+}
+
 /*  apply changes
 
     This function checks all data in memory for changes and applies the changes
@@ -39,6 +55,7 @@ static int apply_changes_ruleset(struct vrmr_ctx *vctx, struct vrmr_regex *reg)
 {
     int retval = 0, // start at no changes
             result = 0;
+    struct vrmr_config old_conf = vctx->conf;
 
     vrmr_info("Info", "Reloading config...");
 
@@ -46,6 +63,10 @@ static int apply_changes_ruleset(struct vrmr_ctx *vctx, struct vrmr_regex *reg)
     result = vrmr_backends_unload(&vctx->conf, vctx);
     if (result < 0) {
         vrmr_error(-1, "Error", "unloading backends failed.");
+        /* unload cleared every handle and the plugin list; reopen the current
+           config so the daemon is not left without backends */
+        if (vrmr_backends_load(&vctx->conf, vctx) < 0)
+            vrmr_error(-1, "Error", "re-opening backends failed.");
         return (-1);
     }
     vrmr_shm_update_progress(sem_id, &shm_table->reload_progress, 5);
@@ -68,7 +89,16 @@ static int apply_changes_ruleset(struct vrmr_ctx *vctx, struct vrmr_regex *reg)
     /* reopen the backends */
     result = vrmr_backends_load(&vctx->conf, vctx);
     if (result < 0) {
-        vrmr_error(-1, "Error", "re-opening backends failed.");
+        vrmr_error(-1, "Error",
+                "re-opening backends failed, restoring the previous "
+                "configuration.");
+
+        /* keep reload atomic: the old backends were closed before the new
+           config could be validated, so restore the previous config and
+           reopen its backends instead of leaving vctx without any. */
+        vctx->conf = old_conf;
+        if (vrmr_backends_load(&vctx->conf, vctx) < 0)
+            vrmr_error(-1, "Error", "restoring backends failed.");
         return (-1);
     }
     vrmr_shm_update_progress(sem_id, &shm_table->reload_progress, 15);
@@ -143,7 +173,8 @@ static int apply_changes_ruleset(struct vrmr_ctx *vctx, struct vrmr_regex *reg)
     } else if (result == 1) {
     } else {
         vrmr_error(-1, "Error", "reloading rules failed.");
-        retval = -1;
+        /* keep the current ruleset instead of applying a partial/empty one */
+        return (-1);
     }
     vrmr_shm_update_progress(sem_id, &shm_table->reload_progress, 40);
 
@@ -256,6 +287,8 @@ int reload_services(struct vrmr_ctx *vctx, struct vrmr_services *services,
         /* if status is UNTOUCHED, mark REMOVED */
         if (ser_ptr->status == VRMR_ST_UNTOUCHED) {
             ser_ptr->status = VRMR_ST_REMOVED;
+            /* a deleted object must stop generating rules/blocklist entries */
+            ser_ptr->active = FALSE;
             vrmr_info("Info", "Service '%s' is removed.", ser_ptr->name);
         }
     }
@@ -302,15 +335,26 @@ int reload_vrmr_services_check(
     } else {
         vrmr_debug(LOW, "service: %12s.", ser_ptr->name);
 
-        /* check the interface */
+        /* check the service */
         check_result = vrmr_services_check(new_ser_ptr);
+
+        /* validation failure is authoritative even when the object's own
+           fields did not change (e.g. only a parent changed): force the new
+           state inactive before comparing active transitions */
+        if (check_result != 1) {
+            if (ser_ptr->active == TRUE && new_ser_ptr->active == TRUE) {
+                vrmr_info("Info",
+                        "Service '%s' has been deactivated because of errors "
+                        "while checking it.",
+                        ser_ptr->name);
+            }
+            new_ser_ptr->active = FALSE;
+        }
 
         /* we asume that the service did not change, if so we change it below */
         status = VRMR_ST_KEEP;
 
-        /* active  If check_result is not 1 we are going to set the active to
-           false, so we dont care about this check. */
-        if (check_result != 1 || ser_ptr->active == new_ser_ptr->active) {
+        if (ser_ptr->active == new_ser_ptr->active) {
             /* compare the protocol helpers */
             if (strcmp(ser_ptr->helper, new_ser_ptr->helper) == 0) {
                 if (ser_ptr->PortrangeList.len ==
@@ -392,17 +436,6 @@ int reload_vrmr_services_check(
                 vrmr_info("Info", "Service '%s' has been deactivated.",
                         ser_ptr->name);
             }
-        }
-
-        /* now check the result of vrmr_interfaces_check() */
-        if ((status == VRMR_ST_CHANGED || status == VRMR_ST_ACTIVATED ||
-                    status == VRMR_ST_DEACTIVATED) &&
-                check_result != 1) {
-            vrmr_info("Info",
-                    "Service '%s' has been deactivated because of errors while "
-                    "checking it.",
-                    ser_ptr->name);
-            new_ser_ptr->active = FALSE;
         }
     }
 
@@ -548,6 +581,7 @@ int reload_zonedata(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
                 vrmr_info("Info", "Group '%s' was removed.", zone_ptr->name);
 
             zone_ptr->status = VRMR_ST_REMOVED;
+            zone_ptr->active = FALSE;
             retval = 1;
         }
     }
@@ -636,13 +670,24 @@ int reload_zonedata_check(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
                 /* check */
                 check_result = vrmr_zones_check_network(vrmr_new_zone_ptr);
 
+                /* a failed validation forces the object inactive, even when
+                   its own fields (and thus the KEEP comparison) did not
+                   change: only the parent changed */
+                if (check_result != 1) {
+                    if (zone_ptr->active == TRUE &&
+                            vrmr_new_zone_ptr->active == TRUE) {
+                        vrmr_info("Info",
+                                "Network '%s' has been deactivated because "
+                                "of errors while checking it.",
+                                zone_ptr->name);
+                    }
+                    vrmr_new_zone_ptr->active = FALSE;
+                }
+
                 /* we start at keep */
                 status = VRMR_ST_KEEP;
 
-                /* active If check_result is not 1 we are going to set the
-                   active to false, so we dont care about this check. */
-                if (check_result != 1 ||
-                        zone_ptr->active == vrmr_new_zone_ptr->active) {
+                if (zone_ptr->active == vrmr_new_zone_ptr->active) {
                     /* network */
                     if (strcmp(zone_ptr->ipv4.network,
                                 vrmr_new_zone_ptr->ipv4.network) == 0) {
@@ -775,14 +820,11 @@ int reload_zonedata_check(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
                                         return (-1);
                                     }
 
-                                    if (strcmp(org_rule_ptr->danger,
-                                                new_rule_ptr->danger) != 0 ||
-                                            strcmp(org_rule_ptr->source,
-                                                    new_rule_ptr->source) !=
-                                                    0) {
+                                    if (protect_rule_differs(
+                                                org_rule_ptr, new_rule_ptr)) {
                                         vrmr_info("Info",
                                                 "Network '%s': protectrules "
-                                                "not in the same order.",
+                                                "have been changed.",
                                                 zone_ptr->name);
                                         status = VRMR_ST_CHANGED;
                                     }
@@ -832,17 +874,6 @@ int reload_zonedata_check(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
                         status = VRMR_ST_DEACTIVATED;
                     }
                 }
-
-                /* now check the result of vrmr_interfaces_check() */
-                if ((status == VRMR_ST_CHANGED || status == VRMR_ST_ACTIVATED ||
-                            status == VRMR_ST_DEACTIVATED) &&
-                        check_result != 1) {
-                    vrmr_info("Info",
-                            "Network '%s' has been deactivated because of "
-                            "errors while checking it.",
-                            zone_ptr->name);
-                    vrmr_new_zone_ptr->active = FALSE;
-                }
             }
             break;
 
@@ -859,10 +890,20 @@ int reload_zonedata_check(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
                 /* check */
                 check_result = vrmr_zones_check_host(vrmr_new_zone_ptr);
 
-                /* active If check_result is not 1 we are going to set the
-                   active to false, so we dont care about this check. */
-                if (check_result != 1 ||
-                        zone_ptr->active == vrmr_new_zone_ptr->active) {
+                if (check_result != 1) {
+                    if (zone_ptr->active == TRUE &&
+                            vrmr_new_zone_ptr->active == TRUE) {
+                        vrmr_info("Info",
+                                "Host '%s' has been deactivated because of "
+                                "errors while checking it.",
+                                zone_ptr->name);
+                    }
+                    vrmr_new_zone_ptr->active = FALSE;
+                }
+
+                status = VRMR_ST_KEEP;
+
+                if (zone_ptr->active == vrmr_new_zone_ptr->active) {
                     /* ipaddress */
                     if (strcmp(zone_ptr->ipv4.ipaddress,
                                 vrmr_new_zone_ptr->ipv4.ipaddress) == 0) {
@@ -926,17 +967,6 @@ int reload_zonedata_check(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
                         status = VRMR_ST_DEACTIVATED;
                     }
                 }
-
-                /* now check the result of vrmr_zones_check_host() */
-                if ((status == VRMR_ST_CHANGED || status == VRMR_ST_ACTIVATED ||
-                            status == VRMR_ST_DEACTIVATED) &&
-                        check_result != 1) {
-                    vrmr_info("Info",
-                            "Host '%s' has been deactivated because of errors "
-                            "while checking it.",
-                            zone_ptr->name);
-                    vrmr_new_zone_ptr->active = FALSE;
-                }
             }
             break;
 
@@ -956,9 +986,18 @@ int reload_zonedata_check(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
                 /* check */
                 check_result = vrmr_zones_check_group(vrmr_new_zone_ptr);
 
-                /* active */
-                if (check_result != 1 ||
-                        zone_ptr->active == vrmr_new_zone_ptr->active) {
+                if (check_result != 1) {
+                    if (zone_ptr->active == TRUE &&
+                            vrmr_new_zone_ptr->active == TRUE) {
+                        vrmr_info("Info",
+                                "Group '%s' has been deactivated because of "
+                                "errors while checking it.",
+                                zone_ptr->name);
+                    }
+                    vrmr_new_zone_ptr->active = FALSE;
+                }
+
+                if (zone_ptr->active == vrmr_new_zone_ptr->active) {
                     /* member count */
                     if (zone_ptr->group_member_count !=
                             vrmr_new_zone_ptr->group_member_count) {
@@ -1030,17 +1069,6 @@ int reload_zonedata_check(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
                                 zone_ptr->name);
                         status = VRMR_ST_DEACTIVATED;
                     }
-                }
-
-                /* now check the result of vrmr_zones_check_group() */
-                if ((status == VRMR_ST_CHANGED || status == VRMR_ST_ACTIVATED ||
-                            status == VRMR_ST_DEACTIVATED) &&
-                        check_result != 1) {
-                    vrmr_info("Info",
-                            "Group '%s' has been deactivated because of errors "
-                            "while checking it.",
-                            zone_ptr->name);
-                    vrmr_new_zone_ptr->active = FALSE;
                 }
             }
             break;
@@ -1190,6 +1218,7 @@ int reload_interfaces(struct vrmr_ctx *vctx, struct vrmr_interfaces *interfaces)
         if (iface_ptr->status == VRMR_ST_UNTOUCHED) {
             vrmr_info("Info", "Interface '%s' is removed.", iface_ptr->name);
             iface_ptr->status = VRMR_ST_REMOVED;
+            iface_ptr->active = FALSE;
             retval = 1;
         }
     }
@@ -1243,9 +1272,17 @@ int reload_vrmr_interfaces_check(
         /* check the interface */
         check_result = vrmr_interfaces_check(new_iface_ptr);
 
-        /* active. If check_result is not 1 we are going to set the active to
-           false, so we dont care about this check. */
-        if (check_result != 1 || iface_ptr->active == new_iface_ptr->active) {
+        if (check_result != 1) {
+            if (iface_ptr->active == TRUE && new_iface_ptr->active == TRUE) {
+                vrmr_info("Info",
+                        "Interface '%s' has been deactivated because of "
+                        "errors while checking it.",
+                        iface_ptr->name);
+            }
+            new_iface_ptr->active = FALSE;
+        }
+
+        if (iface_ptr->active == new_iface_ptr->active) {
             /* compare device */
             if (strcmp(iface_ptr->device, new_iface_ptr->device) == 0) {
                 if (iface_ptr->dynamic == new_iface_ptr->dynamic) {
@@ -1310,16 +1347,12 @@ int reload_vrmr_interfaces_check(
                                                 org_rule_ptr == NULL)
                                             continue;
 
-                                        if (strcmp(org_rule_ptr->danger,
-                                                    new_rule_ptr->danger) !=
-                                                        0 ||
-                                                strcmp(org_rule_ptr->source,
-                                                        new_rule_ptr->source) !=
-                                                        0) {
+                                        if (protect_rule_differs(org_rule_ptr,
+                                                    new_rule_ptr)) {
                                             vrmr_info("Info",
                                                     "Interface '%s': "
-                                                    "protectrules not in the "
-                                                    "same order.",
+                                                    "protectrules have been "
+                                                    "changed.",
                                                     iface_ptr->name);
                                             status = VRMR_ST_CHANGED;
                                             break;
@@ -1392,17 +1425,6 @@ int reload_vrmr_interfaces_check(
                         iface_ptr->name);
                 status = VRMR_ST_DEACTIVATED;
             }
-        }
-
-        /* now check the result of vrmr_interfaces_check() */
-        if ((status == VRMR_ST_CHANGED || status == VRMR_ST_ACTIVATED ||
-                    status == VRMR_ST_DEACTIVATED) &&
-                check_result != 1) {
-            vrmr_info("Info",
-                    "Interface '%s' has been deactivated because of errors "
-                    "while checking it.",
-                    iface_ptr->name);
-            new_iface_ptr->active = FALSE;
         }
     }
 
@@ -1555,6 +1577,19 @@ int reload_rules(struct vrmr_ctx *vctx, struct vrmr_regex *reg)
     /* analyzing the new rules */
     if (analyze_all_rules(vctx, new_rules) != 0) {
         vrmr_error(-1, "Error", "analizing the new rules failed.");
+        vrmr_rules_cleanup_list(new_rules);
+        free(new_rules);
+        return (-1);
+    }
+
+    /* the startup path refuses to run with zero rules unless --force-start
+       was given, to prevent locking the operator out; reload must apply the
+       same policy instead of silently installing the deny-all ruleset. */
+    if (new_rules->list.len == 0 && cmdline.force_start == FALSE) {
+        vrmr_error(-1, "Error",
+                "no rules defined, Vuurmuur will not reload to prevent you "
+                "from locking yourself out. Override by supplying "
+                "--force-start on the commandline.");
         vrmr_rules_cleanup_list(new_rules);
         free(new_rules);
         return (-1);

@@ -183,58 +183,98 @@ static int unload_plugin(struct vrmr_list *plugin_list, char *plugin_name,
 */
 int vrmr_backends_load(struct vrmr_config *cfg, struct vrmr_ctx *vctx)
 {
+    /* start from a known state so a failure part way can be cleaned up even
+       when the context came in uninitialised (fresh startup) */
+    vctx->sf = NULL;
+    vctx->serv_backend = NULL;
+    vctx->zf = NULL;
+    vctx->zone_backend = NULL;
+    vctx->af = NULL;
+    vctx->ifac_backend = NULL;
+    vctx->rf = NULL;
+    vctx->rule_backend = NULL;
+
     textdir_init();
 
     /* first the SERVICES */
     if (load_plugin(cfg, &vrmr_plugin_list, cfg->serv_backend_name, &vctx->sf) <
             0)
-        return (-1);
+        goto fail;
     if (vctx->sf->setup(cfg, &vctx->serv_backend) < 0)
-        return (-1);
+        goto fail;
     if (vctx->sf->conf(vctx->serv_backend) < 0)
-        return (-1);
+        goto fail;
     if (vctx->sf->open(vctx->serv_backend, 0, VRMR_BT_SERVICES) < 0)
-        return (-1);
+        goto fail;
 
     /*
         second ZONES
     */
     if (load_plugin(cfg, &vrmr_plugin_list, cfg->zone_backend_name, &vctx->zf) <
             0)
-        return (-1);
+        goto fail;
     if (vctx->zf->setup(cfg, &vctx->zone_backend) < 0)
-        return (-1);
+        goto fail;
     if (vctx->zf->conf(vctx->zone_backend) < 0)
-        return (-1);
+        goto fail;
     if (vctx->zf->open(vctx->zone_backend, 0, VRMR_BT_ZONES) < 0)
-        return (-1);
+        goto fail;
 
     /*
         third INTERFACES
     */
     if (load_plugin(cfg, &vrmr_plugin_list, cfg->ifac_backend_name, &vctx->af) <
             0)
-        return (-1);
+        goto fail;
     if (vctx->af->setup(cfg, &vctx->ifac_backend) < 0)
-        return (-1);
+        goto fail;
     if (vctx->af->conf(vctx->ifac_backend) < 0)
-        return (-1);
+        goto fail;
     if (vctx->af->open(vctx->ifac_backend, 0, VRMR_BT_INTERFACES) < 0)
-        return (-1);
+        goto fail;
 
     /*
         last RULES
     */
     if (load_plugin(cfg, &vrmr_plugin_list, cfg->rule_backend_name, &vctx->rf) <
             0)
-        return (-1);
+        goto fail;
     if (vctx->rf->setup(cfg, &vctx->rule_backend) < 0)
-        return (-1);
+        goto fail;
     if (vctx->rf->conf(vctx->rule_backend) < 0)
-        return (-1);
+        goto fail;
     if (vctx->rf->open(vctx->rule_backend, 0, VRMR_BT_RULES) < 0)
-        return (-1);
+        goto fail;
     return (0);
+
+fail:
+    (void)vrmr_backends_unload(cfg, vctx);
+    return (-1);
+}
+
+/* Close and release one backend. A backend that was never opened (or whose
+ * plugin never loaded) is skipped, so an unload always leaves the context in
+ * a consistent, usable state instead of dereferencing NULL function pointers. */
+static int unload_one_backend(struct vrmr_plugin_data **plugin_ptr,
+        void **backend, enum vrmr_backend_types type, char *backend_name)
+{
+    int retval = 0;
+    struct vrmr_plugin_data *plugin = *plugin_ptr;
+
+    if (plugin != NULL) {
+        if (*backend != NULL && plugin->close != NULL) {
+            if (plugin->close(*backend, type) < 0)
+                retval = -1;
+        }
+        if (unload_plugin(&vrmr_plugin_list, backend_name, plugin_ptr) < 0)
+            retval = -1;
+        *plugin_ptr = NULL;
+    }
+
+    free(*backend);
+    *backend = NULL;
+
+    return (retval);
 }
 
 /*  unload_backends
@@ -255,54 +295,36 @@ int vrmr_backends_load(struct vrmr_config *cfg, struct vrmr_ctx *vctx)
 */
 int vrmr_backends_unload(struct vrmr_config *cfg, struct vrmr_ctx *vctx)
 {
+    int retval = 0;
+
     /*
         SERVICES
     */
-    if (vctx->sf->close(vctx->serv_backend, VRMR_BT_SERVICES) < 0)
-        return (-1);
-
-    free(vctx->serv_backend);
-    vctx->serv_backend = NULL;
-
-    if (unload_plugin(&vrmr_plugin_list, cfg->serv_backend_name, &vctx->sf) < 0)
-        return (-1);
+    if (unload_one_backend(&vctx->sf, &vctx->serv_backend,
+                VRMR_BT_SERVICES, cfg->serv_backend_name) < 0)
+        retval = -1;
 
     /*
         ZONES
     */
-    if (vctx->zf->close(vctx->zone_backend, VRMR_BT_ZONES) < 0)
-        return (-1);
-
-    free(vctx->zone_backend);
-    vctx->zone_backend = NULL;
-
-    if (unload_plugin(&vrmr_plugin_list, cfg->zone_backend_name, &vctx->zf) < 0)
-        return (-1);
+    if (unload_one_backend(&vctx->zf, &vctx->zone_backend, VRMR_BT_ZONES,
+                cfg->zone_backend_name) < 0)
+        retval = -1;
 
     /*
         INTERFACES
     */
-    if (vctx->af->close(vctx->ifac_backend, VRMR_BT_INTERFACES) < 0)
-        return (-1);
-
-    free(vctx->ifac_backend);
-    vctx->ifac_backend = NULL;
-
-    if (unload_plugin(&vrmr_plugin_list, cfg->ifac_backend_name, &vctx->af) < 0)
-        return (-1);
+    if (unload_one_backend(&vctx->af, &vctx->ifac_backend, VRMR_BT_INTERFACES,
+                cfg->ifac_backend_name) < 0)
+        retval = -1;
 
     /*
         RULES
     */
-    if (vctx->rf->close(vctx->rule_backend, VRMR_BT_RULES) < 0)
-        return (-1);
-
-    free(vctx->rule_backend);
-    vctx->rule_backend = NULL;
-
-    if (unload_plugin(&vrmr_plugin_list, cfg->rule_backend_name, &vctx->rf) < 0)
-        return (-1);
+    if (unload_one_backend(&vctx->rf, &vctx->rule_backend, VRMR_BT_RULES,
+                cfg->rule_backend_name) < 0)
+        retval = -1;
 
     vrmr_list_cleanup(&vrmr_plugin_list);
-    return (0);
+    return (retval);
 }

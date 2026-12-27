@@ -258,8 +258,9 @@ int main(int argc, char *argv[])
 
             case 'K':
                 if (vrmr_check_pidfile(PIDFILE, &pid) == -1) {
-                    vrmr_debug(NONE, "Terminating %u", pid);
-                    kill(pid, 15);
+                    vrmr_debug(NONE, "Terminating %ld", (long)pid);
+                    if (pid > 1)
+                        kill(pid, 15);
                     exit(EXIT_SUCCESS);
                 }
                 exit(EXIT_FAILURE);

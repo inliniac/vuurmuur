@@ -50,6 +50,30 @@ void send_hup_to_vuurmuurlog(void)
     return;
 }
 
+int startup_load_blocklist(struct vrmr_ctx *vctx)
+{
+    if (vrmr_blocklist_init_list(vctx, &vctx->conf, &vctx->zones,
+                &vctx->blocklist, /*load_ips*/ TRUE,
+                /*no_refcnt*/ FALSE) < 0) {
+        vrmr_error(-1, "Error",
+                "initializing the blocklist failed, refusing to start with a "
+                "partial blocklist.");
+        vrmr_list_cleanup(&vctx->blocklist.list);
+        return (-1);
+    }
+
+    return (0);
+}
+
+void cmdline_override_configfile(struct vrmr_config *conf)
+{
+    if (cmdline.configfile_set == TRUE) {
+        strlcpy(conf->configfile, cmdline.configfile, sizeof(conf->configfile));
+        vrmr_debug(NONE, "overriding configfile from commandline to %s.",
+                conf->configfile);
+    }
+}
+
 void cmdline_override_config(struct vrmr_config *conf)
 {
     if (cmdline.vrmr_check_iptcaps_set == TRUE) {
@@ -65,11 +89,7 @@ void cmdline_override_config(struct vrmr_config *conf)
                 conf->verbose_out ? "TRUE" : "FALSE");
     }
 
-    if (cmdline.configfile_set == TRUE) {
-        strlcpy(conf->configfile, cmdline.configfile, sizeof(conf->configfile));
-        vrmr_debug(NONE, "overriding configfile from commandline to %s.",
-                conf->configfile);
-    }
+    cmdline_override_configfile(conf);
 }
 
 int sysctl_exec(struct vrmr_config *cnf, char *key, char *value, int bash_out)
