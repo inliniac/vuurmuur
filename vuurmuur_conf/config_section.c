@@ -63,14 +63,14 @@ void config_audit_clear(void)
 #define VROPT_PLUGINS gettext("Plugins")
 #define VROPT_CAPS gettext("Capabilities")
 
-struct config_section {
-    PANEL *panel[1];
+struct config_form_state {
+    PANEL *panel;
     WINDOW *win;
     WINDOW *sub;
     FIELD **fields;
     FORM *form;
     size_t n_fields;
-} config_section;
+};
 
 #define CONFIG_FORM_MAX_FIELDS 12
 #define CONFIG_FORM_BUF_SIZE 256
@@ -83,88 +83,90 @@ struct config_form_snapshot {
     bool changed[CONFIG_FORM_MAX_FIELDS];
 };
 
-static void config_form_capture(struct config_form_snapshot *snap)
+static void config_form_capture(struct config_form_state *state,
+        struct config_form_snapshot *snap)
 {
     FIELD *cur = NULL;
     size_t i = 0;
 
     memset(snap, 0, sizeof(*snap));
-    if (config_section.form == NULL)
+    if (state->form == NULL)
         return;
     snap->valid = true;
-    snap->n_fields = config_section.n_fields;
-    cur = current_field(config_section.form);
+    snap->n_fields = state->n_fields;
+    cur = current_field(state->form);
     if (cur != NULL) {
         int idx = field_index(cur);
-        if (idx >= 0 && (size_t)idx < config_section.n_fields)
+        if (idx >= 0 && (size_t)idx < state->n_fields)
             snap->cur_field = idx;
     }
-    for (i = 0; i < config_section.n_fields &&
+    for (i = 0; i < state->n_fields &&
                 i < CONFIG_FORM_MAX_FIELDS;
             i++) {
-        if (config_section.fields[i] == NULL)
+        if (state->fields[i] == NULL)
             continue;
-        (void)field_buffer_trimmed(config_section.fields[i], snap->buf[i],
+        (void)field_buffer_trimmed(state->fields[i], snap->buf[i],
                 sizeof(snap->buf[i]));
         snap->changed[i] =
-                (field_status(config_section.fields[i]) == TRUE);
+                (field_status(state->fields[i]) == TRUE);
     }
 }
 
-static void config_form_restore(const struct config_form_snapshot *snap)
+static void config_form_restore(struct config_form_state *state,
+        const struct config_form_snapshot *snap)
 {
     size_t i = 0;
 
-    if (snap == NULL || !snap->valid || config_section.form == NULL)
+    if (snap == NULL || !snap->valid || state->form == NULL)
         return;
-    for (i = 0; i < config_section.n_fields &&
+    for (i = 0; i < state->n_fields &&
                 i < CONFIG_FORM_MAX_FIELDS && i < snap->n_fields;
             i++) {
-        if (config_section.fields[i] == NULL)
+        if (state->fields[i] == NULL)
             continue;
         set_field_buffer_wrap(
-                config_section.fields[i], 0, snap->buf[i]);
-        set_field_status(config_section.fields[i],
+                state->fields[i], 0, snap->buf[i]);
+        set_field_status(state->fields[i],
                 snap->changed[i] ? TRUE : FALSE);
     }
     if (snap->cur_field >= 0 &&
-            (size_t)snap->cur_field < config_section.n_fields &&
-            config_section.fields[snap->cur_field] != NULL) {
-        (void)set_current_field(config_section.form,
-                config_section.fields[snap->cur_field]);
+            (size_t)snap->cur_field < state->n_fields &&
+            state->fields[snap->cur_field] != NULL) {
+        (void)set_current_field(state->form,
+                state->fields[snap->cur_field]);
     }
 }
 
 /* clean up for all config windows */
-static void edit_config_destroy(void)
+static void edit_config_destroy(struct config_form_state *state)
 {
     size_t i = 0;
 
-    if (config_section.form != NULL) {
-        (void)unpost_form(config_section.form);
-        (void)free_form(config_section.form);
-        config_section.form = NULL;
+    if (state->form != NULL) {
+        (void)unpost_form(state->form);
+        (void)free_form(state->form);
+        state->form = NULL;
     }
-    if (config_section.fields != NULL) {
-        for (i = 0; i < config_section.n_fields; i++) {
-            if (config_section.fields[i] != NULL)
-                (void)free_field(config_section.fields[i]);
+    if (state->fields != NULL) {
+        for (i = 0; i < state->n_fields; i++) {
+            if (state->fields[i] != NULL)
+                (void)free_field(state->fields[i]);
         }
-        free(config_section.fields);
-        config_section.fields = NULL;
+        free(state->fields);
+        state->fields = NULL;
     }
-    config_section.n_fields = 0;
-    if (config_section.sub != NULL) {
-        (void)ui_delwin(config_section.sub);
-        config_section.sub = NULL;
+    state->n_fields = 0;
+    if (state->sub != NULL) {
+        (void)ui_delwin(state->sub);
+        state->sub = NULL;
     }
-    if (config_section.panel[0] != NULL) {
-        (void)del_panel(config_section.panel[0]);
-        config_section.panel[0] = NULL;
+    if (state->panel != NULL) {
+        (void)del_panel(state->panel);
+        state->panel = NULL;
     }
-    if (config_section.win != NULL) {
-        (void)ui_delwin(config_section.win);
-        config_section.win = NULL;
+    if (state->win != NULL) {
+        (void)ui_delwin(state->win);
+        state->win = NULL;
     }
 }
 
@@ -188,121 +190,130 @@ static int config_write_draft(
     return (retval);
 }
 
-struct {
+struct genconfig_view_ctx {
+    struct vrmr_config *conf;
+    struct vrmr_config draft;
+    struct config_form_snapshot snap;
+    struct config_form_state ui;
     FIELD *iptableslocfld, *iptablesrestorelocfld, *ip6tableslocfld,
             *ip6tablesrestorelocfld, *tclocfld, *max_permission, *sysctllocfld;
-} GenConfig;
+    FIELD *prev_draw;
+    int result;
+    bool done;
+};
 
-static void edit_genconfig_init(
-        struct vrmr_config *conf, int height, int width, int starty, int startx)
+static void edit_genconfig_init(struct genconfig_view_ctx *ctx,
+        int height, int width, int starty, int startx)
 {
+    struct vrmr_config *conf = ctx->conf;
     int rows = 0, cols = 0;
     size_t i = 0;
     char number[5];
 
-    config_section.n_fields = 7;
-    config_section.fields =
-            (FIELD **)calloc(config_section.n_fields + 1, sizeof(FIELD *));
-    vrmr_fatal_alloc("calloc", config_section.fields);
+    ctx->ui.n_fields = 7;
+    ctx->ui.fields =
+            (FIELD **)calloc(ctx->ui.n_fields + 1, sizeof(FIELD *));
+    vrmr_fatal_alloc("calloc", ctx->ui.fields);
 
     /* external programs */
-    GenConfig.iptableslocfld = (config_section.fields[0] = new_field_wrap(
+    ctx->iptableslocfld = (ctx->ui.fields[0] = new_field_wrap(
                                         1, 64, 1, 1, 0, 0)); /* iptables */
-    GenConfig.iptablesrestorelocfld =
-            (config_section.fields[1] =
+    ctx->iptablesrestorelocfld =
+            (ctx->ui.fields[1] =
                             new_field_wrap(1, 64, 3, 1, 0, 0)); /*  */
-    GenConfig.ip6tableslocfld = (config_section.fields[2] = new_field_wrap(
+    ctx->ip6tableslocfld = (ctx->ui.fields[2] = new_field_wrap(
                                          1, 64, 5, 1, 0, 0)); /* ip6tables */
-    GenConfig.ip6tablesrestorelocfld =
-            (config_section.fields[3] = new_field_wrap(1, 64, 7, 1, 0, 0));
-    GenConfig.tclocfld = (config_section.fields[4] =
+    ctx->ip6tablesrestorelocfld =
+            (ctx->ui.fields[3] = new_field_wrap(1, 64, 7, 1, 0, 0));
+    ctx->tclocfld = (ctx->ui.fields[4] =
                                   new_field_wrap(1, 64, 9, 1, 0, 0)); /*  */
     /* Config file permissions */
-    GenConfig.max_permission = (config_section.fields[5] = new_field_wrap(1, 4,
+    ctx->max_permission = (ctx->ui.fields[5] = new_field_wrap(1, 4,
                                         11, 1, 0, 0)); /* max_permissions */
-    GenConfig.sysctllocfld = (config_section.fields[6] = new_field_wrap(
+    ctx->sysctllocfld = (ctx->ui.fields[6] = new_field_wrap(
                                       1, 64, 13, 1, 0, 0)); /*  */
 
     /* terminate */
-    config_section.fields[config_section.n_fields] = NULL;
+    ctx->ui.fields[ctx->ui.n_fields] = NULL;
 
-    config_section.win = create_newwin(height, width, starty, startx,
+    ctx->ui.win = create_newwin(height, width, starty, startx,
             gettext("Edit Config: General"), vccnf.color_win);
-    config_section.panel[0] = new_panel(config_section.win);
+    ctx->ui.panel = new_panel(ctx->ui.win);
 
     /* set buffers - first the visible, then the label */
-    set_field_buffer_wrap(GenConfig.iptableslocfld, 0, conf->iptables_location);
+    set_field_buffer_wrap(ctx->iptableslocfld, 0, conf->iptables_location);
     set_field_buffer_wrap(
-            GenConfig.iptablesrestorelocfld, 0, conf->iptablesrestore_location);
+            ctx->iptablesrestorelocfld, 0, conf->iptablesrestore_location);
 #ifdef IPV6_ENABLED
     set_field_buffer_wrap(
-            GenConfig.ip6tableslocfld, 0, conf->ip6tables_location);
-    set_field_buffer_wrap(GenConfig.ip6tablesrestorelocfld, 0,
+            ctx->ip6tableslocfld, 0, conf->ip6tables_location);
+    set_field_buffer_wrap(ctx->ip6tablesrestorelocfld, 0,
             conf->ip6tablesrestore_location);
 #endif
-    set_field_buffer_wrap(GenConfig.tclocfld, 0, conf->tc_location);
+    set_field_buffer_wrap(ctx->tclocfld, 0, conf->tc_location);
     (void)snprintf(number, sizeof(number), "%o", conf->max_permission);
-    set_field_buffer_wrap(GenConfig.max_permission, 0, number);
-    set_field_buffer_wrap(GenConfig.sysctllocfld, 0, conf->sysctl_location);
+    set_field_buffer_wrap(ctx->max_permission, 0, number);
+    set_field_buffer_wrap(ctx->sysctllocfld, 0, conf->sysctl_location);
 
-    for (i = 0; i < config_section.n_fields; i++) {
-        set_field_back(config_section.fields[i], vccnf.color_win_rev | A_BOLD);
-        field_opts_off(config_section.fields[i], O_AUTOSKIP);
-        set_field_status(config_section.fields[i], FALSE);
+    for (i = 0; i < ctx->ui.n_fields; i++) {
+        set_field_back(ctx->ui.fields[i], vccnf.color_win_rev | A_BOLD);
+        field_opts_off(ctx->ui.fields[i], O_AUTOSKIP);
+        set_field_status(ctx->ui.fields[i], FALSE);
     }
 
 #ifndef IPV6_ENABLED
-    set_field_back(GenConfig.ip6tableslocfld, vccnf.color_win | A_BOLD);
-    field_opts_on(GenConfig.ip6tableslocfld, O_AUTOSKIP);
-    field_opts_off(GenConfig.ip6tableslocfld, O_ACTIVE);
-    set_field_back(GenConfig.ip6tablesrestorelocfld, vccnf.color_win | A_BOLD);
-    field_opts_on(GenConfig.ip6tablesrestorelocfld, O_AUTOSKIP);
-    field_opts_off(GenConfig.ip6tablesrestorelocfld, O_ACTIVE);
+    set_field_back(ctx->ip6tableslocfld, vccnf.color_win | A_BOLD);
+    field_opts_on(ctx->ip6tableslocfld, O_AUTOSKIP);
+    field_opts_off(ctx->ip6tableslocfld, O_ACTIVE);
+    set_field_back(ctx->ip6tablesrestorelocfld, vccnf.color_win | A_BOLD);
+    field_opts_on(ctx->ip6tablesrestorelocfld, O_AUTOSKIP);
+    field_opts_off(ctx->ip6tablesrestorelocfld, O_ACTIVE);
 #endif
 
     // Create the form and post it
-    config_section.form = new_form(config_section.fields);
+    ctx->ui.form = new_form(ctx->ui.fields);
     // Calculate the area required for the form
-    scale_form(config_section.form, &rows, &cols);
-    keypad(config_section.win, TRUE);
+    scale_form(ctx->ui.form, &rows, &cols);
+    keypad(ctx->ui.win, TRUE);
     // Set main window and sub window
-    set_form_win(config_section.form, config_section.win);
-    config_section.sub = derwin(config_section.win, rows, cols, 1, 2);
-    vrmr_fatal_if_null(config_section.sub);
-    set_form_sub(config_section.form, config_section.sub);
-    post_form(config_section.form);
+    set_form_win(ctx->ui.form, ctx->ui.win);
+    ctx->ui.sub = derwin(ctx->ui.win, rows, cols, 1, 2);
+    vrmr_fatal_if_null(ctx->ui.sub);
+    set_form_sub(ctx->ui.form, ctx->ui.sub);
+    post_form(ctx->ui.form);
 
     /* print labels */
-    mvwprintw(config_section.win, 1, 2,
+    mvwprintw(ctx->ui.win, 1, 2,
             gettext("Iptables location (full path):"));
-    mvwprintw(config_section.win, 3, 2,
+    mvwprintw(ctx->ui.win, 3, 2,
             gettext("Iptables-restore location (full path):"));
 #ifdef IPV6_ENABLED
-    mvwprintw(config_section.win, 5, 2,
+    mvwprintw(ctx->ui.win, 5, 2,
             gettext("Ip6tables location (full path):"));
-    mvwprintw(config_section.win, 7, 2,
+    mvwprintw(ctx->ui.win, 7, 2,
             gettext("Ip6tables-restore location (full path):"));
 #endif
-    mvwprintw(config_section.win, 9, 2, gettext("Tc location (full path):"));
-    mvwprintw(config_section.win, 11, 2,
+    mvwprintw(ctx->ui.win, 9, 2, gettext("Tc location (full path):"));
+    mvwprintw(ctx->ui.win, 11, 2,
             gettext("Maximum config and log file and dir permissions "
                     "(octal):"));
     mvwprintw(
-            config_section.win, 13, 2, gettext("Sysctl location (full path):"));
+            ctx->ui.win, 13, 2, gettext("Sysctl location (full path):"));
 }
 
-static void edit_genconfig_save(struct vrmr_config *conf)
+static void edit_genconfig_save(struct genconfig_view_ctx *ctx)
 {
+    struct vrmr_config *conf = &ctx->draft;
     /* check for changed fields */
-    for (size_t i = 0; i < config_section.n_fields; i++) {
+    for (size_t i = 0; i < ctx->ui.n_fields; i++) {
         /* we only act if a field is changed */
-        if (field_status(config_section.fields[i]) == FALSE)
+        if (field_status(ctx->ui.fields[i]) == FALSE)
             continue;
 
-        if (config_section.fields[i] == GenConfig.iptableslocfld) {
+        if (ctx->ui.fields[i] == ctx->iptableslocfld) {
             /* iptables location */
             copy_field2buf(conf->iptables_location,
-                    field_buffer(config_section.fields[i], 0),
+                    field_buffer(ctx->ui.fields[i], 0),
                     sizeof(conf->iptables_location));
 
             vrmr_sanitize_path(conf->iptables_location,
@@ -310,11 +321,11 @@ static void edit_genconfig_save(struct vrmr_config *conf)
 
             config_audit_queue("'iptables location' %s '%s'.", STR_IS_NOW_SET_TO,
                     conf->iptables_location);
-        } else if (config_section.fields[i] ==
-                   GenConfig.iptablesrestorelocfld) {
+        } else if (ctx->ui.fields[i] ==
+                   ctx->iptablesrestorelocfld) {
             /* iptables-restore location */
             copy_field2buf(conf->iptablesrestore_location,
-                    field_buffer(config_section.fields[i], 0),
+                    field_buffer(ctx->ui.fields[i], 0),
                     sizeof(conf->iptablesrestore_location));
 
             vrmr_sanitize_path(conf->iptablesrestore_location,
@@ -324,10 +335,10 @@ static void edit_genconfig_save(struct vrmr_config *conf)
                     STR_IS_NOW_SET_TO, conf->iptablesrestore_location);
         }
 #ifdef IPV6_ENABLED
-        else if (config_section.fields[i] == GenConfig.ip6tableslocfld) {
+        else if (ctx->ui.fields[i] == ctx->ip6tableslocfld) {
             /* ip6tables location */
             copy_field2buf(conf->ip6tables_location,
-                    field_buffer(config_section.fields[i], 0),
+                    field_buffer(ctx->ui.fields[i], 0),
                     sizeof(conf->ip6tables_location));
 
             vrmr_sanitize_path(conf->ip6tables_location,
@@ -335,11 +346,11 @@ static void edit_genconfig_save(struct vrmr_config *conf)
 
             config_audit_queue("'ip6tables location' %s '%s'.", STR_IS_NOW_SET_TO,
                     conf->ip6tables_location);
-        } else if (config_section.fields[i] ==
-                   GenConfig.ip6tablesrestorelocfld) {
+        } else if (ctx->ui.fields[i] ==
+                   ctx->ip6tablesrestorelocfld) {
             /* ip6tables-restore location */
             copy_field2buf(conf->ip6tablesrestore_location,
-                    field_buffer(config_section.fields[i], 0),
+                    field_buffer(ctx->ui.fields[i], 0),
                     sizeof(conf->ip6tablesrestore_location));
 
             vrmr_sanitize_path(conf->ip6tablesrestore_location,
@@ -349,10 +360,10 @@ static void edit_genconfig_save(struct vrmr_config *conf)
                     STR_IS_NOW_SET_TO, conf->ip6tablesrestore_location);
         }
 #endif
-        else if (config_section.fields[i] == GenConfig.tclocfld) {
+        else if (ctx->ui.fields[i] == ctx->tclocfld) {
             /* tc location */
             copy_field2buf(conf->tc_location,
-                    field_buffer(config_section.fields[i], 0),
+                    field_buffer(ctx->ui.fields[i], 0),
                     sizeof(conf->tc_location));
 
             vrmr_sanitize_path(
@@ -360,13 +371,13 @@ static void edit_genconfig_save(struct vrmr_config *conf)
 
             config_audit_queue("'tc location' %s '%s'.", STR_IS_NOW_SET_TO,
                     conf->tc_location);
-        } else if (config_section.fields[i] == GenConfig.max_permission) {
+        } else if (ctx->ui.fields[i] == ctx->max_permission) {
             char buf[5];
             char *endptr;
             long int newval;
 
             /* maximum file permissions */
-            copy_field2buf(buf, field_buffer(config_section.fields[i], 0),
+            copy_field2buf(buf, field_buffer(ctx->ui.fields[i], 0),
                     sizeof(buf));
 
             /* Parse it as an octal mode into a signed value wide enough to
@@ -394,10 +405,10 @@ static void edit_genconfig_save(struct vrmr_config *conf)
 
             config_audit_queue("'maximum permissions' %s '%o'.", STR_IS_NOW_SET_TO,
                     conf->max_permission);
-        } else if (config_section.fields[i] == GenConfig.sysctllocfld) {
+        } else if (ctx->ui.fields[i] == ctx->sysctllocfld) {
             /* tc location */
             copy_field2buf(conf->sysctl_location,
-                    field_buffer(config_section.fields[i], 0),
+                    field_buffer(ctx->ui.fields[i], 0),
                     sizeof(conf->sysctl_location));
 
             vrmr_sanitize_path(
@@ -411,20 +422,11 @@ static void edit_genconfig_save(struct vrmr_config *conf)
     }
 }
 
-struct genconfig_view_ctx {
-    struct vrmr_config *conf;
-    struct vrmr_config draft;
-    struct config_form_snapshot snap;
-    FIELD *prev_draw;
-    int result;
-    bool done;
-};
-
 static void genconfig_finish(struct genconfig_view_ctx *ctx)
 {
     if (ctx->done)
         return;
-    edit_genconfig_save(&ctx->draft);
+    edit_genconfig_save(ctx);
     ctx->result = 0;
     /* write configfile only when something changed and the write succeeds */
     if (memcmp(&ctx->draft, ctx->conf, sizeof(ctx->draft)) != 0) {
@@ -451,14 +453,14 @@ static void genconfig_view_layout(
 
     (void)app;
     (void)area;
-    if (config_section.form != NULL)
-        config_form_capture(&ctx->snap);
-    edit_config_destroy();
+    if (ctx->ui.form != NULL)
+        config_form_capture(&ctx->ui, &ctx->snap);
+    edit_config_destroy(&ctx->ui);
     getmaxyx(stdscr, max_height, max_width);
     startx = (max_width - width) / 2;
     starty = (max_height - height) / 2;
-    edit_genconfig_init(ctx->conf, height, width, starty, startx);
-    config_form_restore(&ctx->snap);
+    edit_genconfig_init(ctx, height, width, starty, startx);
+    config_form_restore(&ctx->ui, &ctx->snap);
     ctx->prev_draw = NULL;
 }
 
@@ -468,13 +470,13 @@ static void genconfig_view_draw(struct ui_view *view, struct ui_app *app)
     FIELD *cur = NULL;
 
     (void)app;
-    if (config_section.form == NULL)
+    if (ctx->ui.form == NULL)
         return;
-    cur = current_field(config_section.form);
+    cur = current_field(ctx->ui.form);
     if (cur == NULL)
         return;
-    draw_field_active_mark(cur, ctx->prev_draw, config_section.win,
-            config_section.form, vccnf.color_win_mark | A_BOLD);
+    draw_field_active_mark(cur, ctx->prev_draw, ctx->ui.win,
+            ctx->ui.form, vccnf.color_win_mark | A_BOLD);
     ctx->prev_draw = cur;
 }
 
@@ -485,20 +487,20 @@ static int genconfig_view_key(struct ui_view *view, struct ui_app *app, int ch)
     int not_defined = 0;
 
     (void)app;
-    if (config_section.form == NULL)
+    if (ctx->ui.form == NULL)
         return 0;
-    cur = current_field(config_section.form);
+    cur = current_field(ctx->ui.form);
     if (cur == NULL)
         return 0;
-    if (cur == GenConfig.iptableslocfld ||
-            cur == GenConfig.iptablesrestorelocfld ||
-            cur == GenConfig.sysctllocfld ||
+    if (cur == ctx->iptableslocfld ||
+            cur == ctx->iptablesrestorelocfld ||
+            cur == ctx->sysctllocfld ||
 #ifdef IPV6_ENABLED
-            cur == GenConfig.ip6tableslocfld ||
-            cur == GenConfig.ip6tablesrestorelocfld ||
+            cur == ctx->ip6tableslocfld ||
+            cur == ctx->ip6tablesrestorelocfld ||
 #endif
-            cur == GenConfig.tclocfld || cur == GenConfig.max_permission) {
-        not_defined = !(nav_field_simpletext(config_section.form, ch));
+            cur == ctx->tclocfld || cur == ctx->max_permission) {
+        not_defined = !(nav_field_simpletext(ctx->ui.form, ch));
     } else {
         not_defined = 1;
     }
@@ -518,25 +520,25 @@ static int genconfig_view_key(struct ui_view *view, struct ui_app *app, int ch)
             case 10: // enter
             case 9:  // tab
                 // Go to next field
-                form_driver_wrap(config_section.form, REQ_NEXT_FIELD);
-                form_driver_wrap(config_section.form, REQ_END_LINE);
+                form_driver_wrap(ctx->ui.form, REQ_NEXT_FIELD);
+                form_driver_wrap(ctx->ui.form, REQ_END_LINE);
                 break;
 
             case KEY_UP:
                 // Go to previous field
-                form_driver_wrap(config_section.form, REQ_PREV_FIELD);
-                form_driver_wrap(config_section.form, REQ_END_LINE);
+                form_driver_wrap(ctx->ui.form, REQ_PREV_FIELD);
+                form_driver_wrap(ctx->ui.form, REQ_END_LINE);
                 break;
 
             case 127:
             case KEY_BACKSPACE:
-                if (form_driver_wrap(config_section.form, REQ_PREV_CHAR) ==
+                if (form_driver_wrap(ctx->ui.form, REQ_PREV_CHAR) ==
                         E_OK)
-                    form_driver_wrap(config_section.form, REQ_DEL_CHAR);
+                    form_driver_wrap(ctx->ui.form, REQ_DEL_CHAR);
                 break;
 
             case KEY_DC:
-                form_driver_wrap(config_section.form, REQ_DEL_CHAR);
+                form_driver_wrap(ctx->ui.form, REQ_DEL_CHAR);
                 break;
 
             case KEY_F(12):
@@ -549,7 +551,7 @@ static int genconfig_view_key(struct ui_view *view, struct ui_app *app, int ch)
             default:
                 /* If this is a normal character, it gets printed into the
                  * field */
-                form_driver_wrap(config_section.form, ch);
+                form_driver_wrap(ctx->ui.form, ch);
                 break;
         }
     }
@@ -558,22 +560,25 @@ static int genconfig_view_key(struct ui_view *view, struct ui_app *app, int ch)
 
 static void genconfig_view_cursor(struct ui_view *view, struct ui_app *app)
 {
-    (void)view;
+    struct genconfig_view_ctx *ctx = view->ctx;
+
     (void)app;
-    if (config_section.form != NULL)
-        pos_form_cursor(config_section.form);
+    if (ctx->ui.form != NULL)
+        pos_form_cursor(ctx->ui.form);
 }
 
 static WINDOW *genconfig_view_focus(struct ui_view *view)
 {
-    (void)view;
-    return config_section.win;
+    struct genconfig_view_ctx *ctx = view->ctx;
+
+    return ctx->ui.win;
 }
 
 static void genconfig_view_destroy(struct ui_view *view)
 {
-    (void)view;
-    edit_config_destroy();
+    struct genconfig_view_ctx *ctx = view->ctx;
+
+    edit_config_destroy(&ctx->ui);
 }
 
 static const struct ui_view_ops genconfig_view_ops = {
@@ -602,96 +607,105 @@ int edit_genconfig(struct vrmr_config *conf)
     return (ctx.result);
 }
 
-struct {
+struct intconfig_view_ctx {
+    struct vrmr_config *conf;
+    struct vrmr_config draft;
+    struct config_form_snapshot snap;
+    struct config_form_state ui;
     FIELD *dynchkfld, *dynchkintfld;
     char number[5];
-} IntConfig;
+    FIELD *prev_draw;
+    int result;
+    bool done;
+};
 
-static void edit_intconfig_init(
-        struct vrmr_config *conf, int height, int width, int starty, int startx)
+static void edit_intconfig_init(struct intconfig_view_ctx *ctx,
+        int height, int width, int starty, int startx)
 {
+    struct vrmr_config *conf = ctx->conf;
     int rows = 0, cols = 0;
     size_t i = 0;
 
-    config_section.n_fields = 2;
-    config_section.fields =
-            (FIELD **)calloc(config_section.n_fields + 1, sizeof(FIELD *));
-    vrmr_fatal_alloc("calloc", config_section.fields);
+    ctx->ui.n_fields = 2;
+    ctx->ui.fields =
+            (FIELD **)calloc(ctx->ui.n_fields + 1, sizeof(FIELD *));
+    vrmr_fatal_alloc("calloc", ctx->ui.fields);
 
-    IntConfig.dynchkfld =
-            (config_section.fields[0] = new_field_wrap(1, 1, 1, 1, 0, 0));
-    IntConfig.dynchkintfld =
-            (config_section.fields[1] = new_field_wrap(1, 4, 3, 20, 0, 0));
+    ctx->dynchkfld =
+            (ctx->ui.fields[0] = new_field_wrap(1, 1, 1, 1, 0, 0));
+    ctx->dynchkintfld =
+            (ctx->ui.fields[1] = new_field_wrap(1, 4, 3, 20, 0, 0));
     /* terminate */
-    config_section.fields[config_section.n_fields] = NULL;
+    ctx->ui.fields[ctx->ui.n_fields] = NULL;
 
-    config_section.win = create_newwin(height, width, starty, startx,
+    ctx->ui.win = create_newwin(height, width, starty, startx,
             gettext("Edit Config: Interfaces"), vccnf.color_win);
-    config_section.panel[0] = new_panel(config_section.win);
+    ctx->ui.panel = new_panel(ctx->ui.win);
 
     /* set buffers - first the visible, then the label */
     set_field_buffer_wrap(
-            IntConfig.dynchkfld, 0, conf->dynamic_changes_check ? "X" : " ");
-    (void)snprintf(IntConfig.number, sizeof(IntConfig.number), "%u",
+            ctx->dynchkfld, 0, conf->dynamic_changes_check ? "X" : " ");
+    (void)snprintf(ctx->number, sizeof(ctx->number), "%u",
             conf->dynamic_changes_interval);
-    set_field_buffer_wrap(IntConfig.dynchkintfld, 0, IntConfig.number);
+    set_field_buffer_wrap(ctx->dynchkintfld, 0, ctx->number);
 
-    for (i = 0; i < config_section.n_fields; i++) {
-        set_field_back(config_section.fields[i], vccnf.color_win_rev | A_BOLD);
-        field_opts_off(config_section.fields[i], O_AUTOSKIP);
-        set_field_status(config_section.fields[i], FALSE);
+    for (i = 0; i < ctx->ui.n_fields; i++) {
+        set_field_back(ctx->ui.fields[i], vccnf.color_win_rev | A_BOLD);
+        field_opts_off(ctx->ui.fields[i], O_AUTOSKIP);
+        set_field_status(ctx->ui.fields[i], FALSE);
     }
     /* toggle */
-    set_field_back(IntConfig.dynchkfld, vccnf.color_win);
+    set_field_back(ctx->dynchkfld, vccnf.color_win);
 
     // Create the form and post it
-    config_section.form = new_form(config_section.fields);
+    ctx->ui.form = new_form(ctx->ui.fields);
     // Calculate the area required for the form
-    scale_form(config_section.form, &rows, &cols);
-    keypad(config_section.win, TRUE);
+    scale_form(ctx->ui.form, &rows, &cols);
+    keypad(ctx->ui.win, TRUE);
     // Set main window and sub window
-    set_form_win(config_section.form, config_section.win);
-    config_section.sub = derwin(config_section.win, rows, cols, 1, 2);
-    vrmr_fatal_if_null(config_section.sub);
-    set_form_sub(config_section.form, config_section.sub);
+    set_form_win(ctx->ui.form, ctx->ui.win);
+    ctx->ui.sub = derwin(ctx->ui.win, rows, cols, 1, 2);
+    vrmr_fatal_if_null(ctx->ui.sub);
+    set_form_sub(ctx->ui.form, ctx->ui.sub);
 
-    post_form(config_section.form);
+    post_form(ctx->ui.form);
 
     /* print labels */
-    mvwprintw(config_section.win, 2, 2, "[");
-    mvwprintw(config_section.win, 2, 4, "]");
-    mvwprintw(config_section.win, 2, 7,
+    mvwprintw(ctx->ui.win, 2, 2, "[");
+    mvwprintw(ctx->ui.win, 2, 4, "]");
+    mvwprintw(ctx->ui.win, 2, 7,
             gettext("check dynamic interfaces for changes."));
-    mvwprintw(config_section.win, 4, 2, gettext("Check interval:"));
-    mvwprintw(config_section.win, 4, 28, gettext("sec."));
+    mvwprintw(ctx->ui.win, 4, 2, gettext("Check interval:"));
+    mvwprintw(ctx->ui.win, 4, 28, gettext("sec."));
 }
 
-static void edit_intconfig_save(struct vrmr_config *conf)
+static void edit_intconfig_save(struct intconfig_view_ctx *ctx)
 {
+    struct vrmr_config *conf = &ctx->draft;
     int interval = 0;
     size_t i = 0;
 
     /* check for changed fields */
-    for (i = 0; i < config_section.n_fields; i++) {
+    for (i = 0; i < ctx->ui.n_fields; i++) {
         /* we only act if a field is changed */
-        if (field_status(config_section.fields[i]) == FALSE)
+        if (field_status(ctx->ui.fields[i]) == FALSE)
             continue;
 
-        if (config_section.fields[i] == IntConfig.dynchkintfld) {
+        if (ctx->ui.fields[i] == ctx->dynchkintfld) {
             /* synlimit */
-            copy_field2buf(IntConfig.number,
-                    field_buffer(config_section.fields[i], 0),
-                    sizeof(IntConfig.number));
+            copy_field2buf(ctx->number,
+                    field_buffer(ctx->ui.fields[i], 0),
+                    sizeof(ctx->number));
 
-            interval = atoi(IntConfig.number);
+            interval = atoi(ctx->number);
             if (interval > 0) {
                 conf->dynamic_changes_interval = (unsigned int)interval;
 
                 config_audit_queue("'dynamic changes interval' %s '%u'.",
                         STR_IS_NOW_SET_TO, conf->dynamic_changes_interval);
             }
-        } else if (config_section.fields[i] == IntConfig.dynchkfld) {
-            if (field_buffer(config_section.fields[i], 0)[0] == 'X')
+        } else if (ctx->ui.fields[i] == ctx->dynchkfld) {
+            if (field_buffer(ctx->ui.fields[i], 0)[0] == 'X')
                 conf->dynamic_changes_check = 1;
             else
                 conf->dynamic_changes_check = 0;
@@ -705,20 +719,11 @@ static void edit_intconfig_save(struct vrmr_config *conf)
     }
 }
 
-struct intconfig_view_ctx {
-    struct vrmr_config *conf;
-    struct vrmr_config draft;
-    struct config_form_snapshot snap;
-    FIELD *prev_draw;
-    int result;
-    bool done;
-};
-
 static void intconfig_finish(struct intconfig_view_ctx *ctx)
 {
     if (ctx->done)
         return;
-    edit_intconfig_save(&ctx->draft);
+    edit_intconfig_save(ctx);
     ctx->result = config_write_draft(ctx->conf, &ctx->draft);
     ctx->done = true;
 }
@@ -732,14 +737,14 @@ static void intconfig_view_layout(
 
     (void)app;
     (void)area;
-    if (config_section.form != NULL)
-        config_form_capture(&ctx->snap);
-    edit_config_destroy();
+    if (ctx->ui.form != NULL)
+        config_form_capture(&ctx->ui, &ctx->snap);
+    edit_config_destroy(&ctx->ui);
     getmaxyx(stdscr, max_height, max_width);
     startx = (max_width - width) / 2;
     starty = (max_height - height) / 2;
-    edit_intconfig_init(ctx->conf, height, width, starty, startx);
-    config_form_restore(&ctx->snap);
+    edit_intconfig_init(ctx, height, width, starty, startx);
+    config_form_restore(&ctx->ui, &ctx->snap);
     ctx->prev_draw = NULL;
 }
 
@@ -749,13 +754,13 @@ static void intconfig_view_draw(struct ui_view *view, struct ui_app *app)
     FIELD *cur = NULL;
 
     (void)app;
-    if (config_section.form == NULL)
+    if (ctx->ui.form == NULL)
         return;
-    cur = current_field(config_section.form);
+    cur = current_field(ctx->ui.form);
     if (cur == NULL)
         return;
-    draw_field_active_mark(cur, ctx->prev_draw, config_section.win,
-            config_section.form, vccnf.color_win_mark | A_BOLD);
+    draw_field_active_mark(cur, ctx->prev_draw, ctx->ui.win,
+            ctx->ui.form, vccnf.color_win_mark | A_BOLD);
     ctx->prev_draw = cur;
 }
 
@@ -766,15 +771,15 @@ static int intconfig_view_key(struct ui_view *view, struct ui_app *app, int ch)
     int not_defined = 0;
 
     (void)app;
-    if (config_section.form == NULL)
+    if (ctx->ui.form == NULL)
         return 0;
-    cur = current_field(config_section.form);
+    cur = current_field(ctx->ui.form);
     if (cur == NULL)
         return 0;
-    if (cur == IntConfig.dynchkintfld) {
-        not_defined = !(nav_field_simpletext(config_section.form, ch));
-    } else if (cur == IntConfig.dynchkfld) {
-        not_defined = !(nav_field_toggleX(config_section.form, ch));
+    if (cur == ctx->dynchkintfld) {
+        not_defined = !(nav_field_simpletext(ctx->ui.form, ch));
+    } else if (cur == ctx->dynchkfld) {
+        not_defined = !(nav_field_toggleX(ctx->ui.form, ch));
     } else {
         not_defined = 1;
     }
@@ -794,25 +799,25 @@ static int intconfig_view_key(struct ui_view *view, struct ui_app *app, int ch)
             case 10: // enter
             case 9:  // tab
                 // Go to next field
-                form_driver_wrap(config_section.form, REQ_NEXT_FIELD);
-                form_driver_wrap(config_section.form, REQ_END_LINE);
+                form_driver_wrap(ctx->ui.form, REQ_NEXT_FIELD);
+                form_driver_wrap(ctx->ui.form, REQ_END_LINE);
                 break;
 
             case KEY_UP:
                 // Go to previous field
-                form_driver_wrap(config_section.form, REQ_PREV_FIELD);
-                form_driver_wrap(config_section.form, REQ_END_LINE);
+                form_driver_wrap(ctx->ui.form, REQ_PREV_FIELD);
+                form_driver_wrap(ctx->ui.form, REQ_END_LINE);
                 break;
 
             case 127:
             case KEY_BACKSPACE:
-                if (form_driver_wrap(config_section.form, REQ_PREV_CHAR) ==
+                if (form_driver_wrap(ctx->ui.form, REQ_PREV_CHAR) ==
                         E_OK)
-                    form_driver_wrap(config_section.form, REQ_DEL_CHAR);
+                    form_driver_wrap(ctx->ui.form, REQ_DEL_CHAR);
                 break;
 
             case KEY_DC:
-                form_driver_wrap(config_section.form, REQ_DEL_CHAR);
+                form_driver_wrap(ctx->ui.form, REQ_DEL_CHAR);
                 break;
 
             case KEY_F(12):
@@ -825,7 +830,7 @@ static int intconfig_view_key(struct ui_view *view, struct ui_app *app, int ch)
             default:
                 /* If this is a normal character, it gets printed into the
                  * field */
-                form_driver_wrap(config_section.form, ch);
+                form_driver_wrap(ctx->ui.form, ch);
                 break;
         }
     }
@@ -834,22 +839,25 @@ static int intconfig_view_key(struct ui_view *view, struct ui_app *app, int ch)
 
 static void intconfig_view_cursor(struct ui_view *view, struct ui_app *app)
 {
-    (void)view;
+    struct intconfig_view_ctx *ctx = view->ctx;
+
     (void)app;
-    if (config_section.form != NULL)
-        pos_form_cursor(config_section.form);
+    if (ctx->ui.form != NULL)
+        pos_form_cursor(ctx->ui.form);
 }
 
 static WINDOW *intconfig_view_focus(struct ui_view *view)
 {
-    (void)view;
-    return config_section.win;
+    struct intconfig_view_ctx *ctx = view->ctx;
+
+    return ctx->ui.win;
 }
 
 static void intconfig_view_destroy(struct ui_view *view)
 {
-    (void)view;
-    edit_config_destroy();
+    struct intconfig_view_ctx *ctx = view->ctx;
+
+    edit_config_destroy(&ctx->ui);
 }
 
 static const struct ui_view_ops intconfig_view_ops = {
@@ -878,90 +886,99 @@ static int edit_intconfig(struct vrmr_config *conf)
     return (ctx.result);
 }
 
-struct {
+struct modconfig_view_ctx {
+    struct vrmr_config *conf;
+    struct vrmr_config draft;
+    struct config_form_snapshot snap;
+    struct config_form_state ui;
     FIELD *modprobefld, *loadmodulesfld, *waittimefld;
     char number[6];
-} ModConfig;
+    FIELD *prev_draw;
+    int result;
+    bool done;
+};
 
-static void edit_modconfig_init(
-        struct vrmr_config *conf, int height, int width, int starty, int startx)
+static void edit_modconfig_init(struct modconfig_view_ctx *ctx,
+        int height, int width, int starty, int startx)
 {
+    struct vrmr_config *conf = ctx->conf;
     int rows = 0, cols = 0;
     size_t i = 0;
 
-    config_section.n_fields = 3;
-    config_section.fields =
-            (FIELD **)calloc(config_section.n_fields + 1, sizeof(FIELD *));
+    ctx->ui.n_fields = 3;
+    ctx->ui.fields =
+            (FIELD **)calloc(ctx->ui.n_fields + 1, sizeof(FIELD *));
 
     /* */
-    ModConfig.modprobefld =
-            (config_section.fields[0] = new_field_wrap(1, 64, 2, 1, 0, 0));
-    ModConfig.loadmodulesfld =
-            (config_section.fields[1] = new_field_wrap(1, 1, 4, 2, 0, 0));
-    ModConfig.waittimefld =
-            (config_section.fields[2] = new_field_wrap(1, 5, 6, 1, 0, 0));
+    ctx->modprobefld =
+            (ctx->ui.fields[0] = new_field_wrap(1, 64, 2, 1, 0, 0));
+    ctx->loadmodulesfld =
+            (ctx->ui.fields[1] = new_field_wrap(1, 1, 4, 2, 0, 0));
+    ctx->waittimefld =
+            (ctx->ui.fields[2] = new_field_wrap(1, 5, 6, 1, 0, 0));
 
     /* terminate */
-    config_section.fields[config_section.n_fields] = NULL;
+    ctx->ui.fields[ctx->ui.n_fields] = NULL;
 
-    config_section.win = create_newwin(height, width, starty, startx,
+    ctx->ui.win = create_newwin(height, width, starty, startx,
             gettext("Edit Config: Modules"), vccnf.color_win);
-    config_section.panel[0] = new_panel(config_section.win);
+    ctx->ui.panel = new_panel(ctx->ui.win);
 
     /* set buffers - first the visible, then the label */
-    set_field_buffer_wrap(ModConfig.modprobefld, 0, conf->modprobe_location);
+    set_field_buffer_wrap(ctx->modprobefld, 0, conf->modprobe_location);
     set_field_buffer_wrap(
-            ModConfig.loadmodulesfld, 0, conf->load_modules ? "X" : " ");
+            ctx->loadmodulesfld, 0, conf->load_modules ? "X" : " ");
 
-    (void)snprintf(ModConfig.number, sizeof(ModConfig.number), "%u",
+    (void)snprintf(ctx->number, sizeof(ctx->number), "%u",
             conf->modules_wait_time);
-    set_field_buffer_wrap(ModConfig.waittimefld, 0, ModConfig.number);
+    set_field_buffer_wrap(ctx->waittimefld, 0, ctx->number);
 
-    for (i = 0; i < config_section.n_fields; i++) {
-        set_field_back(config_section.fields[i], vccnf.color_win_rev | A_BOLD);
-        field_opts_off(config_section.fields[i], O_AUTOSKIP);
-        set_field_status(config_section.fields[i], FALSE);
+    for (i = 0; i < ctx->ui.n_fields; i++) {
+        set_field_back(ctx->ui.fields[i], vccnf.color_win_rev | A_BOLD);
+        field_opts_off(ctx->ui.fields[i], O_AUTOSKIP);
+        set_field_status(ctx->ui.fields[i], FALSE);
     }
     /* toggle */
-    set_field_back(ModConfig.loadmodulesfld, vccnf.color_win);
+    set_field_back(ctx->loadmodulesfld, vccnf.color_win);
 
     // Create the form and post it
-    config_section.form = new_form(config_section.fields);
+    ctx->ui.form = new_form(ctx->ui.fields);
     // Calculate the area required for the form
-    scale_form(config_section.form, &rows, &cols);
-    keypad(config_section.win, TRUE);
+    scale_form(ctx->ui.form, &rows, &cols);
+    keypad(ctx->ui.win, TRUE);
     // Set main window and sub window
-    set_form_win(config_section.form, config_section.win);
-    config_section.sub = derwin(config_section.win, rows, cols, 1, 2);
-    vrmr_fatal_if_null(config_section.sub);
-    set_form_sub(config_section.form, config_section.sub);
-    post_form(config_section.form);
+    set_form_win(ctx->ui.form, ctx->ui.win);
+    ctx->ui.sub = derwin(ctx->ui.win, rows, cols, 1, 2);
+    vrmr_fatal_if_null(ctx->ui.sub);
+    set_form_sub(ctx->ui.form, ctx->ui.sub);
+    post_form(ctx->ui.form);
 
     /* print labels */
     mvwprintw(
-            config_section.win, 2, 2, gettext("Modprobe location (full path)"));
-    mvwprintw(config_section.win, 5, 3, "[");
-    mvwprintw(config_section.win, 5, 5, "]");
-    mvwprintw(config_section.win, 5, 8, gettext("load modules"));
-    mvwprintw(config_section.win, 7, 11,
+            ctx->ui.win, 2, 2, gettext("Modprobe location (full path)"));
+    mvwprintw(ctx->ui.win, 5, 3, "[");
+    mvwprintw(ctx->ui.win, 5, 5, "]");
+    mvwprintw(ctx->ui.win, 5, 8, gettext("load modules"));
+    mvwprintw(ctx->ui.win, 7, 11,
             gettext("waittime after loading a module (in 1/10 th of a "
                     "second)"));
 }
 
-static void edit_modconfig_save(struct vrmr_config *conf)
+static void edit_modconfig_save(struct modconfig_view_ctx *ctx)
 {
+    struct vrmr_config *conf = &ctx->draft;
     int interval = 0;
     size_t i = 0;
 
     /* check for changed fields */
-    for (i = 0; i < config_section.n_fields; i++) {
+    for (i = 0; i < ctx->ui.n_fields; i++) {
         /* we only act if a field is changed */
-        if (field_status(config_section.fields[i]) == FALSE)
+        if (field_status(ctx->ui.fields[i]) == FALSE)
             continue;
 
-        if (config_section.fields[i] == ModConfig.modprobefld) {
+        if (ctx->ui.fields[i] == ctx->modprobefld) {
             copy_field2buf(conf->modprobe_location,
-                    field_buffer(config_section.fields[i], 0),
+                    field_buffer(ctx->ui.fields[i], 0),
                     sizeof(conf->modprobe_location));
 
             vrmr_sanitize_path(
@@ -969,21 +986,21 @@ static void edit_modconfig_save(struct vrmr_config *conf)
 
             config_audit_queue("'modprobe location' %s '%s'.", STR_IS_NOW_SET_TO,
                     conf->modprobe_location);
-        } else if (config_section.fields[i] == ModConfig.loadmodulesfld) {
-            if (field_buffer(config_section.fields[i], 0)[0] == 'X')
+        } else if (ctx->ui.fields[i] == ctx->loadmodulesfld) {
+            if (field_buffer(ctx->ui.fields[i], 0)[0] == 'X')
                 conf->load_modules = 1;
             else
                 conf->load_modules = 0;
 
             config_audit_queue("'load modules' %s '%s'.", STR_IS_NOW_SET_TO,
                     conf->load_modules ? STR_YES : STR_NO);
-        } else if (config_section.fields[i] == ModConfig.waittimefld) {
+        } else if (ctx->ui.fields[i] == ctx->waittimefld) {
             /* synlimit */
-            copy_field2buf(ModConfig.number,
-                    field_buffer(config_section.fields[i], 0),
-                    sizeof(ModConfig.number));
+            copy_field2buf(ctx->number,
+                    field_buffer(ctx->ui.fields[i], 0),
+                    sizeof(ctx->number));
 
-            interval = atoi(ModConfig.number);
+            interval = atoi(ctx->number);
             if (interval >= 0) {
                 conf->modules_wait_time = (unsigned int)interval;
 
@@ -996,20 +1013,11 @@ static void edit_modconfig_save(struct vrmr_config *conf)
     }
 }
 
-struct modconfig_view_ctx {
-    struct vrmr_config *conf;
-    struct vrmr_config draft;
-    struct config_form_snapshot snap;
-    FIELD *prev_draw;
-    int result;
-    bool done;
-};
-
 static void modconfig_finish(struct modconfig_view_ctx *ctx)
 {
     if (ctx->done)
         return;
-    edit_modconfig_save(&ctx->draft);
+    edit_modconfig_save(ctx);
     ctx->result = config_write_draft(ctx->conf, &ctx->draft);
     ctx->done = true;
 }
@@ -1023,14 +1031,14 @@ static void modconfig_view_layout(
 
     (void)app;
     (void)area;
-    if (config_section.form != NULL)
-        config_form_capture(&ctx->snap);
-    edit_config_destroy();
+    if (ctx->ui.form != NULL)
+        config_form_capture(&ctx->ui, &ctx->snap);
+    edit_config_destroy(&ctx->ui);
     getmaxyx(stdscr, max_height, max_width);
     startx = (max_width - width) / 2;
     starty = (max_height - height) / 2;
-    edit_modconfig_init(ctx->conf, height, width, starty, startx);
-    config_form_restore(&ctx->snap);
+    edit_modconfig_init(ctx, height, width, starty, startx);
+    config_form_restore(&ctx->ui, &ctx->snap);
     ctx->prev_draw = NULL;
 }
 
@@ -1040,13 +1048,13 @@ static void modconfig_view_draw(struct ui_view *view, struct ui_app *app)
     FIELD *cur = NULL;
 
     (void)app;
-    if (config_section.form == NULL)
+    if (ctx->ui.form == NULL)
         return;
-    cur = current_field(config_section.form);
+    cur = current_field(ctx->ui.form);
     if (cur == NULL)
         return;
-    draw_field_active_mark(cur, ctx->prev_draw, config_section.win,
-            config_section.form, vccnf.color_win_mark | A_BOLD);
+    draw_field_active_mark(cur, ctx->prev_draw, ctx->ui.win,
+            ctx->ui.form, vccnf.color_win_mark | A_BOLD);
     ctx->prev_draw = cur;
 }
 
@@ -1057,15 +1065,15 @@ static int modconfig_view_key(struct ui_view *view, struct ui_app *app, int ch)
     int not_defined = 0;
 
     (void)app;
-    if (config_section.form == NULL)
+    if (ctx->ui.form == NULL)
         return 0;
-    cur = current_field(config_section.form);
+    cur = current_field(ctx->ui.form);
     if (cur == NULL)
         return 0;
-    if (cur == ModConfig.modprobefld || cur == ModConfig.waittimefld) {
-        not_defined = !(nav_field_simpletext(config_section.form, ch));
-    } else if (cur == ModConfig.loadmodulesfld) {
-        not_defined = !(nav_field_toggleX(config_section.form, ch));
+    if (cur == ctx->modprobefld || cur == ctx->waittimefld) {
+        not_defined = !(nav_field_simpletext(ctx->ui.form, ch));
+    } else if (cur == ctx->loadmodulesfld) {
+        not_defined = !(nav_field_toggleX(ctx->ui.form, ch));
     } else {
         not_defined = 1;
     }
@@ -1085,25 +1093,25 @@ static int modconfig_view_key(struct ui_view *view, struct ui_app *app, int ch)
             case 10: // enter
             case 9:  // tab
                 // Go to next field
-                form_driver_wrap(config_section.form, REQ_NEXT_FIELD);
-                form_driver_wrap(config_section.form, REQ_END_LINE);
+                form_driver_wrap(ctx->ui.form, REQ_NEXT_FIELD);
+                form_driver_wrap(ctx->ui.form, REQ_END_LINE);
                 break;
 
             case KEY_UP:
                 // Go to previous field
-                form_driver_wrap(config_section.form, REQ_PREV_FIELD);
-                form_driver_wrap(config_section.form, REQ_END_LINE);
+                form_driver_wrap(ctx->ui.form, REQ_PREV_FIELD);
+                form_driver_wrap(ctx->ui.form, REQ_END_LINE);
                 break;
 
             case 127:
             case KEY_BACKSPACE:
-                if (form_driver_wrap(config_section.form, REQ_PREV_CHAR) ==
+                if (form_driver_wrap(ctx->ui.form, REQ_PREV_CHAR) ==
                         E_OK)
-                    form_driver_wrap(config_section.form, REQ_DEL_CHAR);
+                    form_driver_wrap(ctx->ui.form, REQ_DEL_CHAR);
                 break;
 
             case KEY_DC:
-                form_driver_wrap(config_section.form, REQ_DEL_CHAR);
+                form_driver_wrap(ctx->ui.form, REQ_DEL_CHAR);
                 break;
 
             case KEY_F(12):
@@ -1116,7 +1124,7 @@ static int modconfig_view_key(struct ui_view *view, struct ui_app *app, int ch)
             default:
                 /* If this is a normal character, it gets printed into the
                  * field */
-                form_driver_wrap(config_section.form, ch);
+                form_driver_wrap(ctx->ui.form, ch);
                 break;
         }
     }
@@ -1125,22 +1133,25 @@ static int modconfig_view_key(struct ui_view *view, struct ui_app *app, int ch)
 
 static void modconfig_view_cursor(struct ui_view *view, struct ui_app *app)
 {
-    (void)view;
+    struct modconfig_view_ctx *ctx = view->ctx;
+
     (void)app;
-    if (config_section.form != NULL)
-        pos_form_cursor(config_section.form);
+    if (ctx->ui.form != NULL)
+        pos_form_cursor(ctx->ui.form);
 }
 
 static WINDOW *modconfig_view_focus(struct ui_view *view)
 {
-    (void)view;
-    return config_section.win;
+    struct modconfig_view_ctx *ctx = view->ctx;
+
+    return ctx->ui.win;
 }
 
 static void modconfig_view_destroy(struct ui_view *view)
 {
-    (void)view;
-    edit_config_destroy();
+    struct modconfig_view_ctx *ctx = view->ctx;
+
+    edit_config_destroy(&ctx->ui);
 }
 
 static const struct ui_view_ops modconfig_view_ops = {
@@ -1169,105 +1180,114 @@ static int edit_modconfig(struct vrmr_config *conf)
     return (ctx.result);
 }
 
-struct {
+struct plugconfig_view_ctx {
+    struct vrmr_config *conf;
+    struct vrmr_config draft;
+    struct config_form_snapshot snap;
+    struct config_form_state ui;
     FIELD *servbackfld, *zonebackfld, *ifacbackfld, *rulebackfld;
-} PlugConfig;
+    FIELD *prev_draw;
+    int result;
+    bool done;
+};
 
-static void edit_plugconfig_init(
-        struct vrmr_config *conf, int height, int width, int starty, int startx)
+static void edit_plugconfig_init(struct plugconfig_view_ctx *ctx,
+        int height, int width, int starty, int startx)
 {
+    struct vrmr_config *conf = ctx->conf;
     int rows = 0, cols = 0;
     size_t i = 0;
 
-    config_section.n_fields = 4;
-    config_section.fields =
-            (FIELD **)calloc(config_section.n_fields + 1, sizeof(FIELD *));
+    ctx->ui.n_fields = 4;
+    ctx->ui.fields =
+            (FIELD **)calloc(ctx->ui.n_fields + 1, sizeof(FIELD *));
 
     /* backends */
-    PlugConfig.servbackfld = (config_section.fields[0] = new_field_wrap(
+    ctx->servbackfld = (ctx->ui.fields[0] = new_field_wrap(
                                       1, 16, 1, 1, 0, 0)); /* servbackend */
-    PlugConfig.zonebackfld = (config_section.fields[1] = new_field_wrap(
+    ctx->zonebackfld = (ctx->ui.fields[1] = new_field_wrap(
                                       1, 16, 3, 1, 0, 0)); /* zonebackend */
-    PlugConfig.ifacbackfld = (config_section.fields[2] = new_field_wrap(
+    ctx->ifacbackfld = (ctx->ui.fields[2] = new_field_wrap(
                                       1, 16, 5, 1, 0, 0)); /* ifacbackend */
-    PlugConfig.rulebackfld = (config_section.fields[3] = new_field_wrap(
+    ctx->rulebackfld = (ctx->ui.fields[3] = new_field_wrap(
                                       1, 16, 7, 1, 0, 0)); /* rulebackend */
     /* terminate */
-    config_section.fields[config_section.n_fields] = NULL;
+    ctx->ui.fields[ctx->ui.n_fields] = NULL;
 
-    config_section.win = create_newwin(height, width, starty, startx,
+    ctx->ui.win = create_newwin(height, width, starty, startx,
             gettext("Edit Config: Plugins"), vccnf.color_win);
-    config_section.panel[0] = new_panel(config_section.win);
+    ctx->ui.panel = new_panel(ctx->ui.win);
     /* set buffers - first the visible, then the label */
-    set_field_buffer_wrap(PlugConfig.servbackfld, 0, conf->serv_backend_name);
-    set_field_buffer_wrap(PlugConfig.zonebackfld, 0, conf->zone_backend_name);
-    set_field_buffer_wrap(PlugConfig.ifacbackfld, 0, conf->ifac_backend_name);
-    set_field_buffer_wrap(PlugConfig.rulebackfld, 0, conf->rule_backend_name);
+    set_field_buffer_wrap(ctx->servbackfld, 0, conf->serv_backend_name);
+    set_field_buffer_wrap(ctx->zonebackfld, 0, conf->zone_backend_name);
+    set_field_buffer_wrap(ctx->ifacbackfld, 0, conf->ifac_backend_name);
+    set_field_buffer_wrap(ctx->rulebackfld, 0, conf->rule_backend_name);
 
-    for (i = 0; i < config_section.n_fields; i++) {
-        set_field_back(config_section.fields[i], vccnf.color_win_rev | A_BOLD);
-        field_opts_off(config_section.fields[i], O_AUTOSKIP);
-        set_field_status(config_section.fields[i], FALSE);
+    for (i = 0; i < ctx->ui.n_fields; i++) {
+        set_field_back(ctx->ui.fields[i], vccnf.color_win_rev | A_BOLD);
+        field_opts_off(ctx->ui.fields[i], O_AUTOSKIP);
+        set_field_status(ctx->ui.fields[i], FALSE);
     }
 
     // Create the form and post it
-    config_section.form = new_form(config_section.fields);
+    ctx->ui.form = new_form(ctx->ui.fields);
     // Calculate the area required for the form
-    scale_form(config_section.form, &rows, &cols);
-    keypad(config_section.win, TRUE);
+    scale_form(ctx->ui.form, &rows, &cols);
+    keypad(ctx->ui.win, TRUE);
     // Set main window and sub window
-    set_form_win(config_section.form, config_section.win);
-    config_section.sub = derwin(config_section.win, rows, cols, 1, 2);
-    vrmr_fatal_if_null(config_section.sub);
-    set_form_sub(config_section.form, config_section.sub);
+    set_form_win(ctx->ui.form, ctx->ui.win);
+    ctx->ui.sub = derwin(ctx->ui.win, rows, cols, 1, 2);
+    vrmr_fatal_if_null(ctx->ui.sub);
+    set_form_sub(ctx->ui.form, ctx->ui.sub);
 
-    post_form(config_section.form);
+    post_form(ctx->ui.form);
 
     /* print labels */
-    mvwprintw(config_section.win, 1, 2, gettext("Services Backend:"));
-    mvwprintw(config_section.win, 3, 2, gettext("Zones Backend:"));
-    mvwprintw(config_section.win, 5, 2, gettext("Interfaces Backend:"));
-    mvwprintw(config_section.win, 7, 2, gettext("Rules Backend:"));
+    mvwprintw(ctx->ui.win, 1, 2, gettext("Services Backend:"));
+    mvwprintw(ctx->ui.win, 3, 2, gettext("Zones Backend:"));
+    mvwprintw(ctx->ui.win, 5, 2, gettext("Interfaces Backend:"));
+    mvwprintw(ctx->ui.win, 7, 2, gettext("Rules Backend:"));
 }
 
-static void edit_plugconfig_save(struct vrmr_config *conf)
+static void edit_plugconfig_save(struct plugconfig_view_ctx *ctx)
 {
+    struct vrmr_config *conf = &ctx->draft;
     size_t i = 0;
 
     /* check for changed fields */
-    for (i = 0; i < config_section.n_fields; i++) {
+    for (i = 0; i < ctx->ui.n_fields; i++) {
         /* we only act if a field is changed */
-        if (field_status(config_section.fields[i]) == FALSE)
+        if (field_status(ctx->ui.fields[i]) == FALSE)
             continue;
 
-        if (config_section.fields[i] == PlugConfig.servbackfld) {
+        if (ctx->ui.fields[i] == ctx->servbackfld) {
             /* services backend */
             copy_field2buf(conf->serv_backend_name,
-                    field_buffer(config_section.fields[i], 0),
+                    field_buffer(ctx->ui.fields[i], 0),
                     sizeof(conf->serv_backend_name));
 
             config_audit_queue("'service backend name' %s '%s'.", STR_IS_NOW_SET_TO,
                     conf->serv_backend_name);
-        } else if (config_section.fields[i] == PlugConfig.zonebackfld) {
+        } else if (ctx->ui.fields[i] == ctx->zonebackfld) {
             /* zones backend */
             copy_field2buf(conf->zone_backend_name,
-                    field_buffer(config_section.fields[i], 0),
+                    field_buffer(ctx->ui.fields[i], 0),
                     sizeof(conf->zone_backend_name));
 
             config_audit_queue("'zone backend name' %s '%s'.", STR_IS_NOW_SET_TO,
                     conf->zone_backend_name);
-        } else if (config_section.fields[i] == PlugConfig.ifacbackfld) {
+        } else if (ctx->ui.fields[i] == ctx->ifacbackfld) {
             /* interfaces backend */
             copy_field2buf(conf->ifac_backend_name,
-                    field_buffer(config_section.fields[i], 0),
+                    field_buffer(ctx->ui.fields[i], 0),
                     sizeof(conf->ifac_backend_name));
 
             config_audit_queue("'interface backend name' %s '%s'.", STR_IS_NOW_SET_TO,
                     conf->ifac_backend_name);
-        } else if (config_section.fields[i] == PlugConfig.rulebackfld) {
+        } else if (ctx->ui.fields[i] == ctx->rulebackfld) {
             /* interfaces backend */
             copy_field2buf(conf->rule_backend_name,
-                    field_buffer(config_section.fields[i], 0),
+                    field_buffer(ctx->ui.fields[i], 0),
                     sizeof(conf->rule_backend_name));
 
             config_audit_queue("'rule backend name' %s '%s'.", STR_IS_NOW_SET_TO,
@@ -1278,20 +1298,11 @@ static void edit_plugconfig_save(struct vrmr_config *conf)
     }
 }
 
-struct plugconfig_view_ctx {
-    struct vrmr_config *conf;
-    struct vrmr_config draft;
-    struct config_form_snapshot snap;
-    FIELD *prev_draw;
-    int result;
-    bool done;
-};
-
 static void plugconfig_finish(struct plugconfig_view_ctx *ctx)
 {
     if (ctx->done)
         return;
-    edit_plugconfig_save(&ctx->draft);
+    edit_plugconfig_save(ctx);
     ctx->result = config_write_draft(ctx->conf, &ctx->draft);
     ctx->done = true;
 }
@@ -1305,14 +1316,14 @@ static void plugconfig_view_layout(
 
     (void)app;
     (void)area;
-    if (config_section.form != NULL)
-        config_form_capture(&ctx->snap);
-    edit_config_destroy();
+    if (ctx->ui.form != NULL)
+        config_form_capture(&ctx->ui, &ctx->snap);
+    edit_config_destroy(&ctx->ui);
     getmaxyx(stdscr, max_height, max_width);
     startx = (max_width - width) / 2;
     starty = (max_height - height) / 2;
-    edit_plugconfig_init(ctx->conf, height, width, starty, startx);
-    config_form_restore(&ctx->snap);
+    edit_plugconfig_init(ctx, height, width, starty, startx);
+    config_form_restore(&ctx->ui, &ctx->snap);
     ctx->prev_draw = NULL;
 }
 
@@ -1322,13 +1333,13 @@ static void plugconfig_view_draw(struct ui_view *view, struct ui_app *app)
     FIELD *cur = NULL;
 
     (void)app;
-    if (config_section.form == NULL)
+    if (ctx->ui.form == NULL)
         return;
-    cur = current_field(config_section.form);
+    cur = current_field(ctx->ui.form);
     if (cur == NULL)
         return;
-    draw_field_active_mark(cur, ctx->prev_draw, config_section.win,
-            config_section.form, vccnf.color_win_mark | A_BOLD);
+    draw_field_active_mark(cur, ctx->prev_draw, ctx->ui.win,
+            ctx->ui.form, vccnf.color_win_mark | A_BOLD);
     ctx->prev_draw = cur;
 }
 
@@ -1339,15 +1350,15 @@ static int plugconfig_view_key(struct ui_view *view, struct ui_app *app, int ch)
     int not_defined = 0;
 
     (void)app;
-    if (config_section.form == NULL)
+    if (ctx->ui.form == NULL)
         return 0;
-    cur = current_field(config_section.form);
+    cur = current_field(ctx->ui.form);
     if (cur == NULL)
         return 0;
-    if (cur == PlugConfig.servbackfld || cur == PlugConfig.zonebackfld ||
-            cur == PlugConfig.ifacbackfld ||
-            cur == PlugConfig.rulebackfld) {
-        not_defined = !(nav_field_simpletext(config_section.form, ch));
+    if (cur == ctx->servbackfld || cur == ctx->zonebackfld ||
+            cur == ctx->ifacbackfld ||
+            cur == ctx->rulebackfld) {
+        not_defined = !(nav_field_simpletext(ctx->ui.form, ch));
     } else {
         not_defined = 1;
     }
@@ -1367,25 +1378,25 @@ static int plugconfig_view_key(struct ui_view *view, struct ui_app *app, int ch)
             case 10: // enter
             case 9:  // tab
                 // Go to next field
-                form_driver_wrap(config_section.form, REQ_NEXT_FIELD);
-                form_driver_wrap(config_section.form, REQ_END_LINE);
+                form_driver_wrap(ctx->ui.form, REQ_NEXT_FIELD);
+                form_driver_wrap(ctx->ui.form, REQ_END_LINE);
                 break;
 
             case KEY_UP:
                 // Go to previous field
-                form_driver_wrap(config_section.form, REQ_PREV_FIELD);
-                form_driver_wrap(config_section.form, REQ_END_LINE);
+                form_driver_wrap(ctx->ui.form, REQ_PREV_FIELD);
+                form_driver_wrap(ctx->ui.form, REQ_END_LINE);
                 break;
 
             case 127:
             case KEY_BACKSPACE:
-                if (form_driver_wrap(config_section.form, REQ_PREV_CHAR) ==
+                if (form_driver_wrap(ctx->ui.form, REQ_PREV_CHAR) ==
                         E_OK)
-                    form_driver_wrap(config_section.form, REQ_DEL_CHAR);
+                    form_driver_wrap(ctx->ui.form, REQ_DEL_CHAR);
                 break;
 
             case KEY_DC:
-                form_driver_wrap(config_section.form, REQ_DEL_CHAR);
+                form_driver_wrap(ctx->ui.form, REQ_DEL_CHAR);
                 break;
 
             case KEY_F(12):
@@ -1398,7 +1409,7 @@ static int plugconfig_view_key(struct ui_view *view, struct ui_app *app, int ch)
             default:
                 /* If this is a normal character, it gets printed into the
                  * field */
-                form_driver_wrap(config_section.form, ch);
+                form_driver_wrap(ctx->ui.form, ch);
                 break;
         }
     }
@@ -1407,22 +1418,25 @@ static int plugconfig_view_key(struct ui_view *view, struct ui_app *app, int ch)
 
 static void plugconfig_view_cursor(struct ui_view *view, struct ui_app *app)
 {
-    (void)view;
+    struct plugconfig_view_ctx *ctx = view->ctx;
+
     (void)app;
-    if (config_section.form != NULL)
-        pos_form_cursor(config_section.form);
+    if (ctx->ui.form != NULL)
+        pos_form_cursor(ctx->ui.form);
 }
 
 static WINDOW *plugconfig_view_focus(struct ui_view *view)
 {
-    (void)view;
-    return config_section.win;
+    struct plugconfig_view_ctx *ctx = view->ctx;
+
+    return ctx->ui.win;
 }
 
 static void plugconfig_view_destroy(struct ui_view *view)
 {
-    (void)view;
-    edit_config_destroy();
+    struct plugconfig_view_ctx *ctx = view->ctx;
+
+    edit_config_destroy(&ctx->ui);
 }
 
 static const struct ui_view_ops plugconfig_view_ops = {
@@ -1451,177 +1465,186 @@ static int edit_plugconfig(struct vrmr_config *conf)
     return (ctx.result);
 }
 
-struct {
+struct conconfig_view_ctx {
+    struct vrmr_config *conf;
+    struct vrmr_config draft;
+    struct config_form_snapshot snap;
+    struct config_form_state ui;
     FIELD *usesynlimitfld, *synlimitfld, *synburstfld;
     FIELD *useudplimitfld, *udplimitfld, *udpburstfld;
     char number[8];
-} ConConfig;
+    FIELD *prev_draw;
+    int result;
+    bool done;
+};
 
-static void edit_conconfig_init(
-        struct vrmr_config *conf, int height, int width, int starty, int startx)
+static void edit_conconfig_init(struct conconfig_view_ctx *ctx,
+        int height, int width, int starty, int startx)
 {
+    struct vrmr_config *conf = ctx->conf;
     int rows = 0, cols = 0;
     size_t i = 0;
 
-    config_section.n_fields = 6;
-    config_section.fields =
-            (FIELD **)calloc(config_section.n_fields + 1, sizeof(FIELD *));
+    ctx->ui.n_fields = 6;
+    ctx->ui.fields =
+            (FIELD **)calloc(ctx->ui.n_fields + 1, sizeof(FIELD *));
 
     /* fields */
-    ConConfig.usesynlimitfld = (config_section.fields[0] = new_field_wrap(1, 1,
+    ctx->usesynlimitfld = (ctx->ui.fields[0] = new_field_wrap(1, 1,
                                         3, 2, 0, 0)); /* log logblocklist */
-    ConConfig.synlimitfld = (config_section.fields[1] = new_field_wrap(
+    ctx->synlimitfld = (ctx->ui.fields[1] = new_field_wrap(
                                      1, 8, 5, 1, 0, 0)); /* SYN-limit */
-    ConConfig.synburstfld = (config_section.fields[2] = new_field_wrap(
+    ctx->synburstfld = (ctx->ui.fields[2] = new_field_wrap(
                                      1, 8, 7, 1, 0, 0)); /* SYN-limit-burst */
 
-    ConConfig.useudplimitfld = (config_section.fields[3] = new_field_wrap(1, 1,
+    ctx->useudplimitfld = (ctx->ui.fields[3] = new_field_wrap(1, 1,
                                         10, 2, 0, 0)); /* log logblocklist */
-    ConConfig.udplimitfld = (config_section.fields[4] = new_field_wrap(
+    ctx->udplimitfld = (ctx->ui.fields[4] = new_field_wrap(
                                      1, 8, 12, 1, 0, 0)); /* UDP-limit */
-    ConConfig.udpburstfld = (config_section.fields[5] = new_field_wrap(
+    ctx->udpburstfld = (ctx->ui.fields[5] = new_field_wrap(
                                      1, 8, 14, 1, 0, 0)); /* UDP-limit-burst */
 
-    config_section.fields[config_section.n_fields] = NULL;
+    ctx->ui.fields[ctx->ui.n_fields] = NULL;
 
     /* create win & pan */
-    config_section.win = create_newwin(height, width, starty, startx,
+    ctx->ui.win = create_newwin(height, width, starty, startx,
             gettext("Edit Config: Connections"), vccnf.color_win);
-    vrmr_fatal_if_null(config_section.win);
-    config_section.panel[0] = new_panel(config_section.win);
-    vrmr_fatal_if_null(config_section.panel[0]);
+    vrmr_fatal_if_null(ctx->ui.win);
+    ctx->ui.panel = new_panel(ctx->ui.win);
+    vrmr_fatal_if_null(ctx->ui.panel);
 
     /* set fields */
     (void)snprintf(
-            ConConfig.number, sizeof(ConConfig.number), "%u", conf->syn_limit);
-    set_field_buffer_wrap(ConConfig.synlimitfld, 0, ConConfig.number);
+            ctx->number, sizeof(ctx->number), "%u", conf->syn_limit);
+    set_field_buffer_wrap(ctx->synlimitfld, 0, ctx->number);
 
-    (void)snprintf(ConConfig.number, sizeof(ConConfig.number), "%u",
+    (void)snprintf(ctx->number, sizeof(ctx->number), "%u",
             conf->syn_limit_burst);
-    set_field_buffer_wrap(ConConfig.synburstfld, 0, ConConfig.number);
+    set_field_buffer_wrap(ctx->synburstfld, 0, ctx->number);
 
     (void)snprintf(
-            ConConfig.number, sizeof(ConConfig.number), "%u", conf->udp_limit);
-    set_field_buffer_wrap(ConConfig.udplimitfld, 0, ConConfig.number);
+            ctx->number, sizeof(ctx->number), "%u", conf->udp_limit);
+    set_field_buffer_wrap(ctx->udplimitfld, 0, ctx->number);
 
-    (void)snprintf(ConConfig.number, sizeof(ConConfig.number), "%u",
+    (void)snprintf(ctx->number, sizeof(ctx->number), "%u",
             conf->udp_limit_burst);
-    set_field_buffer_wrap(ConConfig.udpburstfld, 0, ConConfig.number);
+    set_field_buffer_wrap(ctx->udpburstfld, 0, ctx->number);
 
     set_field_buffer_wrap(
-            ConConfig.usesynlimitfld, 0, conf->use_syn_limit ? "X" : " ");
+            ctx->usesynlimitfld, 0, conf->use_syn_limit ? "X" : " ");
     set_field_buffer_wrap(
-            ConConfig.useudplimitfld, 0, conf->use_udp_limit ? "X" : " ");
+            ctx->useudplimitfld, 0, conf->use_udp_limit ? "X" : " ");
 
-    for (i = 0; i < config_section.n_fields; i++) {
-        set_field_back(config_section.fields[i], vccnf.color_win_rev | A_BOLD);
-        field_opts_off(config_section.fields[i], O_AUTOSKIP);
-        set_field_status(config_section.fields[i], FALSE);
+    for (i = 0; i < ctx->ui.n_fields; i++) {
+        set_field_back(ctx->ui.fields[i], vccnf.color_win_rev | A_BOLD);
+        field_opts_off(ctx->ui.fields[i], O_AUTOSKIP);
+        set_field_status(ctx->ui.fields[i], FALSE);
     }
-    set_field_back(ConConfig.usesynlimitfld, vccnf.color_win);
-    set_field_back(ConConfig.useudplimitfld, vccnf.color_win);
+    set_field_back(ctx->usesynlimitfld, vccnf.color_win);
+    set_field_back(ctx->useudplimitfld, vccnf.color_win);
 
-    config_section.form = new_form(config_section.fields);
-    vrmr_fatal_if_null(config_section.form);
+    ctx->ui.form = new_form(ctx->ui.fields);
+    vrmr_fatal_if_null(ctx->ui.form);
     /* Calculate the area required for the form */
-    scale_form(config_section.form, &rows, &cols);
-    keypad(config_section.win, TRUE);
+    scale_form(ctx->ui.form, &rows, &cols);
+    keypad(ctx->ui.win, TRUE);
     /* Set main window and sub window */
-    set_form_win(config_section.form, config_section.win);
-    config_section.sub = derwin(config_section.win, rows, cols, 1, 2);
-    vrmr_fatal_if_null(config_section.sub);
-    set_form_sub(config_section.form, config_section.sub);
-    post_form(config_section.form);
+    set_form_win(ctx->ui.form, ctx->ui.win);
+    ctx->ui.sub = derwin(ctx->ui.win, rows, cols, 1, 2);
+    vrmr_fatal_if_null(ctx->ui.sub);
+    set_form_sub(ctx->ui.form, ctx->ui.sub);
+    post_form(ctx->ui.form);
 
     /* print labels */
-    mvwprintw(config_section.win, 2, 2,
+    mvwprintw(ctx->ui.win, 2, 2,
             gettext("You can limit the number of new connections per second:"));
 
-    mvwprintw(config_section.win, 4, 3, "[");
-    mvwprintw(config_section.win, 4, 5, "]");
-    mvwprintw(config_section.win, 4, 8, gettext("Limit new TCP connections."));
-    mvwprintw(config_section.win, 6, 13,
+    mvwprintw(ctx->ui.win, 4, 3, "[");
+    mvwprintw(ctx->ui.win, 4, 5, "]");
+    mvwprintw(ctx->ui.win, 4, 8, gettext("Limit new TCP connections."));
+    mvwprintw(ctx->ui.win, 6, 13,
             gettext("Number of SYN-packets per second"));
-    mvwprintw(config_section.win, 8, 13, gettext("Burst-rate"));
+    mvwprintw(ctx->ui.win, 8, 13, gettext("Burst-rate"));
 
-    mvwprintw(config_section.win, 11, 3, "[");
-    mvwprintw(config_section.win, 11, 5, "]");
+    mvwprintw(ctx->ui.win, 11, 3, "[");
+    mvwprintw(ctx->ui.win, 11, 5, "]");
     mvwprintw(
-            config_section.win, 11, 8, gettext("Limit new udp 'connections'."));
+            ctx->ui.win, 11, 8, gettext("Limit new udp 'connections'."));
 
-    mvwprintw(config_section.win, 13, 13,
+    mvwprintw(ctx->ui.win, 13, 13,
             gettext("Number of new UDP 'connections' per second"));
-    mvwprintw(config_section.win, 15, 13, gettext("Burst-rate"));
+    mvwprintw(ctx->ui.win, 15, 13, gettext("Burst-rate"));
 }
 
-static void edit_conconfig_save(struct vrmr_config *conf)
+static void edit_conconfig_save(struct conconfig_view_ctx *ctx)
 {
+    struct vrmr_config *conf = &ctx->draft;
     size_t i = 0;
     int syn = 0, udplimit = 0;
 
     /* check for changed fields */
-    for (i = 0; i < config_section.n_fields; i++) {
+    for (i = 0; i < ctx->ui.n_fields; i++) {
         /* we only act if a field is changed */
-        if (field_status(config_section.fields[i]) == FALSE)
+        if (field_status(ctx->ui.fields[i]) == FALSE)
             continue;
 
-        if (config_section.fields[i] == ConConfig.usesynlimitfld) {
+        if (ctx->ui.fields[i] == ctx->usesynlimitfld) {
             /* log policy */
-            conf->use_syn_limit = (field_buffer(config_section.fields[i], 0)[0] == 'X');
+            conf->use_syn_limit = (field_buffer(ctx->ui.fields[i], 0)[0] == 'X');
             config_audit_queue("'use syn limit' %s '%s'.", STR_IS_NOW_SET_TO,
                     conf->use_syn_limit ? STR_YES : STR_NO);
-        } else if (config_section.fields[i] == ConConfig.synlimitfld) {
+        } else if (ctx->ui.fields[i] == ctx->synlimitfld) {
             /* synlimit */
-            copy_field2buf(ConConfig.number,
-                    field_buffer(config_section.fields[i], 0),
-                    sizeof(ConConfig.number));
+            copy_field2buf(ctx->number,
+                    field_buffer(ctx->ui.fields[i], 0),
+                    sizeof(ctx->number));
 
-            syn = atoi(ConConfig.number);
+            syn = atoi(ctx->number);
             if (syn > 0) {
                 conf->syn_limit = (unsigned int)syn;
 
                 config_audit_queue("'syn limit' %s '%u'.", STR_IS_NOW_SET_TO,
                         conf->syn_limit);
             }
-        } else if (config_section.fields[i] == ConConfig.synburstfld) {
+        } else if (ctx->ui.fields[i] == ctx->synburstfld) {
             /* synlimit */
-            copy_field2buf(ConConfig.number,
-                    field_buffer(config_section.fields[i], 0),
-                    sizeof(ConConfig.number));
+            copy_field2buf(ctx->number,
+                    field_buffer(ctx->ui.fields[i], 0),
+                    sizeof(ctx->number));
 
-            syn = atoi(ConConfig.number);
+            syn = atoi(ctx->number);
             if (syn > 0) {
                 conf->syn_limit_burst = (unsigned int)syn;
 
                 config_audit_queue("'syn limit burst' %s '%u'.", STR_IS_NOW_SET_TO,
                         conf->syn_limit_burst);
             }
-        } else if (config_section.fields[i] == ConConfig.useudplimitfld) {
+        } else if (ctx->ui.fields[i] == ctx->useudplimitfld) {
             /* log policy */
             conf->use_udp_limit =
-                    (field_buffer(config_section.fields[i], 0)[0] == 'X');
+                    (field_buffer(ctx->ui.fields[i], 0)[0] == 'X');
             config_audit_queue("'use udp limit' %s '%s'.", STR_IS_NOW_SET_TO,
                     conf->use_udp_limit ? STR_YES : STR_NO);
-        } else if (config_section.fields[i] == ConConfig.udplimitfld) {
+        } else if (ctx->ui.fields[i] == ctx->udplimitfld) {
             /* udplimit */
-            copy_field2buf(ConConfig.number,
-                    field_buffer(config_section.fields[i], 0),
-                    sizeof(ConConfig.number));
+            copy_field2buf(ctx->number,
+                    field_buffer(ctx->ui.fields[i], 0),
+                    sizeof(ctx->number));
 
-            udplimit = atoi(ConConfig.number);
+            udplimit = atoi(ctx->number);
             if (udplimit > 0) {
                 conf->udp_limit = (unsigned int)udplimit;
 
                 config_audit_queue("'udp limit' %s '%u'.", STR_IS_NOW_SET_TO,
                         conf->udp_limit);
             }
-        } else if (config_section.fields[i] == ConConfig.udpburstfld) {
+        } else if (ctx->ui.fields[i] == ctx->udpburstfld) {
             /* udpburst */
-            copy_field2buf(ConConfig.number,
-                    field_buffer(config_section.fields[i], 0),
-                    sizeof(ConConfig.number));
+            copy_field2buf(ctx->number,
+                    field_buffer(ctx->ui.fields[i], 0),
+                    sizeof(ctx->number));
 
-            udplimit = atoi(ConConfig.number);
+            udplimit = atoi(ctx->number);
             if (udplimit > 0) {
                 conf->udp_limit_burst = (unsigned int)udplimit;
 
@@ -1634,20 +1657,11 @@ static void edit_conconfig_save(struct vrmr_config *conf)
     }
 }
 
-struct conconfig_view_ctx {
-    struct vrmr_config *conf;
-    struct vrmr_config draft;
-    struct config_form_snapshot snap;
-    FIELD *prev_draw;
-    int result;
-    bool done;
-};
-
 static void conconfig_finish(struct conconfig_view_ctx *ctx)
 {
     if (ctx->done)
         return;
-    edit_conconfig_save(&ctx->draft);
+    edit_conconfig_save(ctx);
     ctx->result = config_write_draft(ctx->conf, &ctx->draft);
     ctx->done = true;
 }
@@ -1661,14 +1675,14 @@ static void conconfig_view_layout(
 
     (void)app;
     (void)area;
-    if (config_section.form != NULL)
-        config_form_capture(&ctx->snap);
-    edit_config_destroy();
+    if (ctx->ui.form != NULL)
+        config_form_capture(&ctx->ui, &ctx->snap);
+    edit_config_destroy(&ctx->ui);
     getmaxyx(stdscr, max_height, max_width);
     startx = (max_width - width) / 2;
     starty = (max_height - height) / 2;
-    edit_conconfig_init(ctx->conf, height, width, starty, startx);
-    config_form_restore(&ctx->snap);
+    edit_conconfig_init(ctx, height, width, starty, startx);
+    config_form_restore(&ctx->ui, &ctx->snap);
     ctx->prev_draw = NULL;
 }
 
@@ -1678,32 +1692,32 @@ static void conconfig_view_draw(struct ui_view *view, struct ui_app *app)
     FIELD *cur = NULL;
 
     (void)app;
-    if (config_section.form == NULL)
+    if (ctx->ui.form == NULL)
         return;
-    cur = current_field(config_section.form);
+    cur = current_field(ctx->ui.form);
     if (cur == NULL)
         return;
     /* visual support */
-    draw_field_active_mark(cur, ctx->prev_draw, config_section.win,
-            config_section.form, vccnf.color_win_mark | A_BOLD);
+    draw_field_active_mark(cur, ctx->prev_draw, ctx->ui.win,
+            ctx->ui.form, vccnf.color_win_mark | A_BOLD);
     ctx->prev_draw = cur;
 
     /* when not using synlimit, deactivated the fields */
-    if (field_buffer(ConConfig.usesynlimitfld, 0)[0] == 'X') {
-        field_opts_on(ConConfig.synlimitfld, O_ACTIVE);
-        field_opts_on(ConConfig.synburstfld, O_ACTIVE);
+    if (field_buffer(ctx->usesynlimitfld, 0)[0] == 'X') {
+        field_opts_on(ctx->synlimitfld, O_ACTIVE);
+        field_opts_on(ctx->synburstfld, O_ACTIVE);
     } else {
-        field_opts_off(ConConfig.synlimitfld, O_ACTIVE);
-        field_opts_off(ConConfig.synburstfld, O_ACTIVE);
+        field_opts_off(ctx->synlimitfld, O_ACTIVE);
+        field_opts_off(ctx->synburstfld, O_ACTIVE);
     }
 
     /* when not using udplimit, deactivated the fields */
-    if (field_buffer(ConConfig.useudplimitfld, 0)[0] == 'X') {
-        field_opts_on(ConConfig.udplimitfld, O_ACTIVE);
-        field_opts_on(ConConfig.udpburstfld, O_ACTIVE);
+    if (field_buffer(ctx->useudplimitfld, 0)[0] == 'X') {
+        field_opts_on(ctx->udplimitfld, O_ACTIVE);
+        field_opts_on(ctx->udpburstfld, O_ACTIVE);
     } else {
-        field_opts_off(ConConfig.udplimitfld, O_ACTIVE);
-        field_opts_off(ConConfig.udpburstfld, O_ACTIVE);
+        field_opts_off(ctx->udplimitfld, O_ACTIVE);
+        field_opts_off(ctx->udpburstfld, O_ACTIVE);
     }
 }
 
@@ -1714,17 +1728,17 @@ static int conconfig_view_key(struct ui_view *view, struct ui_app *app, int ch)
     int not_defined = 0;
 
     (void)app;
-    if (config_section.form == NULL)
+    if (ctx->ui.form == NULL)
         return 0;
-    cur = current_field(config_section.form);
+    cur = current_field(ctx->ui.form);
     if (cur == NULL)
         return 0;
-    if (cur == ConConfig.synlimitfld || cur == ConConfig.synburstfld ||
-            cur == ConConfig.udplimitfld || cur == ConConfig.udpburstfld) {
-        not_defined = !(nav_field_simpletext(config_section.form, ch));
-    } else if (cur == ConConfig.usesynlimitfld ||
-               cur == ConConfig.useudplimitfld) {
-        not_defined = !(nav_field_toggleX(config_section.form, ch));
+    if (cur == ctx->synlimitfld || cur == ctx->synburstfld ||
+            cur == ctx->udplimitfld || cur == ctx->udpburstfld) {
+        not_defined = !(nav_field_simpletext(ctx->ui.form, ch));
+    } else if (cur == ctx->usesynlimitfld ||
+               cur == ctx->useudplimitfld) {
+        not_defined = !(nav_field_toggleX(ctx->ui.form, ch));
     } else {
         not_defined = 1;
     }
@@ -1744,25 +1758,25 @@ static int conconfig_view_key(struct ui_view *view, struct ui_app *app, int ch)
             case 10: // enter
             case 9:  // tab
                 // Go to next field
-                form_driver_wrap(config_section.form, REQ_NEXT_FIELD);
-                form_driver_wrap(config_section.form, REQ_END_LINE);
+                form_driver_wrap(ctx->ui.form, REQ_NEXT_FIELD);
+                form_driver_wrap(ctx->ui.form, REQ_END_LINE);
                 break;
 
             case KEY_UP:
                 // Go to previous field
-                form_driver_wrap(config_section.form, REQ_PREV_FIELD);
-                form_driver_wrap(config_section.form, REQ_END_LINE);
+                form_driver_wrap(ctx->ui.form, REQ_PREV_FIELD);
+                form_driver_wrap(ctx->ui.form, REQ_END_LINE);
                 break;
 
             case 127:
             case KEY_BACKSPACE:
-                if (form_driver_wrap(config_section.form, REQ_PREV_CHAR) ==
+                if (form_driver_wrap(ctx->ui.form, REQ_PREV_CHAR) ==
                         E_OK)
-                    form_driver_wrap(config_section.form, REQ_DEL_CHAR);
+                    form_driver_wrap(ctx->ui.form, REQ_DEL_CHAR);
                 break;
 
             case KEY_DC:
-                form_driver_wrap(config_section.form, REQ_DEL_CHAR);
+                form_driver_wrap(ctx->ui.form, REQ_DEL_CHAR);
                 break;
 
             case KEY_F(12):
@@ -1775,7 +1789,7 @@ static int conconfig_view_key(struct ui_view *view, struct ui_app *app, int ch)
             default:
                 /* If this is a normal character, it gets printed into the
                  * field */
-                form_driver_wrap(config_section.form, ch);
+                form_driver_wrap(ctx->ui.form, ch);
                 break;
         }
     }
@@ -1784,22 +1798,25 @@ static int conconfig_view_key(struct ui_view *view, struct ui_app *app, int ch)
 
 static void conconfig_view_cursor(struct ui_view *view, struct ui_app *app)
 {
-    (void)view;
+    struct conconfig_view_ctx *ctx = view->ctx;
+
     (void)app;
-    if (config_section.form != NULL)
-        pos_form_cursor(config_section.form);
+    if (ctx->ui.form != NULL)
+        pos_form_cursor(ctx->ui.form);
 }
 
 static WINDOW *conconfig_view_focus(struct ui_view *view)
 {
-    (void)view;
-    return config_section.win;
+    struct conconfig_view_ctx *ctx = view->ctx;
+
+    return ctx->ui.win;
 }
 
 static void conconfig_view_destroy(struct ui_view *view)
 {
-    (void)view;
-    edit_config_destroy();
+    struct conconfig_view_ctx *ctx = view->ctx;
+
+    edit_config_destroy(&ctx->ui);
 }
 
 static const struct ui_view_ops conconfig_view_ops = {
@@ -1828,174 +1845,185 @@ static int edit_conconfig(struct vrmr_config *conf)
     return (ctx.result);
 }
 
-struct {
+struct vcconfig_view_ctx {
+    struct vrmr_gui_conf draft;
+    struct config_form_snapshot snap;
+    struct config_form_state ui;
     FIELD *newrule_loglimitfld, *newrule_logfld, *logview_bufsizefld,
             *advancedmodefld, *mainmenu_statusfld, *backgroundfld,
             *iptrafvollocfld;
     char number[8];
-} VcConfig;
+    FIELD *prev_draw;
+    struct ui_topbar topbar;
+    const char *keys[2];
+    const char *cmds[2];
+    int result;
+    bool done;
+};
 
-static void edit_vcconfig_init(int height, int width, int starty, int startx)
+static void edit_vcconfig_init(struct vcconfig_view_ctx *ctx,
+        int height, int width, int starty, int startx)
 {
     size_t i = 0;
     int rows = 0, cols = 0;
 
-    config_section.n_fields = 7;
-    config_section.fields =
-            (FIELD **)calloc(config_section.n_fields + 1, sizeof(FIELD *));
+    ctx->ui.n_fields = 7;
+    ctx->ui.fields =
+            (FIELD **)calloc(ctx->ui.n_fields + 1, sizeof(FIELD *));
 
     /* fields */
-    VcConfig.newrule_logfld =
-            (config_section.fields[0] = new_field_wrap(1, 1, 2, 23, 0, 0));
-    VcConfig.newrule_loglimitfld =
-            (config_section.fields[1] = new_field_wrap(1, 3, 2, 66, 0, 0));
-    VcConfig.logview_bufsizefld =
-            (config_section.fields[2] = new_field_wrap(1, 6, 5, 52, 0, 0));
-    VcConfig.advancedmodefld =
-            (config_section.fields[3] = new_field_wrap(1, 1, 6, 53, 0, 0));
-    VcConfig.mainmenu_statusfld =
-            (config_section.fields[4] = new_field_wrap(1, 1, 7, 53, 0, 0));
-    VcConfig.backgroundfld =
-            (config_section.fields[5] = new_field_wrap(1, 1, 8, 53, 0, 0));
-    VcConfig.iptrafvollocfld =
-            (config_section.fields[6] = new_field_wrap(1, 64, 11, 1, 0, 0));
-    config_section.fields[config_section.n_fields] = NULL;
+    ctx->newrule_logfld =
+            (ctx->ui.fields[0] = new_field_wrap(1, 1, 2, 23, 0, 0));
+    ctx->newrule_loglimitfld =
+            (ctx->ui.fields[1] = new_field_wrap(1, 3, 2, 66, 0, 0));
+    ctx->logview_bufsizefld =
+            (ctx->ui.fields[2] = new_field_wrap(1, 6, 5, 52, 0, 0));
+    ctx->advancedmodefld =
+            (ctx->ui.fields[3] = new_field_wrap(1, 1, 6, 53, 0, 0));
+    ctx->mainmenu_statusfld =
+            (ctx->ui.fields[4] = new_field_wrap(1, 1, 7, 53, 0, 0));
+    ctx->backgroundfld =
+            (ctx->ui.fields[5] = new_field_wrap(1, 1, 8, 53, 0, 0));
+    ctx->iptrafvollocfld =
+            (ctx->ui.fields[6] = new_field_wrap(1, 64, 11, 1, 0, 0));
+    ctx->ui.fields[ctx->ui.n_fields] = NULL;
 
     /* create win & pan */
-    config_section.win = create_newwin(height, width, starty, startx,
+    ctx->ui.win = create_newwin(height, width, starty, startx,
             gettext("Vuurmuur_conf Settings"), vccnf.color_win);
-    vrmr_fatal_if_null(config_section.win);
-    config_section.panel[0] = new_panel(config_section.win);
-    vrmr_fatal_if_null(config_section.panel[0]);
+    vrmr_fatal_if_null(ctx->ui.win);
+    ctx->ui.panel = new_panel(ctx->ui.win);
+    vrmr_fatal_if_null(ctx->ui.panel);
 
     /* set fields */
     set_field_buffer_wrap(
-            VcConfig.newrule_logfld, 0, vccnf.newrule_log ? "X" : " ");
+            ctx->newrule_logfld, 0, vccnf.newrule_log ? "X" : " ");
 
-    (void)snprintf(VcConfig.number, sizeof(VcConfig.number), "%u",
+    (void)snprintf(ctx->number, sizeof(ctx->number), "%u",
             vccnf.newrule_loglimit);
-    set_field_buffer_wrap(VcConfig.newrule_loglimitfld, 0, VcConfig.number);
+    set_field_buffer_wrap(ctx->newrule_loglimitfld, 0, ctx->number);
 
-    (void)snprintf(VcConfig.number, sizeof(VcConfig.number), "%u",
+    (void)snprintf(ctx->number, sizeof(ctx->number), "%u",
             vccnf.logview_bufsize);
-    set_field_buffer_wrap(VcConfig.logview_bufsizefld, 0, VcConfig.number);
+    set_field_buffer_wrap(ctx->logview_bufsizefld, 0, ctx->number);
 
     set_field_buffer_wrap(
-            VcConfig.advancedmodefld, 0, vccnf.advanced_mode ? "X" : " ");
+            ctx->advancedmodefld, 0, vccnf.advanced_mode ? "X" : " ");
     set_field_buffer_wrap(
-            VcConfig.mainmenu_statusfld, 0, vccnf.draw_status ? "X" : " ");
+            ctx->mainmenu_statusfld, 0, vccnf.draw_status ? "X" : " ");
     set_field_buffer_wrap(
-            VcConfig.backgroundfld, 0, vccnf.background ? "X" : " ");
+            ctx->backgroundfld, 0, vccnf.background ? "X" : " ");
     set_field_buffer_wrap(
-            VcConfig.iptrafvollocfld, 0, vccnf.iptrafvol_location);
+            ctx->iptrafvollocfld, 0, vccnf.iptrafvol_location);
 
-    for (i = 0; i < config_section.n_fields; i++) {
-        set_field_back(config_section.fields[i], vccnf.color_win_rev | A_BOLD);
-        field_opts_off(config_section.fields[i], O_AUTOSKIP);
-        set_field_status(config_section.fields[i], FALSE);
+    for (i = 0; i < ctx->ui.n_fields; i++) {
+        set_field_back(ctx->ui.fields[i], vccnf.color_win_rev | A_BOLD);
+        field_opts_off(ctx->ui.fields[i], O_AUTOSKIP);
+        set_field_status(ctx->ui.fields[i], FALSE);
     }
-    set_field_back(VcConfig.newrule_logfld, vccnf.color_win);
-    set_field_back(VcConfig.advancedmodefld, vccnf.color_win);
-    set_field_back(VcConfig.mainmenu_statusfld, vccnf.color_win);
-    set_field_back(VcConfig.backgroundfld, vccnf.color_win);
+    set_field_back(ctx->newrule_logfld, vccnf.color_win);
+    set_field_back(ctx->advancedmodefld, vccnf.color_win);
+    set_field_back(ctx->mainmenu_statusfld, vccnf.color_win);
+    set_field_back(ctx->backgroundfld, vccnf.color_win);
 
     /* Create the form and post it */
-    config_section.form = new_form(config_section.fields);
-    vrmr_fatal_if_null(config_section.form);
+    ctx->ui.form = new_form(ctx->ui.fields);
+    vrmr_fatal_if_null(ctx->ui.form);
     /* Calculate the area required for the form */
-    scale_form(config_section.form, &rows, &cols);
-    keypad(config_section.win, TRUE);
+    scale_form(ctx->ui.form, &rows, &cols);
+    keypad(ctx->ui.win, TRUE);
     /* Set main window and sub window */
-    set_form_win(config_section.form, config_section.win);
-    config_section.sub = derwin(config_section.win, rows, cols, 1, 2);
-    vrmr_fatal_if_null(config_section.sub);
-    set_form_sub(config_section.form, config_section.sub);
-    post_form(config_section.form);
+    set_form_win(ctx->ui.form, ctx->ui.win);
+    ctx->ui.sub = derwin(ctx->ui.win, rows, cols, 1, 2);
+    vrmr_fatal_if_null(ctx->ui.sub);
+    set_form_sub(ctx->ui.form, ctx->ui.sub);
+    post_form(ctx->ui.form);
 
     /* print labels */
-    mvwprintw(config_section.win, 2, 2,
+    mvwprintw(ctx->ui.win, 2, 2,
             gettext("Defaults for creating new rules:"));
 
-    mvwprintw(config_section.win, 3, 2, gettext("Log the rule"));
-    mvwprintw(config_section.win, 3, 24, "[");
-    mvwprintw(config_section.win, 3, 26, "]");
+    mvwprintw(ctx->ui.win, 3, 2, gettext("Log the rule"));
+    mvwprintw(ctx->ui.win, 3, 24, "[");
+    mvwprintw(ctx->ui.win, 3, 26, "]");
 
-    mvwprintw(config_section.win, 3, 35, gettext("Loglimit per second"));
+    mvwprintw(ctx->ui.win, 3, 35, gettext("Loglimit per second"));
 
-    mvwprintw(config_section.win, 6, 2,
+    mvwprintw(ctx->ui.win, 6, 2,
             gettext("Buffersize logviewer (number of lines):"));
-    mvwprintw(config_section.win, 7, 2, gettext("Advanced mode by default:"));
-    mvwprintw(config_section.win, 7, 54, "[");
-    mvwprintw(config_section.win, 7, 56, "]");
+    mvwprintw(ctx->ui.win, 7, 2, gettext("Advanced mode by default:"));
+    mvwprintw(ctx->ui.win, 7, 54, "[");
+    mvwprintw(ctx->ui.win, 7, 56, "]");
 
-    mvwprintw(config_section.win, 8, 2, gettext("Draw status in Main Menu:"));
-    mvwprintw(config_section.win, 8, 54, "[");
-    mvwprintw(config_section.win, 8, 56, "]");
+    mvwprintw(ctx->ui.win, 8, 2, gettext("Draw status in Main Menu:"));
+    mvwprintw(ctx->ui.win, 8, 54, "[");
+    mvwprintw(ctx->ui.win, 8, 56, "]");
 
-    mvwprintw(config_section.win, 9, 2, gettext("Use black background?:"));
-    mvwprintw(config_section.win, 9, 54, "[");
-    mvwprintw(config_section.win, 9, 56, "]");
+    mvwprintw(ctx->ui.win, 9, 2, gettext("Use black background?:"));
+    mvwprintw(ctx->ui.win, 9, 54, "[");
+    mvwprintw(ctx->ui.win, 9, 56, "]");
 
-    mvwprintw(config_section.win, 11, 2,
+    mvwprintw(ctx->ui.win, 11, 2,
             gettext("iptrafvol.pl location (full path)"));
 }
 
-static void edit_vcconfig_save(struct vrmr_gui_conf *cnf)
+static void edit_vcconfig_save(struct vcconfig_view_ctx *ctx)
 {
+    struct vrmr_gui_conf *cnf = &ctx->draft;
     size_t i = 0;
     int syn = 0;
     int bufsize = 0;
 
     /* check for changed fields */
-    for (i = 0; i < config_section.n_fields; i++) {
+    for (i = 0; i < ctx->ui.n_fields; i++) {
         /* we only act if a field is changed */
-        if (field_status(config_section.fields[i]) == FALSE)
+        if (field_status(ctx->ui.fields[i]) == FALSE)
             continue;
 
-        if (config_section.fields[i] == VcConfig.newrule_loglimitfld) {
+        if (ctx->ui.fields[i] == ctx->newrule_loglimitfld) {
             /* synlimit */
-            copy_field2buf(VcConfig.number,
-                    field_buffer(config_section.fields[i], 0),
-                    sizeof(VcConfig.number));
+            copy_field2buf(ctx->number,
+                    field_buffer(ctx->ui.fields[i], 0),
+                    sizeof(ctx->number));
 
-            syn = atoi(VcConfig.number);
+            syn = atoi(ctx->number);
             if (syn > 0) {
                 cnf->newrule_loglimit = (unsigned int)syn;
             }
-        } else if (config_section.fields[i] == VcConfig.newrule_logfld) {
-            if (field_buffer(config_section.fields[i], 0)[0] == 'X')
+        } else if (ctx->ui.fields[i] == ctx->newrule_logfld) {
+            if (field_buffer(ctx->ui.fields[i], 0)[0] == 'X')
                 cnf->newrule_log = 1;
             else
                 cnf->newrule_log = 0;
-        } else if (config_section.fields[i] == VcConfig.advancedmodefld) {
-            if (field_buffer(config_section.fields[i], 0)[0] == 'X')
+        } else if (ctx->ui.fields[i] == ctx->advancedmodefld) {
+            if (field_buffer(ctx->ui.fields[i], 0)[0] == 'X')
                 cnf->advanced_mode = 1;
             else
                 cnf->advanced_mode = 0;
-        } else if (config_section.fields[i] == VcConfig.mainmenu_statusfld) {
-            if (field_buffer(config_section.fields[i], 0)[0] == 'X')
+        } else if (ctx->ui.fields[i] == ctx->mainmenu_statusfld) {
+            if (field_buffer(ctx->ui.fields[i], 0)[0] == 'X')
                 cnf->draw_status = 1;
             else
                 cnf->draw_status = 0;
-        } else if (config_section.fields[i] == VcConfig.backgroundfld) {
-            if (field_buffer(config_section.fields[i], 0)[0] == 'X')
+        } else if (ctx->ui.fields[i] == ctx->backgroundfld) {
+            if (field_buffer(ctx->ui.fields[i], 0)[0] == 'X')
                 cnf->background = 1;
             else
                 cnf->background = 0;
-        } else if (config_section.fields[i] == VcConfig.logview_bufsizefld) {
+        } else if (ctx->ui.fields[i] == ctx->logview_bufsizefld) {
             /* bufsize */
-            copy_field2buf(VcConfig.number,
-                    field_buffer(config_section.fields[i], 0),
-                    sizeof(VcConfig.number));
+            copy_field2buf(ctx->number,
+                    field_buffer(ctx->ui.fields[i], 0),
+                    sizeof(ctx->number));
 
-            bufsize = atoi(VcConfig.number);
+            bufsize = atoi(ctx->number);
             if (bufsize > 0) {
                 cnf->logview_bufsize = (unsigned int)bufsize;
             }
-        } else if (config_section.fields[i] == VcConfig.iptrafvollocfld) {
+        } else if (ctx->ui.fields[i] == ctx->iptrafvollocfld) {
             /* synlimit */
             copy_field2buf(cnf->iptrafvol_location,
-                    field_buffer(config_section.fields[i], 0),
+                    field_buffer(ctx->ui.fields[i], 0),
                     sizeof(cnf->iptrafvol_location));
 
             vrmr_sanitize_path(cnf->iptrafvol_location,
@@ -2006,22 +2034,11 @@ static void edit_vcconfig_save(struct vrmr_gui_conf *cnf)
     }
 }
 
-struct vcconfig_view_ctx {
-    struct vrmr_gui_conf draft;
-    struct config_form_snapshot snap;
-    FIELD *prev_draw;
-    struct ui_topbar topbar;
-    const char *keys[2];
-    const char *cmds[2];
-    int result;
-    bool done;
-};
-
 static void vcconfig_finish(struct vcconfig_view_ctx *ctx)
 {
     if (ctx->done)
         return;
-    edit_vcconfig_save(&ctx->draft);
+    edit_vcconfig_save(ctx);
     ctx->result = 0;
     if (memcmp(&ctx->draft, &vccnf, sizeof(ctx->draft)) != 0) {
         if (write_vcconfigfile(
@@ -2044,14 +2061,14 @@ static void vcconfig_view_layout(
 
     (void)app;
     (void)area;
-    if (config_section.form != NULL)
-        config_form_capture(&ctx->snap);
-    edit_config_destroy();
+    if (ctx->ui.form != NULL)
+        config_form_capture(&ctx->ui, &ctx->snap);
+    edit_config_destroy(&ctx->ui);
     getmaxyx(stdscr, max_height, max_width);
     startx = (max_width - width) / 2;
     starty = (max_height - height) / 2;
-    edit_vcconfig_init(height, width, starty, startx);
-    config_form_restore(&ctx->snap);
+    edit_vcconfig_init(ctx, height, width, starty, startx);
+    config_form_restore(&ctx->ui, &ctx->snap);
     ctx->prev_draw = NULL;
 }
 
@@ -2061,13 +2078,13 @@ static void vcconfig_view_draw(struct ui_view *view, struct ui_app *app)
     FIELD *cur = NULL;
 
     (void)app;
-    if (config_section.form == NULL)
+    if (ctx->ui.form == NULL)
         return;
-    cur = current_field(config_section.form);
+    cur = current_field(ctx->ui.form);
     if (cur == NULL)
         return;
-    draw_field_active_mark(cur, ctx->prev_draw, config_section.win,
-            config_section.form, vccnf.color_win_mark | A_BOLD);
+    draw_field_active_mark(cur, ctx->prev_draw, ctx->ui.win,
+            ctx->ui.form, vccnf.color_win_mark | A_BOLD);
     ctx->prev_draw = cur;
 }
 
@@ -2078,20 +2095,20 @@ static int vcconfig_view_key(struct ui_view *view, struct ui_app *app, int ch)
     int not_defined = 0;
 
     (void)app;
-    if (config_section.form == NULL)
+    if (ctx->ui.form == NULL)
         return 0;
-    cur = current_field(config_section.form);
+    cur = current_field(ctx->ui.form);
     if (cur == NULL)
         return 0;
-    if (cur == VcConfig.newrule_loglimitfld ||
-            cur == VcConfig.logview_bufsizefld ||
-            cur == VcConfig.iptrafvollocfld) {
-        not_defined = !(nav_field_simpletext(config_section.form, ch));
-    } else if (cur == VcConfig.newrule_logfld ||
-               cur == VcConfig.advancedmodefld ||
-               cur == VcConfig.mainmenu_statusfld ||
-               cur == VcConfig.backgroundfld) {
-        not_defined = !(nav_field_toggleX(config_section.form, ch));
+    if (cur == ctx->newrule_loglimitfld ||
+            cur == ctx->logview_bufsizefld ||
+            cur == ctx->iptrafvollocfld) {
+        not_defined = !(nav_field_simpletext(ctx->ui.form, ch));
+    } else if (cur == ctx->newrule_logfld ||
+               cur == ctx->advancedmodefld ||
+               cur == ctx->mainmenu_statusfld ||
+               cur == ctx->backgroundfld) {
+        not_defined = !(nav_field_toggleX(ctx->ui.form, ch));
         /* background color preview is applied after a successful save */
     } else {
         not_defined = 1;
@@ -2112,25 +2129,25 @@ static int vcconfig_view_key(struct ui_view *view, struct ui_app *app, int ch)
             case 10: // enter
             case 9:  // tab
                 // Go to next field
-                form_driver_wrap(config_section.form, REQ_NEXT_FIELD);
-                form_driver_wrap(config_section.form, REQ_END_LINE);
+                form_driver_wrap(ctx->ui.form, REQ_NEXT_FIELD);
+                form_driver_wrap(ctx->ui.form, REQ_END_LINE);
                 break;
 
             case KEY_UP:
                 // Go to previous field
-                form_driver_wrap(config_section.form, REQ_PREV_FIELD);
-                form_driver_wrap(config_section.form, REQ_END_LINE);
+                form_driver_wrap(ctx->ui.form, REQ_PREV_FIELD);
+                form_driver_wrap(ctx->ui.form, REQ_END_LINE);
                 break;
 
             case 127:
             case KEY_BACKSPACE:
-                if (form_driver_wrap(config_section.form, REQ_PREV_CHAR) ==
+                if (form_driver_wrap(ctx->ui.form, REQ_PREV_CHAR) ==
                         E_OK)
-                    form_driver_wrap(config_section.form, REQ_DEL_CHAR);
+                    form_driver_wrap(ctx->ui.form, REQ_DEL_CHAR);
                 break;
 
             case KEY_DC:
-                form_driver_wrap(config_section.form, REQ_DEL_CHAR);
+                form_driver_wrap(ctx->ui.form, REQ_DEL_CHAR);
                 break;
 
             case KEY_F(12):
@@ -2143,7 +2160,7 @@ static int vcconfig_view_key(struct ui_view *view, struct ui_app *app, int ch)
             default:
                 /* If this is a normal character, it gets printed into the
                  * field */
-                form_driver_wrap(config_section.form, ch);
+                form_driver_wrap(ctx->ui.form, ch);
                 break;
         }
     }
@@ -2152,22 +2169,25 @@ static int vcconfig_view_key(struct ui_view *view, struct ui_app *app, int ch)
 
 static void vcconfig_view_cursor(struct ui_view *view, struct ui_app *app)
 {
-    (void)view;
+    struct vcconfig_view_ctx *ctx = view->ctx;
+
     (void)app;
-    if (config_section.form != NULL)
-        pos_form_cursor(config_section.form);
+    if (ctx->ui.form != NULL)
+        pos_form_cursor(ctx->ui.form);
 }
 
 static WINDOW *vcconfig_view_focus(struct ui_view *view)
 {
-    (void)view;
-    return config_section.win;
+    struct vcconfig_view_ctx *ctx = view->ctx;
+
+    return ctx->ui.win;
 }
 
 static void vcconfig_view_destroy(struct ui_view *view)
 {
-    (void)view;
-    edit_config_destroy();
+    struct vcconfig_view_ctx *ctx = view->ctx;
+
+    edit_config_destroy(&ctx->ui);
 }
 
 static const struct ui_topbar *vcconfig_view_topbar(struct ui_view *view)
@@ -2212,170 +2232,179 @@ int edit_vcconfig(void)
     return (ctx.result);
 }
 
-struct {
+struct logconfig_view_ctx {
+    struct vrmr_config *conf;
+    struct vrmr_config draft;
+    struct config_form_snapshot snap;
+    struct config_form_state ui;
     FIELD *nfgrpfld, *logdirfld,
 
             *logpolicyfld, *logpolicylimitfld, *logblocklistfld,
 
             *loginvalidfld, *lognosynfld, *logprobesfld, *logfragfld;
-} LogConfig;
+    FIELD *prev_draw;
+    int result;
+    bool done;
+};
 
-static void edit_logconfig_init(
-        struct vrmr_config *conf, int height, int width, int starty, int startx)
+static void edit_logconfig_init(struct logconfig_view_ctx *ctx,
+        int height, int width, int starty, int startx)
 {
+    struct vrmr_config *conf = ctx->conf;
     size_t i = 0;
     int rows = 0, cols = 0;
     char limit_string[16] = "";
 
-    config_section.n_fields = 9;
-    config_section.fields =
-            (FIELD **)calloc(config_section.n_fields + 1, sizeof(FIELD *));
-    vrmr_fatal_if_null(config_section.fields);
+    ctx->ui.n_fields = 9;
+    ctx->ui.fields =
+            (FIELD **)calloc(ctx->ui.n_fields + 1, sizeof(FIELD *));
+    vrmr_fatal_if_null(ctx->ui.fields);
 
     /* fields */
-    LogConfig.nfgrpfld = (config_section.fields[0] = new_field_wrap(
+    ctx->nfgrpfld = (ctx->ui.fields[0] = new_field_wrap(
                                   1, 3, 1, 60, 0, 0)); /* nfgrp */
 
-    LogConfig.logdirfld = (config_section.fields[1] = new_field_wrap(
+    ctx->logdirfld = (ctx->ui.fields[1] = new_field_wrap(
                                    1, 64, 4, 1, 0, 0)); /* vuurmuur_logdir */
 
-    LogConfig.logpolicyfld = (config_section.fields[2] = new_field_wrap(
+    ctx->logpolicyfld = (ctx->ui.fields[2] = new_field_wrap(
                                       1, 1, 6, 61, 0, 0)); /* log policy */
-    LogConfig.logpolicylimitfld =
-            (config_section.fields[3] = new_field_wrap(
+    ctx->logpolicylimitfld =
+            (ctx->ui.fields[3] = new_field_wrap(
                      1, 3, 7, 60, 0, 0)); /* log policy limit */
-    LogConfig.logblocklistfld = (config_section.fields[4] = new_field_wrap(1, 1,
+    ctx->logblocklistfld = (ctx->ui.fields[4] = new_field_wrap(1, 1,
                                          8, 61, 0, 0)); /* log logblocklist */
 
-    LogConfig.loginvalidfld = (config_section.fields[5] = new_field_wrap(1, 1,
+    ctx->loginvalidfld = (ctx->ui.fields[5] = new_field_wrap(1, 1,
                                        9, 61, 0, 0)); /* log logblocklist */
-    LogConfig.lognosynfld = (config_section.fields[6] = new_field_wrap(1, 1, 10,
+    ctx->lognosynfld = (ctx->ui.fields[6] = new_field_wrap(1, 1, 10,
                                      61, 0, 0)); /* log logblocklist */
-    LogConfig.logprobesfld = (config_section.fields[7] = new_field_wrap(
+    ctx->logprobesfld = (ctx->ui.fields[7] = new_field_wrap(
                                       1, 1, 11, 61, 0, 0)); /* log logprobes */
-    LogConfig.logfragfld = (config_section.fields[8] = new_field_wrap(
+    ctx->logfragfld = (ctx->ui.fields[8] = new_field_wrap(
                                     1, 1, 12, 61, 0, 0)); /* log logblocklist */
 
-    config_section.fields[config_section.n_fields] = NULL;
+    ctx->ui.fields[ctx->ui.n_fields] = NULL;
 
-    set_field_type(LogConfig.nfgrpfld, TYPE_INTEGER, 0, 1, 999);
+    set_field_type(ctx->nfgrpfld, TYPE_INTEGER, 0, 1, 999);
     // blanks the field when using a 0 setting, so disable
-    // set_field_type(LogConfig.logpolicylimitfld, TYPE_INTEGER, 0, 0, 999);
+    // set_field_type(ctx->logpolicylimitfld, TYPE_INTEGER, 0, 0, 999);
 
-    config_section.win = create_newwin(height, width, starty, startx,
+    ctx->ui.win = create_newwin(height, width, starty, startx,
             gettext("Edit Config: Logging"), vccnf.color_win);
-    vrmr_fatal_if_null(config_section.win);
-    config_section.panel[0] = new_panel(config_section.win);
-    vrmr_fatal_if_null(config_section.panel[0]);
+    vrmr_fatal_if_null(ctx->ui.win);
+    ctx->ui.panel = new_panel(ctx->ui.win);
+    vrmr_fatal_if_null(ctx->ui.panel);
 
     /* fill the fields */
     if (conf->nfgrp > 0) {
         (void)snprintf(limit_string, sizeof(limit_string), "%u", conf->nfgrp);
-        set_field_buffer_wrap(LogConfig.nfgrpfld, 0, limit_string);
+        set_field_buffer_wrap(ctx->nfgrpfld, 0, limit_string);
     }
     set_field_buffer_wrap(
-            LogConfig.logdirfld, 0, conf->vuurmuur_logdir_location);
+            ctx->logdirfld, 0, conf->vuurmuur_logdir_location);
     set_field_buffer_wrap(
-            LogConfig.logpolicyfld, 0, conf->log_policy ? "X" : " ");
+            ctx->logpolicyfld, 0, conf->log_policy ? "X" : " ");
     if (conf->log_policy_limit > 0) {
         (void)snprintf(limit_string, sizeof(limit_string), "%u",
                 conf->log_policy_limit);
-        set_field_buffer_wrap(LogConfig.logpolicylimitfld, 0, limit_string);
+        set_field_buffer_wrap(ctx->logpolicylimitfld, 0, limit_string);
     }
     set_field_buffer_wrap(
-            LogConfig.logblocklistfld, 0, conf->log_blocklist ? "X" : " ");
+            ctx->logblocklistfld, 0, conf->log_blocklist ? "X" : " ");
     set_field_buffer_wrap(
-            LogConfig.loginvalidfld, 0, conf->log_invalid ? "X" : " ");
+            ctx->loginvalidfld, 0, conf->log_invalid ? "X" : " ");
     set_field_buffer_wrap(
-            LogConfig.lognosynfld, 0, conf->log_no_syn ? "X" : " ");
+            ctx->lognosynfld, 0, conf->log_no_syn ? "X" : " ");
     set_field_buffer_wrap(
-            LogConfig.logprobesfld, 0, conf->log_probes ? "X" : " ");
-    set_field_buffer_wrap(LogConfig.logfragfld, 0, conf->log_frag ? "X" : " ");
+            ctx->logprobesfld, 0, conf->log_probes ? "X" : " ");
+    set_field_buffer_wrap(ctx->logfragfld, 0, conf->log_frag ? "X" : " ");
 
-    for (i = 0; i < config_section.n_fields; i++) {
-        set_field_back(config_section.fields[i], vccnf.color_win_rev | A_BOLD);
-        field_opts_off(config_section.fields[i], O_AUTOSKIP);
-        set_field_status(config_section.fields[i], FALSE);
+    for (i = 0; i < ctx->ui.n_fields; i++) {
+        set_field_back(ctx->ui.fields[i], vccnf.color_win_rev | A_BOLD);
+        field_opts_off(ctx->ui.fields[i], O_AUTOSKIP);
+        set_field_status(ctx->ui.fields[i], FALSE);
     }
-    set_field_back(LogConfig.logpolicyfld, vccnf.color_win);
-    set_field_back(LogConfig.logblocklistfld, vccnf.color_win);
-    set_field_back(LogConfig.loginvalidfld, vccnf.color_win);
-    set_field_back(LogConfig.lognosynfld, vccnf.color_win);
-    set_field_back(LogConfig.logprobesfld, vccnf.color_win);
-    set_field_back(LogConfig.logfragfld, vccnf.color_win);
+    set_field_back(ctx->logpolicyfld, vccnf.color_win);
+    set_field_back(ctx->logblocklistfld, vccnf.color_win);
+    set_field_back(ctx->loginvalidfld, vccnf.color_win);
+    set_field_back(ctx->lognosynfld, vccnf.color_win);
+    set_field_back(ctx->logprobesfld, vccnf.color_win);
+    set_field_back(ctx->logfragfld, vccnf.color_win);
 
     /* Create the form and post it */
-    config_section.form = new_form(config_section.fields);
+    ctx->ui.form = new_form(ctx->ui.fields);
     /* Calculate the area required for the form */
-    scale_form(config_section.form, &rows, &cols);
-    keypad(config_section.win, TRUE);
+    scale_form(ctx->ui.form, &rows, &cols);
+    keypad(ctx->ui.win, TRUE);
     /* Set main window and sub window */
-    set_form_win(config_section.form, config_section.win);
-    config_section.sub = derwin(config_section.win, rows, cols, 1, 2);
-    vrmr_fatal_if_null(config_section.sub);
-    set_form_sub(config_section.form, config_section.sub);
-    post_form(config_section.form);
+    set_form_win(ctx->ui.form, ctx->ui.win);
+    ctx->ui.sub = derwin(ctx->ui.win, rows, cols, 1, 2);
+    vrmr_fatal_if_null(ctx->ui.sub);
+    set_form_sub(ctx->ui.form, ctx->ui.sub);
+    post_form(ctx->ui.form);
 
     /* print labels */
-    mvwprintw(config_section.win, 2, 2, gettext("Netfilter Group"));
+    mvwprintw(ctx->ui.win, 2, 2, gettext("Netfilter Group"));
 
-    mvwprintw(config_section.win, 4, 2,
+    mvwprintw(ctx->ui.win, 4, 2,
             gettext("Vuurmuur logfiles location (full path):"));
 
-    mvwprintw(config_section.win, 7, 2,
+    mvwprintw(ctx->ui.win, 7, 2,
             gettext("Log the default policy? (DROP):"));
-    mvwprintw(config_section.win, 7, 62, "[");
-    mvwprintw(config_section.win, 7, 64, "]");
+    mvwprintw(ctx->ui.win, 7, 62, "[");
+    mvwprintw(ctx->ui.win, 7, 64, "]");
 
-    mvwprintw(config_section.win, 8, 2,
+    mvwprintw(ctx->ui.win, 8, 2,
             gettext("Limit of the number of logs per second (0 for no "
                     "limit):"));
 
     /* TRANSLATORS: max 55 chars */
-    mvwprintw(config_section.win, 9, 2, gettext("Log blocklist violations:"));
-    mvwprintw(config_section.win, 9, 62, "[");
-    mvwprintw(config_section.win, 9, 64, "]");
+    mvwprintw(ctx->ui.win, 9, 2, gettext("Log blocklist violations:"));
+    mvwprintw(ctx->ui.win, 9, 62, "[");
+    mvwprintw(ctx->ui.win, 9, 64, "]");
 
     /* TRANSLATORS: max 55 chars, don't translate 'INVALID' */
-    mvwprintw(config_section.win, 10, 2,
+    mvwprintw(ctx->ui.win, 10, 2,
             gettext("Log packets with state INVALID:"));
-    mvwprintw(config_section.win, 10, 62, "[");
-    mvwprintw(config_section.win, 10, 64, "]");
+    mvwprintw(ctx->ui.win, 10, 62, "[");
+    mvwprintw(ctx->ui.win, 10, 64, "]");
 
     /* TRANSLATORS: max 55 chars */
-    mvwprintw(config_section.win, 11, 2,
+    mvwprintw(ctx->ui.win, 11, 2,
             gettext("Log new TCP packets with no SYN flag set:"));
-    mvwprintw(config_section.win, 11, 62, "[");
-    mvwprintw(config_section.win, 11, 64, "]");
+    mvwprintw(ctx->ui.win, 11, 62, "[");
+    mvwprintw(ctx->ui.win, 11, 64, "]");
 
     /* TRANSLATORS: max 55 chars */
-    mvwprintw(config_section.win, 12, 2, gettext("Log scan probe packets:"));
-    mvwprintw(config_section.win, 12, 62, "[");
-    mvwprintw(config_section.win, 12, 64, "]");
+    mvwprintw(ctx->ui.win, 12, 2, gettext("Log scan probe packets:"));
+    mvwprintw(ctx->ui.win, 12, 62, "[");
+    mvwprintw(ctx->ui.win, 12, 64, "]");
 
     /* TRANSLATORS: max 55 chars */
-    mvwprintw(config_section.win, 13, 2, gettext("Log Fragments:"));
-    mvwprintw(config_section.win, 13, 62, "[");
-    mvwprintw(config_section.win, 13, 64, "]");
+    mvwprintw(ctx->ui.win, 13, 2, gettext("Log Fragments:"));
+    mvwprintw(ctx->ui.win, 13, 62, "[");
+    mvwprintw(ctx->ui.win, 13, 64, "]");
 }
 
-static int edit_logconfig_save(struct vrmr_config *conf)
+static int edit_logconfig_save(struct logconfig_view_ctx *ctx)
 {
+    struct vrmr_config *conf = &ctx->draft;
     int retval = 0;
     size_t i = 0;
     char limit_string[16] = "";
     int result = 0;
 
     /* check for changed fields */
-    for (i = 0; i < config_section.n_fields; i++) {
+    for (i = 0; i < ctx->ui.n_fields; i++) {
         /* we only act if a field is changed */
-        if (field_status(config_section.fields[i]) == FALSE)
+        if (field_status(ctx->ui.fields[i]) == FALSE)
             continue;
 
-        if (config_section.fields[i] == LogConfig.logdirfld) {
+        if (ctx->ui.fields[i] == ctx->logdirfld) {
             /* vuurmuurlog location */
             copy_field2buf(conf->vuurmuur_logdir_location,
-                    field_buffer(config_section.fields[i], 0),
+                    field_buffer(ctx->ui.fields[i], 0),
                     sizeof(conf->vuurmuur_logdir_location));
 
             if (StrMemLen(conf->vuurmuur_logdir_location) > 0) {
@@ -2401,10 +2430,10 @@ static int edit_logconfig_save(struct vrmr_config *conf)
                 config_audit_queue("'logdir location' %s '%s'.", STR_IS_NOW_SET_TO,
                         conf->vuurmuur_logdir_location);
             }
-        } else if (config_section.fields[i] == LogConfig.nfgrpfld) {
+        } else if (ctx->ui.fields[i] == ctx->nfgrpfld) {
             /* NF group*/
             copy_field2buf(limit_string,
-                    field_buffer(config_section.fields[i], 0),
+                    field_buffer(ctx->ui.fields[i], 0),
                     sizeof(limit_string));
 
             result = atoi(limit_string);
@@ -2416,26 +2445,26 @@ static int edit_logconfig_save(struct vrmr_config *conf)
                 if (conf->nfgrp > 0) {
                     (void)snprintf(limit_string, sizeof(limit_string), "%u",
                             conf->nfgrp);
-                    set_field_buffer_wrap(LogConfig.nfgrpfld, 0, limit_string);
+                    set_field_buffer_wrap(ctx->nfgrpfld, 0, limit_string);
                 }
             } else {
                 conf->nfgrp = (uint16_t)result;
 
                 config_audit_queue("'nfgrp' %s '%u'.", STR_IS_NOW_SET_TO, conf->nfgrp);
             }
-        } else if (config_section.fields[i] == LogConfig.logpolicyfld) {
+        } else if (ctx->ui.fields[i] == ctx->logpolicyfld) {
             /* log policy */
-            if (field_buffer(config_section.fields[i], 0)[0] == 'X')
+            if (field_buffer(ctx->ui.fields[i], 0)[0] == 'X')
                 conf->log_policy = 1;
             else
                 conf->log_policy = 0;
 
             config_audit_queue("'log policy' %s '%s'.", STR_IS_NOW_SET_TO,
                     conf->log_policy ? STR_YES : STR_NO);
-        } else if (config_section.fields[i] == LogConfig.logpolicylimitfld) {
+        } else if (ctx->ui.fields[i] == ctx->logpolicylimitfld) {
             /* log policy limit */
             copy_field2buf(limit_string,
-                    field_buffer(config_section.fields[i], 0),
+                    field_buffer(ctx->ui.fields[i], 0),
                     sizeof(limit_string));
 
             result = atoi(limit_string);
@@ -2447,7 +2476,7 @@ static int edit_logconfig_save(struct vrmr_config *conf)
                     (void)snprintf(limit_string, sizeof(limit_string), "%u",
                             conf->log_policy_limit);
                     set_field_buffer_wrap(
-                            LogConfig.logpolicylimitfld, 0, limit_string);
+                            ctx->logpolicylimitfld, 0, limit_string);
                 }
             } else {
                 conf->log_policy_limit = (unsigned int)result;
@@ -2455,42 +2484,42 @@ static int edit_logconfig_save(struct vrmr_config *conf)
                 config_audit_queue("'log policy limit' %s '%u'.", STR_IS_NOW_SET_TO,
                         conf->log_policy_limit);
             }
-        } else if (config_section.fields[i] == LogConfig.logblocklistfld) {
+        } else if (ctx->ui.fields[i] == ctx->logblocklistfld) {
             /* log policy */
             conf->log_blocklist =
-                    (field_buffer(config_section.fields[i], 0)[0] == 'X');
+                    (field_buffer(ctx->ui.fields[i], 0)[0] == 'X');
             config_audit_queue("'log blocklist' %s '%s'.", STR_IS_NOW_SET_TO,
                     conf->log_blocklist ? STR_YES : STR_NO);
-        } else if (config_section.fields[i] == LogConfig.loginvalidfld) {
+        } else if (ctx->ui.fields[i] == ctx->loginvalidfld) {
             /* log policy */
-            if (field_buffer(config_section.fields[i], 0)[0] == 'X')
+            if (field_buffer(ctx->ui.fields[i], 0)[0] == 'X')
                 conf->log_invalid = 1;
             else
                 conf->log_invalid = 0;
 
             config_audit_queue("'log invalid' %s '%s'.", STR_IS_NOW_SET_TO,
                     conf->log_invalid ? STR_YES : STR_NO);
-        } else if (config_section.fields[i] == LogConfig.lognosynfld) {
+        } else if (ctx->ui.fields[i] == ctx->lognosynfld) {
             /* log policy */
-            if (field_buffer(config_section.fields[i], 0)[0] == 'X')
+            if (field_buffer(ctx->ui.fields[i], 0)[0] == 'X')
                 conf->log_no_syn = 1;
             else
                 conf->log_no_syn = 0;
 
             config_audit_queue("'log New TCP no SYN flag' %s '%s'.", STR_IS_NOW_SET_TO,
                     conf->log_no_syn ? STR_YES : STR_NO);
-        } else if (config_section.fields[i] == LogConfig.logprobesfld) {
+        } else if (ctx->ui.fields[i] == ctx->logprobesfld) {
             /* log policy */
-            if (field_buffer(config_section.fields[i], 0)[0] == 'X')
+            if (field_buffer(ctx->ui.fields[i], 0)[0] == 'X')
                 conf->log_probes = 1;
             else
                 conf->log_probes = 0;
 
             config_audit_queue("'log SCAN Probes' %s '%s'.", STR_IS_NOW_SET_TO,
                     conf->log_probes ? STR_YES : STR_NO);
-        } else if (config_section.fields[i] == LogConfig.logfragfld) {
+        } else if (ctx->ui.fields[i] == ctx->logfragfld) {
             /* log policy */
-            if (field_buffer(config_section.fields[i], 0)[0] == 'X')
+            if (field_buffer(ctx->ui.fields[i], 0)[0] == 'X')
                 conf->log_frag = 1;
             else
                 conf->log_frag = 0;
@@ -2505,20 +2534,11 @@ static int edit_logconfig_save(struct vrmr_config *conf)
     return (retval);
 }
 
-struct logconfig_view_ctx {
-    struct vrmr_config *conf;
-    struct vrmr_config draft;
-    struct config_form_snapshot snap;
-    FIELD *prev_draw;
-    int result;
-    bool done;
-};
-
 static void logconfig_finish(struct logconfig_view_ctx *ctx)
 {
     if (ctx->done)
         return;
-    ctx->result = edit_logconfig_save(&ctx->draft);
+    ctx->result = edit_logconfig_save(ctx);
     if (ctx->result == 0) {
         ctx->result = config_write_draft(ctx->conf, &ctx->draft);
     } else {
@@ -2536,14 +2556,14 @@ static void logconfig_view_layout(
 
     (void)app;
     (void)area;
-    if (config_section.form != NULL)
-        config_form_capture(&ctx->snap);
-    edit_config_destroy();
+    if (ctx->ui.form != NULL)
+        config_form_capture(&ctx->ui, &ctx->snap);
+    edit_config_destroy(&ctx->ui);
     getmaxyx(stdscr, max_height, max_width);
     startx = (max_width - width) / 2;
     starty = (max_height - height) / 2;
-    edit_logconfig_init(ctx->conf, height, width, starty, startx);
-    config_form_restore(&ctx->snap);
+    edit_logconfig_init(ctx, height, width, starty, startx);
+    config_form_restore(&ctx->ui, &ctx->snap);
     ctx->prev_draw = NULL;
 }
 
@@ -2553,13 +2573,13 @@ static void logconfig_view_draw(struct ui_view *view, struct ui_app *app)
     FIELD *cur = NULL;
 
     (void)app;
-    if (config_section.form == NULL)
+    if (ctx->ui.form == NULL)
         return;
-    cur = current_field(config_section.form);
+    cur = current_field(ctx->ui.form);
     if (cur == NULL)
         return;
-    draw_field_active_mark(cur, ctx->prev_draw, config_section.win,
-            config_section.form, vccnf.color_win_mark | A_BOLD);
+    draw_field_active_mark(cur, ctx->prev_draw, ctx->ui.win,
+            ctx->ui.form, vccnf.color_win_mark | A_BOLD);
     ctx->prev_draw = cur;
 }
 
@@ -2570,21 +2590,21 @@ static int logconfig_view_key(struct ui_view *view, struct ui_app *app, int ch)
     int not_defined = 0;
 
     (void)app;
-    if (config_section.form == NULL)
+    if (ctx->ui.form == NULL)
         return 0;
-    cur = current_field(config_section.form);
+    cur = current_field(ctx->ui.form);
     if (cur == NULL)
         return 0;
-    if (cur == LogConfig.logdirfld || cur == LogConfig.logpolicylimitfld ||
-            cur == LogConfig.nfgrpfld) {
-        not_defined = !(nav_field_simpletext(config_section.form, ch));
-    } else if (cur == LogConfig.logpolicyfld ||
-               cur == LogConfig.logblocklistfld ||
-               cur == LogConfig.loginvalidfld ||
-               cur == LogConfig.lognosynfld ||
-               cur == LogConfig.logprobesfld ||
-               cur == LogConfig.logfragfld) {
-        not_defined = !(nav_field_toggleX(config_section.form, ch));
+    if (cur == ctx->logdirfld || cur == ctx->logpolicylimitfld ||
+            cur == ctx->nfgrpfld) {
+        not_defined = !(nav_field_simpletext(ctx->ui.form, ch));
+    } else if (cur == ctx->logpolicyfld ||
+               cur == ctx->logblocklistfld ||
+               cur == ctx->loginvalidfld ||
+               cur == ctx->lognosynfld ||
+               cur == ctx->logprobesfld ||
+               cur == ctx->logfragfld) {
+        not_defined = !(nav_field_toggleX(ctx->ui.form, ch));
     } else {
         not_defined = 1;
     }
@@ -2604,25 +2624,25 @@ static int logconfig_view_key(struct ui_view *view, struct ui_app *app, int ch)
             case 10: // enter
             case 9:  // tab
                 // Go to next field
-                form_driver_wrap(config_section.form, REQ_NEXT_FIELD);
-                form_driver_wrap(config_section.form, REQ_END_LINE);
+                form_driver_wrap(ctx->ui.form, REQ_NEXT_FIELD);
+                form_driver_wrap(ctx->ui.form, REQ_END_LINE);
                 break;
 
             case KEY_UP:
                 // Go to previous field
-                form_driver_wrap(config_section.form, REQ_PREV_FIELD);
-                form_driver_wrap(config_section.form, REQ_END_LINE);
+                form_driver_wrap(ctx->ui.form, REQ_PREV_FIELD);
+                form_driver_wrap(ctx->ui.form, REQ_END_LINE);
                 break;
 
             case 127:
             case KEY_BACKSPACE:
-                if (form_driver_wrap(config_section.form, REQ_PREV_CHAR) ==
+                if (form_driver_wrap(ctx->ui.form, REQ_PREV_CHAR) ==
                         E_OK)
-                    form_driver_wrap(config_section.form, REQ_DEL_CHAR);
+                    form_driver_wrap(ctx->ui.form, REQ_DEL_CHAR);
                 break;
 
             case KEY_DC:
-                form_driver_wrap(config_section.form, REQ_DEL_CHAR);
+                form_driver_wrap(ctx->ui.form, REQ_DEL_CHAR);
                 break;
 
             case KEY_F(12):
@@ -2635,7 +2655,7 @@ static int logconfig_view_key(struct ui_view *view, struct ui_app *app, int ch)
             default:
                 // If this is a normal character, it gets printed into the
                 // field
-                form_driver_wrap(config_section.form, ch);
+                form_driver_wrap(ctx->ui.form, ch);
                 break;
         }
     }
@@ -2644,22 +2664,25 @@ static int logconfig_view_key(struct ui_view *view, struct ui_app *app, int ch)
 
 static void logconfig_view_cursor(struct ui_view *view, struct ui_app *app)
 {
-    (void)view;
+    struct logconfig_view_ctx *ctx = view->ctx;
+
     (void)app;
-    if (config_section.form != NULL)
-        pos_form_cursor(config_section.form);
+    if (ctx->ui.form != NULL)
+        pos_form_cursor(ctx->ui.form);
 }
 
 static WINDOW *logconfig_view_focus(struct ui_view *view)
 {
-    (void)view;
-    return config_section.win;
+    struct logconfig_view_ctx *ctx = view->ctx;
+
+    return ctx->ui.win;
 }
 
 static void logconfig_view_destroy(struct ui_view *view)
 {
-    (void)view;
-    edit_config_destroy();
+    struct logconfig_view_ctx *ctx = view->ctx;
+
+    edit_config_destroy(&ctx->ui);
 }
 
 static const struct ui_view_ops logconfig_view_ops = {
