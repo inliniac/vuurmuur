@@ -101,6 +101,14 @@ int vrmr_blocklist_add_one(struct vrmr_zones *zones,
         return (-1);
     }
 
+    /* refuse a duplicate of an item already present in the list */
+    for (d_node = blocklist->list.top; d_node != NULL;
+            d_node = d_node->next) {
+        const char *existing = d_node->data;
+        if (existing != NULL && strcmp(existing, line) == 0)
+            return (0);
+    }
+
     /* call vrmr_check_ipv4address with the quiet flag */
     if (vrmr_check_ipv4address(NULL, NULL, line, 1) != 1) {
         /* search for the name in the zones list */
