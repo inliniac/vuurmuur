@@ -206,6 +206,8 @@ static char statevent_convert_conn(struct stat_event_ctx *ctl)
                 ? cd_ptr->orig_dst_port
                 : cd_ptr->dst_port;
         conn->cnt = cd_ptr->cnt;
+        conn->connect_status = cd_ptr->connect_status;
+        conn->direction_status = cd_ptr->direction_status;
 
         vrmr_fatal_if(vrmr_list_append(&ctl->list, conn) == NULL);
     }
