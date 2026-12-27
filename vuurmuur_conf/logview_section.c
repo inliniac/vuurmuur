@@ -45,13 +45,15 @@ static void logline2logrule(const char *logline, struct log_record *logrule)
 
     /* scan the line. Note: 'time' has a ':' as last char, and 'to' has a comma
      * as last char. */
-    (void)sscanf(logline, "%3s %2s %9s %15s service %31s from %95s to %95s",
-            logrule->month, logrule->date, logrule->time, logrule->action,
-            logrule->service, logrule->from, logrule->to);
+    if (sscanf(logline, "%3s %2s %9s %15s service %31s from %95s to %95s",
+                logrule->month, logrule->date, logrule->time,
+                logrule->action, logrule->service, logrule->from,
+                logrule->to) != 7)
+        return;
 
-    /* remove the semicolon from time */
+    /* remove the colon from time */
     len = StrMemLen(logrule->time);
-    if (len > 0)
+    if (len > 0 && logrule->time[len - 1] == ':')
         logrule->time[len - 1] = '\0';
 
     /* remove the comma from 'to' */
@@ -594,11 +596,8 @@ static int read_log_line(FILE *fp, const bool traffic_log,
     /* insert the line into the buffer list */
     if (traffic_log) {
         /* here we can analyse the rule */
-        struct log_record *log_record = malloc(sizeof(struct log_record));
-        vrmr_fatal_alloc("malloc", log_record);
-
-        /* we asume unfiltered (was filtered) */
-        log_record->filtered = 0;
+        struct log_record *log_record = calloc(1, sizeof(*log_record));
+        vrmr_fatal_alloc("calloc", log_record);
 
         /* convert the raw line to our data structure */
         logline2logrule(line, log_record);
@@ -823,10 +822,9 @@ static void logview_load_initial(struct logview_ctx *ctx)
         }
 
         if (ctx->traffic_log) {
-            struct log_record *log_record = malloc(sizeof(struct log_record));
-            vrmr_fatal_alloc("malloc", log_record);
+            struct log_record *log_record = calloc(1, sizeof(*log_record));
+            vrmr_fatal_alloc("calloc", log_record);
 
-            log_record->filtered = 0;
             logline2logrule(line, log_record);
 
             vrmr_fatal_if(
