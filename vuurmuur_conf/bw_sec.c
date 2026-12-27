@@ -892,16 +892,6 @@ static int trafvol_section_tick(struct ui_view *view, struct ui_app *app)
     return 0;
 }
 
-static void trafvol_section_draw(struct ui_view *view, struct ui_app *app)
-{
-    struct trafvol_ctx *ctx = view->ctx;
-
-    if (app->legacy_depth > 0 && ctx->win != NULL && ctx->topbar.title != NULL)
-        draw_top_menu_into(app->shell.top.w, ctx->topbar.title, ctx->topbar.n,
-                (const char **)ctx->topbar.keys, ctx->topbar.n,
-                (const char **)ctx->topbar.cmds);
-}
-
 static int trafvol_section_key(struct ui_view *view, struct ui_app *app, int ch)
 {
     struct trafvol_ctx *ctx = view->ctx;
@@ -954,7 +944,6 @@ static const struct ui_view_ops trafvol_section_ops = {
     .name = "traffic-volume-section",
     .enter = trafvol_section_enter,
     .layout = trafvol_section_layout,
-    .draw = trafvol_section_draw,
     .key = trafvol_section_key,
     .tick = trafvol_section_tick,
     .topbar = trafvol_section_topbar,

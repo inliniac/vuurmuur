@@ -1119,16 +1119,6 @@ static int status_section_tick(struct ui_view *view, struct ui_app *app)
     return 0;
 }
 
-static void status_section_draw(struct ui_view *view, struct ui_app *app)
-{
-    struct stat_section_ctx *ctx = view->ctx;
-
-    if (app->legacy_depth > 0 && ctx->win != NULL && ctx->topbar.title != NULL)
-        draw_top_menu_into(app->shell.top.w, ctx->topbar.title, ctx->topbar.n,
-                (const char **)ctx->topbar.keys, ctx->topbar.n,
-                (const char **)ctx->topbar.cmds);
-}
-
 static int status_section_key(struct ui_view *view, struct ui_app *app, int ch)
 {
     struct stat_section_ctx *ctx = view->ctx;
@@ -1181,7 +1171,6 @@ static const struct ui_view_ops status_section_ops = {
     .name = "status-section",
     .enter = status_section_enter,
     .layout = status_section_layout,
-    .draw = status_section_draw,
     .key = status_section_key,
     .tick = status_section_tick,
     .topbar = status_section_topbar,

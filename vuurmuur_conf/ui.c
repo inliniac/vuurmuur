@@ -34,18 +34,6 @@ struct ui_app *ui_app_current(void)
     return current_app;
 }
 
-void ui_app_legacy_enter(struct ui_app *app)
-{
-    if (app != NULL)
-        app->legacy_depth++;
-}
-
-void ui_app_legacy_leave(struct ui_app *app)
-{
-    if (app != NULL && app->legacy_depth > 0)
-        app->legacy_depth--;
-}
-
 static void ui_present(void)
 {
     update_panels();
@@ -628,16 +616,12 @@ static void ui_modal_relayout(struct ui_app *app)
     if (app->too_small)
         return;
 
-    if (app->legacy_depth == 0) {
-        if (was_too_small || app->shell.rows != rows ||
-                app->shell.cols != cols) {
-            if (shell_rebuild(&app->shell) != 0)
-                return;
-            app->shell.rows = rows;
-            app->shell.cols = cols;
-            clearok(stdscr, TRUE);
-        }
-    } else if (was_too_small) {
+    if (was_too_small || app->shell.rows != rows ||
+            app->shell.cols != cols) {
+        if (shell_rebuild(&app->shell) != 0)
+            return;
+        app->shell.rows = rows;
+        app->shell.cols = cols;
         clearok(stdscr, TRUE);
     }
     ui_modal_layout_views(app);
@@ -674,7 +658,7 @@ static void ui_modal_draw(struct ui_app *app)
     }
 
     /* Draw modal views only; the parent screen is not redrawn while a modal
-     * is open.  In non-legacy mode the shell topbar/status stay visible. */
+     * is open.  The shell topbar/status stay visible. */
     for (int i = 0; i < app->depth; i++) {
         struct ui_view *view = app->stack[i];
         if (view->layer < UI_LAYER_MODAL)
@@ -683,13 +667,11 @@ static void ui_modal_draw(struct ui_app *app)
             view->ops->draw(view, app);
     }
 
-    if (app->legacy_depth == 0) {
-        const struct ui_topbar *tb = ui_modal_effective_topbar(app, top);
-        if (tb != NULL)
-            draw_top_menu_into(app->shell.top.w, tb->title, tb->n, tb->keys,
-                    tb->n, tb->cmds);
-        shell_draw_status(&app->shell);
-    }
+    const struct ui_topbar *tb = ui_modal_effective_topbar(app, top);
+    if (tb != NULL)
+        draw_top_menu_into(app->shell.top.w, tb->title, tb->n, tb->keys,
+                tb->n, tb->cmds);
+    shell_draw_status(&app->shell);
     ui_present();
     if (top != NULL && top->ops != NULL && top->ops->cursor != NULL)
         top->ops->cursor(top, app);

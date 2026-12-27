@@ -145,55 +145,11 @@ struct zones_form_snapshot {
     int cur;
 };
 
-static int zones_modal_run(struct ui_app *app, struct ui_view *view)
-{
-    int result = ui_app_modal_run(app, view);
-
-    /* Legacy callers expect a screen/dialog key under the too-small overlay
-     * to close that screen, not to terminate the whole application. */
-    if (app != NULL && !app->running && app->too_small)
-        app->running = true;
-    return result;
-}
-
-static bool zones_top_is_screen(struct ui_app *app)
-{
-    struct ui_view *top = ui_app_top(app);
-
-    if (top == NULL || top->ops == NULL || top->ops->name == NULL)
-        return false;
-    return strncmp(top->ops->name, "zones-", 6) == 0;
-}
-
-static bool zones_layout_suppressed(struct ui_view *view, struct ui_app *app)
-{
-    if (app == NULL || app->legacy_depth <= 0)
-        return false;
-    if (ui_app_top(app) == view)
-        return false;
-    return !zones_top_is_screen(app);
-}
-
-static void zones_draw_chrome(struct ui_view *view, struct ui_app *app)
-{
-    const struct ui_topbar *tb = NULL;
-
-    if (view->ops != NULL && view->ops->topbar != NULL)
-        tb = view->ops->topbar(view);
-    if (app->legacy_depth <= 0)
-        return;
-    if (tb != NULL && top_win != NULL)
-        draw_top_menu_into(
-                top_win, tb->title, tb->n, tb->keys, tb->n, tb->cmds);
-}
-
 static void zones_set_status(struct ui_app *app, const char *text)
 {
     if (app == NULL || text == NULL)
         return;
     ui_shell_set_status(app, "%s", text);
-    if (app->legacy_depth > 0 && status_win != NULL)
-        (void)status_print(status_win, "%s", text);
 }
 
 static int zones_menu_current_index(MENU *menu)
@@ -764,8 +720,6 @@ static void zones_edit_host_layout(struct ui_view *view, struct ui_app *app,
 
     (void)app;
     (void)area;
-    if (zones_layout_suppressed(view, app) && ctx->built)
-        return;
     getmaxyx(stdscr, rows, cols);
     if (!ctx->force_rebuild && ctx->built && rows == ctx->built_rows &&
             cols == ctx->built_cols && ui_app_top(app) != view)
@@ -806,7 +760,6 @@ static void zones_edit_host_draw(struct ui_view *view, struct ui_app *app)
                 zonessec_ctx.edit_zone.win, zonessec_ctx.edit_zone.form,
                 vccnf.color_win_mark | A_BOLD);
     }
-    zones_draw_chrome(view, app);
 }
 
 static int zones_edit_host_key(struct ui_view *view, struct ui_app *app, int ch)
@@ -952,7 +905,7 @@ static void edit_zone_host(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
     vrmr_fatal_if_null(ctx.zone_ptr);
 
     view = ui_view_new(&zones_edit_host_ops, &ctx, UI_LAYER_MODAL);
-    (void)zones_modal_run(app, view);
+    (void)ui_app_modal_run(app, view);
     edit_zone_host_destroy();
     zones_set_status(app, gettext("Ready."));
 }
@@ -1469,8 +1422,6 @@ static void zones_hosts_layout(struct ui_view *view, struct ui_app *app,
     int rows = 0, cols = 0, selected = 0, top = 0;
 
     (void)area;
-    if (zones_layout_suppressed(view, app) && ctx->built)
-        return;
     getmaxyx(stdscr, rows, cols);
     if (!ctx->force_rebuild && ctx->built && rows == ctx->built_rows &&
             cols == ctx->built_cols && ui_app_top(app) != view)
@@ -1507,7 +1458,6 @@ static void zones_hosts_draw(struct ui_view *view, struct ui_app *app)
         (void)show_panel(zonessec_ctx.h_panel_bot[0]);
     else
         (void)hide_panel(zonessec_ctx.h_panel_bot[0]);
-    zones_draw_chrome(view, app);
 }
 
 static int zones_hosts_key(struct ui_view *view, struct ui_app *app, int ch)
@@ -1811,7 +1761,7 @@ static int zones_section_menu_hosts(struct vrmr_ctx *vctx,
     ctx.reg = reg;
 
     view = ui_view_new(&zones_hosts_ops, &ctx, UI_LAYER_MODAL);
-    (void)zones_modal_run(app, view);
+    (void)ui_app_modal_run(app, view);
     zones_section_menu_hosts_destroy();
     zones_set_status(app, gettext("Ready."));
     return 0;
@@ -2127,8 +2077,6 @@ static void zones_group_members_layout(struct ui_view *view,
     int rows = 0, cols = 0, selected = 0, top = 0;
 
     (void)area;
-    if (zones_layout_suppressed(view, app) && ctx->built)
-        return;
     getmaxyx(stdscr, rows, cols);
     if (!ctx->force_rebuild && ctx->built && rows == ctx->built_rows &&
             cols == ctx->built_cols && ui_app_top(app) != view)
@@ -2168,7 +2116,6 @@ static void zones_group_members_draw(struct ui_view *view, struct ui_app *app)
         (void)show_panel(zonessec_ctx.edit_group.panel_bot[0]);
     else
         (void)hide_panel(zonessec_ctx.edit_group.panel_bot[0]);
-    zones_draw_chrome(view, app);
 }
 
 static int zones_group_members_key(
@@ -2300,7 +2247,7 @@ static void edit_zone_group_members(struct vrmr_ctx *vctx,
     ctx.zone_ptr = zone_ptr;
 
     view = ui_view_new(&zones_group_members_ops, &ctx, UI_LAYER_MODAL);
-    (void)zones_modal_run(app, view);
+    (void)ui_app_modal_run(app, view);
     edit_zone_group_members_destroy();
     zones_set_status(app, gettext("Ready."));
 }
@@ -2608,8 +2555,6 @@ static void zones_edit_group_layout(struct ui_view *view, struct ui_app *app,
     struct zones_form_snapshot snap;
 
     (void)area;
-    if (zones_layout_suppressed(view, app) && ctx->built)
-        return;
     getmaxyx(stdscr, rows, cols);
     if (!ctx->force_rebuild && ctx->built && rows == ctx->built_rows &&
             cols == ctx->built_cols && ui_app_top(app) != view)
@@ -2649,7 +2594,6 @@ static void zones_edit_group_draw(struct ui_view *view, struct ui_app *app)
                 zonessec_ctx.edit_zone.win, zonessec_ctx.edit_zone.form,
                 vccnf.color_win_mark | A_BOLD);
     }
-    zones_draw_chrome(view, app);
 }
 
 static int zones_edit_group_key(struct ui_view *view, struct ui_app *app, int ch)
@@ -2784,7 +2728,7 @@ static int edit_zone_group(
     vrmr_fatal_if_null(ctx.zone_ptr);
 
     view = ui_view_new(&zones_edit_group_ops, &ctx, UI_LAYER_MODAL);
-    (void)zones_modal_run(app, view);
+    (void)ui_app_modal_run(app, view);
     edit_zone_group_destroy();
     zones_set_status(app, gettext("Ready."));
     return ctx.retval;
@@ -3032,8 +2976,6 @@ static void zones_groups_layout(struct ui_view *view, struct ui_app *app,
     int rows = 0, cols = 0, selected = 0, top = 0;
 
     (void)area;
-    if (zones_layout_suppressed(view, app) && ctx->built)
-        return;
     getmaxyx(stdscr, rows, cols);
     if (!ctx->force_rebuild && ctx->built && rows == ctx->built_rows &&
             cols == ctx->built_cols && ui_app_top(app) != view)
@@ -3070,7 +3012,6 @@ static void zones_groups_draw(struct ui_view *view, struct ui_app *app)
         (void)show_panel(zonessec_ctx.h_panel_bot[0]);
     else
         (void)hide_panel(zonessec_ctx.h_panel_bot[0]);
-    zones_draw_chrome(view, app);
 }
 
 static int zones_groups_key(struct ui_view *view, struct ui_app *app, int ch)
@@ -3372,7 +3313,7 @@ static void zones_section_menu_groups(struct vrmr_ctx *vctx,
     ctx.reg = reg;
 
     view = ui_view_new(&zones_groups_ops, &ctx, UI_LAYER_MODAL);
-    (void)zones_modal_run(app, view);
+    (void)ui_app_modal_run(app, view);
     zones_section_menu_groups_destroy();
     zones_set_status(app, gettext("Ready."));
 }
@@ -3985,8 +3926,6 @@ static void zones_network_ifaces_layout(struct ui_view *view,
     int rows = 0, cols = 0, selected = 0, top = 0;
 
     (void)area;
-    if (zones_layout_suppressed(view, app) && ctx->built)
-        return;
     getmaxyx(stdscr, rows, cols);
     if (!ctx->force_rebuild && ctx->built && rows == ctx->built_rows &&
             cols == ctx->built_cols && ui_app_top(app) != view)
@@ -4026,7 +3965,6 @@ static void zones_network_ifaces_draw(struct ui_view *view, struct ui_app *app)
         (void)show_panel(zonessec_ctx.edit_iface.panel_bot[0]);
     else
         (void)hide_panel(zonessec_ctx.edit_iface.panel_bot[0]);
-    zones_draw_chrome(view, app);
 }
 
 static int zones_network_ifaces_key(
@@ -4161,7 +4099,7 @@ static void edit_zone_network_interfaces(struct vrmr_ctx *vctx,
     ctx.zone_ptr = zone_ptr;
 
     view = ui_view_new(&zones_network_ifaces_ops, &ctx, UI_LAYER_MODAL);
-    (void)zones_modal_run(app, view);
+    (void)ui_app_modal_run(app, view);
     edit_zone_network_interfaces_destroy();
 }
 
@@ -5280,8 +5218,6 @@ static void zones_edit_network_layout(struct ui_view *view, struct ui_app *app,
     struct zones_form_snapshot snap;
 
     (void)area;
-    if (zones_layout_suppressed(view, app) && ctx->built)
-        return;
     getmaxyx(stdscr, rows, cols);
     if (!ctx->force_rebuild && ctx->built && rows == ctx->built_rows &&
             cols == ctx->built_cols && ui_app_top(app) != view)
@@ -5323,7 +5259,6 @@ static void zones_edit_network_draw(struct ui_view *view, struct ui_app *app)
                 zonessec_ctx.edit_zone.win, zonessec_ctx.edit_zone.form,
                 vccnf.color_win_mark | A_BOLD);
     }
-    zones_draw_chrome(view, app);
 }
 
 static int zones_edit_network_key(
@@ -5478,7 +5413,7 @@ static int edit_zone_network(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
     vrmr_fatal_if_null(ctx.zone_ptr);
 
     view = ui_view_new(&zones_edit_network_ops, &ctx, UI_LAYER_MODAL);
-    (void)zones_modal_run(app, view);
+    (void)ui_app_modal_run(app, view);
     edit_zone_network_destroy();
     zones_set_status(app, gettext("Ready."));
     return ctx.retval;
@@ -5734,8 +5669,6 @@ static void zones_networks_layout(struct ui_view *view, struct ui_app *app,
     int rows = 0, cols = 0, selected = 0, top = 0;
 
     (void)area;
-    if (zones_layout_suppressed(view, app) && ctx->built)
-        return;
     getmaxyx(stdscr, rows, cols);
     if (!ctx->force_rebuild && ctx->built && rows == ctx->built_rows &&
             cols == ctx->built_cols && ui_app_top(app) != view)
@@ -5772,7 +5705,6 @@ static void zones_networks_draw(struct ui_view *view, struct ui_app *app)
         (void)show_panel(zonessec_ctx.n_panel_bot[0]);
     else
         (void)hide_panel(zonessec_ctx.n_panel_bot[0]);
-    zones_draw_chrome(view, app);
 }
 
 static int zones_networks_key(struct ui_view *view, struct ui_app *app, int ch)
@@ -6127,7 +6059,7 @@ static void zones_section_menu_networks(struct vrmr_ctx *vctx,
     ctx.reg = reg;
 
     view = ui_view_new(&zones_networks_ops, &ctx, UI_LAYER_MODAL);
-    (void)zones_modal_run(app, view);
+    (void)ui_app_modal_run(app, view);
     zones_section_menu_networks_destroy();
     zones_set_status(app, gettext("Ready."));
 }
@@ -6386,8 +6318,6 @@ static void zones_edit_zone_layout(struct ui_view *view, struct ui_app *app,
     struct zones_form_snapshot snap;
 
     (void)area;
-    if (zones_layout_suppressed(view, app) && ctx->built)
-        return;
     getmaxyx(stdscr, rows, cols);
     if (!ctx->force_rebuild && ctx->built && rows == ctx->built_rows &&
             cols == ctx->built_cols && ui_app_top(app) != view)
@@ -6428,7 +6358,6 @@ static void zones_edit_zone_draw(struct ui_view *view, struct ui_app *app)
                 zonessec_ctx.edit_zone.win, zonessec_ctx.edit_zone.form,
                 vccnf.color_win_mark | A_BOLD);
     }
-    zones_draw_chrome(view, app);
 }
 
 static int zones_edit_zone_key(struct ui_view *view, struct ui_app *app, int ch)
@@ -6554,7 +6483,7 @@ static int edit_zone_zone(
     vrmr_fatal_if_null(ctx.zone_ptr);
 
     view = ui_view_new(&zones_edit_zone_ops, &ctx, UI_LAYER_MODAL);
-    (void)zones_modal_run(app, view);
+    (void)ui_app_modal_run(app, view);
     edit_zone_zone_destroy();
     zones_set_status(app, gettext("Ready."));
     return ctx.retval;
@@ -6777,8 +6706,6 @@ static void zones_list_layout(struct ui_view *view, struct ui_app *app,
     int rows = 0, cols = 0, selected = 0, top = 0;
 
     (void)area;
-    if (zones_layout_suppressed(view, app) && ctx->built)
-        return;
     getmaxyx(stdscr, rows, cols);
     if (!ctx->force_rebuild && ctx->built && rows == ctx->built_rows &&
             cols == ctx->built_cols && ui_app_top(app) != view)
@@ -6815,7 +6742,6 @@ static void zones_list_draw(struct ui_view *view, struct ui_app *app)
         (void)show_panel(zonessec_ctx.z_panel_bot[0]);
     else
         (void)hide_panel(zonessec_ctx.z_panel_bot[0]);
-    zones_draw_chrome(view, app);
 }
 
 static int zones_list_key(struct ui_view *view, struct ui_app *app, int ch)
@@ -7045,7 +6971,7 @@ int zones_section(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
     ctx.reg = reg;
 
     view = ui_view_new(&zones_list_ops, &ctx, UI_LAYER_MODAL);
-    (void)zones_modal_run(app, view);
+    (void)ui_app_modal_run(app, view);
     zones_section_destroy();
     zones_set_status(app, gettext("Ready."));
     return ctx.retval;
@@ -7421,8 +7347,6 @@ static void zones_blocklist_layout(struct ui_view *view, struct ui_app *app,
     int rows = 0, cols = 0, selected = 0, top = 0;
 
     (void)area;
-    if (zones_layout_suppressed(view, app) && ctx->built)
-        return;
     getmaxyx(stdscr, rows, cols);
     if (!ctx->force_rebuild && ctx->built && rows == ctx->built_rows &&
             cols == ctx->built_cols && ui_app_top(app) != view)
@@ -7459,7 +7383,6 @@ static void zones_blocklist_draw(struct ui_view *view, struct ui_app *app)
         (void)show_panel(zonessec_ctx.h_panel_bot[0]);
     else
         (void)hide_panel(zonessec_ctx.h_panel_bot[0]);
-    zones_draw_chrome(view, app);
 }
 
 static int zones_blocklist_key(struct ui_view *view, struct ui_app *app, int ch)
@@ -7646,7 +7569,7 @@ int zones_blocklist(struct vrmr_ctx *vctx, struct vrmr_blocklist *blocklist,
     ctx.reg = reg;
 
     view = ui_view_new(&zones_blocklist_ops, &ctx, UI_LAYER_MODAL);
-    (void)zones_modal_run(app, view);
+    (void)ui_app_modal_run(app, view);
     zones_blocklist_destroy();
     zones_set_status(app, gettext("Ready."));
     return ctx.retval;

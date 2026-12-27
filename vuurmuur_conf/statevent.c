@@ -405,15 +405,6 @@ static int kill_connections(struct vrmr_conntrack_request *connreq,
     }
 }
 
-static void se_draw_legacy_topbar(
-        struct ui_app *app, const struct ui_topbar *tb)
-{
-    if (app != NULL && app->legacy_depth > 0 && tb != NULL &&
-            tb->title != NULL)
-        draw_top_menu_into(app->shell.top.w, tb->title, tb->n,
-                (const char **)tb->keys, tb->n, (const char **)tb->cmds);
-}
-
 static void se_win_free(struct vrmr_gui_win *win)
 {
     if (win == NULL)
@@ -661,14 +652,6 @@ static void se_conn_menu_layout(struct ui_view *view, struct ui_app *app,
     se_menu_restore(ctx->menu, ctx->sel_index, ctx->has_sel);
 }
 
-static void se_conn_menu_draw(struct ui_view *view, struct ui_app *app)
-{
-    struct se_conn_menu_ctx *ctx = view->ctx;
-
-    if (ctx->win != NULL)
-        se_draw_legacy_topbar(app, &ctx->topbar);
-}
-
 static int se_conn_menu_key(struct ui_view *view, struct ui_app *app, int ch)
 {
     struct se_conn_menu_ctx *ctx = view->ctx;
@@ -858,7 +841,6 @@ static const struct ui_view_ops se_conn_menu_ops = {
     .name = "statevent-conn-menu",
     .enter = se_conn_menu_enter,
     .layout = se_conn_menu_layout,
-    .draw = se_conn_menu_draw,
     .key = se_conn_menu_key,
     .topbar = se_conn_menu_topbar,
     .focus_win = se_conn_menu_focus_win,
@@ -1064,8 +1046,7 @@ static void se_log_menu_draw(struct ui_view *view, struct ui_app *app)
 {
     struct se_log_menu_ctx *ctx = view->ctx;
 
-    if (ctx->win != NULL)
-        se_draw_legacy_topbar(app, &ctx->topbar);
+    (void)app;
     if (ctx->busy_shown) {
         VrBusyWinHide();
         ctx->busy_shown = false;
@@ -1460,8 +1441,7 @@ static void se_list_draw(struct ui_view *view, struct ui_app *app)
 {
     struct se_list_ctx *ctx = view->ctx;
 
-    if (ctx->win != NULL)
-        se_draw_legacy_topbar(app, &ctx->topbar);
+    (void)app;
     if (ctx->busy_shown) {
         VrBusyWinHide();
         ctx->busy_shown = false;

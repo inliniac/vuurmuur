@@ -934,17 +934,6 @@ static int connections_tick(struct ui_view *view, struct ui_app *app)
     return 0;
 }
 
-static void connections_draw(struct ui_view *view, struct ui_app *app)
-{
-    struct conn_view_ctx *ctx = view->ctx;
-
-    if (app->legacy_depth > 0 && ctx->conn_win != NULL &&
-            ctx->topbar.title != NULL)
-        draw_top_menu_into(app->shell.top.w, ctx->topbar.title, ctx->topbar.n,
-                (const char **)ctx->topbar.keys, ctx->topbar.n,
-                (const char **)ctx->topbar.cmds);
-}
-
 static int connections_key(struct ui_view *view, struct ui_app *app, int ch)
 {
     struct conn_view_ctx *ctx = view->ctx;
@@ -1114,7 +1103,6 @@ static const struct ui_view_ops connections_ops = {
     .name = "connections-section",
     .enter = connections_enter,
     .layout = connections_layout,
-    .draw = connections_draw,
     .key = connections_key,
     .tick = connections_tick,
     .topbar = connections_topbar,
