@@ -935,7 +935,7 @@ static void logview_compute(struct logview_ctx *ctx)
                     ctx->buffer_size - ctx->max_onscreen - ctx->offset;
 
         if (vrmr_debug_level >= HIGH)
-            status_print(status_win,
+            ui_status_print(
                     "buf_size: %u, max_onscr: %d, start: %d, o: %u, p: %d, "
                     "q: %d, s: %d",
                     ctx->buffer_size, ctx->max_onscreen,
@@ -976,7 +976,7 @@ static void logview_compute(struct logview_ctx *ctx)
             ctx->offset = 0;
 
         if (vrmr_debug_level >= HIGH)
-            status_print(status_win,
+            ui_status_print(
                     "filter :st: %d, max: %d, buf: %u, del: %d, fil: %d, "
                     "run: %d, fir: %d, offset: %u",
                     (int)ctx->start_print, ctx->max_onscreen,
@@ -985,7 +985,7 @@ static void logview_compute(struct logview_ctx *ctx)
     }
 
     if (vrmr_debug_level >= LOW)
-        status_print(status_win,
+        ui_status_print(
                 "buf_size: %u, max_onscr: %d, start: %d, o: %u, p: %d, q: "
                 "%d, s: %d",
                 ctx->buffer_size, ctx->max_onscreen, (int)ctx->start_print,
@@ -1073,12 +1073,12 @@ static void logview_draw(struct ui_view *view, struct ui_app *app)
 
     if (ctx->control.search_mode) {
         if (!ctx->control.pause)
-            status_print(status_win,
+            ui_status_print(
                     gettext("Search in progress: %u matches so far. SPACE "
                             "to pause, 'S' to stop."),
                     ctx->control.search_results);
         else
-            status_print(status_win,
+            ui_status_print(
                     gettext("Search PAUSED: %u matches so far. SPACE to "
                             "continue, 'S' to stop."),
                     ctx->control.search_results);
@@ -1169,14 +1169,14 @@ static int logview_tick(struct ui_view *view, struct ui_app *app)
                             ctx->traffic_fp = fopen(ctx->logfile, "r");
                             if (ctx->traffic_fp != NULL) {
                                 ctx->fp = ctx->traffic_fp;
-                                status_print(status_win,
+                                ui_status_print(
                                         gettext(
                                                 "Logfile rotated, "
                                                 "reopened."));
                                 changed = true;
                             } else {
                                 ctx->fp = NULL;
-                                status_print(status_win,
+                                ui_status_print(
                                         gettext("Reopening rotated logfile "
                                                 "failed."));
                                 view->done = true;
@@ -1185,7 +1185,7 @@ static int logview_tick(struct ui_view *view, struct ui_app *app)
                         } else if (truncated) {
                             if (fseeko(ctx->fp, 0, SEEK_SET) == 0) {
                                 clearerr(ctx->fp);
-                                status_print(status_win,
+                                ui_status_print(
                                         gettext("Logfile was truncated, "
                                                 "re-reading."));
                                 changed = true;
@@ -1227,17 +1227,17 @@ static int logview_tick(struct ui_view *view, struct ui_app *app)
             ctx->control.search_mode = false;
 
             if (ctx->control.search_stop) {
-                status_print(status_win,
+                ui_status_print(
                         gettext("Search canceled. Press SPACE to return to "
                                 "normal logging."));
                 ctx->control.search_stop = false;
             } else if (ctx->control.search_error) {
-                status_print(status_win,
+                ui_status_print(
                         gettext("Search ERROR. Press SPACE to return to "
                                 "normal logging."));
                 ctx->control.search_error = false;
             } else {
-                status_print(status_win,
+                ui_status_print(
                         gettext("Search done: %u matches. Press SPACE to "
                                 "return to normal logging."),
                         ctx->control.search_results);
@@ -1326,14 +1326,14 @@ static int logview_key(struct ui_view *view, struct ui_app *app, int ch)
             }
 
             if (ctx->vfilter.reg_active == TRUE) {
-                status_print(status_win,
+                ui_status_print(
                         gettext("Active filter: '%s' (press 'enter' to "
                                 "clear)."),
                         ctx->vfilter.str);
                 ctx->control.use_filter = true;
             } else if (ctx->control.use_filter &&
                     ctx->vfilter.reg_active == FALSE) {
-                status_print(status_win, gettext("Filter removed."));
+                ui_status_print(gettext("Filter removed."));
                 ctx->control.use_filter = false;
             }
 
@@ -1379,12 +1379,12 @@ static int logview_key(struct ui_view *view, struct ui_app *app, int ch)
         case 'Q':
         case KEY_F(10):
             if (ctx->control.search_mode) {
-                status_print(status_win,
+                ui_status_print(
                         gettext("Search in progress. Press 'S' to stop "
                                 "current search."));
                 usleep(600000);
             } else if (ctx->control.search_completed) {
-                status_print(status_win,
+                ui_status_print(
                         gettext("Please first close the current search by "
                                 "pressing SPACE."));
                 usleep(600000);
@@ -1410,10 +1410,10 @@ static int logview_key(struct ui_view *view, struct ui_app *app, int ch)
                 }
 
                 if (!ctx->control.search_mode)
-                    status_print(status_win,
+                    ui_status_print(
                             gettext("Continue viewing the log."));
                 else
-                    status_print(status_win, gettext("Continue searching."));
+                    ui_status_print(gettext("Continue searching."));
 
                 ctx->control.pause = false;
             } else {
@@ -1421,7 +1421,7 @@ static int logview_key(struct ui_view *view, struct ui_app *app, int ch)
                 ctx->control.sleep = true;
 
                 if (!ctx->control.search_mode)
-                    status_print(status_win,
+                    ui_status_print(
                             gettext("*** PAUSED *** (press 'p' to "
                                     "continue)"));
             }
@@ -1434,7 +1434,7 @@ static int logview_key(struct ui_view *view, struct ui_app *app, int ch)
                 else
                     ctx->hide_date = 0;
 
-                status_print(status_win, "%s: %s.", STR_THE_DATE_IS_NOW,
+                ui_status_print("%s: %s.", STR_THE_DATE_IS_NOW,
                         ctx->hide_date ? gettext("hidden")
                                        : gettext("visible"));
                 ctx->control.print = true;
@@ -1450,7 +1450,7 @@ static int logview_key(struct ui_view *view, struct ui_app *app, int ch)
                 else
                     ctx->hide_action = 0;
 
-                status_print(status_win, "%s: %s.", STR_THE_ACTION_IS_NOW,
+                ui_status_print("%s: %s.", STR_THE_ACTION_IS_NOW,
                         ctx->hide_action ? gettext("hidden")
                                          : gettext("visible"));
                 ctx->control.print = true;
@@ -1466,7 +1466,7 @@ static int logview_key(struct ui_view *view, struct ui_app *app, int ch)
                 else
                     ctx->hide_service = 0;
 
-                status_print(status_win, "%s: %s.", STR_THE_SERVICE_IS_NOW,
+                ui_status_print("%s: %s.", STR_THE_SERVICE_IS_NOW,
                         ctx->hide_service ? gettext("hidden")
                                           : gettext("visible"));
                 ctx->control.print = true;
@@ -1482,7 +1482,7 @@ static int logview_key(struct ui_view *view, struct ui_app *app, int ch)
                 else
                     ctx->hide_from = 0;
 
-                status_print(status_win, "%s: %s.", STR_THE_SOURCE_IS_NOW,
+                ui_status_print("%s: %s.", STR_THE_SOURCE_IS_NOW,
                         ctx->hide_from ? gettext("hidden")
                                        : gettext("visible"));
                 ctx->control.print = true;
@@ -1498,7 +1498,7 @@ static int logview_key(struct ui_view *view, struct ui_app *app, int ch)
                 else
                     ctx->hide_to = 0;
 
-                status_print(status_win, "%s: %s.",
+                ui_status_print("%s: %s.",
                         STR_THE_DESTINATION_IS_NOW,
                         ctx->hide_to ? gettext("hidden")
                                      : gettext("visible"));
@@ -1515,7 +1515,7 @@ static int logview_key(struct ui_view *view, struct ui_app *app, int ch)
                 else
                     ctx->hide_prefix = 0;
 
-                status_print(status_win, "%s: %s.", STR_THE_PREFIX_IS_NOW,
+                ui_status_print("%s: %s.", STR_THE_PREFIX_IS_NOW,
                         ctx->hide_prefix ? gettext("hidden")
                                          : gettext("visible"));
                 ctx->control.print = true;
@@ -1531,7 +1531,7 @@ static int logview_key(struct ui_view *view, struct ui_app *app, int ch)
                 else
                     ctx->hide_details = 0;
 
-                status_print(status_win, "%s: %s.", STR_THE_DETAILS_ARE_NOW,
+                ui_status_print("%s: %s.", STR_THE_DETAILS_ARE_NOW,
                         ctx->hide_details ? gettext("hidden")
                                           : gettext("visible"));
                 ctx->control.print = true;
@@ -1543,12 +1543,12 @@ static int logview_key(struct ui_view *view, struct ui_app *app, int ch)
         /* search */
         case 's':
             if (ctx->control.search_mode) {
-                status_print(status_win,
+                ui_status_print(
                         gettext("Already searching. Press 'S' to stop "
                                 "current search."));
                 usleep(600000);
             } else if (ctx->control.search_completed) {
-                status_print(status_win,
+                ui_status_print(
                         gettext("Please first close the current search by "
                                 "pressing SPACE."));
                 usleep(600000);
@@ -1617,7 +1617,7 @@ static int logview_key(struct ui_view *view, struct ui_app *app, int ch)
                         ctx->fp = ctx->search_pipe;
                         ctx->control.search_mode = true;
 
-                        status_print(status_win,
+                        ui_status_print(
                                 gettext("Search started. Press 'S' to stop "
                                         "searching."));
                         ctx->control.print = 1;
@@ -1638,8 +1638,7 @@ static int logview_key(struct ui_view *view, struct ui_app *app, int ch)
             if (ctx->control.search_mode)
                 ctx->control.search_stop = true;
             else
-                status_print(
-                        status_win, gettext("No search in progress."));
+                ui_status_print(gettext("No search in progress."));
             break;
 
         /* blocklist add */
@@ -1838,7 +1837,7 @@ int logview_section(struct vrmr_ctx *vctx, struct vrmr_config *cnf,
     }
     ctx.first_line_partial = (ftell(ctx.fp) > 0);
 
-    status_print(status_win,
+    ui_status_print(
             gettext("Loading loglines into memory (trying to load %u "
                     "lines)..."),
             ctx.max_buffer_size);
@@ -1854,11 +1853,11 @@ int logview_section(struct vrmr_ctx *vctx, struct vrmr_config *cnf,
     /* print the topmenu options: the nt_ functions are for non-trafficlog use
      */
     if (ctx.traffic_log == 1) {
-        draw_top_menu(top_win, gettext("Logview"), 8, ctx.key_choices, 8,
-                ctx.cmd_choices);
+        draw_top_menu_into(app->shell.top.w, gettext("Logview"), 8,
+                ctx.key_choices, 8, ctx.cmd_choices);
     } else {
-        draw_top_menu(top_win, gettext("Logview"), 6, ctx.nt_key_choices, 6,
-                ctx.nt_cmd_choices);
+        draw_top_menu_into(app->shell.top.w, gettext("Logview"), 6,
+                ctx.nt_key_choices, 6, ctx.nt_cmd_choices);
     }
     mvwprintw(wait_win, 2, 4, gettext("Loading log ..."));
     update_panels();
@@ -1867,7 +1866,7 @@ int logview_section(struct vrmr_ctx *vctx, struct vrmr_config *cnf,
     /* load the initial lines */
     logview_load_initial(&ctx);
 
-    status_print(status_win,
+    ui_status_print(
             gettext("Loading loglines into memory... loaded %d lines."),
             (int)ctx.buffer_ptr->len);
 
@@ -1885,6 +1884,6 @@ int logview_section(struct vrmr_ctx *vctx, struct vrmr_config *cnf,
     if (!ctx.cleaned)
         ui_view_free(view);
 
-    status_print(status_win, gettext("Ready."));
+    ui_status_print(gettext("Ready."));
     return (ctx.fatal_error ? -1 : 0);
 }

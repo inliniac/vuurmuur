@@ -720,7 +720,10 @@ int vuumuurconf_print_info(const char *title ATTR_UNUSED, char *fmt, ...)
     vsnprintf(long_str, sizeof(long_str), fmt, ap);
     va_end(ap);
 
-    wprintw(mainlog_win, "%s\n", long_str);
+    struct ui_app *app = ui_app_current();
+
+    if (app != NULL && app->shell.mainlog.w != NULL)
+        wprintw(app->shell.mainlog.w, "%s\n", long_str);
 
     update_panels();
     doupdate();
@@ -1102,35 +1105,6 @@ char *selectbox(const char *title, const char *text, size_t n_choices,
     (void)ui_app_modal_run(app, view);
     result = ctx.result;
     return result;
-}
-
-int status_print(WINDOW *local_win, const char *fmt, ...)
-{
-    va_list ap;
-    char long_str[256] = ""; /*  this must be bigger than the
-                                 screen so wide chars also fit */
-
-    vrmr_fatal_if_null(local_win);
-    vrmr_fatal_if_null(fmt);
-
-    werase(local_win);
-
-    // coverity[uninit:FALSE] false positive: va_start initializes ap
-    va_start(ap, fmt);
-    vsnprintf(long_str, sizeof(long_str), fmt, ap);
-    va_end(ap);
-
-    wattron(local_win, vccnf.color_bgd | A_BOLD);
-    mvwprintw(local_win, 0, 0, "%s", long_str);
-    wattroff(local_win, vccnf.color_bgd | A_BOLD);
-    wrefresh(local_win);
-
-    struct ui_app *app = ui_app_current();
-    if (app != NULL && local_win == status_win) {
-        (void)strlcpy(app->shell.status_text, long_str,
-                sizeof(app->shell.status_text));
-    }
-    return (0);
 }
 
 /*

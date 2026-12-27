@@ -1010,11 +1010,11 @@ static int connections_key(struct ui_view *view, struct ui_app *app, int ch)
         case 'p':
         case 32: // space
             if (ctx->paused) {
-                status_print(status_win, "%s", "");
+                ui_status_print("%s", "");
                 ctx->paused = false;
             } else {
                 ctx->paused = true;
-                status_print(status_win,
+                ui_status_print(
                         "*** PAUSED *** (press 'p' to continue)");
             }
             no_sleep = true;
@@ -1030,14 +1030,14 @@ static int connections_key(struct ui_view *view, struct ui_app *app, int ch)
             }
 
             if (ctx->connreq.filter.reg_active == TRUE) {
-                status_print(status_win,
+                ui_status_print(
                         gettext("Active filter: '%s' (press 'enter' to "
                                 "clear)."),
                         ctx->connreq.filter.str);
                 ctx->connreq.use_filter = TRUE;
             } else if (ctx->connreq.use_filter == TRUE &&
                        ctx->connreq.filter.reg_active == FALSE) {
-                status_print(status_win, gettext("Filter removed."));
+                ui_status_print(gettext("Filter removed."));
                 ctx->connreq.use_filter = FALSE;
             }
             break;

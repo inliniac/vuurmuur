@@ -45,7 +45,6 @@ int utf8_mode;
 
 struct vrmr_gui_conf vccnf;
 
-WINDOW *status_frame_win, *status_win, *top_win, *main_win, *mainlog_win;
 
 /* tmux and screen advertise the U8 capability.  With a UTF-8 locale
  * ncurses then draws ACS borders as Unicode line-drawing characters,
@@ -399,7 +398,7 @@ int main(int argc, char *argv[])
     vrprint.warning = vuumuurconf_print_warning;
     vrprint.info = vuumuurconf_print_info;
 
-    if (status_print(status_win, gettext("This is Vuurmuur_conf %s, %s"),
+    if (ui_status_print(gettext("This is Vuurmuur_conf %s, %s"),
                 version_string, VUURMUUR_COPYRIGHT) < 0)
         exit(EXIT_FAILURE);
 
@@ -425,7 +424,7 @@ int main(int argc, char *argv[])
     /* setup statuslist */
     (void)setup_statuslist();
 
-    status_print(status_win, STR_READY);
+    ui_status_print(STR_READY);
 
     mm_status_checkall(&vctx, NULL, &vctx.rules, &vctx.zones, &vctx.interfaces,
             &vctx.services);

@@ -232,7 +232,6 @@ struct vrmr_status {
 extern struct vrmr_status vuurmuur_status;
 
 /* TODO remove this */
-extern WINDOW *status_frame_win, *status_win, *top_win, *main_win, *mainlog_win;
 
 /*
     shared memory id and semaphore id
@@ -289,8 +288,6 @@ void setup_colors(void);
 void topmenu_warn_hostname_env(void);
 void draw_top_menu_into(WINDOW *local_win, const char *title, int key_n,
         const char **keys, int cmd_n, const char **cmds);
-void draw_top_menu(
-        WINDOW *, const char *, int, const char **, int, const char **);
 
 /*
     services section
@@ -345,8 +342,6 @@ int vuumuurconf_print_info(const char *title, char *fmt, ...)
         ATTR_FMT_PRINTF(2, 3);
 char *selectbox(const char *title, const char *text, size_t n_choices,
         const char **choices, unsigned int cols, const char *);
-int status_print(WINDOW *local_win, /*@null@*/ const char *fmt, ...)
-        ATTR_FMT_PRINTF(2, 3);
 int check_box(int status, const char *title, const char *description);
 /* fixes */
 void set_field_buffer_wrap(FIELD *, int, const char *);

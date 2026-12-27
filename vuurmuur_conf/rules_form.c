@@ -1142,7 +1142,7 @@ static void move_rule(
 
     vrmr_fatal_if_null(rules);
 
-    status_print(status_win, gettext("Moving rule..."));
+    ui_status_print(gettext("Moving rule..."));
 
     /* santiy check for new_place */
     if (new_place > rules->list.len) {
@@ -2455,8 +2455,8 @@ static void rules_view_draw(struct ui_view *view, struct ui_app *app)
     if (cur_bar != NULL)
         HighlightRuleBar(cur_bar);
 
-    draw_top_menu_into(top_win, ctx->topbar.title, ctx->topbar.n,
-            (const char **)ctx->key_choices, ctx->topbar.n,
+    draw_top_menu_into(app->shell.top.w, ctx->topbar.title,
+            ctx->topbar.n, (const char **)ctx->key_choices, ctx->topbar.n,
             (const char **)ctx->cmd_choices);
 }
 
@@ -2493,7 +2493,7 @@ static bool rules_save_changes(struct rules_view_ctx *ctx)
     if (vrmr_rules_save_list(ctx->vctx, ctx->rules, &ctx->vctx->conf) < 0) {
         vrmr_error(-1, VR_ERR, gettext("saving rules failed."));
         ctx->update_filter = 1;
-        status_print(status_win, gettext("Ready."));
+        ui_status_print(gettext("Ready."));
         return false;
     }
 
@@ -2772,8 +2772,7 @@ static int rules_view_key(struct ui_view *view, struct ui_app *app, int ch)
                 cur_bar = CurrentBar(rbform, form);
                 current_bar_num = cur_bar->bar_num;
                 if (result == 0) {
-                    status_print(
-                            status_win, gettext("Delete rule cancelled."));
+                    ui_status_print(gettext("Delete rule cancelled."));
                 } else {
                     vrmr_info(VR_INFO, gettext("rule %u removed."),
                             cur_rule_num);
@@ -2885,7 +2884,7 @@ static int rules_view_key(struct ui_view *view, struct ui_app *app, int ch)
                 ctx->rules_changed = 1;
                 ctx->update_filter = 1;
 
-                status_print(status_win, gettext("Ready."));
+                ui_status_print(gettext("Ready."));
             }
             break;
 
@@ -2908,7 +2907,7 @@ static int rules_view_key(struct ui_view *view, struct ui_app *app, int ch)
                 ctx->rules_changed = 1;
                 ctx->update_filter = 1;
 
-                status_print(status_win, gettext("Ready."));
+                ui_status_print(gettext("Ready."));
             }
             break;
 
@@ -2938,7 +2937,7 @@ static int rules_view_key(struct ui_view *view, struct ui_app *app, int ch)
                 ctx->rules_changed = 1;
                 ctx->update_filter = 1;
 
-                status_print(status_win, "Ready.");
+                ui_status_print("Ready.");
             }
             break;
 
@@ -2970,7 +2969,7 @@ static int rules_view_key(struct ui_view *view, struct ui_app *app, int ch)
                         regfree(&rbform->filter_reg);
                     rbform->filter_reg = new_reg;
                     rbform->use_filter = 1;
-                    status_print(status_win,
+                    ui_status_print(
                             gettext("Active filter: '%s' (press 'f' and then "
                                     "just 'enter' to clear)."),
                             filter_ptr);
@@ -2987,7 +2986,7 @@ static int rules_view_key(struct ui_view *view, struct ui_app *app, int ch)
                 }
                 rbform->use_filter = 0;
 
-                status_print(status_win, gettext("Filter removed."));
+                ui_status_print(gettext("Filter removed."));
             } else {
                 /* cancelled with ESC/F10: keep current filter */
             }
@@ -3018,7 +3017,7 @@ static int rules_view_key(struct ui_view *view, struct ui_app *app, int ch)
 
             ctx->update_filter = 1;
 
-            status_print(status_win, "%s",
+            ui_status_print("%s",
                     rbform->show_only_forward
                             ? gettext("Showing only forward rules.")
                             : gettext("Showing all rules."));
@@ -3036,7 +3035,7 @@ static int rules_view_key(struct ui_view *view, struct ui_app *app, int ch)
 
             ctx->update_filter = 1;
 
-            status_print(status_win, "%s",
+            ui_status_print("%s",
                     rbform->show_only_input
                             ? gettext("Showing only input rules.")
                             : gettext("Showing all rules."));
@@ -3054,7 +3053,7 @@ static int rules_view_key(struct ui_view *view, struct ui_app *app, int ch)
 
             ctx->update_filter = 1;
 
-            status_print(status_win, "%s",
+            ui_status_print("%s",
                     rbform->show_only_output
                             ? gettext("Showing only output rules.")
                             : gettext("Showing all rules."));
@@ -3094,7 +3093,7 @@ static int rules_view_enter(struct ui_view *view, struct ui_app *app)
     ctx->topbar.keys = (const char **)ctx->key_choices;
     ctx->topbar.cmds = (const char **)ctx->cmd_choices;
     ctx->topbar.n = 7;
-    status_print(status_win, gettext("Ready."));
+    ui_status_print(gettext("Ready."));
     return 0;
 }
 
@@ -4735,8 +4734,8 @@ static void edit_rule_normal_draw(struct ui_view *view, struct ui_app *app)
         return;
     ctx->redraw_under = false;
     edit_rule_normal_apply_field_state(ctx);
-    draw_top_menu_into(top_win, ctx->topbar.title, ctx->topbar.n,
-            (const char **)ctx->key_choices, ctx->topbar.n,
+    draw_top_menu_into(app->shell.top.w, ctx->topbar.title,
+            ctx->topbar.n, (const char **)ctx->key_choices, ctx->topbar.n,
             (const char **)ctx->cmd_choices);
 
     cur = current_field(ctx->form);
@@ -4748,76 +4747,67 @@ static void edit_rule_normal_draw(struct ui_view *view, struct ui_app *app)
             now give some help message in the status win
         */
         if (cur == rule_fields.action_fld_ptr)
-            status_print(
-                    status_win, gettext("Press SPACE to select an action."));
+            ui_status_print(gettext("Press SPACE to select an action."));
         else if (cur == rule_fields.service_fld_ptr)
-            status_print(
-                    status_win, gettext("Press SPACE to select a service."));
+            ui_status_print(gettext("Press SPACE to select a service."));
         else if (cur == rule_fields.fromzone_fld_ptr ||
                  cur == rule_fields.tozone_fld_ptr)
-            status_print(
-                    status_win, gettext("Press SPACE to select a host, group "
+            ui_status_print(gettext("Press SPACE to select a host, group "
                                         "or network, or the firewall."));
         else if (cur == rule_fields.logprefix_fld_ptr)
-            status_print(status_win,
+            ui_status_print(
                     gettext("Enter a text to be included in the log message."));
         else if (cur == rule_fields.reject_fld_ptr)
-            status_print(status_win,
+            ui_status_print(
                     gettext("Press SPACE to select a reject type."));
         else if (cur == rule_fields.redirect_fld_ptr)
-            status_print(
-                    status_win, gettext("Enter a portnumber to redirect to."));
+            ui_status_print(gettext("Enter a portnumber to redirect to."));
         else if (cur == rule_fields.listen_fld_ptr)
-            status_print(status_win,
+            ui_status_print(
                     gettext("Enter a comma-sepparated list of ports for the "
                             "firewall to listen on."));
         else if (cur == rule_fields.remote_fld_ptr)
-            status_print(status_win,
+            ui_status_print(
                     gettext("Enter a comma-sepparated list of ports for the "
                             "firewall to forward to."));
         else if (cur == rule_fields.comment_fld_ptr)
-            status_print(status_win, gettext("Enter a optional comment."));
+            ui_status_print(gettext("Enter a optional comment."));
         else if (cur == rule_fields.loglimit_fld_ptr)
-            status_print(
-                    status_win, gettext("Maximum number of loglines per second "
+            ui_status_print(gettext("Maximum number of loglines per second "
                                         "(to prevent DoS), 0 for no limit."));
         else if (cur == rule_fields.log_fld_ptr)
-            status_print(status_win,
+            ui_status_print(
                     gettext("Press SPACE to toggle logging of this rule."));
         else if (cur == rule_fields.nfqueuenum_fld_ptr)
-            status_print(status_win,
+            ui_status_print(
                     gettext("Queue number to use. Possible values: 0-65535."));
         else if (cur == rule_fields.nflognum_fld_ptr)
-            status_print(status_win,
+            ui_status_print(
                     gettext("NFLog number to use. Possible values: 0-65535."));
         else if (cur == rule_fields.in_int_fld_ptr)
-            status_print(
-                    status_win, gettext("Press SPACE to select an interface to "
+            ui_status_print(gettext("Press SPACE to select an interface to "
                                         "limit this rule to."));
         else if (cur == rule_fields.out_int_fld_ptr)
-            status_print(
-                    status_win, gettext("Press SPACE to select an interface to "
+            ui_status_print(gettext("Press SPACE to select an interface to "
                                         "limit this rule to."));
         else if (cur == rule_fields.via_int_fld_ptr)
-            status_print(
-                    status_win, gettext("Press SPACE to select an interface. "
+            ui_status_print(gettext("Press SPACE to select an interface. "
                                         "Read help for more info."));
         else if (cur == rule_fields.nfmark_fld_ptr)
-            status_print(status_win, gettext("Enter a nfmark. Use > 20.000.000 "
+            ui_status_print(gettext("Enter a nfmark. Use > 20.000.000 "
                                              "when using the QUEUE action."));
         else if (cur == rule_fields.limit_fld_ptr)
-            status_print(status_win,
+            ui_status_print(
                     gettext("Average new connections per amount of time (to "
                             "prevent DoS), 0 for no limit."));
         else if (cur == rule_fields.limit_unit_fld_ptr)
-            status_print(status_win,
+            ui_status_print(
                     gettext("Unit for the limit: sec, min, hour, day."));
         else if (cur == rule_fields.burst_fld_ptr)
-            status_print(
-                    status_win, gettext("Maximum new connections per second "
+            ui_status_print(gettext("Maximum new connections per second "
                                         "(to prevent DoS), 0 for no limit."));
         else if (cur == rule_fields.random_fld_ptr)
-            status_print(status_win, gettext("Randomize the source ports of "
+            ui_status_print(gettext("Randomize the source ports of "
                                              "NAT'd connections."));
 }
 
@@ -5584,7 +5574,7 @@ int edit_rule_normal(struct vrmr_config *conf, struct vrmr_zones *zones,
     view = ui_view_new(&edit_rule_normal_ops, &ctx, UI_LAYER_MODAL);
     (void)ui_app_modal_run(app, view);
 
-    status_print(status_win, gettext("Ready."));
+    ui_status_print(gettext("Ready."));
     vrmr_debug(HIGH, "returning retval = %d.", ctx.retval);
     return (ctx.retval);
 }
@@ -5806,7 +5796,7 @@ static void sep_rule_draw(struct ui_view *view, struct ui_app *app)
     ctx->redraw_under = false;
     cur = current_field(ctx->form);
     if (cur == sep_rule_fields.comment_fld_ptr)
-        status_print(status_win, gettext("Enter an optional comment."));
+        ui_status_print(gettext("Enter an optional comment."));
 }
 
 static int sep_rule_key(struct ui_view *view, struct ui_app *app, int ch)
@@ -5919,6 +5909,6 @@ static int edit_rule_separator(
     view = ui_view_new(&sep_rule_ops, &ctx, UI_LAYER_MODAL);
     (void)ui_app_modal_run(app, view);
 
-    status_print(status_win, gettext("Ready."));
+    ui_status_print(gettext("Ready."));
     return (ctx.retval);
 }

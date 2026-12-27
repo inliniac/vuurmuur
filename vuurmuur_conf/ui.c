@@ -40,6 +40,28 @@ static void ui_present(void)
     doupdate();
 }
 
+int ui_status_print(const char *fmt, ...)
+{
+    struct ui_app *app = ui_app_current();
+    char long_str[256] = "";
+    va_list ap;
+
+    vrmr_fatal_if_null(fmt);
+    if (app == NULL || !app->initialized || app->shell.status.w == NULL)
+        return -1;
+    va_start(ap, fmt);
+    (void)vsnprintf(long_str, sizeof(long_str), fmt, ap);
+    va_end(ap);
+    (void)strlcpy(app->shell.status_text, long_str,
+            sizeof(app->shell.status_text));
+    werase(app->shell.status.w);
+    wattron(app->shell.status.w, vccnf.color_bgd | A_BOLD);
+    mvwprintw(app->shell.status.w, 0, 0, "%s", long_str);
+    wattroff(app->shell.status.w, vccnf.color_bgd | A_BOLD);
+    wrefresh(app->shell.status.w);
+    return 0;
+}
+
 int ui_delwin(WINDOW *win)
 {
     int r;
@@ -112,11 +134,6 @@ void ui_shell_destroy(struct ui_shell *shell)
         wins[i]->x = 0;
     }
     memset(shell, 0, sizeof(*shell));
-    top_win = NULL;
-    main_win = NULL;
-    mainlog_win = NULL;
-    status_win = NULL;
-    status_frame_win = NULL;
 }
 
 static int shell_rebuild(struct ui_shell *shell)
@@ -181,8 +198,7 @@ static int shell_rebuild(struct ui_shell *shell)
     }
 
     /* Logical panel order: top, main, inner mainlog, status frame, status
-     * line on top of the frame's blank interior.  This renders the same grid
-     * as the historical direct wrefresh of status_win. */
+     * line on top of the frame's blank interior. */
     shell->top.p = new_panel(shell->top.w);
     shell->main.p = new_panel(shell->main.w);
     shell->mainlog.p = new_panel(shell->mainlog.w);
@@ -204,12 +220,6 @@ static int shell_rebuild(struct ui_shell *shell)
     }
 
     shell_draw_frame(shell);
-
-    top_win = shell->top.w;
-    main_win = shell->main.w;
-    mainlog_win = shell->mainlog.w;
-    status_win = shell->status.w;
-    status_frame_win = shell->status_frame.w;
     return 0;
 }
 

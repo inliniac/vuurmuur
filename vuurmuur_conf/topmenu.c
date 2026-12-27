@@ -117,11 +117,3 @@ void draw_top_menu_into(WINDOW *local_win, const char *title, int key_n,
 
     setup_topmenu(local_win);
 }
-
-void draw_top_menu(WINDOW *local_win, const char *title, int key_n,
-        const char **keys, int cmd_n, const char **cmds)
-{
-    draw_top_menu_into(local_win, title, key_n, keys, cmd_n, cmds);
-    update_panels();
-    doupdate();
-}

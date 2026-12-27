@@ -118,6 +118,7 @@ void ui_view_free(struct ui_view *view);
 void ui_shell_set_status(struct ui_app *app, const char *fmt, ...)
         ATTR_FMT_PRINTF(2, 3);
 void ui_shell_clear_status(struct ui_app *app);
+int ui_status_print(const char *fmt, ...) ATTR_FMT_PRINTF(1, 2);
 
 void ui_shell_destroy(struct ui_shell *shell);
 int ui_delwin(WINDOW *win);
