@@ -15,7 +15,7 @@
 || < e > edit                                | +--------| IPv6 Network        Class E     [ ]                                        ||
 |+-------------------------------------------+          |                                                                            ||
 |                                                       | IPv6 CIDR                                                   Hosts      1   ||
-|                                                       |  0                                                          Groups     1   ||
+|                                                       |  -1                                                         Groups     1   ||
 |                                                       | Comment                                                                    ||
 |                                                       |  dmz net                                                                   ||
 |                                                       |                                                                            ||

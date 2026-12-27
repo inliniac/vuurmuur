@@ -1106,8 +1106,9 @@ int vrmr_zones_group_save_members(
 int vrmr_zones_group_rem_member(
         struct vrmr_ctx *vctx, struct vrmr_zone *group_ptr, char *hostname)
 {
-    struct vrmr_list_node *d_node = NULL;
+    struct vrmr_list_node *d_node = NULL, *prev_node = NULL;
     struct vrmr_zone *member_ptr = NULL;
+    int removed = 0;
 
     assert(group_ptr && hostname);
     assert(group_ptr->type == VRMR_TYPE_GROUP);
@@ -1119,23 +1120,43 @@ int vrmr_zones_group_rem_member(
         }
 
         if (strcmp(hostname, member_ptr->host_name) == 0) {
-            /* decrease refcnt */
-            member_ptr->refcnt_group--;
-
+            prev_node = d_node->prev;
             if (vrmr_list_remove_node(&group_ptr->GroupList, d_node) < 0) {
                 vrmr_error(-1, "Internal Error",
                         "unable to remove member from the list");
                 return (-1);
-            } else
-                break;
+            }
+            removed = 1;
+            break;
         }
     }
 
     /* save the new group list */
     if (vrmr_zones_group_save_members(vctx, group_ptr) < 0) {
+        if (removed == 1) {
+            struct vrmr_list_node *restored = NULL;
+
+            if (prev_node != NULL)
+                restored = vrmr_list_insert_after(
+                        &group_ptr->GroupList, prev_node, member_ptr);
+            else
+                restored = vrmr_list_prepend(
+                        &group_ptr->GroupList, member_ptr);
+            if (restored == NULL) {
+                vrmr_error(-1, "Internal Error",
+                        "unable to restore member after failed save");
+            }
+        }
         vrmr_error(
                 -1, "Error", "saveing the new grouplist to the backend failed");
         return (-1);
+    }
+
+    if (removed == 1) {
+        if (member_ptr->refcnt_group > 0)
+            member_ptr->refcnt_group--;
+        if (group_ptr->group_member_count > 0)
+            group_ptr->group_member_count--;
     }
 
     /* for logging */
@@ -1182,11 +1203,10 @@ int vrmr_zones_group_add_member(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
         }
     }
 
-    /* increase refcnt */
-    new_member_ptr->refcnt_group++;
-
     /* now append the new at the tail of the list */
-    if (vrmr_list_append(&group_ptr->GroupList, new_member_ptr) == NULL) {
+    struct vrmr_list_node *added_node =
+            vrmr_list_append(&group_ptr->GroupList, new_member_ptr);
+    if (added_node == NULL) {
         vrmr_error(
                 -1, "Internal Error", "unable to append member to groupslist");
         return (-1);
@@ -1194,10 +1214,15 @@ int vrmr_zones_group_add_member(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
 
     /* save the new group list */
     if (vrmr_zones_group_save_members(vctx, group_ptr) < 0) {
+        (void)vrmr_list_remove_node(&group_ptr->GroupList, added_node);
         vrmr_error(
                 -1, "Error", "saveing the new grouplist to the backend failed");
         return (-1);
     }
+
+    /* increase refcnt */
+    new_member_ptr->refcnt_group++;
+    group_ptr->group_member_count++;
 
     vrmr_info("Info",
             "group '%s' has been changed: the member '%s' has been added.",
@@ -1262,8 +1287,9 @@ int vrmr_zones_network_add_iface(struct vrmr_interfaces *interfaces,
 int vrmr_zones_network_rem_iface(struct vrmr_ctx *vctx,
         struct vrmr_zone *network_ptr, char *interfacename)
 {
-    struct vrmr_list_node *d_node = NULL;
+    struct vrmr_list_node *d_node = NULL, *prev_node = NULL;
     struct vrmr_interface *iface_ptr = NULL;
+    int removed = 0;
 
     assert(interfacename && network_ptr);
     assert(network_ptr->type == VRMR_TYPE_NETWORK);
@@ -1277,23 +1303,45 @@ int vrmr_zones_network_rem_iface(struct vrmr_ctx *vctx,
 
         /* check if this is the one */
         if (strcmp(interfacename, iface_ptr->name) == 0) {
+            prev_node = d_node->prev;
             if (vrmr_list_remove_node(&network_ptr->InterfaceList, d_node) <
                     0) {
                 vrmr_error(-1, "Internal Error",
                         "unable to remove interface from the list");
                 return (-1);
             }
-
-            iface_ptr->refcnt_network--;
+            removed = 1;
             break;
         }
     }
 
     /* save the new interface list */
     if (vrmr_zones_network_save_interfaces(vctx, network_ptr) < 0) {
+        if (removed == 1) {
+            struct vrmr_list_node *restored = NULL;
+
+            if (prev_node != NULL)
+                restored = vrmr_list_insert_after(
+                        &network_ptr->InterfaceList, prev_node, iface_ptr);
+            else
+                restored = vrmr_list_prepend(
+                        &network_ptr->InterfaceList, iface_ptr);
+            if (restored == NULL) {
+                vrmr_error(-1, "Internal Error",
+                        "unable to restore interface after failed save");
+            }
+        }
         vrmr_error(-1, "Error",
                 "saving the new interfaceslist to the backend failed");
         return (-1);
+    }
+
+    if (removed == 1) {
+        if (iface_ptr->refcnt_network > 0)
+            iface_ptr->refcnt_network--;
+        if (iface_ptr->active == TRUE &&
+                network_ptr->active_interfaces > 0)
+            network_ptr->active_interfaces--;
     }
 
     return (0);
@@ -1761,6 +1809,22 @@ int vrmr_zones_check_network(struct vrmr_zone *zone_ptr)
         }
     }
 
+    if (zone_ptr->ipv6.net6[0] != '\0' || zone_ptr->ipv6.cidr6 != -1) {
+        if (zone_ptr->ipv6.net6[0] == '\0' || zone_ptr->ipv6.cidr6 < 0 ||
+                zone_ptr->ipv6.cidr6 > 128) {
+            vrmr_warning("Warning",
+                    "IPv6 configuration for network '%s' is incomplete.",
+                    zone_ptr->name);
+            retval = 0;
+        } else if (vrmr_check_ipv6address(
+                           NULL, NULL, zone_ptr->ipv6.net6, 1) != 1) {
+            vrmr_warning("Warning",
+                    "IPv6 network address '%s' of network '%s' is invalid.",
+                    zone_ptr->ipv6.net6, zone_ptr->name);
+            retval = 0;
+        }
+    }
+
     result = vrmr_zones_active(zone_ptr);
     if (result != 1) {
         /* a parent is active */
@@ -1807,6 +1871,29 @@ int vrmr_zones_check_host(struct vrmr_zone *zone_ptr)
                     zone_ptr->ipv4.ipaddress, zone_ptr->name,
                     zone_ptr->network_parent->ipv4.network,
                     zone_ptr->network_parent->ipv4.netmask);
+            retval = 0;
+        }
+    }
+
+    if (zone_ptr->ipv6.ip6[0] != '\0') {
+        int check = 0;
+
+        if (zone_ptr->network_parent != NULL &&
+                zone_ptr->network_parent->ipv6.net6[0] != '\0' &&
+                zone_ptr->network_parent->ipv6.cidr6 >= 0) {
+            char cidr[16] = "";
+            snprintf(cidr, sizeof(cidr), "%d",
+                    zone_ptr->network_parent->ipv6.cidr6);
+            check = vrmr_check_ipv6address(zone_ptr->network_parent->ipv6.net6,
+                    cidr, zone_ptr->ipv6.ip6, 1);
+        } else {
+            check = vrmr_check_ipv6address(NULL, NULL, zone_ptr->ipv6.ip6, 1);
+        }
+        if (check != 1) {
+            vrmr_warning("Warning",
+                    "ipv6address '%s' of host '%s' is invalid or does not "
+                    "belong to its network.",
+                    zone_ptr->ipv6.ip6, zone_ptr->name);
             retval = 0;
         }
     }

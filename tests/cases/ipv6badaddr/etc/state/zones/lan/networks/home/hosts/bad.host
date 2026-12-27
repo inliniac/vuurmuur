@@ -1,0 +1,4 @@
+ACTIVE="Yes"
+IPADDRESS="10.0.0.5"
+IPV6ADDRESS="2001:db8:1::zz"
+COMMENT="malformed IPv6 address"

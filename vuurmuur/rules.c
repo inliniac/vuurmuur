@@ -1129,6 +1129,10 @@ static int rulecreate_dst_loop(struct vrmr_config *conf,
     }
     /* host */
     else if (create->to->type == VRMR_TYPE_HOST) {
+        if (rule->ipv == VRMR_IPV6 &&
+                !vrmr_zones_host_ipv6_enabled(create->to)) {
+            return (retval);
+        }
         if (rule->ipv == VRMR_IPV4) {
             (void)strlcpy(rule->ipv4_to.ipaddress, create->to->ipv4.ipaddress,
                     sizeof(rule->ipv4_to.ipaddress));
@@ -1155,6 +1159,10 @@ static int rulecreate_dst_loop(struct vrmr_config *conf,
                     d_node = d_node->next) {
                 host_ptr = d_node->data;
 
+                if (rule->ipv == VRMR_IPV6 &&
+                        !vrmr_zones_host_ipv6_enabled(host_ptr)) {
+                    continue;
+                }
                 if (rule->ipv == VRMR_IPV4) {
                     (void)strlcpy(rule->ipv4_to.ipaddress,
                             host_ptr->ipv4.ipaddress,
@@ -1179,6 +1187,10 @@ static int rulecreate_dst_loop(struct vrmr_config *conf,
     /* network */
     else if (create->to->type == VRMR_TYPE_NETWORK &&
              create->to_broadcast == FALSE) {
+        if (rule->ipv == VRMR_IPV6 &&
+                !vrmr_zones_network_ipv6_enabled(create->to)) {
+            return (retval);
+        }
         if (rule->ipv == VRMR_IPV4) {
             (void)strlcpy(rule->ipv4_to.ipaddress, create->to->ipv4.network,
                     sizeof(rule->ipv4_to.ipaddress));
@@ -1212,6 +1224,10 @@ static int rulecreate_dst_loop(struct vrmr_config *conf,
             }
         }
     } else if (create->to->type == VRMR_TYPE_ZONE) {
+        if (rule->ipv == VRMR_IPV6 &&
+                !vrmr_zones_network_ipv6_enabled(rule->to_network)) {
+            return (retval);
+        }
         if (rule->ipv == VRMR_IPV4) {
             (void)strlcpy(rule->ipv4_to.ipaddress,
                     rule->to_network->ipv4.network,
@@ -1340,6 +1356,10 @@ static int rulecreate_src_loop(struct vrmr_config *conf,
     }
     /* host */
     else if (create->from->type == VRMR_TYPE_HOST) {
+        if (rule->ipv == VRMR_IPV6 &&
+                !vrmr_zones_host_ipv6_enabled(create->from)) {
+            return (retval);
+        }
         if (rule->ipv == VRMR_IPV4) {
             (void)strlcpy(rule->ipv4_from.ipaddress,
                     create->from->ipv4.ipaddress,
@@ -1384,6 +1404,10 @@ static int rulecreate_src_loop(struct vrmr_config *conf,
                 d_node = d_node->next) {
             host_ptr = d_node->data;
 
+            if (rule->ipv == VRMR_IPV6 &&
+                    !vrmr_zones_host_ipv6_enabled(host_ptr)) {
+                continue;
+            }
             if (rule->ipv == VRMR_IPV4) {
                 (void)strlcpy(rule->ipv4_from.ipaddress,
                         host_ptr->ipv4.ipaddress,
@@ -1427,6 +1451,10 @@ static int rulecreate_src_loop(struct vrmr_config *conf,
     }
     /* network */
     else if (create->from->type == VRMR_TYPE_NETWORK) {
+        if (rule->ipv == VRMR_IPV6 &&
+                !vrmr_zones_network_ipv6_enabled(create->from)) {
+            return (retval);
+        }
         if (rule->ipv == VRMR_IPV4) {
             (void)strlcpy(rule->ipv4_from.ipaddress, create->from->ipv4.network,
                     sizeof(rule->ipv4_from.ipaddress));
@@ -1444,6 +1472,10 @@ static int rulecreate_src_loop(struct vrmr_config *conf,
             retval = rulecreate_dst_loop(conf, rule, create, iptcap);
         }
     } else if (create->from->type == VRMR_TYPE_ZONE) {
+        if (rule->ipv == VRMR_IPV6 &&
+                !vrmr_zones_network_ipv6_enabled(rule->from_network)) {
+            return (retval);
+        }
         if (rule->ipv == VRMR_IPV4) {
             (void)strlcpy(rule->ipv4_from.ipaddress,
                     rule->from_network->ipv4.network,

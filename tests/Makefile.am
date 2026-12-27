@@ -245,6 +245,13 @@ unit_logfile_perms_LDADD = $(LIBVUURMUUR_LDADD)
 
 check_PROGRAMS += unit/logfile-perms
 
+# membership mutators keep the live list and refcounts unchanged on save failure
+unit_zones_membership_SOURCES = unit/zones_membership.c lib/tap.c lib/tap.h \
+	lib/vrmr_test.c lib/vrmr_test.h
+unit_zones_membership_LDADD = $(LIBVUURMUUR_LDADD)
+
+check_PROGRAMS += unit/zones-membership
+
 # automake does not export srcdir to test programs, and the binaries live under
 # the libtool wrapper: the .sh finds the fixtures and execs the program
 AM_TESTS_ENVIRONMENT = abs_srcdir="$(abs_srcdir)"; export abs_srcdir; \
@@ -258,8 +265,8 @@ TESTS = unit/rules-parse unit/rules-options unit/firewall-name unit/lineread \
 	unit/range-strcpy unit/textdir-group-list unit/blocklist-read \
 	unit/textdir-tell unit/proc unit/nflog-bounds unit/nflog-recv unit/logrecord \
 	unit/lognames unit/linkedlist unit/conntrack unit/ui-rect unit/mark2str \
-	unit/logfile-perms unit/textdir-ask \
-	unit/stats unit/rules-read-stopped \
+	unit/logfile-perms unit/textdir-ask unit/stats unit/rules-read-stopped \
+	unit/zones-membership \
 	tui/conf-smoke tui/conf-windows tui/conf-modals tui/conf-resize \
 	tui/pty-resize script/script-cli gen/ruleset.sh gen/help-coverage.sh
 
@@ -285,6 +292,31 @@ EXTRA_DIST = DESIGN.md unit/README tui/README script/README gen/ruleset.sh gen/h
 	cases/icmp6ds/etc/state/services/icmp6echo \
 	cases/icmp6ds/etc/state/zones/dmz/networks/dmznet/network.config \
 	cases/icmp6ds/etc/state/zones/lan/networks/home/network.config \
+	cases/ipv6v4only/etc/state/interfaces/lan.conf \
+	cases/ipv6v4only/etc/state/interfaces/dmz.conf \
+	cases/ipv6v4only/etc/state/rules/rules.conf \
+	cases/ipv6v4only/etc/state/zones/dmz/networks/dmznet/network.config \
+	cases/ipv6v4only/etc/state/zones/lan/networks/home/hosts/h4.host \
+	cases/ipv6v4only/etc/state/zones/lan/networks/home/hosts/h6.host \
+	cases/ipv6v4only/etc/state/zones/lan/networks/home/groups/g4.group \
+	cases/ipv6nocidr/etc/state/interfaces/lan.conf \
+	cases/ipv6nocidr/etc/state/interfaces/dmz.conf \
+	cases/ipv6nocidr/etc/state/rules/rules.conf \
+	cases/ipv6nocidr/etc/state/zones/lan/networks/home/network.config \
+	cases/ipv6nocidr/etc/state/zones/dmz/networks/dmznet/network.config \
+	cases/ipv6badaddr/etc/state/interfaces/lan.conf \
+	cases/ipv6badaddr/etc/state/interfaces/dmz.conf \
+	cases/ipv6badaddr/etc/state/rules/rules.conf \
+	cases/ipv6badaddr/etc/state/zones/lan/networks/home/network.config \
+	cases/ipv6badaddr/etc/state/zones/lan/networks/home/hosts/bad.host \
+	cases/ipv6badaddr/etc/state/zones/lan/networks/home/hosts/outside.host \
+	cases/ipv6badaddr/etc/state/zones/lan/networks/home/hosts/good.host \
+	cases/ipv6badaddr/etc/state/zones/dmz/networks/dmznet/network.config \
+	cases/ipv6badnet/etc/state/interfaces/lan.conf \
+	cases/ipv6badnet/etc/state/interfaces/dmz.conf \
+	cases/ipv6badnet/etc/state/rules/rules.conf \
+	cases/ipv6badnet/etc/state/zones/lan/networks/home/network.config \
+	cases/ipv6badnet/etc/state/zones/dmz/networks/dmznet/network.config \
 	$(wildcard cases/*/net/*.txt) \
 	$(wildcard cases/common/iptables/*.txt) \
 	$(wildcard cases/*/iptables/*.txt) \

@@ -1,0 +1,3 @@
+ACTIVE="Yes"
+IPADDRESS="10.0.0.4"
+COMMENT="v4-only host"

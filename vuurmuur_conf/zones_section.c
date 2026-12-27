@@ -3783,13 +3783,34 @@ rollback:
     return (-1);
 }
 
+/* Undo an unsaved vrmr_zones_network_add_iface() after a backend failure. */
+static void rollback_added_interface(struct vrmr_zone *zone_ptr,
+        const char *iface_name)
+{
+    struct vrmr_list_node *d_node = NULL;
+
+    for (d_node = zone_ptr->InterfaceList.top; d_node;
+            d_node = d_node->next) {
+        struct vrmr_interface *iface_ptr = d_node->data;
+
+        if (iface_ptr == NULL || strcmp(iface_ptr->name, iface_name) != 0)
+            continue;
+        if (iface_ptr->active == TRUE && zone_ptr->active_interfaces > 0)
+            zone_ptr->active_interfaces--;
+        if (iface_ptr->refcnt_network > 0)
+            iface_ptr->refcnt_network--;
+        (void)vrmr_list_remove_node(&zone_ptr->InterfaceList, d_node);
+        break;
+    }
+}
+
 static int edit_zone_network_interfaces_newiface(struct vrmr_ctx *vctx,
         struct vrmr_interfaces *interfaces, struct vrmr_zone *zone_ptr)
 {
     struct vrmr_list_node *d_node = NULL;
     const char **choices;
     char *choice_ptr = NULL;
-    size_t n_choices = 0, i = 0;
+    size_t n_choices = 0, i = 0, old_iface_count = 0;
     struct vrmr_interface *iface_ptr = NULL;
     int result = 0;
 
@@ -3830,6 +3851,7 @@ static int edit_zone_network_interfaces_newiface(struct vrmr_ctx *vctx,
     free(choices);
 
     /* add the int */
+    old_iface_count = zone_ptr->InterfaceList.len;
     result = vrmr_zones_network_add_iface(interfaces, zone_ptr, choice_ptr);
     if (result < 0) {
         free(choice_ptr);
@@ -3838,6 +3860,8 @@ static int edit_zone_network_interfaces_newiface(struct vrmr_ctx *vctx,
 
     /* save the new interface list */
     if (vrmr_zones_network_save_interfaces(vctx, zone_ptr) < 0) {
+        if (zone_ptr->InterfaceList.len > old_iface_count)
+            rollback_added_interface(zone_ptr, choice_ptr);
         vrmr_error(-1, VR_ERR, gettext("saving the interfaces failed."));
         free(choice_ptr);
         return (-1);

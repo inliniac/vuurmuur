@@ -1,0 +1,4 @@
+ACTIVE="Yes"
+IPADDRESS="10.0.0.6"
+IPV6ADDRESS="2001:db8:1::6"
+COMMENT="valid dual-stack host"

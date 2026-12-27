@@ -55,6 +55,8 @@ logfile-perms    open_vuurmuurlog/reopen_vuurmuurlog create a missing traffic
                  log 0600 and still repair an existing one
 stats            vuurmuur_log per-record totals, vuurmuur/other split, invalid
                  and protocol counters
+zones-membership group/network membership mutators: a failed backend save
+                 leaves lists, refcounts and active_interfaces unchanged
 
 The list above is the unit check_PROGRAMs; TESTS also runs the five TUI programs
 (tui/conf-smoke, tui/conf-windows, tui/conf-modals, tui/conf-resize,

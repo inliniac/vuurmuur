@@ -1,0 +1,7 @@
+Host IPv6ADDRESS values are validated on load.
+
+`bad.home.lan` has a malformed IPv6 literal and `outside.home.lan` one that
+does not belong to its parent network's IPv6 prefix. Both hosts are
+deactivated, so their rules disappear instead of emitting a garbage `-s` value
+into the ip6tables ruleset. `good.home.lan` remains dual-stack and its IPv6
+rule keeps both `-s 2001:db8:1::6/128` and `-d 2001:db8:2::/64`.

@@ -1,0 +1,4 @@
+ACTIVE="Yes"
+IPADDRESS="10.0.0.7"
+IPV6ADDRESS="2001:db8:99::6"
+COMMENT="IPv6 address outside the parent network"

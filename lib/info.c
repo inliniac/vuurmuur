@@ -53,6 +53,8 @@ int vrmr_get_ip_info(struct vrmr_ctx *vctx, const char *name,
             strcpy(answer_ptr->ipv4.netmask, "255.255.255.255");
 
             /* ask the ipaddress for this host */
+            answer_ptr->ipv6.ip6[0] = '\0';
+            answer_ptr->ipv6.cidr6 = -1;
             result = vctx->zf->ask(vctx->zone_backend, name, "IPV6ADDRESS",
                     answer_ptr->ipv6.ip6, sizeof(answer_ptr->ipv6.ip6),
                     VRMR_TYPE_HOST, 0);
@@ -61,11 +63,35 @@ int vrmr_get_ip_info(struct vrmr_ctx *vctx, const char *name,
                 return (-1);
             }
 
-            if (strcmp(answer_ptr->ipv6.ip6, "") != 0) {
-                /*  for iptables, the netmask of a single host is always /128,
-                    we do this after check_ip because otherwise check_ip would
-                   not work */
-                answer_ptr->ipv6.cidr6 = 128;
+            if (answer_ptr->ipv6.ip6[0] != '\0') {
+                const char *net6 = NULL;
+                char cidr[16] = "";
+                int check = 0;
+
+                if (answer_ptr->network_parent != NULL &&
+                        answer_ptr->network_parent->ipv6.net6[0] != '\0' &&
+                        answer_ptr->network_parent->ipv6.cidr6 >= 0) {
+                    net6 = answer_ptr->network_parent->ipv6.net6;
+                    snprintf(cidr, sizeof(cidr), "%d",
+                            answer_ptr->network_parent->ipv6.cidr6);
+                }
+
+                check = vrmr_check_ipv6address(
+                        net6, net6 != NULL ? cidr : NULL,
+                        answer_ptr->ipv6.ip6, 1);
+                if (check != 1) {
+                    vrmr_error(-1, "Error",
+                            "host '%s' has an invalid ipv6 address '%s' for "
+                            "its network, deactivating it",
+                            name, answer_ptr->ipv6.ip6);
+                    answer_ptr->ipv6.ip6[0] = '\0';
+                    answer_ptr->ipv6.cidr6 = -1;
+                    answer_ptr->active = FALSE;
+                } else {
+                    /*  for iptables, the netmask of a single host is always
+                        /128 */
+                    answer_ptr->ipv6.cidr6 = 128;
+                }
             }
             break;
 
@@ -110,6 +136,8 @@ int vrmr_get_ip_info(struct vrmr_ctx *vctx, const char *name,
                 }
             }
 
+            answer_ptr->ipv6.net6[0] = '\0';
+            answer_ptr->ipv6.cidr6 = -1;
             result = vctx->zf->ask(vctx->zone_backend, name, "IPV6NETWORK",
                     answer_ptr->ipv6.net6, sizeof(answer_ptr->ipv6.net6),
                     VRMR_TYPE_NETWORK, 0);
@@ -126,15 +154,37 @@ int vrmr_get_ip_info(struct vrmr_ctx *vctx, const char *name,
                 return (-1);
             }
 
-            int cidr = atoi(cidrstr);
-            if (cidr >= 0 && cidr <= 128) {
-                answer_ptr->ipv6.cidr6 = cidr;
-            } else {
+            const int have_net6 = answer_ptr->ipv6.net6[0] != '\0';
+            const int have_cidr = cidrstr[0] != '\0';
+            if (!have_net6 && !have_cidr) {
+                /* IPv4-only network: no IPv6 match is generated */
+            } else if (!have_net6 || !have_cidr) {
                 vrmr_error(-1, "Error",
-                        "invalid IPV6 CIDR for zone "
-                        "'%s', must be in range 0-128.",
+                        "network '%s' has incomplete IPv6 configuration, "
+                        "deactivating it",
                         answer_ptr->name);
-                answer_ptr->active = 0;
+                answer_ptr->ipv6.net6[0] = '\0';
+                answer_ptr->ipv6.cidr6 = -1;
+                answer_ptr->active = FALSE;
+            } else if (vrmr_check_ipv6address(
+                               NULL, NULL, answer_ptr->ipv6.net6, 1) != 1) {
+                vrmr_error(-1, "Error",
+                        "network '%s' has an invalid ipv6 address '%s', "
+                        "deactivating it",
+                        answer_ptr->name, answer_ptr->ipv6.net6);
+                answer_ptr->ipv6.net6[0] = '\0';
+                answer_ptr->ipv6.cidr6 = -1;
+                answer_ptr->active = FALSE;
+            } else if (vrmr_check_ipv6cidr(cidrstr) != 1) {
+                vrmr_error(-1, "Error",
+                        "network '%s' has an invalid IPV6CIDR '%s', "
+                        "deactivating it",
+                        answer_ptr->name, cidrstr);
+                answer_ptr->ipv6.net6[0] = '\0';
+                answer_ptr->ipv6.cidr6 = -1;
+                answer_ptr->active = FALSE;
+            } else {
+                answer_ptr->ipv6.cidr6 = atoi(cidrstr);
             }
             break;
 

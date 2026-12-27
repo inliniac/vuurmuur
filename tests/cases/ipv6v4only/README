@@ -1,0 +1,8 @@
+IPv6 rules for IPv4-only zone members.
+
+The interfaces and the dmz network are IPv6-enabled, while the lan `home`
+network, host `h4` and group `g4` (which contains only `h4`) have no IPv6
+configuration. A rule scoped to one of those must not produce a bare IPv6
+`FORWARD` rule without `-s`/`-d`; it has no IPv6 half. `h6` is dual-stack and
+must still produce both `-s` and `-d` matches when it is the source or the
+destination.

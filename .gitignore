@@ -120,6 +120,7 @@ tests/unit/textdir-tell.trs
 tests/unit/textdir-ask
 tests/unit/textdir-ask.log
 tests/unit/textdir-ask.trs
+tests/unit/zones-membership
 
 # TUI log fixtures are tracked despite the *.log rule
 !tests/tui/cases/common/log/*.log

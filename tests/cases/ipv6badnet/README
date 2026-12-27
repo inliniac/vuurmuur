@@ -1,0 +1,5 @@
+A malformed network IPV6NETWORK is rejected on load.
+
+`dmznet` carries `2001:db8:2::zz`. It must be deactivated and the literal must
+never appear in the generated ip6tables ruleset. The valid `home` network on
+the lan side still loads.

@@ -1,0 +1,5 @@
+An IPv6 network address without an IPV6CIDR is incomplete, not a /0.
+
+`dmznet` sets `IPV6NETWORK` and omits `IPV6CIDR`. Loading it must not invent
+`cidr6 = 0` from an empty string; it is deactivated (the warning is on stderr)
+and no `-d 2001:db8:2::/0` rule is generated.
