@@ -387,6 +387,7 @@ EXTRA_DIST = DESIGN.md unit/README tui/README script/README gen/ruleset.sh gen/h
 	cases/badaddress/etc/state/interfaces/lan.conf \
 	cases/badaddress/etc/state/interfaces/dmz.conf \
 	cases/simple/etc/state/rules/rules.conf \
+	cases/nflogaction/etc/state/rules/rules.conf \
 	cases/blocklist6/etc/state/rules/blocklist.conf \
 	cases/blocklist6/etc/state/rules/rules.conf \
 	cases/portfw_any/etc/state/rules/rules.conf \

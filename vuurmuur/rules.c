@@ -1047,7 +1047,7 @@ static int rulecreate_create_rule_and_options(struct vrmr_config *conf,
             create->ruletype, action, "%s", create->option.logprefix);
 
     /* action LOG requires some extra attention */
-    if (vrmr_action_is_logging(create->action)) {
+    if (vrmr_action_is_log_target(create->action)) {
         if (conf->vrmr_check_iptcaps == 0 || VR_CAP(rule->ipv, iptcap->match_limit, iptcap->match_ip6_limit) == 1) {
             limit = create->option.limit;
             burst = create->option.burst;

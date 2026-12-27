@@ -80,6 +80,14 @@ static inline int vrmr_action_is_logging(const char *action)
     return vrmr_action_is_target(action, "LOG") || vrmr_action_is_nflog(action);
 }
 
+/* Only actual LOG/NFLOG targets take --log-prefix/--nflog-prefix; the
+ * NEWNFLOG chain jump is a target name with no options. */
+static inline int vrmr_action_is_log_target(const char *action)
+{
+    return vrmr_action_is_target(action, "LOG") ||
+           vrmr_action_is_target(action, "NFLOG");
+}
+
 static inline int vrmr_action_is_nfqueue(const char *action)
 {
     return strcmp(action, "NEWNFQUEUE") == 0 ||
