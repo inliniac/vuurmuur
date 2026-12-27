@@ -192,6 +192,27 @@ static int path_exists(const char *path)
     return stat(path, &st) == 0;
 }
 
+static int path_is_symlink(const char *path)
+{
+    struct stat st;
+    return lstat(path, &st) == 0 && S_ISLNK(st.st_mode);
+}
+
+static int make_day_path_parent(const struct traffic_fixture *fx,
+        const char *device, char *dir, size_t dir_size)
+{
+    int n;
+
+    if (mkdir(fx->traffic, 0700) != 0 && errno != EEXIST)
+        return -1;
+    n = snprintf(dir, dir_size, "%s/%s", fx->traffic, device);
+    if (n < 0 || (size_t)n >= dir_size)
+        return -1;
+    if (mkdir(dir, 0700) != 0 && errno != EEXIST)
+        return -1;
+    return 0;
+}
+
 static int read_hour(const struct traffic_fixture *fx, const char *device,
         int year, int month, int day, int wanted_hour,
         struct vrmr_traffic_counters *out)
@@ -575,6 +596,155 @@ static void test_prune(void)
     fixture_cleanup(&fx);
 }
 
+static void test_failed_load_preserves_history(void)
+{
+    struct traffic_fixture fx;
+    struct vrmr_traffic *t = NULL;
+    struct vrmr_traffic_counters c;
+    char dir[PATH_MAX];
+    char target[PATH_MAX];
+    char path[PATH_MAX];
+    time_t t0 = make_time(2026, 12, 27, 10, 5, 0);
+
+    if (fixture_setup(&fx,
+                "  eth0: 100 1 0 0 0 0 0 0 200 2 0 0 0 0 0 0\n") != 0) {
+        tap_ok(0, "traffic: load-error fixture setup");
+        return;
+    }
+    if (make_day_path_parent(&fx, "eth0", dir, sizeof(dir)) < 0 ||
+            day_path(&fx, "eth0", 2026, 12, 27, path, sizeof(path)) < 0) {
+        tap_ok(0, "traffic: load-error path setup");
+        fixture_cleanup(&fx);
+        return;
+    }
+    (void)strlcpy(target, dir, sizeof(target));
+    (void)strlcat(target, "/target", sizeof(target));
+    if (mkdir(target, 0700) != 0 || symlink("target", path) != 0) {
+        tap_ok(0, "traffic: load-error symlink setup");
+        fixture_cleanup(&fx);
+        return;
+    }
+
+    t = vrmr_traffic_new(&vrmr_test_ctx.conf);
+    if (t == NULL) {
+        tap_ok(0, "traffic: load-error tracker allocated");
+        fixture_cleanup(&fx);
+        return;
+    }
+
+    tap_int_eq("traffic: unreadable day file fails the sample",
+            vrmr_traffic_sample(t, t0), -1);
+    tap_int_eq("traffic: unreadable day file is not overwritten",
+            path_is_symlink(path), 1);
+
+    /* repair the path and give it real history: the next sample must load it
+     * and a flush must keep it rather than replace it with zeroes */
+    (void)unlink(path);
+    if (write_day_file(&fx, "eth0", 2026, 12, 27,
+                "# header\n10 500 5 600 6\n") != 0)
+        tap_ok(0, "traffic: load-error history written");
+
+    tap_int_eq("traffic: sample recovers once the day file is readable",
+            vrmr_traffic_sample(t, t0 + 1), 0);
+    tap_int_eq("traffic: flush after recovery", vrmr_traffic_flush(t), 0);
+    tap_int_eq("traffic: recovered history is read back",
+            vrmr_traffic_read_days(&vrmr_test_ctx.conf, "eth0", 2026, 12, 27,
+                    1, &c),
+            1);
+    tap_int_eq("traffic: recovered rx_bytes preserved",
+            (long)c.rx_bytes, 500);
+    tap_int_eq("traffic: recovered tx_bytes preserved",
+            (long)c.tx_bytes, 600);
+
+    vrmr_traffic_free(t);
+    fixture_cleanup(&fx);
+}
+
+static void test_failed_rollover_preserves_history(void)
+{
+    struct traffic_fixture fx;
+    struct vrmr_traffic *t = NULL;
+    struct vrmr_traffic_counters c;
+    char dir[PATH_MAX];
+    char target[PATH_MAX];
+    char path[PATH_MAX];
+    time_t day1 = make_time(2026, 12, 27, 23, 59, 58);
+    time_t day2 = make_time(2026, 12, 28, 0, 0, 1);
+
+    if (fixture_setup(&fx,
+                "  eth0: 100 1 0 0 0 0 0 0 200 2 0 0 0 0 0 0\n") != 0) {
+        tap_ok(0, "traffic: rollover-error fixture setup");
+        return;
+    }
+    t = vrmr_traffic_new(&vrmr_test_ctx.conf);
+    if (t == NULL) {
+        tap_ok(0, "traffic: rollover-error tracker allocated");
+        fixture_cleanup(&fx);
+        return;
+    }
+
+    (void)vrmr_traffic_sample(t, day1);
+    (void)write_proc(&fx,
+            "  eth0: 150 2 0 0 0 0 0 0 250 3 0 0 0 0 0 0\n");
+    (void)vrmr_traffic_sample(t, day1 + 1);
+
+    if (make_day_path_parent(&fx, "eth0", dir, sizeof(dir)) < 0 ||
+            day_path(&fx, "eth0", 2026, 12, 28, path, sizeof(path)) < 0) {
+        tap_ok(0, "traffic: rollover-error path setup");
+        vrmr_traffic_free(t);
+        fixture_cleanup(&fx);
+        return;
+    }
+    (void)strlcpy(target, dir, sizeof(target));
+    (void)strlcat(target, "/target", sizeof(target));
+    if (mkdir(target, 0700) != 0 || symlink("target", path) != 0) {
+        tap_ok(0, "traffic: rollover-error symlink setup");
+        vrmr_traffic_free(t);
+        fixture_cleanup(&fx);
+        return;
+    }
+
+    (void)write_proc(&fx,
+            "  eth0: 200 3 0 0 0 0 0 0 300 4 0 0 0 0 0 0\n");
+    tap_int_eq("traffic: unreadable rollover day fails the sample",
+            vrmr_traffic_sample(t, day2), -1);
+    tap_int_eq("traffic: unreadable rollover day is not overwritten",
+            path_is_symlink(path), 1);
+    tap_int_eq("traffic: old day was still flushed on failed rollover",
+            vrmr_traffic_read_days(&vrmr_test_ctx.conf, "eth0", 2026, 12, 27,
+                    1, &c),
+            1);
+    tap_int_eq("traffic: old day delta preserved", (long)c.rx_bytes, 50);
+
+    /* repair day2 with pre-existing history; the accumulated delta since the
+     * failed rollover must be merged onto it, not replace it */
+    (void)unlink(path);
+    if (write_day_file(&fx, "eth0", 2026, 12, 28,
+                "# header\n0 1000 10 2000 20\n") != 0)
+        tap_ok(0, "traffic: rollover-error history written");
+    (void)write_proc(&fx,
+            "  eth0: 220 4 0 0 0 0 0 0 320 5 0 0 0 0 0 0\n");
+    tap_int_eq("traffic: rollover retries successfully",
+            vrmr_traffic_sample(t, day2 + 1), 0);
+    tap_int_eq("traffic: post-rollover flush", vrmr_traffic_flush(t), 0);
+
+    tap_int_eq("traffic: merged day2 read",
+            vrmr_traffic_read_days(&vrmr_test_ctx.conf, "eth0", 2026, 12, 28,
+                    1, &c),
+            1);
+    tap_int_eq("traffic: day2 history plus deferred delta rx_bytes",
+            (long)c.rx_bytes, 1070);
+    tap_int_eq("traffic: day2 history plus deferred delta rx_packets",
+            (long)c.rx_packets, 12);
+    tap_int_eq("traffic: day2 history plus deferred delta tx_bytes",
+            (long)c.tx_bytes, 2070);
+    tap_int_eq("traffic: day2 history plus deferred delta tx_packets",
+            (long)c.tx_packets, 22);
+
+    vrmr_traffic_free(t);
+    fixture_cleanup(&fx);
+}
+
 int main(void)
 {
     if (vrmr_test_setup() != 0) {
@@ -586,6 +756,8 @@ int main(void)
     test_counter_reset_and_hourly_buckets();
     test_day_rollover_restart_and_reappear();
     test_reader_ranges_and_validation();
+    test_failed_load_preserves_history();
+    test_failed_rollover_preserves_history();
     test_prune();
 
     return (tap_finish() != 0) ? 1 : 0;

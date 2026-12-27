@@ -267,20 +267,24 @@ static int traffic_parse_day_file(
     return 0;
 }
 
-static int traffic_load_day(struct vrmr_traffic *traffic,
-        struct vrmr_traffic_dev *dev, int year, int month, int day)
+/* Read one day into a caller-supplied array. Only the supplied array is
+ * touched; the caller replaces its in-memory day state only on success, so a
+ * failed read cannot make a later flush overwrite the existing history with
+ * zeroes. */
+static int traffic_read_day(struct vrmr_traffic *traffic, const char *device,
+        int year, int month, int day, struct vrmr_traffic_counters *hours)
 {
     char path[PATH_MAX];
     int exists = 0;
     int result;
 
-    memset(dev->hours, 0, sizeof(dev->hours));
+    memset(hours, 0, 24 * sizeof(*hours));
 
-    if (traffic_day_path_dir(path, sizeof(path), traffic->dir, dev->device,
-                year, month, day) < 0)
+    if (traffic_day_path_dir(path, sizeof(path), traffic->dir, device, year,
+                month, day) < 0)
         return -1;
 
-    result = traffic_parse_day_file(path, dev->hours, &exists);
+    result = traffic_parse_day_file(path, hours, &exists);
     if (result < 0) {
         vrmr_debug(LOW, "traffic: unable to read '%s': %s", path,
                 strerror(errno));
@@ -544,8 +548,12 @@ static struct vrmr_traffic_dev *traffic_get_dev(struct vrmr_traffic *traffic,
     dev->year = year;
     dev->month = month;
     dev->day = day;
+
+    if (traffic_read_day(traffic, dev->device, year, month, day,
+                dev->hours) < 0)
+        return NULL;
+
     dev->dirty = true;
-    (void)traffic_load_day(traffic, dev, year, month, day);
     traffic->n_devs++;
     return dev;
 }
@@ -592,13 +600,31 @@ int vrmr_traffic_sample(struct vrmr_traffic *traffic, time_t now)
         dev->seen = true;
 
         if (dev->year != year || dev->month != month || dev->day != day) {
-            if (dev->dirty && traffic_write_day(traffic, dev) < 0)
+            struct vrmr_traffic_counters loaded[24];
+
+            if (dev->dirty) {
+                if (traffic_write_day(traffic, dev) < 0) {
+                    /* keep the old day in memory so a failed flush cannot
+                     * drop it; retry the rollover on the next sample */
+                    ret = -1;
+                    continue;
+                }
+                dev->dirty = false;
+            }
+            if (traffic_read_day(traffic, dev->device, year, month, day,
+                        loaded) < 0) {
+                /* leave the old-day state and the baseline untouched so the
+                 * next sample retries the rollover; assigning the delta to
+                 * the old day or overwriting the new day's history would
+                 * both be wrong */
                 ret = -1;
+                continue;
+            }
             dev->year = year;
             dev->month = month;
             dev->day = day;
+            memcpy(dev->hours, loaded, sizeof(dev->hours));
             dev->dirty = true;
-            (void)traffic_load_day(traffic, dev, year, month, day);
         }
 
         cur_c.rx_bytes = cur[i].recv_bytes;
