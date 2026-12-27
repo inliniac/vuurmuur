@@ -688,6 +688,23 @@ int vrmr_log_record_build_line(
     return (0);
 }
 
+/* Decode the connmark set by the NEW* rule targets into the action label
+ * shown in connections.log. */
+void vrmr_mark2str(uint32_t mark, char *str, size_t size)
+{
+    if (mark == 1) {
+        strlcpy(str, "ACCEPT", size);
+    } else if (mark == 2) {
+        strlcpy(str, "QUEUE", size); /* legacy NEWQUEUE */
+    } else if (mark >= NFQ_MARK_BASE && mark < NFLOG_MARK_BASE) {
+        snprintf(str, size, "NFQUEUE(%u)", mark - NFQ_MARK_BASE);
+    } else if (mark >= NFLOG_MARK_BASE) {
+        snprintf(str, size, "NFLOG(%u)", mark - NFLOG_MARK_BASE);
+    } else {
+        strlcpy(str, "COMPLETE", size);
+    }
+}
+
 void vrmr_log_record_parse_prefix(
         struct vrmr_log_record *log_record, const char *prefix)
 {

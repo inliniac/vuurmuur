@@ -90,6 +90,7 @@ tests/tui/conf-resize
 tests/tui/pty-resize
 tests/unit/linkedlist
 tests/unit/conntrack
+tests/unit/mark2str
 tests/unit/proc
 tests/unit/ui-rect
 tests/script/script-cli

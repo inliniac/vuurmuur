@@ -60,20 +60,6 @@ static void bytes2str(const uint64_t bytes, char *str, size_t size)
         snprintf(str, size, "%.0fG", (float)bytes / (1024 * 1024 * 1024));
 }
 
-static void mark2str(const uint32_t mark, char *str, size_t size)
-{
-    if (mark == 1) {
-        strlcpy(str, "ACCEPT", size);
-    } else if (mark >= 3 && mark < 65536) {
-        snprintf(str, size, "NFQUEUE(%u)", mark - 3);
-    } else if (mark > 65536) {
-        snprintf(str, size, "NFLOG(%u)",
-                mark - (65536 + 3)); // see vuurmuur/main.h
-    } else {
-        strlcpy(str, "COMPLETE", size);
-    }
-}
-
 /* process one record */
 static int process_connrecord(struct vrmr_log_record *lr)
 {
@@ -102,7 +88,7 @@ static int process_connrecord(struct vrmr_log_record *lr)
 
     char action[32];
     if (lr->conn_rec.type == VRMR_LOG_CONN_COMPLETED)
-        mark2str(lr->conn_rec.mark, action, sizeof(action));
+        vrmr_mark2str(lr->conn_rec.mark, action, sizeof(action));
     else
         strlcpy(action, "NEW", sizeof(action));
 

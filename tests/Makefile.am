@@ -75,6 +75,11 @@ unit_conntrack_LDADD = $(LIBVUURMUUR_LDADD)
 
 check_PROGRAMS += unit/conntrack
 
+unit_mark2str_SOURCES = unit/mark2str.c lib/tap.c lib/tap.h
+unit_mark2str_LDADD = $(LIBVUURMUUR_LDADD)
+
+check_PROGRAMS += unit/mark2str
+
 # tier 1: drives the split-out engine over a fixture tree
 gen_ruleset_SOURCES = lib/tap.c lib/tap.h lib/vrmr_test.c lib/vrmr_test.h \
 	lib/sandbox.c lib/sandbox.h gen/ruleset.c
@@ -214,8 +219,8 @@ TESTS = unit/rules-parse unit/rules-options unit/firewall-name unit/lineread \
 	unit/ifstats unit/markers unit/exec-status unit/configfile unit/env \
 	unit/max-permission unit/port-range unit/devicename unit/ipaddr \
 	unit/range-strcpy unit/textdir-group-list unit/blocklist-read \
-	unit/textdir-tell unit/proc unit/nflog-bounds unit/logrecord unit/lognames unit/linkedlist \
-	unit/conntrack unit/ui-rect \
+	unit/textdir-tell unit/proc unit/nflog-bounds unit/logrecord unit/lognames \
+	unit/linkedlist unit/conntrack unit/ui-rect unit/mark2str \
 	tui/conf-smoke tui/conf-windows tui/conf-modals tui/conf-resize \
 	tui/pty-resize script/script-cli gen/ruleset.sh gen/help-coverage.sh
 

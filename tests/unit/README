@@ -15,6 +15,8 @@ lognames         what get_names() writes as the service name, and what the
                  two ends of the line are called
 conntrack        vrmr_conn_hash_name: the connection grouping hash adds
                  every character of a name, including the first
+mark2str         vrmr_mark2str: connmark action labels, including the
+                 NFQUEUE 65533..65535 and NFLOG 0 boundaries
 exec-status      vrmr_cmdout_open/nextline/close: a command's output and its exit
 configfile       vrmr_ask_configfile: one value out of one config file
 env              test-only startup, rundir and username environment seams

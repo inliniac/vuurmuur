@@ -58,9 +58,6 @@
 
 #define PIDFILE "/var/run/vuurmuur.pid"
 
-#define NFQ_MARK_BASE 3U
-#define NFLOG_MARK_BASE 65536U + NFQ_MARK_BASE
-
 /* define these here so converting to gettext will be easier */
 #define VR_ERR "Error"
 #define VR_INTERR "Internal Error"

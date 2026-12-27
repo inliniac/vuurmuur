@@ -1424,6 +1424,12 @@ enum vrmr_actiontypes
     VRMR_AT_TOO_BIG,
 };
 
+/* connmark encoding written by the NEW* rule targets in createrule.c:
+ * 1 is NEWACCEPT, 2 is NEWQUEUE, NFQ_MARK_BASE + nfqueue_num (0..65535)
+ * is NEWNFQUEUE, and NFLOG_MARK_BASE + nflog_num (0..65535) is NEWNFLOG. */
+#define NFQ_MARK_BASE 3U
+#define NFLOG_MARK_BASE (65536U + NFQ_MARK_BASE)
+
 enum vrmr_log_conn_type
 {
     VRMR_LOG_CONN_NEW,
@@ -1757,6 +1763,7 @@ int vrmr_log_record_get_names(struct vrmr_log_record *log_record,
         struct vrmr_hash_table *service_hash);
 void vrmr_log_record_parse_prefix(
         struct vrmr_log_record *log_record, const char *prefix);
+void vrmr_mark2str(uint32_t mark, char *str, size_t size);
 
 /*
     io.c
