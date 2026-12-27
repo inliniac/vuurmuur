@@ -112,7 +112,8 @@ static int createlogrule_callback(struct nflog_g_handle *gh ATTR_UNUSED,
     }
 
     /* Convert MAC src and dst to strings and copy into log_record */
-    if (nflog_get_msg_packet_hwhdrlen(nfa)) {
+    uint16_t hwhdrlen = nflog_get_msg_packet_hwhdrlen(nfa);
+    if (hwhdrlen >= 12) {
         hwhdr = nflog_get_msg_packet_hwhdr(nfa);
         if (hwhdr != NULL) {
             mac2str(hwhdr, macstr, sizeof(macstr));
@@ -196,30 +197,60 @@ static int createlogrule_callback(struct nflog_g_handle *gh ATTR_UNUSED,
                     break;
 
                 struct iphdr *iph = (struct iphdr *)payload;
-                protoh = (uint32_t *)iph + iph->ihl;
+                if (iph->ihl < 5) {
+                    vrmr_debug(LOW, "IPv4 header length %u is too small",
+                            iph->ihl);
+                    break;
+                }
+                size_t l4off = (size_t)iph->ihl * 4;
+                uint16_t tot_len = ntohs(iph->tot_len);
+                if (l4off > (size_t)payload_len ||
+                        (size_t)tot_len < l4off) {
+                    vrmr_debug(LOW,
+                            "IPv4 length invalid: ihl %u tot_len %u "
+                            "payload %d",
+                            iph->ihl, tot_len, payload_len);
+                    break;
+                }
+                protoh = (uint8_t *)payload + l4off;
                 log_record->protocol = iph->protocol;
-                log_record->packet_len = ntohs(iph->tot_len) - iph->ihl * 4;
+                log_record->packet_len = tot_len - l4off;
                 switch (log_record->protocol) {
                     case IPPROTO_TCP:
-                        tcph = (struct tcphdr *)protoh;
-                        log_record->src_port = ntohs(tcph->source);
-                        log_record->dst_port = ntohs(tcph->dest);
-                        log_record->syn = tcph->syn;
-                        log_record->fin = tcph->fin;
-                        log_record->rst = tcph->rst;
-                        log_record->ack = tcph->ack;
-                        log_record->psh = tcph->psh;
-                        log_record->urg = tcph->urg;
+                        if ((size_t)tot_len >=
+                                        l4off + sizeof(struct tcphdr) &&
+                                (size_t)payload_len >=
+                                        l4off + sizeof(struct tcphdr)) {
+                            tcph = (struct tcphdr *)protoh;
+                            log_record->src_port = ntohs(tcph->source);
+                            log_record->dst_port = ntohs(tcph->dest);
+                            log_record->syn = tcph->syn;
+                            log_record->fin = tcph->fin;
+                            log_record->rst = tcph->rst;
+                            log_record->ack = tcph->ack;
+                            log_record->psh = tcph->psh;
+                            log_record->urg = tcph->urg;
+                        }
                         break;
                     case IPPROTO_ICMP:
-                        icmph = (struct icmphdr *)protoh;
-                        log_record->icmp_type = icmph->type;
-                        log_record->icmp_code = icmph->code;
+                        if ((size_t)tot_len >=
+                                        l4off + sizeof(struct icmphdr) &&
+                                (size_t)payload_len >=
+                                        l4off + sizeof(struct icmphdr)) {
+                            icmph = (struct icmphdr *)protoh;
+                            log_record->icmp_type = icmph->type;
+                            log_record->icmp_code = icmph->code;
+                        }
                         break;
                     case IPPROTO_UDP:
-                        udph = (struct udphdr *)protoh;
-                        log_record->src_port = ntohs(udph->source);
-                        log_record->dst_port = ntohs(udph->dest);
+                        if ((size_t)tot_len >=
+                                        l4off + sizeof(struct udphdr) &&
+                                (size_t)payload_len >=
+                                        l4off + sizeof(struct udphdr)) {
+                            udph = (struct udphdr *)protoh;
+                            log_record->src_port = ntohs(udph->source);
+                            log_record->dst_port = ntohs(udph->dest);
+                        }
                         break;
                 }
                 ip.saddr = iph->saddr;
@@ -255,7 +286,9 @@ static int createlogrule_callback(struct nflog_g_handle *gh ATTR_UNUSED,
                 log_record->protocol = ip6h->ip6_nxt;
                 switch (log_record->protocol) {
                     case IPPROTO_ICMPV6:
-                        if (payload_len >= (int)sizeof(struct icmp6_hdr)) {
+                        if (payload_len >= (int)sizeof(struct icmp6_hdr) &&
+                                ntohs(ip6h->ip6_plen) >=
+                                        sizeof(struct icmp6_hdr)) {
                             struct icmp6_hdr *icmp6h =
                                     (struct icmp6_hdr *)payload;
                             log_record->icmp_type = icmp6h->icmp6_type;
@@ -266,7 +299,9 @@ static int createlogrule_callback(struct nflog_g_handle *gh ATTR_UNUSED,
                         }
                         break;
                     case IPPROTO_TCP:
-                        if (payload_len >= (int)sizeof(struct tcphdr)) {
+                        if (payload_len >= (int)sizeof(struct tcphdr) &&
+                                ntohs(ip6h->ip6_plen) >=
+                                        sizeof(struct tcphdr)) {
                             tcph = (struct tcphdr *)payload;
                             log_record->src_port = ntohs(tcph->source);
                             log_record->dst_port = ntohs(tcph->dest);
@@ -279,7 +314,9 @@ static int createlogrule_callback(struct nflog_g_handle *gh ATTR_UNUSED,
                         }
                         break;
                     case IPPROTO_UDP:
-                        if (payload_len >= (int)sizeof(struct tcphdr)) {
+                        if (payload_len >= (int)sizeof(struct udphdr) &&
+                                ntohs(ip6h->ip6_plen) >=
+                                        sizeof(struct udphdr)) {
                             udph = (struct udphdr *)payload;
                             log_record->src_port = ntohs(udph->source);
                             log_record->dst_port = ntohs(udph->dest);

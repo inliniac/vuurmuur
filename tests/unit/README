@@ -8,6 +8,9 @@ lineread         tier 0: vrmr_lineread, the tail-safe reader behind the log view
 ifstats          counter parsing of an iptables -S listing, from a fixture
 markers          the sandbox's own guards: fixture problems, refused path joins
 logrecord        the nflog prefix decoder and the traffic-log line builder
+nflog-bounds     the NFLOG packet decoder: truncated IPv4 headers, IPv6 UDP
+                 datagrams shorter than 20 bytes, and short hardware headers
+                 stay in bounds
 lognames         what get_names() writes as the service name, and what the
                  two ends of the line are called
 conntrack        vrmr_conn_hash_name: the connection grouping hash adds
@@ -31,12 +34,13 @@ linkedlist       vrmr_list_remove_top/bot on an empty list: the -1 error, not an
                  assert abort
 proc             vrmr_set_proc_entry: write/close failures and bash_out
 
-The list above is the unit check_PROGRAMs; TESTS also runs the two TUI programs
-(tui/conf-smoke, tui/conf-windows), the script CLI program (script/script-cli)
-and the two gen shell drivers (gen/ruleset.sh over the gen/ruleset check_PROGRAM,
-and gen/help-coverage.sh). With 22 unit programs, two TUI programs, one script
-CLI program and two drivers, `# TOTAL: 27` is not program-count evidence in
-either direction.
+The list above is the unit check_PROGRAMs; TESTS also runs the five TUI programs
+(tui/conf-smoke, tui/conf-windows, tui/conf-modals, tui/conf-resize,
+tui/pty-resize), the script CLI program (script/script-cli) and the two gen
+shell drivers (gen/ruleset.sh over the gen/ruleset check_PROGRAM, and
+gen/help-coverage.sh). With 24 unit programs, five TUI programs, one script CLI
+program and two drivers, `# TOTAL: 32` is not program-count evidence in either
+direction.
 
 Each is a check_PROGRAM and runs under `make check` with no root, no
 iptables, no /etc/vuurmuur and no network. They link libvuurmuur directly, so

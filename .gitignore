@@ -80,6 +80,7 @@ tests/unit/ipaddr
 tests/unit/range-strcpy
 tests/unit/textdir-group-list
 tests/unit/logrecord
+tests/unit/nflog-bounds
 tests/unit/lognames
 tests/unit/env
 tests/tui/conf-smoke

@@ -49,6 +49,14 @@ unit_logrecord_SOURCES = unit/logrecord.c lib/tap.c lib/tap.h \
 unit_logrecord_LDADD = $(LIBVUURMUUR_LDADD)
 
 check_PROGRAMS += unit/logrecord
+
+# the NFLOG packet decoder: crafted IPv4/IPv6 and hardware headers against
+# the real createlogrule_callback(), with the nflog API stubbed out
+unit_nflog_bounds_SOURCES = unit/nflog_bounds.c lib/tap.c lib/tap.h \
+	lib/vrmr_test.c lib/vrmr_test.h
+unit_nflog_bounds_LDADD = $(LIBVUURMUUR_LDADD)
+
+check_PROGRAMS += unit/nflog-bounds
 unit_lognames_SOURCES = unit/lognames.c lib/tap.c lib/tap.h \
 	lib/vrmr_test.c lib/vrmr_test.h
 unit_lognames_LDADD = $(LIBVUURMUUR_LDADD)
@@ -206,7 +214,7 @@ TESTS = unit/rules-parse unit/rules-options unit/firewall-name unit/lineread \
 	unit/ifstats unit/markers unit/exec-status unit/configfile unit/env \
 	unit/max-permission unit/port-range unit/devicename unit/ipaddr \
 	unit/range-strcpy unit/textdir-group-list unit/blocklist-read \
-	unit/textdir-tell unit/proc unit/logrecord unit/lognames unit/linkedlist \
+	unit/textdir-tell unit/proc unit/nflog-bounds unit/logrecord unit/lognames unit/linkedlist \
 	unit/conntrack unit/ui-rect \
 	tui/conf-smoke tui/conf-windows tui/conf-modals tui/conf-resize \
 	tui/pty-resize script/script-cli gen/ruleset.sh gen/help-coverage.sh
