@@ -40,6 +40,41 @@ static void ui_present(void)
     doupdate();
 }
 
+void ui_busy_create(struct ui_app *app)
+{
+    if (app == NULL || app->busy != NULL)
+        return;
+    app->busy = VrNewWin(5, 20, 0, 0, vccnf.color_win);
+    vrmr_fatal_if_null(app->busy);
+    mvwprintw(app->busy->w, 2, 4, gettext("Please Wait"));
+}
+
+void ui_busy_show(struct ui_app *app)
+{
+    if (app == NULL || app->busy == NULL || app->busy->p == NULL)
+        return;
+    (void)show_panel(app->busy->p);
+    update_panels();
+    doupdate();
+}
+
+void ui_busy_hide(struct ui_app *app)
+{
+    if (app == NULL || app->busy == NULL || app->busy->p == NULL)
+        return;
+    (void)hide_panel(app->busy->p);
+    update_panels();
+    doupdate();
+}
+
+void ui_busy_destroy(struct ui_app *app)
+{
+    if (app == NULL || app->busy == NULL)
+        return;
+    VrDelWin(app->busy);
+    app->busy = NULL;
+}
+
 int ui_status_print(const char *fmt, ...)
 {
     struct ui_app *app = ui_app_current();
@@ -249,6 +284,7 @@ void ui_app_destroy(struct ui_app *app)
         return;
     while (app->depth > 0)
         (void)ui_app_pop(app);
+    ui_busy_destroy(app);
     if (app->initialized)
         ui_shell_destroy(&app->shell);
     app->initialized = false;

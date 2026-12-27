@@ -24,40 +24,6 @@
 
 #include "main.h"
 
-struct vrmr_gui_win *vr_busywin;
-
-void VrBusyWinCreate(void)
-{
-    int width = 20, height = 5;
-
-    vr_busywin = VrNewWin(height, width, 0, 0, vccnf.color_win);
-
-    mvwprintw(vr_busywin->w, 2, 4, gettext("Please Wait"));
-}
-
-void VrBusyWinShow(void)
-{
-    if (vr_busywin != NULL && vr_busywin->p != NULL) {
-        show_panel(vr_busywin->p);
-    }
-    update_panels();
-    doupdate();
-}
-
-void VrBusyWinHide(void)
-{
-    if (vr_busywin != NULL && vr_busywin->p != NULL) {
-        hide_panel(vr_busywin->p);
-    }
-    update_panels();
-    doupdate();
-}
-
-void VrBusyWinDelete(void)
-{
-    VrDelWin(vr_busywin);
-}
-
 /**
  *  \param yj y justify: -1 up, 0 center, 1 down
  *  \param xj x justify: -1 left, 0 center, 1 right

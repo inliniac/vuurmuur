@@ -88,6 +88,7 @@ struct ui_app {
     struct vrmr_ctx *vctx;
     struct ui_shell shell;
     struct ui_view *stack[UI_MAX_DEPTH];
+    struct vrmr_gui_win *busy;
     int depth;
     bool running;
     bool dirty;
@@ -122,6 +123,11 @@ int ui_status_print(const char *fmt, ...) ATTR_FMT_PRINTF(1, 2);
 
 void ui_shell_destroy(struct ui_shell *shell);
 int ui_delwin(WINDOW *win);
+
+void ui_busy_create(struct ui_app *app);
+void ui_busy_show(struct ui_app *app);
+void ui_busy_hide(struct ui_app *app);
+void ui_busy_destroy(struct ui_app *app);
 
 void ui_set_current_app(struct ui_app *app);
 struct ui_app *ui_app_current(void);

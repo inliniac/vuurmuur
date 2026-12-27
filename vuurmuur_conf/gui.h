@@ -106,14 +106,6 @@ struct vrmr_gui_win {
     /* TODO: add menu? */
 };
 
-/* global busywin */
-extern struct vrmr_gui_win *vr_busywin;
-
-void VrBusyWinCreate(void);
-void VrBusyWinShow(void);
-void VrBusyWinHide(void);
-void VrBusyWinDelete(void);
-
 int VrWinGetOffset(
         int yj, int xj, int h, int w, int yo, int xo, int *y, int *x);
 struct vrmr_gui_win *VrNewWin(int h, int w, int y, int x, chtype cp);

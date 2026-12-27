@@ -1286,13 +1286,14 @@ int block_and_kill(struct vrmr_ctx *vctx, struct conntrack *ct,
         struct vrmr_interfaces *interfaces, char *ip)
 {
     struct vrmr_interface *iface_ptr = NULL;
+    struct ui_app *app = ui_app_current();
 
-    VrBusyWinShow();
+    ui_busy_show(app);
 
     if (vrmr_check_ipv4address(NULL, NULL, ip, 1) != 1 &&
             vrmr_check_ipv6address(NULL, NULL, ip, 1) != 1) {
         vrmr_error(-1, VR_ERR, gettext("'%s' is not a valid ipaddress."), ip);
-        VrBusyWinHide();
+        ui_busy_hide(app);
         return (-1);
     }
 
@@ -1303,13 +1304,13 @@ int block_and_kill(struct vrmr_ctx *vctx, struct conntrack *ct,
                         "interface '%s'. It will not be added to the "
                         "blocklist."),
                 iface_ptr->name);
-        VrBusyWinHide();
+        ui_busy_hide(app);
         return (-1);
     }
 
     /* merge backend changes made by other tools before editing */
     if (zones_blocklist_reload(vctx, blocklist, zones) < 0) {
-        VrBusyWinHide();
+        ui_busy_hide(app);
         return (-1);
     }
 
@@ -1317,7 +1318,7 @@ int block_and_kill(struct vrmr_ctx *vctx, struct conntrack *ct,
     if (vrmr_blocklist_add_one(zones, blocklist, /*load_ips*/ FALSE,
                 /*no_refcnt*/ FALSE, ip) < 0) {
         vrmr_error(-1, VR_INTERR, "blocklist_add_one() failed");
-        VrBusyWinHide();
+        ui_busy_hide(app);
         return (-1);
     }
 
@@ -1325,7 +1326,7 @@ int block_and_kill(struct vrmr_ctx *vctx, struct conntrack *ct,
     if (vrmr_blocklist_save_list(vctx, &vctx->conf, blocklist) < 0) {
         vrmr_error(-1, VR_INTERR, "blocklist_save_list() failed");
         (void)vrmr_blocklist_rem_one(zones, blocklist, ip);
-        VrBusyWinHide();
+        ui_busy_hide(app);
         return (-1);
     }
 
@@ -1340,6 +1341,6 @@ int block_and_kill(struct vrmr_ctx *vctx, struct conntrack *ct,
     kill_connections_by_ip(ct, NULL, ip, NULL, VRMR_CONN_UNUSED);
     kill_connections_by_ip(ct, ip, NULL, NULL, VRMR_CONN_UNUSED);
 
-    VrBusyWinHide();
+    ui_busy_hide(app);
     return (0);
 }

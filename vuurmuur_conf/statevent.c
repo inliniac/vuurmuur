@@ -927,7 +927,7 @@ static void se_log_menu_cleanup(struct se_log_menu_ctx *ctx)
         ctx->ctr = NULL;
     }
     if (ctx->busy_shown) {
-        VrBusyWinHide();
+        ui_busy_hide(ui_app_current());
         ctx->busy_shown = false;
     }
 }
@@ -949,7 +949,7 @@ static int se_log_menu_enter(struct ui_view *view, struct ui_app *app)
     ctx->width = 70;
     ctx->menu_items = 10;
 
-    VrBusyWinShow();
+    ui_busy_show(app);
     ctx->busy_shown = true;
 
     /* init filter */
@@ -1048,7 +1048,7 @@ static void se_log_menu_draw(struct ui_view *view, struct ui_app *app)
 
     (void)app;
     if (ctx->busy_shown) {
-        VrBusyWinHide();
+        ui_busy_hide(ui_app_current());
         ctx->busy_shown = false;
     }
 }
@@ -1443,7 +1443,7 @@ static void se_list_draw(struct ui_view *view, struct ui_app *app)
 
     (void)app;
     if (ctx->busy_shown) {
-        VrBusyWinHide();
+        ui_busy_hide(ui_app_current());
         ctx->busy_shown = false;
     }
 }
@@ -1601,7 +1601,7 @@ void statevent(struct vrmr_ctx *vctx, struct vrmr_config *cnf, int type,
         struct vrmr_services *services)
 {
 
-    VrBusyWinShow();
+    ui_busy_show(ui_app_current());
 
     struct stat_event_ctx *ctl = statevent_init_ctl(type);
     vrmr_fatal_if_null(ctl);
@@ -1621,5 +1621,5 @@ void statevent(struct vrmr_ctx *vctx, struct vrmr_config *cnf, int type,
     statevent_free_ctl(&ctl);
 
     // hide if not already hidden
-    VrBusyWinHide();
+    ui_busy_hide(ui_app_current());
 }

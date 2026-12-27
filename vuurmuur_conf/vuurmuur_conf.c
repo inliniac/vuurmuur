@@ -402,9 +402,9 @@ int main(int argc, char *argv[])
                 version_string, VUURMUUR_COPYRIGHT) < 0)
         exit(EXIT_FAILURE);
 
-    /* setup the global busywin */
-    VrBusyWinCreate();
-    VrBusyWinHide();
+    /* setup the busy window owned by the UI app */
+    ui_busy_create(&app);
+    ui_busy_hide(&app);
 
     // form_test();
 
@@ -465,10 +465,7 @@ int main(int argc, char *argv[])
         (void)shmdt(vuurmuurlog_shmp);
     }
 
-    /* destroy the global busywin */
-    VrBusyWinDelete();
-
-    /* delete views, shell panels and windows */
+    /* delete views, busy window, shell panels and windows */
     ui_set_current_app(NULL);
     ui_app_destroy(&app);
     /* clear screen */
