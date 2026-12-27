@@ -99,6 +99,7 @@ struct rule_fixture {
     struct vrmr_zone firewall2;
     struct vrmr_zone firewall3;
     struct vrmr_service http;
+    struct vrmr_interface eth0;
     struct vrmr_config cnf;
 };
 
@@ -126,6 +127,10 @@ static void init_fixture(struct rule_fixture *fx)
     fx->http.type = VRMR_TYPE_SERVICE;
     (void)strlcpy(fx->http.name, "http", sizeof(fx->http.name));
     (void)vrmr_list_append(&fx->services.list, &fx->http);
+
+    fx->eth0.type = VRMR_TYPE_INTERFACE;
+    (void)strlcpy(fx->eth0.name, "eth0", sizeof(fx->eth0.name));
+    (void)vrmr_list_append(&fx->interfaces.list, &fx->eth0);
 
     fx->cnf.bash_out = FALSE;
     fx->cnf.nfgrp = 8;
@@ -236,6 +241,21 @@ static void test_analyze_real_objects(void)
         (void)tap_int_eq("analyze: mixed-case firewall is OUTPUT",
                 cache.ruletype, VRMR_RT_OUTPUT);
     }
+
+    r = analyze(&fx,
+            "accept service http from any to any options in_int=\"eth0\"\n",
+            &cache);
+    (void)tap_int_eq("analyze: loaded in_int interface succeeds", r, 0);
+
+    r = analyze(&fx,
+            "accept service http from any to any options in_int=\"nosuch\"\n",
+            &cache);
+    (void)tap_int_eq("analyze: unknown in_int interface fails", r, -1);
+
+    r = analyze(&fx,
+            "accept service http from any to any options out_int=\"nosuch\"\n",
+            &cache);
+    (void)tap_int_eq("analyze: unknown out_int interface fails", r, -1);
 
     cleanup_fixture(&fx);
 }

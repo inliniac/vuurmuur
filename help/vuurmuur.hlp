@@ -538,8 +538,9 @@ Ipaddress: The ipaddress that belongs to this interface. If it is dynamic please
 tag it so.
 
 Device: The device as it is known to the system. For example 'eth0' or
-'ppp0'. Note that when using virtual interfaces with a notation like 'eth0:0' it
- will not be used in the iptables rules. Iptables doesn't support the syntax.
+'ppp0'. When using old-style virtual interfaces with a notation like 'eth0:0',
+rules match the parent device ('eth0'): iptables doesn't support the alias
+syntax.
 
 
 You can see if the interface is up and running by 'is interface up'. Also you

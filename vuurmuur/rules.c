@@ -27,6 +27,61 @@
 #define TB_MANGLE "-t mangle"
 #define TB_NAT "-t nat"
 
+/* An old-style virtual interface (eth0:0) is an alias label, not a netdev:
+ * scope its rules to the parent device, as antispoof already does. */
+static void rulecreate_set_device(
+        char *dst, size_t size, const struct vrmr_interface *iface)
+{
+    const char *colon = NULL;
+
+    (void)strlcpy(dst, iface->device, size);
+    if (iface->device_virtual_oldstyle == TRUE) {
+        colon = strchr(dst, ':');
+        if (colon != NULL)
+            dst[colon - dst] = '\0';
+    }
+}
+
+/* For IPv4 broadcast services we need the destination network's broadcast
+ * address; derive it when the destination only has an address match. */
+static void rulecreate_set_broadcast_from_dest(struct rule_scratch *rule)
+{
+    if (rule->ipv != VRMR_IPV4)
+        return;
+
+    if (rule->ipv4_to.ipaddress[0] == '\0' ||
+            rule->ipv4_to.netmask[0] == '\0' ||
+            vrmr_create_broadcast_ip(rule->ipv4_to.ipaddress,
+                    rule->ipv4_to.netmask, rule->ipv4_to.broadcast,
+                    sizeof(rule->ipv4_to.broadcast)) < 0)
+        rule->ipv4_to.broadcast[0] = '\0';
+}
+
+static int rulevalidate_interface_options(
+        const struct vrmr_rule_options *option,
+        const struct vrmr_interfaces *interfaces)
+{
+    if (option->in_int[0] != '\0' &&
+            vrmr_search_interface(interfaces, option->in_int) == NULL) {
+        vrmr_error(-1, "Error", "in_int interface '%s' not found",
+                option->in_int);
+        return (-1);
+    }
+    if (option->out_int[0] != '\0' &&
+            vrmr_search_interface(interfaces, option->out_int) == NULL) {
+        vrmr_error(-1, "Error", "out_int interface '%s' not found",
+                option->out_int);
+        return (-1);
+    }
+    if (option->via_int[0] != '\0' &&
+            vrmr_search_interface(interfaces, option->via_int) == NULL) {
+        vrmr_error(-1, "Error", "via_int interface '%s' not found",
+                option->via_int);
+        return (-1);
+    }
+    return (0);
+}
+
 void create_logprefix_string(struct vrmr_config *conf ATTR_UNUSED,
         char *resultstr, size_t size, int ruletype, char *action,
         char *userprefix, ...)
@@ -256,6 +311,14 @@ int analyze_normal_rules(struct vrmr_config *conf, struct vrmr_rules *rules,
 
         if (!(rule_ptr = d_node->data)) {
             vrmr_error(-1, "Internal Error", "NULL pointer");
+            return (-1);
+        }
+
+        if (rule_ptr->active == TRUE && rule_ptr->opt != NULL &&
+                rulevalidate_interface_options(
+                        rule_ptr->opt, interfaces) < 0) {
+            vrmr_error(-1, "Error",
+                    "rule %u has an invalid interface option.", rulescount);
             return (-1);
         }
 
@@ -603,10 +666,6 @@ static int rulecreate_call_create_funcs(struct vrmr_config *conf,
                 vrmr_error(-1, "Error", "creating output rule failed");
                 retval = -1;
             }
-            if (create_rule_input_broadcast(conf, rule, create, iptcap) < 0) {
-                vrmr_error(-1, "Error", "creating forward rule failed");
-                retval = -1;
-            }
         } else {
             if (create_rule_output(conf, rule, create, iptcap) < 0) {
                 vrmr_error(-1, "Error", "creating output rule failed");
@@ -617,7 +676,7 @@ static int rulecreate_call_create_funcs(struct vrmr_config *conf,
     /* normal forward rules */
     else if (create->ruletype == VRMR_RT_FORWARD) {
         if (create->to_broadcast) {
-            if (create_rule_input_broadcast(conf, rule, create, iptcap) < 0) {
+            if (create_rule_forward(conf, rule, create, iptcap) < 0) {
                 vrmr_error(-1, "Error", "creating forward rule failed");
                 retval = -1;
             }
@@ -906,7 +965,8 @@ static int rulecreate_create_rule_and_options(struct vrmr_config *conf,
         /* if we have a broadcasting protocol and want logging, and haven't
          * logged yet */
         if (create->service != NULL && create->service->broadcast == TRUE &&
-                create->option.rule_log == TRUE) {
+                create->option.rule_log == TRUE &&
+                rule->ipv4_to.broadcast[0] != '\0') {
             vrmr_debug(HIGH, "create the log rule for broadcast.");
 
             if (conf->vrmr_check_iptcaps == 0 || VR_CAP(rule->ipv, iptcap->match_limit, iptcap->match_ip6_limit) == 1) {
@@ -959,7 +1019,8 @@ static int rulecreate_create_rule_and_options(struct vrmr_config *conf,
         }
 
         /* broadcasting */
-        if (create->service != NULL && create->service->broadcast == TRUE) {
+        if (create->service != NULL && create->service->broadcast == TRUE &&
+                rule->ipv4_to.broadcast[0] != '\0') {
             vrmr_debug(HIGH, "create the broadcast rule.");
 
             (void)strlcpy(rule->action, create->action, sizeof(rule->action));
@@ -1073,6 +1134,7 @@ static int rulecreate_dst_loop(struct vrmr_config *conf,
     /* any */
     if (create->to_any == TRUE) {
         /* clear */
+        rule->ipv4_to.broadcast[0] = '\0';
 
         retval = rulecreate_create_rule_and_options(conf, rule, create, iptcap);
     }
@@ -1099,12 +1161,8 @@ static int rulecreate_dst_loop(struct vrmr_config *conf,
             }
 
             /* set interface */
-            if (rule->from_if_ptr->device_virtual_oldstyle == TRUE) {
-                memset(rule->from_int, 0, sizeof(rule->from_int));
-            } else {
-                (void)strlcpy(rule->from_int, rule->from_if_ptr->device,
-                        sizeof(rule->from_int));
-            }
+            rulecreate_set_device(rule->from_int, sizeof(rule->from_int),
+                    rule->from_if_ptr);
         } else {
             if (rule->ipv == VRMR_IPV4) {
                 /* set addresses */
@@ -1122,12 +1180,8 @@ static int rulecreate_dst_loop(struct vrmr_config *conf,
             }
 
             /* set interface */
-            if (rule->to_if_ptr->device_virtual_oldstyle == TRUE) {
-                memset(rule->from_int, 0, sizeof(rule->from_int));
-            } else {
-                (void)strlcpy(rule->from_int, rule->to_if_ptr->device,
-                        sizeof(rule->from_int));
-            }
+            rulecreate_set_device(rule->from_int, sizeof(rule->from_int),
+                    rule->to_if_ptr);
         }
 
         /*  if dst is firewall and src is any _and_
@@ -1149,6 +1203,16 @@ static int rulecreate_dst_loop(struct vrmr_config *conf,
 #endif
             }
         }
+        if (rule->ipv == VRMR_IPV4) {
+            if (create->to != NULL &&
+                    create->to->ipv4.broadcast[0] != '\0') {
+                (void)strlcpy(rule->ipv4_to.broadcast,
+                        create->to->ipv4.broadcast,
+                        sizeof(rule->ipv4_to.broadcast));
+            } else {
+                rulecreate_set_broadcast_from_dest(rule);
+            }
+        }
         retval = rulecreate_create_rule_and_options(conf, rule, create, iptcap);
     }
     /* host */
@@ -1162,6 +1226,14 @@ static int rulecreate_dst_loop(struct vrmr_config *conf,
                     sizeof(rule->ipv4_to.ipaddress));
             (void)strlcpy(rule->ipv4_to.netmask, create->to->ipv4.netmask,
                     sizeof(rule->ipv4_to.netmask));
+            if (create->to->network_parent != NULL &&
+                    create->to->network_parent->ipv4.broadcast[0] != '\0') {
+                (void)strlcpy(rule->ipv4_to.broadcast,
+                        create->to->network_parent->ipv4.broadcast,
+                        sizeof(rule->ipv4_to.broadcast));
+            } else {
+                rulecreate_set_broadcast_from_dest(rule);
+            }
 #ifdef IPV6_ENABLED
         } else {
             (void)strlcpy(rule->ipv6_to.ip6, create->to->ipv6.ip6,
@@ -1193,6 +1265,15 @@ static int rulecreate_dst_loop(struct vrmr_config *conf,
                             sizeof(rule->ipv4_to.ipaddress));
                     (void)strlcpy(rule->ipv4_to.netmask, host_ptr->ipv4.netmask,
                             sizeof(rule->ipv4_to.netmask));
+                    if (host_ptr->network_parent != NULL &&
+                            host_ptr->network_parent->ipv4.broadcast[0] !=
+                                    '\0') {
+                        (void)strlcpy(rule->ipv4_to.broadcast,
+                                host_ptr->network_parent->ipv4.broadcast,
+                                sizeof(rule->ipv4_to.broadcast));
+                    } else {
+                        rulecreate_set_broadcast_from_dest(rule);
+                    }
 #ifdef IPV6_ENABLED
                 } else {
                     (void)strlcpy(rule->ipv6_to.ip6, host_ptr->ipv6.ip6,
@@ -1220,6 +1301,9 @@ static int rulecreate_dst_loop(struct vrmr_config *conf,
                     sizeof(rule->ipv4_to.ipaddress));
             (void)strlcpy(rule->ipv4_to.netmask, create->to->ipv4.netmask,
                     sizeof(rule->ipv4_to.netmask));
+            (void)strlcpy(rule->ipv4_to.broadcast,
+                    create->to->ipv4.broadcast,
+                    sizeof(rule->ipv4_to.broadcast));
 #ifdef IPV6_ENABLED
         } else {
             (void)strlcpy(rule->ipv6_to.ip6, create->to->ipv6.net6,
@@ -1241,6 +1325,9 @@ static int rulecreate_dst_loop(struct vrmr_config *conf,
                     sizeof(rule->ipv4_to.ipaddress));
             (void)strlcpy(rule->ipv4_to.netmask, "255.255.255.255",
                     sizeof(rule->ipv4_to.netmask));
+            (void)strlcpy(rule->ipv4_to.broadcast,
+                    create->to->ipv4.broadcast,
+                    sizeof(rule->ipv4_to.broadcast));
 
             if (create->to->active == 1) {
                 retval = rulecreate_create_rule_and_options(
@@ -1258,6 +1345,9 @@ static int rulecreate_dst_loop(struct vrmr_config *conf,
                     sizeof(rule->ipv4_to.ipaddress));
             (void)strlcpy(rule->ipv4_to.netmask, rule->to_network->ipv4.netmask,
                     sizeof(rule->ipv4_to.netmask));
+            (void)strlcpy(rule->ipv4_to.broadcast,
+                    rule->to_network->ipv4.broadcast,
+                    sizeof(rule->ipv4_to.broadcast));
 #ifdef IPV6_ENABLED
         } else {
             (void)strlcpy(rule->ipv6_to.ip6, rule->to_network->ipv6.net6,
@@ -1321,12 +1411,8 @@ static int rulecreate_src_loop(struct vrmr_config *conf,
             }
 
             /* set interface */
-            if (rule->to_if_ptr->device_virtual_oldstyle == TRUE) {
-                memset(rule->to_int, 0, sizeof(rule->to_int));
-            } else {
-                (void)strlcpy(rule->to_int, rule->to_if_ptr->device,
-                        sizeof(rule->to_int));
-            }
+            rulecreate_set_device(rule->to_int, sizeof(rule->to_int),
+                    rule->to_if_ptr);
         } else {
             vrmr_debug(NONE, "source firewall");
 
@@ -1349,12 +1435,8 @@ static int rulecreate_src_loop(struct vrmr_config *conf,
             }
 
             /* set interface */
-            if (rule->from_if_ptr->device_virtual_oldstyle == TRUE) {
-                memset(rule->to_int, 0, sizeof(rule->to_int));
-            } else {
-                (void)strlcpy(rule->to_int, rule->from_if_ptr->device,
-                        sizeof(rule->to_int));
-            }
+            rulecreate_set_device(rule->to_int, sizeof(rule->to_int),
+                    rule->from_if_ptr);
         }
 
         /*  if source is firewall and dest is any _and_
@@ -1575,10 +1657,13 @@ static int rulecreate_service_loop(struct vrmr_config *conf,
             return (-1);
         }
 
-        /* TODO check what protos need to be supported */
         if (create->to_broadcast &&
                 (rule->ipv == VRMR_IPV6 ||
                         rule->portrange_ptr->protocol != 17)) {
+            vrmr_warning("Warning",
+                    "broadcast destination rule for service '%s' not created: "
+                    "only IPv4 UDP is supported.",
+                    create->service->name);
             continue;
         }
 
@@ -1658,17 +1743,14 @@ static int rulecreate_dst_iface_loop(struct vrmr_ctx *vctx,
                     &vctx->interfaces, create->option.in_int);
             if (rule->to_if_ptr == NULL) {
                 vrmr_error(-1, "Error", "interface '%s' not found",
-                        create->option.out_int);
+                        create->option.in_int);
                 return (-1);
             }
 
             active = rule->to_if_ptr->active;
 
-            if (rule->to_if_ptr->device_virtual_oldstyle == FALSE)
-                (void)strlcpy(rule->to_int, rule->to_if_ptr->device,
-                        sizeof(rule->to_int));
-            else
-                memset(rule->to_int, 0, sizeof(rule->to_int));
+            rulecreate_set_device(rule->to_int, sizeof(rule->to_int),
+                    rule->to_if_ptr);
 
             if (rule->to_if_ptr->dynamic == TRUE &&
                     rule->to_if_ptr->up == FALSE) {
@@ -1678,6 +1760,13 @@ static int rulecreate_dst_iface_loop(struct vrmr_ctx *vctx,
                         rule->to_if_ptr->name);
                 active = 0;
             }
+#ifdef IPV6_ENABLED
+            if (rule->ipv == VRMR_IPV6 &&
+                    !vrmr_interface_ipv6_enabled(rule->to_if_ptr)) {
+                active = 0;
+                vrmr_debug(NONE, "active %d (ipv6)", active);
+            }
+#endif
         }
         if (active == 1) {
             vrmr_debug(NONE, "dst interface %s",
@@ -1734,11 +1823,8 @@ static int rulecreate_dst_iface_loop(struct vrmr_ctx *vctx,
 
             active = rule->to_if_ptr->active;
 
-            if (rule->to_if_ptr->device_virtual_oldstyle == FALSE)
-                (void)strlcpy(rule->to_int, rule->to_if_ptr->device,
-                        sizeof(rule->to_int));
-            else
-                memset(rule->to_int, 0, sizeof(rule->to_int));
+            rulecreate_set_device(rule->to_int, sizeof(rule->to_int),
+                    rule->to_if_ptr);
 
             if (rule->to_if_ptr->dynamic == TRUE &&
                     rule->to_if_ptr->up == FALSE) {
@@ -1748,6 +1834,13 @@ static int rulecreate_dst_iface_loop(struct vrmr_ctx *vctx,
                         rule->to_if_ptr->name);
                 active = 0;
             }
+#ifdef IPV6_ENABLED
+            if (rule->ipv == VRMR_IPV6 &&
+                    !vrmr_interface_ipv6_enabled(rule->to_if_ptr)) {
+                active = 0;
+                vrmr_debug(NONE, "active %d (ipv6)", active);
+            }
+#endif
         }
         if (active == 1) {
             vrmr_debug(NONE, "dst interface %s",
@@ -1837,15 +1930,10 @@ static int rulecreate_dst_iface_loop(struct vrmr_ctx *vctx,
 
             active = rule->to_if_ptr->active;
 
-            /*  set the interface
-                if the device is virtual (oldstyle) we don't want it in our
-                iptables commands
-             */
-            if (rule->to_if_ptr->device_virtual_oldstyle == FALSE)
-                (void)strlcpy(rule->to_int, rule->to_if_ptr->device,
-                        sizeof(rule->to_int));
-            else
-                memset(rule->to_int, 0, sizeof(rule->to_int));
+            /* set the interface; old-style virtual aliases match the
+             * parent device */
+            rulecreate_set_device(
+                    rule->to_int, sizeof(rule->to_int), rule->to_if_ptr);
 
             if (rule->to_if_ptr->dynamic == TRUE &&
                     rule->to_if_ptr->up == FALSE) {
@@ -1927,6 +2015,12 @@ static int rulecreate_dst_iface_loop(struct vrmr_ctx *vctx,
                             return (retval);
                         }
                     }
+                } else {
+                    vrmr_warning("Warning",
+                            "rule not created: out_int interface '%s' does "
+                            "not match destination interface '%s'.",
+                            create->option.out_int,
+                            rule->to_if_ptr->name);
                 }
             }
         }
@@ -1963,17 +2057,14 @@ static int rulecreate_src_iface_loop(struct vrmr_ctx *vctx,
                     &vctx->interfaces, create->option.out_int);
             if (rule->from_if_ptr == NULL) {
                 vrmr_error(-1, "Error", "interface '%s' not found",
-                        create->option.in_int);
+                        create->option.out_int);
                 return (-1);
             }
 
             active = rule->from_if_ptr->active;
 
-            if (rule->from_if_ptr->device_virtual_oldstyle == FALSE)
-                (void)strlcpy(rule->from_int, rule->from_if_ptr->device,
-                        sizeof(rule->from_int));
-            else
-                memset(rule->from_int, 0, sizeof(rule->from_int));
+            rulecreate_set_device(rule->from_int, sizeof(rule->from_int),
+                    rule->from_if_ptr);
 
             if (rule->from_if_ptr->dynamic == TRUE &&
                     rule->from_if_ptr->up == FALSE) {
@@ -1983,6 +2074,13 @@ static int rulecreate_src_iface_loop(struct vrmr_ctx *vctx,
                         rule->from_if_ptr->name);
                 active = 0;
             }
+#ifdef IPV6_ENABLED
+            if (rule->ipv == VRMR_IPV6 &&
+                    !vrmr_interface_ipv6_enabled(rule->from_if_ptr)) {
+                active = 0;
+                vrmr_debug(NONE, "active %d (ipv6)", active);
+            }
+#endif
         }
 
         if (active == 1) {
@@ -2018,11 +2116,8 @@ static int rulecreate_src_iface_loop(struct vrmr_ctx *vctx,
 
             active = rule->from_if_ptr->active;
 
-            if (rule->from_if_ptr->device_virtual_oldstyle == FALSE)
-                (void)strlcpy(rule->from_int, rule->from_if_ptr->device,
-                        sizeof(rule->from_int));
-            else
-                memset(rule->from_int, 0, sizeof(rule->from_int));
+            rulecreate_set_device(rule->from_int, sizeof(rule->from_int),
+                    rule->from_if_ptr);
 
             if (rule->from_if_ptr->dynamic == TRUE &&
                     rule->from_if_ptr->up == FALSE) {
@@ -2032,6 +2127,13 @@ static int rulecreate_src_iface_loop(struct vrmr_ctx *vctx,
                         rule->from_if_ptr->name);
                 active = 0;
             }
+#ifdef IPV6_ENABLED
+            if (rule->ipv == VRMR_IPV6 &&
+                    !vrmr_interface_ipv6_enabled(rule->from_if_ptr)) {
+                active = 0;
+                vrmr_debug(NONE, "active %d (ipv6)", active);
+            }
+#endif
         }
 
         if (active == 1) {
@@ -2101,15 +2203,10 @@ static int rulecreate_src_iface_loop(struct vrmr_ctx *vctx,
             active = rule->from_if_ptr->active;
             vrmr_debug(NONE, "active %d", active);
 
-            /*  set the interface
-                if the device is virtual (oldstyle) we don't want it in our
-                iptables commands
-             */
-            if (rule->from_if_ptr->device_virtual_oldstyle == FALSE)
-                (void)strlcpy(rule->from_int, rule->from_if_ptr->device,
-                        sizeof(rule->from_int));
-            else
-                memset(rule->from_int, 0, sizeof(rule->from_int));
+            /* set the interface; old-style virtual aliases match the
+             * parent device */
+            rulecreate_set_device(
+                    rule->from_int, sizeof(rule->from_int), rule->from_if_ptr);
 
             if (rule->from_if_ptr->dynamic == TRUE &&
                     rule->from_if_ptr->up == FALSE) {
@@ -2165,7 +2262,10 @@ static int rulecreate_src_iface_loop(struct vrmr_ctx *vctx,
                         return (retval);
                     }
                 } else {
-                    vrmr_debug(NONE, "src interface %s. Interface is FILTERED.",
+                    vrmr_warning("Warning",
+                            "rule not created: in_int interface '%s' does not "
+                            "match source interface '%s'.",
+                            create->option.in_int,
                             rule->from_if_ptr->name);
                 }
             } else {
@@ -2186,11 +2286,14 @@ static int rulecreate_ipv4ipv6_loop(struct vrmr_ctx *vctx,
         /*@null@*/ struct rule_set *ruleset, struct rule_scratch *rule,
         struct vrmr_rule_cache *create)
 {
+    int retval = 0;
+
     if (ruleset == NULL || ruleset->ipv == VRMR_IPV4) {
         rule->ipv = VRMR_IPV4;
 
         if (rulecreate_src_iface_loop(vctx, rule, create) < 0) {
             vrmr_error(-1, "Error", "rulecreate_src_iface_loop() failed");
+            retval = -1;
         }
     }
 
@@ -2207,11 +2310,12 @@ static int rulecreate_ipv4ipv6_loop(struct vrmr_ctx *vctx,
 
         if (rulecreate_src_iface_loop(vctx, rule, create) < 0) {
             vrmr_error(-1, "Error", "rulecreate_src_iface_loop() failed");
+            retval = -1;
         }
     }
 #endif
 
-    return 0;
+    return (retval);
 }
 
 /*  create_rule
@@ -2249,6 +2353,11 @@ int create_rule(struct vrmr_ctx *vctx,
     if (create->active == 0)
         return (0);
 
+    if (rulevalidate_interface_options(&create->option, &vctx->interfaces) < 0) {
+        vrmr_error(-1, "Error", "rule has an invalid interface option.");
+        return (-1);
+    }
+
     /* alloc the temp rule data */
     if (!(rule = malloc(sizeof(struct rule_scratch)))) {
         vrmr_error(-1, "Error", "malloc failed: %s", strerror(errno));
@@ -2279,11 +2388,18 @@ int create_rule(struct vrmr_ctx *vctx,
 
     if (rulecreate_ipv4ipv6_loop(vctx, ruleset, rule, create) < 0) {
         vrmr_error(-1, "Error", "rulecreate_src_iface_loop() failed");
+        retval = -1;
+    } else {
+        /* process the rules */
+        if (process_queued_rules(&vctx->conf, ruleset, rule) < 0) {
+            vrmr_error(-1, "Error", "processing queued rules failed");
+            retval = -1;
+        }
+        if (shaping_process_queued_rules(&vctx->conf, ruleset, rule) < 0) {
+            vrmr_error(-1, "Error", "processing queued shaping rules failed");
+            retval = -1;
+        }
     }
-
-    /* process the rules */
-    process_queued_rules(&vctx->conf, ruleset, rule);
-    shaping_process_queued_rules(&vctx->conf, ruleset, rule);
 
     /* free the temp data */
     vrmr_list_cleanup(&rule->iptrulelist);
@@ -2387,6 +2503,7 @@ int create_normal_rules(struct vrmr_ctx *vctx,
     struct vrmr_rule *rule_ptr = NULL;
     char active = 0;
     int rulescount = 0;
+    int retval = 0;
 
     /* walk trough the ruleslist and create the rules */
     for (d_node = vctx->rules.list.top; d_node; d_node = d_node->next) {
@@ -2437,6 +2554,7 @@ int create_normal_rules(struct vrmr_ctx *vctx,
                 } else {
                     vrmr_warning(
                             "Warning", "Creating rule %d failed.", rulescount);
+                    retval = -1;
                 }
             }
         } else {
@@ -2448,6 +2566,9 @@ int create_normal_rules(struct vrmr_ctx *vctx,
             free(rule_ptr->rulecache.description);
             rule_ptr->rulecache.description = NULL;
         }
+
+        if (retval < 0)
+            return (-1);
     }
 
     return (0);

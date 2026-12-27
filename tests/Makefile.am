@@ -104,6 +104,13 @@ gen_ruleset_LDADD = \
 	$(top_builddir)/lib/libvuurmuur.la \
 	$(LIBINTL)
 
+unit_rule_errors_SOURCES = unit/rule_errors.c lib/tap.c lib/tap.h \
+	lib/vrmr_test.c lib/vrmr_test.h lib/sandbox.c lib/sandbox.h
+unit_rule_errors_LDADD = $(top_builddir)/vuurmuur/libvuurmuur_engine.la \
+	$(LIBVUURMUUR_LDADD) $(top_builddir)/lib/libvuurmuur.la
+
+check_PROGRAMS += unit/rule-errors
+
 unit_exec_status_SOURCES = unit/exec_status.c lib/tap.c lib/tap.h \
 	lib/vrmr_test.c lib/vrmr_test.h
 unit_exec_status_LDADD = $(LIBVUURMUUR_LDADD)
@@ -291,6 +298,7 @@ AM_TESTS_ENVIRONMENT = abs_srcdir="$(abs_srcdir)"; export abs_srcdir; \
 	UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1"; export UBSAN_OPTIONS;
 
 TESTS = unit/rules-parse unit/rules-options unit/firewall-name unit/lineread \
+	unit/rule-errors \
 	unit/ifstats unit/markers unit/exec-status unit/configfile unit/env \
 	unit/max-permission unit/port-range unit/devicename unit/ipaddr \
 	unit/range-strcpy unit/textdir-group-list unit/blocklist-read \
@@ -372,6 +380,20 @@ EXTRA_DIST = DESIGN.md unit/README tui/README script/README gen/ruleset.sh gen/h
 	cases/virtspoof/etc/state/rules/rules.conf \
 	cases/virtspoof/etc/state/zones/lan/networks/dyn/network.config \
 	cases/virtspoof/etc/state/zones/lan/networks/virt/network.config \
+	cases/bcastservice/etc/state/services/bcast \
+	cases/bcastservice/etc/state/rules/rules.conf \
+	cases/bcastdst/etc/state/services/dns \
+	cases/bcastdst/etc/state/rules/rules.conf \
+	cases/ipv6any/etc/state/rules/rules.conf \
+	cases/redirany/etc/state/rules/rules.conf \
+	cases/virtdst/etc/state/interfaces/lan.conf \
+	cases/virtdst/etc/state/interfaces/dmz.conf \
+	cases/virtdst/etc/state/rules/rules.conf \
+	cases/virtdst/etc/state/zones/lan/networks/home/network.config \
+	cases/virtdst/etc/state/zones/dmz/networks/dmznet/network.config \
+	cases/bounce/etc/state/rules/rules.conf \
+	cases/bounce/etc/state/zones/dmz/networks/dmznet/hosts/hweb.host \
+	cases/bounce/etc/state/zones/lan/networks/home/hosts/hlocal.host \
 	$(wildcard cases/*/README) \
 	$(wildcard golden/*.txt) \
 	tui/cases/common/etc/vuurmuur/config.conf \

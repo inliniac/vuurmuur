@@ -42,6 +42,8 @@ blocklist-read   the blocklist file reader, including a read that fails halfway
                  and duplicate add_one() suppression
 rules-read-stopped  the rules file reader, including a read that fails halfway:
                     a stopped read is an error, not a short ruleset
+rule-errors      invalid in_int/out_int/via_int options fail analysis and
+                 rule build failures propagate out of create_normal_rules()
 textdir-tell     tell_textdir: a failed write returns -1, leaves the object file
                  intact and cleans up its temp file; a good write keeps mode
                  and owner

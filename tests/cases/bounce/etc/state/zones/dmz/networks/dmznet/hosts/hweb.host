@@ -1,0 +1,4 @@
+ACTIVE="Yes"
+IPADDRESS="10.1.0.20"
+MACADDRESS=""
+COMMENT="web host on dmz"

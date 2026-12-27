@@ -2210,6 +2210,15 @@ int create_rule_redirect(struct vrmr_config *conf, struct rule_scratch *rule,
     if (rule->from_int[0] != '\0')
         snprintf(input_device, sizeof(input_device), "-i %s", rule->from_int);
 
+    if (rule->to_ip[0] == '\0' && rule->from_int[0] == '\0') {
+        /* from=any with no destination or interface scope would turn into
+         * an unscoped PREROUTING REDIRECT that hijacks transit traffic */
+        vrmr_warning("Warning",
+                "redirect rule not created: from=any has no destination or "
+                "interface to match.");
+        return (0);
+    }
+
     /* here we pipe the rule, but only if its not a log rule, because we only
      * log the forward rule for portfw */
     if (!vrmr_action_is_logging(rule->action)) {
@@ -2411,6 +2420,7 @@ int create_rule_bounce(struct vrmr_config *conf, struct rule_scratch *rule,
     int retval = 0;
     char cmd[VRMR_MAX_PIPE_COMMAND] = "";
     char input_device[sizeof(rule->from_int) + 3] = "";
+    char output_device[sizeof(rule->to_int) + 3] = "";
     char tmp_dst_prt[32] = "";
 
     assert(rule && create && iptcap);
@@ -2501,12 +2511,12 @@ int create_rule_bounce(struct vrmr_config *conf, struct rule_scratch *rule,
                 "255.255.255.255", rule->temp_dst, sizeof(rule->temp_dst));
 
         /* handle empty device (virtual) */
-        if (rule->from_int[0] != '\0')
-            snprintf(input_device, sizeof(input_device), "-o %s",
-                    rule->from_int);
+        if (rule->to_int[0] != '\0')
+            snprintf(output_device, sizeof(output_device), "-o %s",
+                    rule->to_int);
 
         snprintf(cmd, sizeof(cmd), "%s %s %s %s %s %s %s %s NEW -j %s",
-                input_device, rule->proto, rule->temp_src, rule->temp_src_port,
+                output_device, rule->proto, rule->temp_src, rule->temp_src_port,
                 rule->temp_dst, rule->temp_dst_port, rule->limit,
                 create_state_string(conf, rule->ipv, iptcap), rule->action);
 
@@ -5173,8 +5183,8 @@ static int create_network_antispoof_rule(struct vrmr_config *conf,
 
     /*  get the input_device
 
-        if the device is virtual (oldstyle), we don't add it to the iptables
-       string.
+        an oldstyle virtual alias (eth0:0) is not a netdev: match its parent
+        device instead.
     */
     if (from_if_ptr->device_virtual_oldstyle == FALSE) {
         snprintf(input_device, sizeof(input_device), "-i %s",

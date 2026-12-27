@@ -410,8 +410,31 @@ int vrmr_rules_analyze_rule(struct vrmr_rule *rule_ptr,
         }
 
         /* get the rule options */
-        if (rule_ptr->opt != NULL)
+        if (rule_ptr->opt != NULL) {
             create->option = *rule_ptr->opt;
+
+            if (create->option.in_int[0] != '\0' &&
+                    vrmr_search_interface(
+                            interfaces, create->option.in_int) == NULL) {
+                vrmr_error(-1, "Error", "in_int interface '%s' not found",
+                        create->option.in_int);
+                return (-1);
+            }
+            if (create->option.out_int[0] != '\0' &&
+                    vrmr_search_interface(
+                            interfaces, create->option.out_int) == NULL) {
+                vrmr_error(-1, "Error", "out_int interface '%s' not found",
+                        create->option.out_int);
+                return (-1);
+            }
+            if (create->option.via_int[0] != '\0' &&
+                    vrmr_search_interface(
+                            interfaces, create->option.via_int) == NULL) {
+                vrmr_error(-1, "Error", "via_int interface '%s' not found",
+                        create->option.via_int);
+                return (-1);
+            }
+        }
 
         /* determine which action to take (ACCEPT, DROP, REJECT etc.). */
         if (determine_action(cnf, vrmr_rules_itoaction(rule_ptr->action),
