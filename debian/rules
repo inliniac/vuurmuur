@@ -58,22 +58,11 @@ install: build
 	# Add here commands to install the package into debian/tmp
 	$(MAKE) install DESTDIR=$(CURDIR)/debian/vuurmuur
 
-# Build architecture-independent files here.
+# The sole binary package is Architecture: any, so there are no
+# architecture-independent files to package. Keep the target for the
+# Debian rules interface, but let binary-arch build and package once
+# after its build/install prerequisites.
 binary-indep:
-	dh_testdir
-	dh_testroot
-	dh_installdocs
-	dh_installexamples
-	dh_installman
-	dh_installinfo
-#	dh_installchangelogs -i ChangeLog
-	dh_installchangelogs
-	dh_compress
-	dh_fixperms
-	dh_installdeb
-	dh_gencontrol
-	dh_md5sums
-	dh_builddeb
 
 # Build architecture-dependent files here.
 binary-arch: build install
@@ -137,5 +126,5 @@ binary-arch: build install
 	dh_md5sums -a
 	dh_builddeb -a
 
-binary: binary-indep binary-arch
+binary: binary-arch
 .PHONY: build clean binary-indep binary-arch binary install configure
