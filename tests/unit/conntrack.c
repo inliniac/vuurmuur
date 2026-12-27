@@ -27,15 +27,22 @@
  * Also the conntrack-to-log conversions: ct2lr()/ct2ae() must skip records
  * without a usable L3PROTO instead of aborting, and a missing stop timestamp
  * must not underflow the age. record_cb() has to skip those records and the
- * loopback skip without handing an empty record to the formatter. */
+ * loopback skip without handing an empty record to the formatter.
+ *
+ * ICMP/ICMPv6 type and code, IPv6 DNAT reply translation, and the IPv6 kill
+ * query's address attributes are pinned with crafted conntrack objects and
+ * netlink messages. The kill test interposes nfct_query() in the executable,
+ * which libvuurmuur's shared object resolves through the PLT. */
 
 #include "config.h"
 #include "vuurmuur.h"
 
+#include <arpa/inet.h>
 #include <endian.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "../lib/tap.h"
 #include "../lib/vrmr_test.h"
@@ -63,10 +70,14 @@ struct test_conntrack_msg {
     uint32_t dst;
     uint16_t sp;
     uint16_t dp;
+    uint8_t proto;
+    uint8_t icmp_type;
+    uint8_t icmp_code;
 };
 
 static void put_ipv4_tuple(struct nlmsghdr *nlh, uint16_t type, uint32_t src,
-        uint32_t dst, uint16_t sp, uint16_t dp)
+        uint32_t dst, uint16_t sp, uint16_t dp, uint8_t l4proto,
+        uint8_t icmp_type, uint8_t icmp_code)
 {
     struct nlattr *tuple = mnl_attr_nest_start(nlh, type);
     struct nlattr *ip = mnl_attr_nest_start(nlh, CTA_TUPLE_IP);
@@ -76,9 +87,14 @@ static void put_ipv4_tuple(struct nlmsghdr *nlh, uint16_t type, uint32_t src,
     mnl_attr_nest_end(nlh, ip);
 
     struct nlattr *proto = mnl_attr_nest_start(nlh, CTA_TUPLE_PROTO);
-    mnl_attr_put_u8(nlh, CTA_PROTO_NUM, IPPROTO_TCP);
-    mnl_attr_put_u16(nlh, CTA_PROTO_SRC_PORT, htons(sp));
-    mnl_attr_put_u16(nlh, CTA_PROTO_DST_PORT, htons(dp));
+    mnl_attr_put_u8(nlh, CTA_PROTO_NUM, l4proto);
+    if (l4proto == IPPROTO_ICMP) {
+        mnl_attr_put_u8(nlh, CTA_PROTO_ICMP_TYPE, icmp_type);
+        mnl_attr_put_u8(nlh, CTA_PROTO_ICMP_CODE, icmp_code);
+    } else {
+        mnl_attr_put_u16(nlh, CTA_PROTO_SRC_PORT, htons(sp));
+        mnl_attr_put_u16(nlh, CTA_PROTO_DST_PORT, htons(dp));
+    }
     mnl_attr_nest_end(nlh, proto);
 
     mnl_attr_nest_end(nlh, tuple);
@@ -100,11 +116,13 @@ static struct nlmsghdr *build_conntrack_msg(char *buf, size_t size,
     nfg->res_id = htons(0);
 
     if (msg->with_tuple) {
-        put_ipv4_tuple(
-                nlh, CTA_TUPLE_ORIG, msg->src, msg->dst, msg->sp, msg->dp);
+        uint8_t l4proto = msg->proto ? msg->proto : IPPROTO_TCP;
+
+        put_ipv4_tuple(nlh, CTA_TUPLE_ORIG, msg->src, msg->dst, msg->sp,
+                msg->dp, l4proto, msg->icmp_type, msg->icmp_code);
         if (msg->with_reply)
-            put_ipv4_tuple(
-                    nlh, CTA_TUPLE_REPLY, msg->dst, msg->src, msg->dp, msg->sp);
+            put_ipv4_tuple(nlh, CTA_TUPLE_REPLY, msg->dst, msg->src, msg->dp,
+                    msg->sp, l4proto, msg->icmp_type, msg->icmp_code);
     }
 
     if (msg->with_start || msg->with_stop) {
@@ -161,6 +179,140 @@ static struct nf_conntrack *new_ipv4_ct(
     nfct_set_attr_u16(ct, ATTR_PORT_DST, htons(80));
 
     return ct;
+}
+
+static struct nf_conntrack *new_icmp_ct(
+        uint8_t l4proto, uint8_t icmp_type, uint8_t icmp_code)
+{
+    struct nf_conntrack *ct = nfct_new();
+
+    if (ct == NULL)
+        return NULL;
+
+    if (l4proto == IPPROTO_ICMPV6) {
+        struct in6_addr src, dst;
+
+        if (inet_pton(AF_INET6, "2001:db8::1", &src) != 1 ||
+                inet_pton(AF_INET6, "2001:db8::2", &dst) != 1) {
+            nfct_destroy(ct);
+            return NULL;
+        }
+        nfct_set_attr_u8(ct, ATTR_L3PROTO, AF_INET6);
+        nfct_set_attr(ct, ATTR_IPV6_SRC, &src);
+        nfct_set_attr(ct, ATTR_IPV6_DST, &dst);
+        nfct_set_attr(ct, ATTR_REPL_IPV6_SRC, &dst);
+        nfct_set_attr(ct, ATTR_REPL_IPV6_DST, &src);
+    } else {
+        nfct_set_attr_u8(ct, ATTR_L3PROTO, AF_INET);
+        nfct_set_attr_u32(
+                ct, ATTR_IPV4_SRC, inet_addr("192.0.2.1"));
+        nfct_set_attr_u32(
+                ct, ATTR_IPV4_DST, inet_addr("198.51.100.2"));
+        nfct_set_attr_u32(
+                ct, ATTR_REPL_IPV4_SRC, inet_addr("198.51.100.2"));
+        nfct_set_attr_u32(
+                ct, ATTR_REPL_IPV4_DST, inet_addr("192.0.2.1"));
+    }
+    nfct_set_attr_u8(ct, ATTR_L4PROTO, l4proto);
+    nfct_set_attr_u8(ct, ATTR_ICMP_TYPE, icmp_type);
+    nfct_set_attr_u8(ct, ATTR_ICMP_CODE, icmp_code);
+    return ct;
+}
+
+static struct nf_conntrack *new_ipv4_dnat_ct(void)
+{
+    struct nf_conntrack *ct = nfct_new();
+
+    if (ct == NULL)
+        return NULL;
+
+    nfct_set_attr_u8(ct, ATTR_L3PROTO, AF_INET);
+    nfct_set_attr_u32(ct, ATTR_IPV4_SRC, inet_addr("192.0.2.1"));
+    nfct_set_attr_u32(ct, ATTR_IPV4_DST, inet_addr("198.51.100.2"));
+    nfct_set_attr_u32(ct, ATTR_REPL_IPV4_SRC, inet_addr("10.0.0.10"));
+    nfct_set_attr_u32(ct, ATTR_REPL_IPV4_DST, inet_addr("192.0.2.1"));
+    nfct_set_attr_u8(ct, ATTR_L4PROTO, IPPROTO_TCP);
+    nfct_set_attr_u16(ct, ATTR_PORT_SRC, htons(40000));
+    nfct_set_attr_u16(ct, ATTR_PORT_DST, htons(80));
+    nfct_set_attr_u16(ct, ATTR_REPL_PORT_SRC, htons(8080));
+    nfct_set_attr_u16(ct, ATTR_REPL_PORT_DST, htons(40000));
+    return ct;
+}
+
+static struct nf_conntrack *new_ipv6_ct(const char *src, const char *dst,
+        const char *repl_src, const char *repl_dst)
+{
+    struct nf_conntrack *ct = nfct_new();
+    struct in6_addr s, d, rs, rd;
+
+    if (ct == NULL)
+        return NULL;
+    if (inet_pton(AF_INET6, src, &s) != 1 ||
+            inet_pton(AF_INET6, dst, &d) != 1 ||
+            inet_pton(AF_INET6, repl_src, &rs) != 1 ||
+            inet_pton(AF_INET6, repl_dst, &rd) != 1) {
+        nfct_destroy(ct);
+        return NULL;
+    }
+
+    nfct_set_attr_u8(ct, ATTR_L3PROTO, AF_INET6);
+    nfct_set_attr(ct, ATTR_IPV6_SRC, &s);
+    nfct_set_attr(ct, ATTR_IPV6_DST, &d);
+    nfct_set_attr(ct, ATTR_REPL_IPV6_SRC, &rs);
+    nfct_set_attr(ct, ATTR_REPL_IPV6_DST, &rd);
+    nfct_set_attr_u8(ct, ATTR_L4PROTO, IPPROTO_TCP);
+    nfct_set_attr_u16(ct, ATTR_PORT_SRC, htons(40000));
+    nfct_set_attr_u16(ct, ATTR_PORT_DST, htons(80));
+    nfct_set_attr_u16(ct, ATTR_REPL_PORT_SRC, htons(8080));
+    nfct_set_attr_u16(ct, ATTR_REPL_PORT_DST, htons(40000));
+    return ct;
+}
+
+/* captured by the nfct_query() interposer below */
+struct test_kill_query {
+    int calls;
+    enum nf_conntrack_query type;
+    uint8_t l3proto;
+    uint8_t l4proto;
+    uint16_t sp;
+    uint16_t dp;
+    uint32_t v4_src;
+    uint32_t v4_dst;
+    int has_v6_src;
+    int has_v6_dst;
+    struct in6_addr v6_src;
+    struct in6_addr v6_dst;
+};
+
+static struct test_kill_query kill_query;
+
+/* Defining nfct_query() here interposes the symbol for libvuurmuur.so, so the
+ * destroy tuple reaches this function instead of the kernel netlink socket. */
+int nfct_query(struct nfct_handle *h, const enum nf_conntrack_query type,
+        const void *data)
+{
+    const struct nf_conntrack *ct = data;
+    const void *v6src;
+    const void *v6dst;
+
+    (void)h;
+    kill_query.calls++;
+    kill_query.type = type;
+    kill_query.l3proto = nfct_get_attr_u8(ct, ATTR_L3PROTO);
+    kill_query.l4proto = nfct_get_attr_u8(ct, ATTR_L4PROTO);
+    kill_query.sp = ntohs(nfct_get_attr_u16(ct, ATTR_PORT_SRC));
+    kill_query.dp = ntohs(nfct_get_attr_u16(ct, ATTR_PORT_DST));
+    kill_query.v4_src = nfct_get_attr_u32(ct, ATTR_IPV4_SRC);
+    kill_query.v4_dst = nfct_get_attr_u32(ct, ATTR_IPV4_DST);
+    v6src = nfct_get_attr(ct, ATTR_IPV6_SRC);
+    v6dst = nfct_get_attr(ct, ATTR_IPV6_DST);
+    kill_query.has_v6_src = (v6src != NULL);
+    kill_query.has_v6_dst = (v6dst != NULL);
+    if (v6src != NULL)
+        memcpy(&kill_query.v6_src, v6src, sizeof(kill_query.v6_src));
+    if (v6dst != NULL)
+        memcpy(&kill_query.v6_dst, v6dst, sizeof(kill_query.v6_dst));
+    return 0;
 }
 
 static const uint64_t ts_start_ns = 1750000000ULL * 1000000000ULL;
@@ -352,6 +504,320 @@ static void test_valid_ipv4_conversions(void)
     nfct_destroy(ct);
 }
 
+static void test_icmp_conversions(void)
+{
+    struct vrmr_log_record lr;
+    struct vrmr_conntrack_api_entry ae;
+    struct nf_conntrack *ct;
+
+    ct = new_icmp_ct(IPPROTO_ICMP, 8, 0);
+    if (ct == NULL) {
+        tap_ok(0, "icmp: allocate echo request conntrack");
+        return;
+    }
+    memset(&lr, 0, sizeof(lr));
+    (void)tap_int_eq("icmp: ct2lr keeps echo request",
+            vrmr_conntrack_ct2lr(NFCT_T_NEW, ct, &lr), 1);
+    (void)tap_int_eq("icmp: ct2lr protocol", lr.protocol, IPPROTO_ICMP);
+    (void)tap_int_eq("icmp: ct2lr echoes type 8", lr.icmp_type, 8);
+    (void)tap_int_eq("icmp: ct2lr echoes code 0", lr.icmp_code, 0);
+    (void)tap_int_eq("icmp: get_names resolves echo request",
+            vrmr_log_record_get_names(&lr, &zone_htbl, &service_htbl), 1);
+    (void)tap_str_eq("icmp: 8:0 is named echo, not echo-reply", lr.ser_name,
+            "echo");
+
+    memset(&ae, 0, sizeof(ae));
+    (void)tap_int_eq("icmp: ct2ae keeps echo request",
+            vrmr_conntrack_ct2ae(NFCT_T_NEW, ct, &ae), 1);
+    (void)tap_int_eq("icmp: ct2ae protocol", ae.protocol, IPPROTO_ICMP);
+    (void)tap_int_eq("icmp: ct2ae type as sp", ae.sp, 8);
+    (void)tap_int_eq("icmp: ct2ae code as dp", ae.dp, 0);
+    nfct_destroy(ct);
+
+    ct = new_icmp_ct(IPPROTO_ICMP, 3, 3);
+    if (ct == NULL) {
+        tap_ok(0, "icmp: allocate dest-unreach conntrack");
+        return;
+    }
+    memset(&lr, 0, sizeof(lr));
+    (void)tap_int_eq("icmp: ct2lr keeps dest-unreach",
+            vrmr_conntrack_ct2lr(NFCT_T_NEW, ct, &lr), 1);
+    (void)tap_int_eq("icmp: dest-unreach type 3", lr.icmp_type, 3);
+    (void)tap_int_eq("icmp: dest-unreach code 3", lr.icmp_code, 3);
+    (void)tap_int_eq("icmp: get_names resolves dest-unreach",
+            vrmr_log_record_get_names(&lr, &zone_htbl, &service_htbl), 1);
+    (void)tap_str_eq("icmp: 3:3 is named dest-unreach(port)",
+            lr.ser_name, "dest-unreach(port)");
+
+    memset(&ae, 0, sizeof(ae));
+    (void)tap_int_eq("icmp: ct2ae keeps dest-unreach",
+            vrmr_conntrack_ct2ae(NFCT_T_NEW, ct, &ae), 1);
+    (void)tap_int_eq("icmp: ct2ae type 3 as sp", ae.sp, 3);
+    (void)tap_int_eq("icmp: ct2ae code 3 as dp", ae.dp, 3);
+    nfct_destroy(ct);
+
+    ct = new_icmp_ct(IPPROTO_ICMPV6, 128, 0);
+    if (ct == NULL) {
+        tap_ok(0, "icmpv6: allocate echo request conntrack");
+        return;
+    }
+    memset(&lr, 0, sizeof(lr));
+    (void)tap_int_eq("icmpv6: ct2lr keeps echo request",
+            vrmr_conntrack_ct2lr(NFCT_T_NEW, ct, &lr), 1);
+    (void)tap_int_eq("icmpv6: ct2lr protocol", lr.protocol, IPPROTO_ICMPV6);
+    (void)tap_int_eq("icmpv6: ct2lr marks ipv6", lr.ipv6, TRUE);
+    (void)tap_int_eq("icmpv6: ct2lr echoes type 128", lr.icmp_type, 128);
+    (void)tap_int_eq("icmpv6: ct2lr echoes code 0", lr.icmp_code, 0);
+    (void)tap_int_eq("icmpv6: get_names resolves echo request",
+            vrmr_log_record_get_names(&lr, &zone_htbl, &service_htbl), 1);
+#ifdef IPV6_ENABLED
+    (void)tap_str_eq("icmpv6: 128:0 is named echo-request", lr.ser_name,
+            "echo-request");
+#endif
+
+    memset(&ae, 0, sizeof(ae));
+    (void)tap_int_eq("icmpv6: ct2ae keeps echo request",
+            vrmr_conntrack_ct2ae(NFCT_T_NEW, ct, &ae), 1);
+    (void)tap_int_eq("icmpv6: ct2ae family", ae.family, AF_INET6);
+    (void)tap_int_eq("icmpv6: ct2ae type as sp", ae.sp, 128);
+    (void)tap_int_eq("icmpv6: ct2ae code as dp", ae.dp, 0);
+    nfct_destroy(ct);
+}
+
+static void test_connection_view_icmp(void)
+{
+    struct vrmr_config cnf;
+    struct vrmr_hash_table icmp_services;
+    struct vrmr_service *svc = NULL;
+    struct vrmr_portdata *pd = NULL;
+    struct vrmr_list conn_list;
+    struct vrmr_conntrack_request req;
+    struct vrmr_conntrack_stats stats;
+    char path[] = "/tmp/vrmr-ct-fixture-XXXXXX";
+    int fd = -1;
+    int ret = -1;
+
+    if (vrmr_hash_setup(&icmp_services, 16, vrmr_hash_port, vrmr_compare_ports,
+                NULL) != 0) {
+        tap_ok(0, "view: service hash setup");
+        return;
+    }
+    svc = vrmr_service_malloc();
+    pd = malloc(sizeof(*pd));
+    if (svc == NULL || pd == NULL) {
+        tap_ok(0, "view: allocate ICMP service");
+        goto cleanup;
+    }
+    memset(pd, 0, sizeof(*pd));
+    (void)snprintf(svc->name, sizeof(svc->name), "%s",
+            "icmp-port-unreachable");
+    svc->vrmr_hash_port = 3;
+    pd->protocol = IPPROTO_ICMP;
+    pd->dst_low = 3;
+    pd->dst_high = 3;
+    if (vrmr_list_append(&svc->PortrangeList, pd) == NULL ||
+            vrmr_hash_insert(&icmp_services, svc) != 0) {
+        tap_ok(0, "view: insert ICMP service");
+        goto cleanup;
+    }
+
+    fd = mkstemp(path);
+    if (fd < 0) {
+        tap_ok(0, "view: create fixture file");
+        goto cleanup;
+    }
+    FILE *fp = fdopen(fd, "w");
+    if (fp == NULL) {
+        (void)close(fd);
+        fd = -1;
+        tap_ok(0, "view: open fixture stream");
+        goto cleanup;
+    }
+    fd = -1;
+    (void)fputs("icmp 192.0.2.1 3 198.51.100.2 3 established 1 100 1 100\n", fp);
+    (void)fputs("icmp 192.0.2.1 5 198.51.100.2 1 established 1 100 1 100\n", fp);
+    (void)fclose(fp);
+
+    memset(&cnf, 0, sizeof(cnf));
+    memset(&req, 0, sizeof(req));
+    memset(&stats, 0, sizeof(stats));
+    vrmr_list_setup(&conn_list, NULL);
+    if (setenv("VUURMUUR_CONNTRACK_FIXTURE", path, 1) != 0) {
+        tap_ok(0, "view: set fixture path");
+        (void)unlink(path);
+        goto cleanup;
+    }
+    ret = vrmr_conn_get_connections(&cnf, 0, &icmp_services, &zone_htbl,
+            &conn_list, NULL, &req, &stats);
+    (void)unsetenv("VUURMUUR_CONNTRACK_FIXTURE");
+    (void)unlink(path);
+
+    (void)tap_int_eq("view: fixture connections load", ret, 0);
+    (void)tap_int_eq("view: two ICMP connections", (long)conn_list.len, 2);
+    if (conn_list.len == 2) {
+        struct vrmr_conntrack_entry *ce1 = conn_list.top->data;
+        struct vrmr_conntrack_entry *ce2 = conn_list.top->next->data;
+
+        (void)tap_str_eq("view: ICMP service resolved by type/code",
+                ce1->sername, "icmp-port-unreachable");
+        (void)tap_int_eq("view: ICMP type kept as src_port", ce1->src_port, 3);
+        (void)tap_int_eq("view: ICMP code kept as dst_port", ce1->dst_port, 3);
+        (void)tap_str_eq("view: unknown ICMP keeps type:code in service",
+                ce2->sername, "5:1");
+        (void)tap_int_eq("view: unknown ICMP type in src_port", ce2->src_port,
+                5);
+        (void)tap_int_eq("view: unknown ICMP code in dst_port", ce2->dst_port,
+                1);
+    }
+    vrmr_conn_list_cleanup(&conn_list);
+
+cleanup:
+    vrmr_hash_cleanup(&icmp_services);
+    if (svc != NULL) {
+        free(pd);
+        (void)vrmr_list_cleanup(&svc->PortrangeList);
+        free(svc);
+    } else {
+        free(pd);
+    }
+}
+
+static void test_ipv6_dnat_conversions(void)
+{
+    struct vrmr_log_record lr;
+    struct vrmr_conntrack_api_entry ae;
+    struct nf_conntrack *ct;
+
+    ct = new_ipv4_dnat_ct();
+    if (ct == NULL) {
+        tap_ok(0, "dnat: allocate IPv4 DNAT conntrack");
+        return;
+    }
+    memset(&ae, 0, sizeof(ae));
+    (void)tap_int_eq("dnat: IPv4 ct2ae is kept",
+            vrmr_conntrack_ct2ae(NFCT_T_NEW, ct, &ae), 1);
+    (void)tap_str_eq("dnat: IPv4 ct2ae source", ae.src_ip, "192.0.2.1");
+    (void)tap_str_eq("dnat: IPv4 ct2ae translated destination", ae.dst_ip,
+            "10.0.0.10");
+    (void)tap_str_eq("dnat: IPv4 ct2ae original destination", ae.orig_dst_ip,
+            "198.51.100.2");
+    memset(&lr, 0, sizeof(lr));
+    (void)tap_int_eq("dnat: IPv4 ct2lr is kept",
+            vrmr_conntrack_ct2lr(NFCT_T_NEW, ct, &lr), 1);
+    (void)tap_str_eq("dnat: IPv4 ct2lr translated destination", lr.dst_ip,
+            "10.0.0.10");
+    nfct_destroy(ct);
+
+    ct = new_ipv6_ct("2001:db8::1", "2001:db8::2", "2001:db8:1::10",
+            "2001:db8::1");
+    if (ct == NULL) {
+        tap_ok(0, "dnat: allocate IPv6 DNAT conntrack");
+        return;
+    }
+    memset(&ae, 0, sizeof(ae));
+    (void)tap_int_eq("dnat: IPv6 ct2ae is kept",
+            vrmr_conntrack_ct2ae(NFCT_T_NEW, ct, &ae), 1);
+    (void)tap_int_eq("dnat: IPv6 ct2ae family", ae.family, AF_INET6);
+    (void)tap_str_eq("dnat: IPv6 ct2ae source", ae.src_ip, "2001:db8::1");
+    (void)tap_str_eq("dnat: IPv6 ct2ae translated destination", ae.dst_ip,
+            "2001:db8:1::10");
+    (void)tap_str_eq("dnat: IPv6 ct2ae original destination", ae.orig_dst_ip,
+            "2001:db8::2");
+    (void)tap_int_eq("dnat: IPv6 ct2ae sp", ae.sp, 40000);
+    (void)tap_int_eq("dnat: IPv6 ct2ae dp", ae.dp, 80);
+    (void)tap_int_eq("dnat: IPv6 ct2ae alt_sp", ae.alt_sp, 8080);
+
+    memset(&lr, 0, sizeof(lr));
+    (void)tap_int_eq("dnat: IPv6 ct2lr is kept",
+            vrmr_conntrack_ct2lr(NFCT_T_NEW, ct, &lr), 1);
+    (void)tap_int_eq("dnat: IPv6 ct2lr marks ipv6", lr.ipv6, TRUE);
+    (void)tap_str_eq("dnat: IPv6 ct2lr source", lr.src_ip, "2001:db8::1");
+    (void)tap_str_eq("dnat: IPv6 ct2lr translated destination", lr.dst_ip,
+            "2001:db8:1::10");
+    (void)tap_int_eq("dnat: IPv6 ct2lr get_names succeeds",
+            vrmr_log_record_get_names(&lr, &zone_htbl, &service_htbl), 1);
+    (void)tap_str_eq("dnat: IPv6 log destination name is translated",
+            lr.to_name, "2001:db8:1::10");
+    nfct_destroy(ct);
+
+    ct = new_ipv6_ct("2001:db8::1", "2001:db8::2", "2001:db8::2",
+            "2001:db8::1");
+    if (ct == NULL) {
+        tap_ok(0, "dnat: allocate plain IPv6 conntrack");
+        return;
+    }
+    memset(&ae, 0, sizeof(ae));
+    (void)tap_int_eq("dnat: plain IPv6 ct2ae is kept",
+            vrmr_conntrack_ct2ae(NFCT_T_NEW, ct, &ae), 1);
+    (void)tap_str_eq("dnat: plain IPv6 keeps destination", ae.dst_ip,
+            "2001:db8::2");
+    (void)tap_str_eq("dnat: plain IPv6 leaves orig_dst empty", ae.orig_dst_ip,
+            "");
+    memset(&lr, 0, sizeof(lr));
+    (void)tap_int_eq("dnat: plain IPv6 ct2lr is kept",
+            vrmr_conntrack_ct2lr(NFCT_T_NEW, ct, &lr), 1);
+    (void)tap_str_eq("dnat: plain IPv6 ct2lr keeps destination", lr.dst_ip,
+            "2001:db8::2");
+    nfct_destroy(ct);
+}
+
+static void test_kill_connection_api(void)
+{
+    struct in6_addr want_src, want_dst;
+    int ret;
+
+    if (inet_pton(AF_INET6, "2001:db8::1", &want_src) != 1 ||
+            inet_pton(AF_INET6, "2001:db8::2", &want_dst) != 1) {
+        tap_ok(0, "kill: parse expected IPv6 addresses");
+        return;
+    }
+    memset(&kill_query, 0, sizeof(kill_query));
+    ret = vrmr_conn_kill_connection_api(AF_INET6, "2001:db8::1",
+            "2001:db8::2", 4444, 80, IPPROTO_TCP);
+    (void)tap_int_eq("kill: IPv6 destroy query returns success", ret, 0);
+    (void)tap_int_eq("kill: IPv6 issues one query", kill_query.calls, 1);
+    (void)tap_int_eq("kill: IPv6 query is DESTROY",
+            (long)kill_query.type, NFCT_Q_DESTROY);
+    (void)tap_int_eq("kill: IPv6 L3PROTO", kill_query.l3proto, AF_INET6);
+    (void)tap_int_eq("kill: IPv6 L4PROTO", kill_query.l4proto, IPPROTO_TCP);
+    (void)tap_int_eq("kill: IPv6 source port", kill_query.sp, 4444);
+    (void)tap_int_eq("kill: IPv6 destination port", kill_query.dp, 80);
+    (void)tap_ok(kill_query.has_v6_src, "kill: IPv6 sets source address");
+    (void)tap_ok(kill_query.has_v6_dst, "kill: IPv6 sets destination address");
+    (void)tap_ok(memcmp(&kill_query.v6_src, &want_src, sizeof(want_src)) == 0,
+            "kill: IPv6 source address matches");
+    (void)tap_ok(memcmp(&kill_query.v6_dst, &want_dst, sizeof(want_dst)) == 0,
+            "kill: IPv6 destination address matches");
+
+    memset(&kill_query, 0, sizeof(kill_query));
+    ret = vrmr_conn_kill_connection_api(AF_INET, "192.0.2.1",
+            "198.51.100.2", 4444, 80, IPPROTO_TCP);
+    (void)tap_int_eq("kill: IPv4 destroy query returns success", ret, 0);
+    (void)tap_int_eq("kill: IPv4 issues one query", kill_query.calls, 1);
+    (void)tap_int_eq("kill: IPv4 L3PROTO", kill_query.l3proto, AF_INET);
+    (void)tap_int_eq("kill: IPv4 source port", kill_query.sp, 4444);
+    (void)tap_int_eq("kill: IPv4 destination port", kill_query.dp, 80);
+    (void)tap_int_eq("kill: IPv4 source address",
+            (long)(kill_query.v4_src == inet_addr("192.0.2.1")), 1);
+    (void)tap_int_eq("kill: IPv4 destination address",
+            (long)(kill_query.v4_dst == inet_addr("198.51.100.2")), 1);
+
+    /* an unparseable IPv6 address must fail before the destroy query */
+    memset(&kill_query, 0, sizeof(kill_query));
+    ret = vrmr_conn_kill_connection_api(AF_INET6, "not-an-ipv6-address",
+            "2001:db8::2", 4444, 80, IPPROTO_TCP);
+    (void)tap_int_eq("kill: invalid IPv6 source fails", ret, -1);
+    (void)tap_int_eq("kill: invalid IPv6 source issues no query",
+            kill_query.calls, 0);
+
+    memset(&kill_query, 0, sizeof(kill_query));
+    ret = vrmr_conn_kill_connection_api(AF_INET6, "2001:db8::1",
+            "not-an-ipv6-address", 4444, 80, IPPROTO_TCP);
+    (void)tap_int_eq("kill: invalid IPv6 destination fails", ret, -1);
+    (void)tap_int_eq("kill: invalid IPv6 destination issues no query",
+            kill_query.calls, 0);
+}
+
 static int open_log_files(void)
 {
     g_connections_log_fp = tmpfile();
@@ -486,6 +952,82 @@ static void test_record_cb_logs_valid(void)
     close_log_files();
 }
 
+static void test_record_cb_icmp_logs(void)
+{
+    struct vrmr_log_record lr;
+    char msg_buf[TEST_CONNTRACK_MSG_MAX];
+    char out[1024] = "";
+
+    struct test_conntrack_msg new_msg = {
+        .cmd = IPCTNL_MSG_CT_NEW,
+        .flags = NLM_F_CREATE | NLM_F_EXCL,
+        .with_tuple = 1,
+        .with_reply = 1,
+        .src = 0x0a000001,
+        .dst = 0x08080808,
+        .proto = IPPROTO_ICMP,
+        .icmp_type = 8,
+        .icmp_code = 0,
+    };
+    struct test_conntrack_msg done_msg = {
+        .cmd = IPCTNL_MSG_CT_DELETE,
+        .with_tuple = 1,
+        .with_reply = 1,
+        .with_start = 1,
+        .ts_start = ts_start_ns,
+        .with_stop = 1,
+        .ts_stop = ts_start_ns + 5ULL * 1000000000ULL,
+        .src = 0x0a000001,
+        .dst = 0x08080808,
+        .proto = IPPROTO_ICMP,
+        .icmp_type = 3,
+        .icmp_code = 3,
+    };
+
+    if (open_log_files() < 0) {
+        tap_ok(0, "record_cb: open temporary log files");
+        return;
+    }
+
+    memset(&lr, 0, sizeof(lr));
+    struct nlmsghdr *nlh =
+            build_conntrack_msg(msg_buf, sizeof(msg_buf), &new_msg);
+    (void)tap_int_eq("record_cb: ICMP NEW record is accepted",
+            vrmr_log_conntrack_record_cb(nlh, &lr), MNL_CB_OK);
+    read_log_file(g_conn_new_log_fp, out, sizeof(out));
+    (void)tap_ok(strstr(out, "ICMP type 8 code 0") != NULL,
+            "record_cb: ICMP NEW logs type and code");
+    (void)tap_ok(strstr(out, "service echo") != NULL,
+            "record_cb: ICMP NEW resolves echo, not echo-reply");
+    (void)tap_ok(strstr(out, "echo-reply") == NULL,
+            "record_cb: ICMP NEW does not name echo-reply");
+    read_log_file(g_connections_log_fp, out, sizeof(out));
+    (void)tap_str_eq("record_cb: ICMP NEW writes no completed line", out, "");
+
+    /* start the completed record in fresh temporary logs */
+    close_log_files();
+    if (open_log_files() < 0) {
+        tap_ok(0, "record_cb: reopen temporary log files");
+        return;
+    }
+
+    memset(&lr, 0, sizeof(lr));
+    nlh = build_conntrack_msg(msg_buf, sizeof(msg_buf), &done_msg);
+    (void)tap_int_eq("record_cb: ICMP DESTROY record is accepted",
+            vrmr_log_conntrack_record_cb(nlh, &lr), MNL_CB_OK);
+    read_log_file(g_connections_log_fp, out, sizeof(out));
+    (void)tap_ok(strstr(out, "COMPLETE") != NULL,
+            "record_cb: ICMP DESTROY logs COMPLETE");
+    (void)tap_ok(strstr(out, "ICMP type 3 code 3") != NULL,
+            "record_cb: ICMP DESTROY logs type and code");
+    (void)tap_ok(strstr(out, "service dest-unreach(port)") != NULL,
+            "record_cb: ICMP DESTROY logs the real service name");
+    read_log_file(g_conn_new_log_fp, out, sizeof(out));
+    (void)tap_str_eq("record_cb: ICMP DESTROY writes no new line", out, "");
+
+    close_log_files();
+}
+
 /* the additive byte sum the function implements, spelled out independently */
 static unsigned int reference_sum(const char *name)
 {
@@ -596,11 +1138,6 @@ int main(void)
                 reference_sum(sums[i]));
     }
 
-    test_ct2lr_timestamps();
-    test_ct2ae_timestamps();
-    test_missing_and_unknown_l3proto();
-    test_valid_ipv4_conversions();
-
     (void)tap_int_eq("zone hash setup",
             vrmr_hash_setup(&zone_htbl, 10, vrmr_hash_ipaddress,
                     vrmr_compare_ipaddress, NULL),
@@ -609,8 +1146,18 @@ int main(void)
             vrmr_hash_setup(&service_htbl, 10, vrmr_hash_port,
                     vrmr_compare_ports, NULL),
             0);
+
+    test_ct2lr_timestamps();
+    test_ct2ae_timestamps();
+    test_missing_and_unknown_l3proto();
+    test_valid_ipv4_conversions();
+    test_icmp_conversions();
+    test_connection_view_icmp();
+    test_ipv6_dnat_conversions();
+    test_kill_connection_api();
     test_record_cb_skips();
     test_record_cb_logs_valid();
+    test_record_cb_icmp_logs();
     vrmr_hash_cleanup(&zone_htbl);
     vrmr_hash_cleanup(&service_htbl);
 

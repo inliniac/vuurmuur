@@ -116,6 +116,13 @@ static int process_connrecord(struct vrmr_log_record *lr)
                 lr->src_port, lr->dst_ip, lr->dst_port,
                 lr->protocol == IPPROTO_TCP ? "TCP" : "UDP");
         strlcat(line, addrports, sizeof(line));
+    } else if (lr->protocol == IPPROTO_ICMP || lr->protocol == IPPROTO_ICMPV6) {
+        char addr[256];
+        snprintf(addr, sizeof(addr), "%s -> %s %s type %d code %d", lr->src_ip,
+                lr->dst_ip,
+                lr->protocol == IPPROTO_ICMP ? "ICMP" : "ICMPv6",
+                lr->icmp_type, lr->icmp_code);
+        strlcat(line, addr, sizeof(line));
     } else {
         char addr[256];
         snprintf(addr, sizeof(addr), "%s -> %s PROTO %d", lr->src_ip,
