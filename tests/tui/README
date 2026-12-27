@@ -19,6 +19,24 @@ conf-resize opens each migrated top-level screen at 80x24, resizes it to
 snapshots, and opens/resizes several full-screen editors. It also checks the
 too-small overlay and ignored input while a screen is open.
 
+Resize coverage matrix (all at supported sizes >=80x24 unless noted):
+
+  main menu                 conf-smoke: 80x24 -> 100x30 -> 70x20 overlay ->
+                            100x30 restore -> 79x24 boundary -> 80x24 -> 135x40
+  dialogs/modals            conf-modals: help, status list, about, error popup,
+                            blocklist selectbox/input/confirm; resized goldens,
+                            too-small overlay and state restore
+  top-level screens         conf-resize: services, interfaces, config, rules,
+                            zones, blocklist, logview, status, traffic volume,
+                            connections at 80x24 -> 100x30 -> 80x24
+  editors                   conf-resize: service edit, interface edit, network
+                            edit, config general, rule edit at 100x30 and back
+  too-small input           conf-resize/conf-modals: overlay ignores F10/q and
+                            resumes the same screen/modal when grown back
+  fixed-size rendering      conf-windows: every screen/dialog snapshot at 80x24
+                            and 135x40 plus action assertions
+  resize harness            pty-resize: TIOCSWINSZ/SIGWINCH and VT resize
+
 conf-windows drives the real binary through each unique window/panel at both
 80x24 and 135x40, using a fresh fixture per case. Each screen or dialog gets a
 snapshot plus TAP assertions for the action it exercises:
