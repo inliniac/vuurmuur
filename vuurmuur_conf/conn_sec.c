@@ -374,12 +374,24 @@ static int print_connection(struct conn_view_ctx *ctx, WINDOW *local_win,
                         sizeof(pps_str));
         }
 
+        (void)snprintf(printline, printline_width, "<- %-5s ", total_str);
+        wprintw(local_win, "%s", printline);
+        printline_width = get_space(local_win, printline_max);
+        if (printline_width <= 0)
+            return (1);
+
+        (void)snprintf(printline, printline_width, "%-8s", rate_str);
+        wattron(local_win, A_BOLD);
+        wprintw(local_win, "%s", printline);
+        wattroff(local_win, A_BOLD);
+        printline_width = get_space(local_win, printline_max);
+        if (printline_width <= 0)
+            return (1);
+
         if (show_pps)
-            (void)snprintf(printline, printline_width,
-                    "<- %-5s %-8s %-8s ", total_str, rate_str, pps_str);
+            (void)snprintf(printline, printline_width, " %-8s ", pps_str);
         else
-            (void)snprintf(printline, printline_width, "<- %-5s %-8s ",
-                    total_str, rate_str);
+            (void)snprintf(printline, printline_width, " ");
         wprintw(local_win, "%s", printline);
 
         printline_width = get_space(local_win, printline_max);
@@ -401,12 +413,28 @@ static int print_connection(struct conn_view_ctx *ctx, WINDOW *local_win,
                         sizeof(pps_str));
         }
 
-        if (show_pps)
-            (void)snprintf(printline, printline_width,
-                    "%5s %8s %8s -> ", total_str, rate_str, pps_str);
-        else
-            (void)snprintf(printline, printline_width, "%5s %8s -> ",
-                    total_str, rate_str);
+        (void)snprintf(printline, printline_width, "%5s ", total_str);
+        wprintw(local_win, "%s", printline);
+        printline_width = get_space(local_win, printline_max);
+        if (printline_width <= 0)
+            return (1);
+
+        (void)snprintf(printline, printline_width, "%8s", rate_str);
+        wattron(local_win, A_BOLD);
+        wprintw(local_win, "%s", printline);
+        wattroff(local_win, A_BOLD);
+        if (show_pps) {
+            printline_width = get_space(local_win, printline_max);
+            if (printline_width <= 0)
+                return (1);
+            (void)snprintf(printline, printline_width, " %8s", pps_str);
+            wprintw(local_win, "%s", printline);
+        }
+        printline_width = get_space(local_win, printline_max);
+        if (printline_width <= 0)
+            return (1);
+
+        (void)snprintf(printline, printline_width, " -> ");
         wprintw(local_win, "%s", printline);
     }
 
