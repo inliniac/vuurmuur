@@ -47,7 +47,7 @@ void show_stats(struct logcounters *c)
     return;
 }
 
-void upd_action_ctrs(char *action, struct logcounters *c)
+void upd_action_ctrs(const char *action, struct logcounters *c)
 {
     /* ACTION counters */
     if (strcmp(action, "DROP") == 0)
@@ -60,4 +60,42 @@ void upd_action_ctrs(char *action, struct logcounters *c)
         c->queue++;
     else
         c->other_match++;
+}
+
+/** \brief update the counters for one decoded log record
+ *
+ *  Records without the vuurmuur prefix count as other (noipt). A record that
+ *  failed name lookup (valid == 0) still counts toward the totals and protocol
+ *  counters, but is counted as invalid instead of in the match counters.
+ */
+void upd_record_ctrs(const struct vrmr_log_record *log_record,
+        struct logcounters *c, int valid)
+{
+    c->total++;
+
+    if (strcmp(log_record->action, "<external>") == 0)
+        c->noipt++;
+    else
+        c->totalvuurmuur++;
+
+    switch (log_record->protocol) {
+        case 6: /* TCP */
+            c->tcp++;
+            break;
+        case 17: /* UDP */
+            c->udp++;
+            break;
+        case 1:  /* ICMP */
+        case 58: /* ICMPv6 */
+            c->icmp++;
+            break;
+        default:
+            c->other_proto++;
+            break;
+    }
+
+    if (valid)
+        upd_action_ctrs(log_record->action, c);
+    else
+        c->invalid_loglines++;
 }

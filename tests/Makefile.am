@@ -57,6 +57,13 @@ unit_nflog_bounds_SOURCES = unit/nflog_bounds.c lib/tap.c lib/tap.h \
 unit_nflog_bounds_LDADD = $(LIBVUURMUUR_LDADD)
 
 check_PROGRAMS += unit/nflog-bounds
+
+# the vuurmuur_log per-record counter updates, compiled from the real stats.c
+# because the program's sources are not in a library
+unit_stats_SOURCES = unit/stats.c lib/tap.c lib/tap.h
+unit_stats_LDADD = $(LIBVUURMUUR_LDADD)
+
+check_PROGRAMS += unit/stats
 unit_lognames_SOURCES = unit/lognames.c lib/tap.c lib/tap.h \
 	lib/vrmr_test.c lib/vrmr_test.h
 unit_lognames_LDADD = $(LIBVUURMUUR_LDADD)
@@ -229,6 +236,7 @@ TESTS = unit/rules-parse unit/rules-options unit/firewall-name unit/lineread \
 	unit/range-strcpy unit/textdir-group-list unit/blocklist-read \
 	unit/textdir-tell unit/proc unit/nflog-bounds unit/logrecord unit/lognames \
 	unit/linkedlist unit/conntrack unit/ui-rect unit/mark2str unit/logfile-perms \
+	unit/stats \
 	tui/conf-smoke tui/conf-windows tui/conf-modals tui/conf-resize \
 	tui/pty-resize script/script-cli gen/ruleset.sh gen/help-coverage.sh
 

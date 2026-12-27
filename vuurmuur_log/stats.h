@@ -41,7 +41,11 @@ struct logcounters {
     uint32_t total;
 };
 
+struct vrmr_log_record;
+
 void show_stats(struct logcounters *);
-void upd_action_ctrs(char *action, struct logcounters *c);
+void upd_action_ctrs(const char *action, struct logcounters *c);
+void upd_record_ctrs(const struct vrmr_log_record *log_record,
+        struct logcounters *c, int valid);
 
 #endif /* __STATS_H__ */

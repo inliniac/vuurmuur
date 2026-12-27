@@ -116,14 +116,14 @@ int process_logrecord(struct vrmr_log_record *log_record)
             exit(EXIT_FAILURE);
             break;
         case 0:
-            counters.invalid_loglines++;
+            upd_record_ctrs(log_record, &counters, 0);
             break;
         default:
             if (vrmr_log_record_build_line(
                         log_record, line_out, sizeof(line_out)) < 0) {
                 vrmr_debug(NONE, "Could not build output line");
             } else {
-                upd_action_ctrs(log_record->action, &counters);
+                upd_record_ctrs(log_record, &counters, 1);
 
                 fprintf(g_traffic_log, "%s", line_out);
                 fflush(g_traffic_log);
