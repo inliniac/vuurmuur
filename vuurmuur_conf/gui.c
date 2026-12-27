@@ -183,11 +183,6 @@ int VrWinSetTitle(struct vrmr_gui_win *win, const char *title)
     return (0);
 }
 
-int VrWinGetch(struct vrmr_gui_win *win)
-{
-    return (wgetch(win->w));
-}
-
 struct vrmr_gui_menu *ATTR_RETURNS_NONNULL VrNewMenu(
         int h, int w, int y, int x, unsigned int n, chtype bg, chtype fg)
 {

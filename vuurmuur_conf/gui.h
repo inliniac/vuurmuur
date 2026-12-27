@@ -111,7 +111,6 @@ int VrWinGetOffset(
 struct vrmr_gui_win *VrNewWin(int h, int w, int y, int x, chtype cp);
 void VrDelWin(struct vrmr_gui_win *win);
 int VrWinSetTitle(struct vrmr_gui_win *win, const char *title);
-int VrWinGetch(struct vrmr_gui_win *win);
 
 struct vrmr_gui_menu *VrNewMenu(
         int h, int w, int y, int x, unsigned int n, chtype bg, chtype fg);
