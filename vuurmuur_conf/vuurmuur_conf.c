@@ -958,6 +958,7 @@ int startup_screen(struct vrmr_ctx *vctx, struct vrmr_rules *rules,
             vrmr_error(-1, VR_ERR,
                     gettext("attaching to shared memory failed: %s"),
                     strerror(errno));
+            vuurmuur_shmp = NULL;
         } else {
             vuurmuur_shmtable = (struct vrmr_shm_table *)vuurmuur_shmp;
             vuurmuur_semid = vuurmuur_shmtable->sem_id;
@@ -985,7 +986,10 @@ int startup_screen(struct vrmr_ctx *vctx, struct vrmr_rules *rules,
                         STR_CONNECTING_TO, STR_CFAILED);
                 update_panels();
                 doupdate();
+                (void)shmdt(vuurmuur_shmp);
                 vuurmuur_shmp = NULL;
+                vuurmuur_shmtable = NULL;
+                vuurmuur_semid = -1;
             }
         }
     } else {
@@ -996,6 +1000,8 @@ int startup_screen(struct vrmr_ctx *vctx, struct vrmr_rules *rules,
         update_panels();
         doupdate();
         vuurmuur_shmp = NULL;
+        vuurmuur_shmtable = NULL;
+        vuurmuur_semid = -1;
     }
 
     /*
@@ -1015,6 +1021,7 @@ int startup_screen(struct vrmr_ctx *vctx, struct vrmr_rules *rules,
         if (vuurmuurlog_shmp == (char *)(-1)) {
             vrmr_error(-1, VR_ERR, "attaching to shared memory failed: %s",
                     strerror(errno));
+            vuurmuurlog_shmp = NULL;
         } else {
             vuurmuurlog_shmtable = (struct vrmr_shm_table *)vuurmuurlog_shmp;
             vuurmuurlog_semid = vuurmuurlog_shmtable->sem_id;
@@ -1044,7 +1051,10 @@ int startup_screen(struct vrmr_ctx *vctx, struct vrmr_rules *rules,
                         STR_CONNECTING_TO, STR_CFAILED);
                 update_panels();
                 doupdate();
+                (void)shmdt(vuurmuurlog_shmp);
                 vuurmuurlog_shmp = NULL;
+                vuurmuurlog_shmtable = NULL;
+                vuurmuurlog_semid = -1;
             }
         }
     } else {
@@ -1054,6 +1064,8 @@ int startup_screen(struct vrmr_ctx *vctx, struct vrmr_rules *rules,
         update_panels();
         doupdate();
         vuurmuurlog_shmp = NULL;
+        vuurmuurlog_shmtable = NULL;
+        vuurmuurlog_semid = -1;
     }
 
     /* cleanup */

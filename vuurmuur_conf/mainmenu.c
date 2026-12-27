@@ -330,8 +330,10 @@ static void mm_shm_connect_vuurmuur(void)
                         "Vuurmuur_conf %s", version_string);
                 vrmr_unlock(vuurmuur_semid);
             } else {
-                // TODO: no detach here?
+                (void)shmdt(vuurmuur_shmp);
                 vuurmuur_shmp = NULL;
+                vuurmuur_shmtable = NULL;
+                vuurmuur_semid = -1;
             }
         }
     }
@@ -371,7 +373,10 @@ static void mm_shm_connect_vuurmuurlog(void)
                         "Vuurmuur_conf %s", version_string);
                 vrmr_unlock(vuurmuurlog_semid);
             } else {
+                (void)shmdt(vuurmuurlog_shmp);
                 vuurmuurlog_shmp = NULL;
+                vuurmuurlog_shmtable = NULL;
+                vuurmuurlog_semid = -1;
             }
         }
     }
