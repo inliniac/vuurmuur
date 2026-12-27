@@ -3301,7 +3301,7 @@ int edit_rule(struct vrmr_config *conf, struct vrmr_rules *rules,
     return (retval);
 }
 
-struct {
+struct edit_rule_widgets {
     FIELD *action_label_fld_ptr, *action_fld_ptr,
 
             *random_label_fld_ptr, *random_brackets_fld_ptr, *random_fld_ptr,
@@ -3341,7 +3341,7 @@ struct {
             *chain_label_fld_ptr, *chain_fld_ptr,
 
             *comment_label_fld_ptr, *comment_fld_ptr;
-} rule_fields;
+};
 
 /*  edit_rule_fields_to_rule
 
@@ -3351,7 +3351,8 @@ struct {
         -1: error
 */
 static int edit_rule_fields_to_rule(FIELD **fields, size_t n_fields,
-        struct vrmr_rule *rule_ptr, struct vrmr_regex *reg)
+        const struct edit_rule_widgets *widgets, struct vrmr_rule *rule_ptr,
+        struct vrmr_regex *reg)
 {
     int z = 0, retval = 0;
     char port_one[16] = "", nfmarkstr[9] = "";
@@ -3368,29 +3369,29 @@ static int edit_rule_fields_to_rule(FIELD **fields, size_t n_fields,
     /* check for changed fields */
     for (size_t i = 0; i < n_fields; i++) {
         if (field_status(fields[i]) == TRUE) {
-            if (fields[i] == rule_fields.action_fld_ptr) {
+            if (fields[i] == widgets->action_fld_ptr) {
                 /* action */
                 copy_field2buf(action_str, field_buffer(fields[i], 0),
                         sizeof(action_str));
 
                 rule_ptr->action = vrmr_rules_actiontoi(action_str);
                 retval = 1;
-            } else if (fields[i] == rule_fields.service_fld_ptr) {
+            } else if (fields[i] == widgets->service_fld_ptr) {
                 /* service */
                 copy_field2buf(rule_ptr->service, field_buffer(fields[i], 0),
                         sizeof(rule_ptr->service));
                 retval = 1;
-            } else if (fields[i] == rule_fields.fromzone_fld_ptr) {
+            } else if (fields[i] == widgets->fromzone_fld_ptr) {
                 /* from */
                 copy_field2buf(rule_ptr->from, field_buffer(fields[i], 0),
                         sizeof(rule_ptr->from));
                 retval = 1;
-            } else if (fields[i] == rule_fields.tozone_fld_ptr) {
+            } else if (fields[i] == widgets->tozone_fld_ptr) {
                 /* to */
                 copy_field2buf(rule_ptr->to, field_buffer(fields[i], 0),
                         sizeof(rule_ptr->to));
                 retval = 1;
-            } else if (fields[i] == rule_fields.reject_fld_ptr) {
+            } else if (fields[i] == widgets->reject_fld_ptr) {
                 /* option rejecttype */
                 if (rule_ptr->opt == NULL) {
                     rule_ptr->opt = vrmr_rule_option_malloc();
@@ -3407,7 +3408,7 @@ static int edit_rule_fields_to_rule(FIELD **fields, size_t n_fields,
                     rule_ptr->opt->reject_option = 1;
 
                 retval = 1;
-            } else if (fields[i] == rule_fields.redirect_fld_ptr) {
+            } else if (fields[i] == widgets->redirect_fld_ptr) {
                 /* option redirect port */
                 unsigned long port = 0;
 
@@ -3431,7 +3432,7 @@ static int edit_rule_fields_to_rule(FIELD **fields, size_t n_fields,
                 }
 
                 retval = 1;
-            } else if (fields[i] == rule_fields.nfmark_fld_ptr) {
+            } else if (fields[i] == widgets->nfmark_fld_ptr) {
                 /* option redirect port */
                 if (rule_ptr->opt == NULL) {
                     rule_ptr->opt = vrmr_rule_option_malloc();
@@ -3443,7 +3444,7 @@ static int edit_rule_fields_to_rule(FIELD **fields, size_t n_fields,
 
                 rule_ptr->opt->nfmark = strtoul(nfmarkstr, (char **)NULL, 10);
                 retval = 1;
-            } else if (fields[i] == rule_fields.listen_fld_ptr) {
+            } else if (fields[i] == widgets->listen_fld_ptr) {
                 if (rule_ptr->opt == NULL) {
                     rule_ptr->opt = vrmr_rule_option_malloc();
                     vrmr_fatal_alloc("vrmr_rule_option_malloc", rule_ptr->opt);
@@ -3472,7 +3473,7 @@ static int edit_rule_fields_to_rule(FIELD **fields, size_t n_fields,
                 }
 
                 retval = 1;
-            } else if (fields[i] == rule_fields.remote_fld_ptr) {
+            } else if (fields[i] == widgets->remote_fld_ptr) {
                 if (rule_ptr->opt == NULL) {
                     rule_ptr->opt = vrmr_rule_option_malloc();
                     vrmr_fatal_alloc("vrmr_rule_option_malloc", rule_ptr->opt);
@@ -3501,7 +3502,7 @@ static int edit_rule_fields_to_rule(FIELD **fields, size_t n_fields,
                 }
 
                 retval = 1;
-            } else if (fields[i] == rule_fields.logprefix_fld_ptr) {
+            } else if (fields[i] == widgets->logprefix_fld_ptr) {
                 if (StrLen(field_buffer(fields[i], 0)) !=
                         StrMemLen(field_buffer(fields[i], 0))) {
                     vrmr_warning(
@@ -3534,7 +3535,7 @@ static int edit_rule_fields_to_rule(FIELD **fields, size_t n_fields,
 
                     retval = 1;
                 }
-            } else if (fields[i] == rule_fields.comment_fld_ptr) {
+            } else if (fields[i] == widgets->comment_fld_ptr) {
                 /* first check if the commentfield is valid */
                 if (validate_commentfield(
                             field_buffer(fields[i], 0), reg->comment) == 0) {
@@ -3569,7 +3570,7 @@ static int edit_rule_fields_to_rule(FIELD **fields, size_t n_fields,
 
                     retval = 1;
                 }
-            } else if (fields[i] == rule_fields.loglimit_fld_ptr) {
+            } else if (fields[i] == widgets->loglimit_fld_ptr) {
                 /* option redirect port */
                 if (rule_ptr->opt == NULL) {
                     rule_ptr->opt = vrmr_rule_option_malloc();
@@ -3587,7 +3588,7 @@ static int edit_rule_fields_to_rule(FIELD **fields, size_t n_fields,
                 }
 
                 retval = 1;
-            } else if (fields[i] == rule_fields.log_fld_ptr) {
+            } else if (fields[i] == widgets->log_fld_ptr) {
                 /* log */
                 if (rule_ptr->opt == NULL) {
                     rule_ptr->opt = vrmr_rule_option_malloc();
@@ -3600,7 +3601,7 @@ static int edit_rule_fields_to_rule(FIELD **fields, size_t n_fields,
                     rule_ptr->opt->rule_log = 0;
 
                 retval = 1;
-            } else if (fields[i] == rule_fields.nfqueuenum_fld_ptr) {
+            } else if (fields[i] == widgets->nfqueuenum_fld_ptr) {
                 /* nfqueuenum */
 
                 /* if needed alloc the opt struct */
@@ -3622,7 +3623,7 @@ static int edit_rule_fields_to_rule(FIELD **fields, size_t n_fields,
                 rule_ptr->opt->nfqueue_num = (uint16_t)nfqueue_num;
 
                 retval = 1;
-            } else if (fields[i] == rule_fields.nflognum_fld_ptr) {
+            } else if (fields[i] == widgets->nflognum_fld_ptr) {
                 /* nflognum */
 
                 /* if needed alloc the opt struct */
@@ -3643,7 +3644,7 @@ static int edit_rule_fields_to_rule(FIELD **fields, size_t n_fields,
                 rule_ptr->opt->nflog_num = (uint16_t)nflog_num;
 
                 retval = 1;
-            } else if (fields[i] == rule_fields.random_fld_ptr) {
+            } else if (fields[i] == widgets->random_fld_ptr) {
                 /* random */
 
                 /* if needed alloc the opt struct */
@@ -3658,7 +3659,7 @@ static int edit_rule_fields_to_rule(FIELD **fields, size_t n_fields,
                     rule_ptr->opt->random = 0;
 
                 retval = 1;
-            } else if (fields[i] == rule_fields.in_int_fld_ptr) {
+            } else if (fields[i] == widgets->in_int_fld_ptr) {
                 /* option interface */
                 if (rule_ptr->opt == NULL) {
                     rule_ptr->opt = vrmr_rule_option_malloc();
@@ -3669,7 +3670,7 @@ static int edit_rule_fields_to_rule(FIELD **fields, size_t n_fields,
                         field_buffer(fields[i], 0),
                         sizeof(rule_ptr->opt->in_int));
                 retval = 1;
-            } else if (fields[i] == rule_fields.out_int_fld_ptr) {
+            } else if (fields[i] == widgets->out_int_fld_ptr) {
                 /* option interface */
                 if (rule_ptr->opt == NULL) {
                     rule_ptr->opt = vrmr_rule_option_malloc();
@@ -3680,7 +3681,7 @@ static int edit_rule_fields_to_rule(FIELD **fields, size_t n_fields,
                         field_buffer(fields[i], 0),
                         sizeof(rule_ptr->opt->out_int));
                 retval = 1;
-            } else if (fields[i] == rule_fields.via_int_fld_ptr) {
+            } else if (fields[i] == widgets->via_int_fld_ptr) {
                 /* option interface */
                 if (rule_ptr->opt == NULL) {
                     rule_ptr->opt = vrmr_rule_option_malloc();
@@ -3691,7 +3692,7 @@ static int edit_rule_fields_to_rule(FIELD **fields, size_t n_fields,
                         field_buffer(fields[i], 0),
                         sizeof(rule_ptr->opt->via_int));
                 retval = 1;
-            } else if (fields[i] == rule_fields.chain_fld_ptr) {
+            } else if (fields[i] == widgets->chain_fld_ptr) {
                 /* option interface */
                 if (rule_ptr->opt == NULL) {
                     rule_ptr->opt = vrmr_rule_option_malloc();
@@ -3701,7 +3702,7 @@ static int edit_rule_fields_to_rule(FIELD **fields, size_t n_fields,
                 copy_field2buf(rule_ptr->opt->chain, field_buffer(fields[i], 0),
                         sizeof(rule_ptr->opt->chain));
                 retval = 1;
-            } else if (fields[i] == rule_fields.limit_fld_ptr) {
+            } else if (fields[i] == widgets->limit_fld_ptr) {
                 if (rule_ptr->opt == NULL) {
                     rule_ptr->opt = vrmr_rule_option_malloc();
                     vrmr_fatal_alloc("vrmr_rule_option_malloc", rule_ptr->opt);
@@ -3718,7 +3719,7 @@ static int edit_rule_fields_to_rule(FIELD **fields, size_t n_fields,
                 }
 
                 retval = 1;
-            } else if (fields[i] == rule_fields.limit_unit_fld_ptr) {
+            } else if (fields[i] == widgets->limit_unit_fld_ptr) {
                 if (rule_ptr->opt == NULL) {
                     rule_ptr->opt = vrmr_rule_option_malloc();
                     vrmr_fatal_alloc("vrmr_rule_option_malloc", rule_ptr->opt);
@@ -3728,7 +3729,7 @@ static int edit_rule_fields_to_rule(FIELD **fields, size_t n_fields,
                         field_buffer(fields[i], 0),
                         sizeof(rule_ptr->opt->limit_unit));
                 retval = 1;
-            } else if (fields[i] == rule_fields.burst_fld_ptr) {
+            } else if (fields[i] == widgets->burst_fld_ptr) {
                 if (rule_ptr->opt == NULL) {
                     rule_ptr->opt = vrmr_rule_option_malloc();
                     vrmr_fatal_alloc("vrmr_rule_option_malloc", rule_ptr->opt);
@@ -3803,6 +3804,7 @@ struct edit_rule_ctx {
     size_t n_fields;
     char *values[EDIT_RULE_N_FIELDS];
     bool statuses[EDIT_RULE_N_FIELDS];
+    struct edit_rule_widgets widgets;
     bool have_state;
     bool redraw_under;
     int cur_index;
@@ -3903,7 +3905,7 @@ static void edit_rule_normal_build_fields(struct edit_rule_ctx *ctx)
          nflognum_string[6] = "0";
 
     vrmr_fatal_if_null(rule_ptr);
-    memset(&rule_fields, 0, sizeof(rule_fields));
+    memset(&ctx->widgets, 0, sizeof(ctx->widgets));
     /* set number of fields */
     n_fields = 48;
     fields = (FIELD **)calloc(n_fields + 1, sizeof(FIELD *));
@@ -3914,75 +3916,75 @@ static void edit_rule_normal_build_fields(struct edit_rule_ctx *ctx)
     */
 
     /* action label */
-    rule_fields.action_label_fld_ptr =
+    ctx->widgets.action_label_fld_ptr =
             (fields[field_num] = new_field_wrap(1, 8, 1, 1, 0, 0));
     set_field_buffer_wrap(
-            rule_fields.action_label_fld_ptr, 0, gettext("Action"));
-    field_opts_off(rule_fields.action_label_fld_ptr, O_ACTIVE);
-    set_field_back(rule_fields.action_label_fld_ptr, vccnf.color_win);
-    set_field_fore(rule_fields.action_label_fld_ptr, vccnf.color_win);
+            ctx->widgets.action_label_fld_ptr, 0, gettext("Action"));
+    field_opts_off(ctx->widgets.action_label_fld_ptr, O_ACTIVE);
+    set_field_back(ctx->widgets.action_label_fld_ptr, vccnf.color_win);
+    set_field_fore(ctx->widgets.action_label_fld_ptr, vccnf.color_win);
     field_num++;
 
     /* action */
-    rule_fields.action_fld_ptr =
+    ctx->widgets.action_fld_ptr =
             (fields[field_num] = new_field_wrap(1, 16, 1, 10, 0, 0));
-    set_field_buffer_wrap(rule_fields.action_fld_ptr, 0,
+    set_field_buffer_wrap(ctx->widgets.action_fld_ptr, 0,
             vrmr_rules_itoaction(rule_ptr->action));
-    set_field_back(rule_fields.action_fld_ptr, vccnf.color_win_rev);
-    set_field_fore(rule_fields.action_fld_ptr, vccnf.color_win_rev | A_BOLD);
+    set_field_back(ctx->widgets.action_fld_ptr, vccnf.color_win_rev);
+    set_field_fore(ctx->widgets.action_fld_ptr, vccnf.color_win_rev | A_BOLD);
     field_num++;
 
     /* random */
-    rule_fields.random_label_fld_ptr =
+    ctx->widgets.random_label_fld_ptr =
             (fields[field_num] = new_field_wrap(1, 7, 3, 10, 0, 0));
     /* TRANSLATORS: max 7 chars */
     set_field_buffer_wrap(
-            rule_fields.random_label_fld_ptr, 0, gettext("Random"));
-    field_opts_off(rule_fields.random_label_fld_ptr, O_ACTIVE);
-    set_field_back(rule_fields.random_label_fld_ptr, vccnf.color_win);
-    set_field_fore(rule_fields.random_label_fld_ptr, vccnf.color_win);
+            ctx->widgets.random_label_fld_ptr, 0, gettext("Random"));
+    field_opts_off(ctx->widgets.random_label_fld_ptr, O_ACTIVE);
+    set_field_back(ctx->widgets.random_label_fld_ptr, vccnf.color_win);
+    set_field_fore(ctx->widgets.random_label_fld_ptr, vccnf.color_win);
     field_num++;
 
-    rule_fields.random_brackets_fld_ptr =
+    ctx->widgets.random_brackets_fld_ptr =
             (fields[field_num] = new_field_wrap(1, 3, 3, 17, 0, 0));
-    set_field_buffer_wrap(rule_fields.random_brackets_fld_ptr, 0, "[ ]");
-    field_opts_off(rule_fields.random_brackets_fld_ptr, O_ACTIVE);
-    set_field_back(rule_fields.random_brackets_fld_ptr, vccnf.color_win);
-    set_field_fore(rule_fields.random_brackets_fld_ptr, vccnf.color_win);
+    set_field_buffer_wrap(ctx->widgets.random_brackets_fld_ptr, 0, "[ ]");
+    field_opts_off(ctx->widgets.random_brackets_fld_ptr, O_ACTIVE);
+    set_field_back(ctx->widgets.random_brackets_fld_ptr, vccnf.color_win);
+    set_field_fore(ctx->widgets.random_brackets_fld_ptr, vccnf.color_win);
     field_num++;
 
     /* random toggle */
-    rule_fields.random_fld_ptr =
+    ctx->widgets.random_fld_ptr =
             (fields[field_num] = new_field_wrap(1, 1, 3, 18, 0, 0));
-    set_field_back(rule_fields.random_fld_ptr, vccnf.color_win);
-    set_field_fore(rule_fields.random_fld_ptr, vccnf.color_win);
+    set_field_back(ctx->widgets.random_fld_ptr, vccnf.color_win);
+    set_field_fore(ctx->widgets.random_fld_ptr, vccnf.color_win);
     field_num++;
 
     /* enable */
     if (rule_ptr->opt != NULL && rule_ptr->opt->random == 1)
-        set_field_buffer_wrap(rule_fields.random_fld_ptr, 0, "X");
+        set_field_buffer_wrap(ctx->widgets.random_fld_ptr, 0, "X");
 
     /* queue starts disabled */
-    field_opts_off(rule_fields.random_fld_ptr, O_VISIBLE);
-    field_opts_off(rule_fields.random_label_fld_ptr, O_VISIBLE);
-    field_opts_off(rule_fields.random_brackets_fld_ptr, O_VISIBLE);
+    field_opts_off(ctx->widgets.random_fld_ptr, O_VISIBLE);
+    field_opts_off(ctx->widgets.random_label_fld_ptr, O_VISIBLE);
+    field_opts_off(ctx->widgets.random_brackets_fld_ptr, O_VISIBLE);
 
     /* nfqueuenum label */
-    rule_fields.nfqueuenum_label_fld_ptr =
+    ctx->widgets.nfqueuenum_label_fld_ptr =
             (fields[field_num] = new_field_wrap(1, 18, 5, 10, 0, 0));
     set_field_buffer_wrap(
-            rule_fields.nfqueuenum_label_fld_ptr, 0, gettext("Queue number"));
-    field_opts_off(rule_fields.nfqueuenum_label_fld_ptr, O_ACTIVE);
-    set_field_back(rule_fields.nfqueuenum_label_fld_ptr, vccnf.color_win);
-    set_field_fore(rule_fields.nfqueuenum_label_fld_ptr, vccnf.color_win);
+            ctx->widgets.nfqueuenum_label_fld_ptr, 0, gettext("Queue number"));
+    field_opts_off(ctx->widgets.nfqueuenum_label_fld_ptr, O_ACTIVE);
+    set_field_back(ctx->widgets.nfqueuenum_label_fld_ptr, vccnf.color_win);
+    set_field_fore(ctx->widgets.nfqueuenum_label_fld_ptr, vccnf.color_win);
     field_num++;
 
     /* nfqueuenum */
-    rule_fields.nfqueuenum_fld_ptr =
+    ctx->widgets.nfqueuenum_fld_ptr =
             (fields[field_num] = new_field_wrap(1, 6, 5, 30, 0, 0));
-    set_field_back(rule_fields.nfqueuenum_fld_ptr, vccnf.color_win_rev);
+    set_field_back(ctx->widgets.nfqueuenum_fld_ptr, vccnf.color_win_rev);
     set_field_fore(
-            rule_fields.nfqueuenum_fld_ptr, vccnf.color_win_rev | A_BOLD);
+            ctx->widgets.nfqueuenum_fld_ptr, vccnf.color_win_rev | A_BOLD);
     field_num++;
 
     /* enable nfqueuenum option */
@@ -3990,27 +3992,28 @@ static void edit_rule_normal_build_fields(struct edit_rule_ctx *ctx)
         snprintf(nfqueuenum_string, sizeof(nfqueuenum_string), "%u",
                 rule_ptr->opt->nfqueue_num);
 
-    set_field_buffer_wrap(rule_fields.nfqueuenum_fld_ptr, 0, nfqueuenum_string);
+    set_field_buffer_wrap(
+            ctx->widgets.nfqueuenum_fld_ptr, 0, nfqueuenum_string);
 
     /* start disabled  */
-    field_opts_off(rule_fields.nfqueuenum_fld_ptr, O_VISIBLE);
-    field_opts_off(rule_fields.nfqueuenum_label_fld_ptr, O_VISIBLE);
+    field_opts_off(ctx->widgets.nfqueuenum_fld_ptr, O_VISIBLE);
+    field_opts_off(ctx->widgets.nfqueuenum_label_fld_ptr, O_VISIBLE);
 
     /* nflognum label */
-    rule_fields.nflognum_label_fld_ptr =
+    ctx->widgets.nflognum_label_fld_ptr =
             (fields[field_num] = new_field_wrap(1, 18, 5, 10, 0, 0));
     set_field_buffer_wrap(
-            rule_fields.nflognum_label_fld_ptr, 0, gettext("NFLog number"));
-    field_opts_off(rule_fields.nflognum_label_fld_ptr, O_ACTIVE);
-    set_field_back(rule_fields.nflognum_label_fld_ptr, vccnf.color_win);
-    set_field_fore(rule_fields.nflognum_label_fld_ptr, vccnf.color_win);
+            ctx->widgets.nflognum_label_fld_ptr, 0, gettext("NFLog number"));
+    field_opts_off(ctx->widgets.nflognum_label_fld_ptr, O_ACTIVE);
+    set_field_back(ctx->widgets.nflognum_label_fld_ptr, vccnf.color_win);
+    set_field_fore(ctx->widgets.nflognum_label_fld_ptr, vccnf.color_win);
     field_num++;
 
     /* nflognum */
-    rule_fields.nflognum_fld_ptr =
+    ctx->widgets.nflognum_fld_ptr =
             (fields[field_num] = new_field_wrap(1, 6, 5, 30, 0, 0));
-    set_field_back(rule_fields.nflognum_fld_ptr, vccnf.color_win_rev);
-    set_field_fore(rule_fields.nflognum_fld_ptr, vccnf.color_win_rev | A_BOLD);
+    set_field_back(ctx->widgets.nflognum_fld_ptr, vccnf.color_win_rev);
+    set_field_fore(ctx->widgets.nflognum_fld_ptr, vccnf.color_win_rev | A_BOLD);
     field_num++;
 
     /* enable nflognum option */
@@ -4018,481 +4021,486 @@ static void edit_rule_normal_build_fields(struct edit_rule_ctx *ctx)
         snprintf(nflognum_string, sizeof(nflognum_string), "%u",
                 rule_ptr->opt->nflog_num);
 
-    set_field_buffer_wrap(rule_fields.nflognum_fld_ptr, 0, nflognum_string);
+    set_field_buffer_wrap(ctx->widgets.nflognum_fld_ptr, 0, nflognum_string);
 
     /* start disabled  */
-    field_opts_off(rule_fields.nflognum_fld_ptr, O_VISIBLE);
-    field_opts_off(rule_fields.nflognum_label_fld_ptr, O_VISIBLE);
+    field_opts_off(ctx->widgets.nflognum_fld_ptr, O_VISIBLE);
+    field_opts_off(ctx->widgets.nflognum_label_fld_ptr, O_VISIBLE);
 
     /* service label */
-    rule_fields.service_label_fld_ptr =
+    ctx->widgets.service_label_fld_ptr =
             (fields[field_num] = new_field_wrap(1, 8, 7, 1, 0, 0));
     set_field_buffer_wrap(
-            rule_fields.service_label_fld_ptr, 0, gettext("Service"));
-    field_opts_off(rule_fields.service_label_fld_ptr, O_ACTIVE);
-    set_field_back(rule_fields.service_label_fld_ptr, vccnf.color_win);
-    set_field_fore(rule_fields.service_label_fld_ptr, vccnf.color_win);
+            ctx->widgets.service_label_fld_ptr, 0, gettext("Service"));
+    field_opts_off(ctx->widgets.service_label_fld_ptr, O_ACTIVE);
+    set_field_back(ctx->widgets.service_label_fld_ptr, vccnf.color_win);
+    set_field_fore(ctx->widgets.service_label_fld_ptr, vccnf.color_win);
     field_num++;
 
     /* service */
-    rule_fields.service_fld_ptr =
+    ctx->widgets.service_fld_ptr =
             (fields[field_num] = new_field_wrap(1, 32, 7, 10, 0, 0));
-    set_field_buffer_wrap(rule_fields.service_fld_ptr, 0, rule_ptr->service);
-    set_field_back(rule_fields.service_fld_ptr, vccnf.color_win_rev);
-    set_field_fore(rule_fields.service_fld_ptr, vccnf.color_win_rev | A_BOLD);
+    set_field_buffer_wrap(ctx->widgets.service_fld_ptr, 0, rule_ptr->service);
+    set_field_back(ctx->widgets.service_fld_ptr, vccnf.color_win_rev);
+    set_field_fore(ctx->widgets.service_fld_ptr, vccnf.color_win_rev | A_BOLD);
     field_num++;
 
     /* nfmark label */
-    rule_fields.nfmark_label_fld_ptr =
+    ctx->widgets.nfmark_label_fld_ptr =
             (fields[field_num] = new_field_wrap(1, 7, 9, 10, 0, 0));
     /* TRANSLATORS: max 7 chars */
-    set_field_buffer_wrap(rule_fields.nfmark_label_fld_ptr, 0, gettext("Mark"));
-    field_opts_off(rule_fields.nfmark_label_fld_ptr, O_ACTIVE);
-    set_field_back(rule_fields.nfmark_label_fld_ptr, vccnf.color_win);
-    set_field_fore(rule_fields.nfmark_label_fld_ptr, vccnf.color_win);
+    set_field_buffer_wrap(
+            ctx->widgets.nfmark_label_fld_ptr, 0, gettext("Mark"));
+    field_opts_off(ctx->widgets.nfmark_label_fld_ptr, O_ACTIVE);
+    set_field_back(ctx->widgets.nfmark_label_fld_ptr, vccnf.color_win);
+    set_field_fore(ctx->widgets.nfmark_label_fld_ptr, vccnf.color_win);
     field_num++;
 
-    rule_fields.nfmark_fld_ptr =
+    ctx->widgets.nfmark_fld_ptr =
             (fields[field_num] = new_field_wrap(1, 8, 9, 19, 0, 0));
-    set_field_back(rule_fields.nfmark_fld_ptr, vccnf.color_win_rev);
-    set_field_fore(rule_fields.nfmark_fld_ptr, vccnf.color_win_rev | A_BOLD);
+    set_field_back(ctx->widgets.nfmark_fld_ptr, vccnf.color_win_rev);
+    set_field_fore(ctx->widgets.nfmark_fld_ptr, vccnf.color_win_rev | A_BOLD);
     field_num++;
 
     /* enable nfmark option */
     if (rule_ptr->opt != NULL && rule_ptr->opt->nfmark > 0) {
         snprintf(nfmark_string, sizeof(nfmark_string), "%" PRIu32,
                 rule_ptr->opt->nfmark);
-        set_field_buffer_wrap(rule_fields.nfmark_fld_ptr, 0, nfmark_string);
+        set_field_buffer_wrap(ctx->widgets.nfmark_fld_ptr, 0, nfmark_string);
     }
 
     /* start disabled  */
-    field_opts_off(rule_fields.nfmark_fld_ptr, O_VISIBLE);
-    field_opts_off(rule_fields.nfmark_label_fld_ptr, O_VISIBLE);
+    field_opts_off(ctx->widgets.nfmark_fld_ptr, O_VISIBLE);
+    field_opts_off(ctx->widgets.nfmark_label_fld_ptr, O_VISIBLE);
 
     /* from zone label */
-    rule_fields.fromzone_label_fld_ptr =
+    ctx->widgets.fromzone_label_fld_ptr =
             (fields[field_num] = new_field_wrap(1, 8, 11, 1, 0, 0));
     set_field_buffer_wrap(
-            rule_fields.fromzone_label_fld_ptr, 0, gettext("From"));
-    field_opts_off(rule_fields.fromzone_label_fld_ptr, O_ACTIVE);
-    set_field_back(rule_fields.fromzone_label_fld_ptr, vccnf.color_win);
-    set_field_fore(rule_fields.fromzone_label_fld_ptr, vccnf.color_win);
+            ctx->widgets.fromzone_label_fld_ptr, 0, gettext("From"));
+    field_opts_off(ctx->widgets.fromzone_label_fld_ptr, O_ACTIVE);
+    set_field_back(ctx->widgets.fromzone_label_fld_ptr, vccnf.color_win);
+    set_field_fore(ctx->widgets.fromzone_label_fld_ptr, vccnf.color_win);
     field_num++;
 
     /* from zone */
-    rule_fields.fromzone_fld_ptr =
+    ctx->widgets.fromzone_fld_ptr =
             (fields[field_num] = new_field_wrap(1, 48, 11, 10, 0, 0));
-    set_field_buffer_wrap(rule_fields.fromzone_fld_ptr, 0, rule_ptr->from);
-    set_field_back(rule_fields.fromzone_fld_ptr, vccnf.color_win_rev);
-    set_field_fore(rule_fields.fromzone_fld_ptr, vccnf.color_win_rev | A_BOLD);
+    set_field_buffer_wrap(ctx->widgets.fromzone_fld_ptr, 0, rule_ptr->from);
+    set_field_back(ctx->widgets.fromzone_fld_ptr, vccnf.color_win_rev);
+    set_field_fore(ctx->widgets.fromzone_fld_ptr, vccnf.color_win_rev | A_BOLD);
     field_num++;
 
     /* in_int interface label */
-    rule_fields.in_int_label_fld_ptr =
+    ctx->widgets.in_int_label_fld_ptr =
             (fields[field_num] = new_field_wrap(1, 24, 12, 10, 0, 0));
     set_field_buffer_wrap(
-            rule_fields.in_int_label_fld_ptr, 0, gettext("Listen Interface"));
-    field_opts_off(rule_fields.in_int_label_fld_ptr, O_ACTIVE);
-    set_field_back(rule_fields.in_int_label_fld_ptr, vccnf.color_win);
-    set_field_fore(rule_fields.in_int_label_fld_ptr, vccnf.color_win);
+            ctx->widgets.in_int_label_fld_ptr, 0, gettext("Listen Interface"));
+    field_opts_off(ctx->widgets.in_int_label_fld_ptr, O_ACTIVE);
+    set_field_back(ctx->widgets.in_int_label_fld_ptr, vccnf.color_win);
+    set_field_fore(ctx->widgets.in_int_label_fld_ptr, vccnf.color_win);
     field_num++;
 
     /* in_int interface */
-    rule_fields.in_int_fld_ptr = (fields[field_num] = new_field_wrap(
+    ctx->widgets.in_int_fld_ptr = (fields[field_num] = new_field_wrap(
                                           1, VRMR_MAX_INTERFACE, 12, 36, 0, 0));
     if (rule_ptr->opt != NULL)
         set_field_buffer_wrap(
-                rule_fields.in_int_fld_ptr, 0, rule_ptr->opt->in_int);
+                ctx->widgets.in_int_fld_ptr, 0, rule_ptr->opt->in_int);
 
-    set_field_back(rule_fields.in_int_fld_ptr, vccnf.color_win_rev);
-    set_field_fore(rule_fields.in_int_fld_ptr, vccnf.color_win_rev | A_BOLD);
+    set_field_back(ctx->widgets.in_int_fld_ptr, vccnf.color_win_rev);
+    set_field_fore(ctx->widgets.in_int_fld_ptr, vccnf.color_win_rev | A_BOLD);
     field_num++;
 
     /* in_int interface starts disabled */
-    field_opts_off(rule_fields.in_int_label_fld_ptr, O_VISIBLE);
-    field_opts_off(rule_fields.in_int_fld_ptr, O_VISIBLE);
+    field_opts_off(ctx->widgets.in_int_label_fld_ptr, O_VISIBLE);
+    field_opts_off(ctx->widgets.in_int_fld_ptr, O_VISIBLE);
 
     /* to zone label */
-    rule_fields.tozone_label_fld_ptr =
+    ctx->widgets.tozone_label_fld_ptr =
             (fields[field_num] = new_field_wrap(1, 8, 14, 1, 0, 0));
-    set_field_buffer_wrap(rule_fields.tozone_label_fld_ptr, 0, gettext("To"));
-    field_opts_off(rule_fields.tozone_label_fld_ptr, O_ACTIVE);
-    set_field_back(rule_fields.tozone_label_fld_ptr, vccnf.color_win);
-    set_field_fore(rule_fields.tozone_label_fld_ptr, vccnf.color_win);
+    set_field_buffer_wrap(ctx->widgets.tozone_label_fld_ptr, 0, gettext("To"));
+    field_opts_off(ctx->widgets.tozone_label_fld_ptr, O_ACTIVE);
+    set_field_back(ctx->widgets.tozone_label_fld_ptr, vccnf.color_win);
+    set_field_fore(ctx->widgets.tozone_label_fld_ptr, vccnf.color_win);
     field_num++;
 
     /* to zone */
-    rule_fields.tozone_fld_ptr =
+    ctx->widgets.tozone_fld_ptr =
             (fields[field_num] = new_field_wrap(1, 48, 14, 10, 0, 0));
-    set_field_buffer_wrap(rule_fields.tozone_fld_ptr, 0, rule_ptr->to);
-    set_field_back(rule_fields.tozone_fld_ptr, vccnf.color_win_rev);
-    set_field_fore(rule_fields.tozone_fld_ptr, vccnf.color_win_rev | A_BOLD);
+    set_field_buffer_wrap(ctx->widgets.tozone_fld_ptr, 0, rule_ptr->to);
+    set_field_back(ctx->widgets.tozone_fld_ptr, vccnf.color_win_rev);
+    set_field_fore(ctx->widgets.tozone_fld_ptr, vccnf.color_win_rev | A_BOLD);
     field_num++;
 
     /* out_int interface label */
-    rule_fields.out_int_label_fld_ptr =
+    ctx->widgets.out_int_label_fld_ptr =
             (fields[field_num] = new_field_wrap(1, 24, 15, 10, 0, 0));
-    set_field_buffer_wrap(rule_fields.out_int_label_fld_ptr, 0,
+    set_field_buffer_wrap(ctx->widgets.out_int_label_fld_ptr, 0,
             gettext("Outgoing Interface"));
-    field_opts_off(rule_fields.out_int_label_fld_ptr, O_ACTIVE);
-    set_field_back(rule_fields.out_int_label_fld_ptr, vccnf.color_win);
-    set_field_fore(rule_fields.out_int_label_fld_ptr, vccnf.color_win);
+    field_opts_off(ctx->widgets.out_int_label_fld_ptr, O_ACTIVE);
+    set_field_back(ctx->widgets.out_int_label_fld_ptr, vccnf.color_win);
+    set_field_fore(ctx->widgets.out_int_label_fld_ptr, vccnf.color_win);
     field_num++;
 
     /* out_int interface */
-    rule_fields.out_int_fld_ptr = (fields[field_num] = new_field_wrap(1,
+    ctx->widgets.out_int_fld_ptr = (fields[field_num] = new_field_wrap(1,
                                            VRMR_MAX_INTERFACE, 15, 36, 0, 0));
     if (rule_ptr->opt != NULL)
         set_field_buffer_wrap(
-                rule_fields.out_int_fld_ptr, 0, rule_ptr->opt->out_int);
+                ctx->widgets.out_int_fld_ptr, 0, rule_ptr->opt->out_int);
 
-    set_field_back(rule_fields.out_int_fld_ptr, vccnf.color_win_rev);
-    set_field_fore(rule_fields.out_int_fld_ptr, vccnf.color_win_rev | A_BOLD);
+    set_field_back(ctx->widgets.out_int_fld_ptr, vccnf.color_win_rev);
+    set_field_fore(ctx->widgets.out_int_fld_ptr, vccnf.color_win_rev | A_BOLD);
     field_num++;
 
     /* out_int interface starts disabled */
-    field_opts_off(rule_fields.out_int_label_fld_ptr, O_VISIBLE);
-    field_opts_off(rule_fields.out_int_fld_ptr, O_VISIBLE);
+    field_opts_off(ctx->widgets.out_int_label_fld_ptr, O_VISIBLE);
+    field_opts_off(ctx->widgets.out_int_fld_ptr, O_VISIBLE);
 
     /* comment label */
     /* TRANSLATORS: max 7 chars */
-    rule_fields.comment_label_fld_ptr =
+    ctx->widgets.comment_label_fld_ptr =
             (fields[field_num] = new_field_wrap(1, 8, 17, 1, 0, 0));
     set_field_buffer_wrap(
-            rule_fields.comment_label_fld_ptr, 0, gettext("Comment"));
-    field_opts_off(rule_fields.comment_label_fld_ptr, O_ACTIVE);
-    set_field_back(rule_fields.comment_label_fld_ptr, vccnf.color_win);
-    set_field_fore(rule_fields.comment_label_fld_ptr, vccnf.color_win);
+            ctx->widgets.comment_label_fld_ptr, 0, gettext("Comment"));
+    field_opts_off(ctx->widgets.comment_label_fld_ptr, O_ACTIVE);
+    set_field_back(ctx->widgets.comment_label_fld_ptr, vccnf.color_win);
+    set_field_fore(ctx->widgets.comment_label_fld_ptr, vccnf.color_win);
     field_num++;
 
     /* comment */
-    rule_fields.comment_fld_ptr =
+    ctx->widgets.comment_fld_ptr =
             (fields[field_num] = new_field_wrap(1, 63, 17, 10, 0, 0));
     if (rule_ptr->opt != NULL && rule_ptr->opt->rule_comment == 1)
         set_field_buffer_wrap(
-                rule_fields.comment_fld_ptr, 0, rule_ptr->opt->comment);
-    set_field_back(rule_fields.comment_fld_ptr, vccnf.color_win_rev);
-    set_field_fore(rule_fields.comment_fld_ptr, vccnf.color_win_rev | A_BOLD);
+                ctx->widgets.comment_fld_ptr, 0, rule_ptr->opt->comment);
+    set_field_back(ctx->widgets.comment_fld_ptr, vccnf.color_win_rev);
+    set_field_fore(ctx->widgets.comment_fld_ptr, vccnf.color_win_rev | A_BOLD);
     field_num++;
 
     /* log label */
     /* TRANSLATORS: max 4 chars */
-    rule_fields.log_label_fld_ptr =
+    ctx->widgets.log_label_fld_ptr =
             (fields[field_num] = new_field_wrap(1, 4, 1, 29, 0, 0));
-    set_field_buffer_wrap(rule_fields.log_label_fld_ptr, 0, gettext("Log"));
-    field_opts_off(rule_fields.log_label_fld_ptr, O_ACTIVE);
-    set_field_back(rule_fields.log_label_fld_ptr, vccnf.color_win);
-    set_field_fore(rule_fields.log_label_fld_ptr, vccnf.color_win);
+    set_field_buffer_wrap(ctx->widgets.log_label_fld_ptr, 0, gettext("Log"));
+    field_opts_off(ctx->widgets.log_label_fld_ptr, O_ACTIVE);
+    set_field_back(ctx->widgets.log_label_fld_ptr, vccnf.color_win);
+    set_field_fore(ctx->widgets.log_label_fld_ptr, vccnf.color_win);
     field_num++;
 
-    rule_fields.log_brackets_fld_ptr =
+    ctx->widgets.log_brackets_fld_ptr =
             (fields[field_num] = new_field_wrap(1, 3, 1, 34, 0, 0));
-    set_field_buffer_wrap(rule_fields.log_brackets_fld_ptr, 0, "[ ]");
-    field_opts_off(rule_fields.log_brackets_fld_ptr, O_ACTIVE);
-    set_field_back(rule_fields.log_brackets_fld_ptr, vccnf.color_win);
-    set_field_fore(rule_fields.log_brackets_fld_ptr, vccnf.color_win);
+    set_field_buffer_wrap(ctx->widgets.log_brackets_fld_ptr, 0, "[ ]");
+    field_opts_off(ctx->widgets.log_brackets_fld_ptr, O_ACTIVE);
+    set_field_back(ctx->widgets.log_brackets_fld_ptr, vccnf.color_win);
+    set_field_fore(ctx->widgets.log_brackets_fld_ptr, vccnf.color_win);
     field_num++;
 
     /* log */
-    rule_fields.log_fld_ptr =
+    ctx->widgets.log_fld_ptr =
             (fields[field_num] = new_field_wrap(1, 1, 1, 35, 0, 0));
 
     /* enable */
     if (rule_ptr->opt != NULL && rule_ptr->opt->rule_log == 1)
-        set_field_buffer_wrap(rule_fields.log_fld_ptr, 0, "X");
+        set_field_buffer_wrap(ctx->widgets.log_fld_ptr, 0, "X");
 
-    set_field_back(rule_fields.log_fld_ptr, vccnf.color_win);
-    set_field_fore(rule_fields.log_fld_ptr, vccnf.color_win);
+    set_field_back(ctx->widgets.log_fld_ptr, vccnf.color_win);
+    set_field_fore(ctx->widgets.log_fld_ptr, vccnf.color_win);
     field_num++;
 
     /* log prefix label */
     /* TRANSLATORS: max 7 chars */
-    rule_fields.logprefix_label_fld_ptr =
+    ctx->widgets.logprefix_label_fld_ptr =
             (fields[field_num] = new_field_wrap(1, 8, 1, 39, 0, 0));
     set_field_buffer_wrap(
-            rule_fields.logprefix_label_fld_ptr, 0, gettext("Prefix"));
-    field_opts_off(rule_fields.logprefix_label_fld_ptr, O_ACTIVE);
-    set_field_back(rule_fields.logprefix_label_fld_ptr, vccnf.color_win);
-    set_field_fore(rule_fields.logprefix_label_fld_ptr, vccnf.color_win);
+            ctx->widgets.logprefix_label_fld_ptr, 0, gettext("Prefix"));
+    field_opts_off(ctx->widgets.logprefix_label_fld_ptr, O_ACTIVE);
+    set_field_back(ctx->widgets.logprefix_label_fld_ptr, vccnf.color_win);
+    set_field_fore(ctx->widgets.logprefix_label_fld_ptr, vccnf.color_win);
     field_num++;
 
     /* log prefix */
-    rule_fields.logprefix_fld_ptr =
+    ctx->widgets.logprefix_fld_ptr =
             (fields[field_num] = new_field_wrap(1, 12, 1, 48, 0, 0));
     if (rule_ptr->opt != NULL)
         set_field_buffer_wrap(
-                rule_fields.logprefix_fld_ptr, 0, rule_ptr->opt->logprefix);
-    set_field_back(rule_fields.logprefix_fld_ptr, vccnf.color_win_rev);
-    set_field_fore(rule_fields.logprefix_fld_ptr, vccnf.color_win_rev | A_BOLD);
+                ctx->widgets.logprefix_fld_ptr, 0, rule_ptr->opt->logprefix);
+    set_field_back(ctx->widgets.logprefix_fld_ptr, vccnf.color_win_rev);
+    set_field_fore(ctx->widgets.logprefix_fld_ptr,
+            vccnf.color_win_rev | A_BOLD);
     field_num++;
 
     /* limit label */
     /* TRANSLATORS: max 6 chars */
-    rule_fields.loglimit_label_fld_ptr =
+    ctx->widgets.loglimit_label_fld_ptr =
             (fields[field_num] = new_field_wrap(1, 8, 1, 62, 0, 0));
     set_field_buffer_wrap(
-            rule_fields.loglimit_label_fld_ptr, 0, gettext("Limit"));
-    field_opts_off(rule_fields.loglimit_label_fld_ptr, O_ACTIVE);
-    set_field_back(rule_fields.loglimit_label_fld_ptr, vccnf.color_win);
-    set_field_fore(rule_fields.loglimit_label_fld_ptr, vccnf.color_win);
+            ctx->widgets.loglimit_label_fld_ptr, 0, gettext("Limit"));
+    field_opts_off(ctx->widgets.loglimit_label_fld_ptr, O_ACTIVE);
+    set_field_back(ctx->widgets.loglimit_label_fld_ptr, vccnf.color_win);
+    set_field_fore(ctx->widgets.loglimit_label_fld_ptr, vccnf.color_win);
     field_num++;
 
     /* limit */
-    rule_fields.loglimit_fld_ptr =
+    ctx->widgets.loglimit_fld_ptr =
             (fields[field_num] = new_field_wrap(1, 3, 1, 70, 0, 0));
     if (rule_ptr->opt != NULL) {
         if (rule_ptr->opt->loglimit > 0) {
             snprintf(loglimit_string, sizeof(loglimit_string), "%u",
                     rule_ptr->opt->loglimit);
             set_field_buffer_wrap(
-                    rule_fields.loglimit_fld_ptr, 0, loglimit_string);
+                    ctx->widgets.loglimit_fld_ptr, 0, loglimit_string);
         }
     }
-    set_field_back(rule_fields.loglimit_fld_ptr, vccnf.color_win_rev);
-    set_field_fore(rule_fields.loglimit_fld_ptr, vccnf.color_win_rev | A_BOLD);
+    set_field_back(ctx->widgets.loglimit_fld_ptr, vccnf.color_win_rev);
+    set_field_fore(ctx->widgets.loglimit_fld_ptr, vccnf.color_win_rev | A_BOLD);
     field_num++;
 
     /* log prefix label */
     /* TRANSLATORS: max 7 chars */
-    rule_fields.limit_label_fld_ptr =
+    ctx->widgets.limit_label_fld_ptr =
             (fields[field_num] = new_field_wrap(1, 12, 3, 29, 0, 0));
     set_field_buffer_wrap(
-            rule_fields.limit_label_fld_ptr, 0, gettext("Rule Limit"));
-    field_opts_off(rule_fields.limit_label_fld_ptr, O_ACTIVE);
-    set_field_back(rule_fields.limit_label_fld_ptr, vccnf.color_win);
-    set_field_fore(rule_fields.limit_label_fld_ptr, vccnf.color_win);
+            ctx->widgets.limit_label_fld_ptr, 0, gettext("Rule Limit"));
+    field_opts_off(ctx->widgets.limit_label_fld_ptr, O_ACTIVE);
+    set_field_back(ctx->widgets.limit_label_fld_ptr, vccnf.color_win);
+    set_field_fore(ctx->widgets.limit_label_fld_ptr, vccnf.color_win);
     field_num++;
 
     /* log prefix */
-    rule_fields.limit_fld_ptr =
+    ctx->widgets.limit_fld_ptr =
             (fields[field_num] = new_field_wrap(1, 4, 3, 42, 0, 0));
     if (rule_ptr->opt != NULL) {
         if (rule_ptr->opt->limit > 0) {
             snprintf(loglimit_string, sizeof(loglimit_string), "%u",
                     rule_ptr->opt->limit);
             set_field_buffer_wrap(
-                    rule_fields.limit_fld_ptr, 0, loglimit_string);
+                    ctx->widgets.limit_fld_ptr, 0, loglimit_string);
         }
     }
-    set_field_back(rule_fields.limit_fld_ptr, vccnf.color_win_rev);
-    set_field_fore(rule_fields.limit_fld_ptr, vccnf.color_win_rev | A_BOLD);
+    set_field_back(ctx->widgets.limit_fld_ptr, vccnf.color_win_rev);
+    set_field_fore(ctx->widgets.limit_fld_ptr, vccnf.color_win_rev | A_BOLD);
     field_num++;
 
     /* start disabled and set the field to dynamic */
-    field_opts_off(rule_fields.limit_fld_ptr, O_VISIBLE | O_STATIC);
-    field_opts_off(rule_fields.limit_label_fld_ptr, O_VISIBLE);
+    field_opts_off(ctx->widgets.limit_fld_ptr, O_VISIBLE | O_STATIC);
+    field_opts_off(ctx->widgets.limit_label_fld_ptr, O_VISIBLE);
 
     /* Limit Unit Label */
-    rule_fields.limit_unit_label_fld_ptr =
+    ctx->widgets.limit_unit_label_fld_ptr =
             (fields[field_num] = new_field_wrap(1, 1, 3, 48, 0, 0));
-    set_field_buffer_wrap(rule_fields.limit_unit_label_fld_ptr, 0, "/");
-    field_opts_off(rule_fields.limit_unit_label_fld_ptr, O_ACTIVE);
-    set_field_back(rule_fields.limit_unit_label_fld_ptr, vccnf.color_win);
-    set_field_fore(rule_fields.limit_unit_label_fld_ptr, vccnf.color_win);
+    set_field_buffer_wrap(ctx->widgets.limit_unit_label_fld_ptr, 0, "/");
+    field_opts_off(ctx->widgets.limit_unit_label_fld_ptr, O_ACTIVE);
+    set_field_back(ctx->widgets.limit_unit_label_fld_ptr, vccnf.color_win);
+    set_field_fore(ctx->widgets.limit_unit_label_fld_ptr, vccnf.color_win);
     field_num++;
 
     /* Limit Unit  */
-    rule_fields.limit_unit_fld_ptr =
+    ctx->widgets.limit_unit_fld_ptr =
             (fields[field_num] = new_field_wrap(1, 4, 3, 51, 0, 0));
     if (rule_ptr->opt != NULL) {
         set_field_buffer_wrap(
-                rule_fields.limit_unit_fld_ptr, 0, rule_ptr->opt->limit_unit);
+                ctx->widgets.limit_unit_fld_ptr, 0, rule_ptr->opt->limit_unit);
     }
-    set_field_back(rule_fields.limit_unit_fld_ptr, vccnf.color_win_rev);
+    set_field_back(ctx->widgets.limit_unit_fld_ptr, vccnf.color_win_rev);
     set_field_fore(
-            rule_fields.limit_unit_fld_ptr, vccnf.color_win_rev | A_BOLD);
+            ctx->widgets.limit_unit_fld_ptr, vccnf.color_win_rev | A_BOLD);
     field_num++;
 
     /* start disabled and set the field to dynamic */
-    field_opts_off(rule_fields.limit_fld_ptr, O_VISIBLE | O_STATIC);
-    field_opts_off(rule_fields.limit_label_fld_ptr, O_VISIBLE);
+    field_opts_off(ctx->widgets.limit_fld_ptr, O_VISIBLE | O_STATIC);
+    field_opts_off(ctx->widgets.limit_label_fld_ptr, O_VISIBLE);
 
     /* burst label */
     /* TRANSLATORS: max 6 chars */
-    rule_fields.burst_label_fld_ptr =
+    ctx->widgets.burst_label_fld_ptr =
             (fields[field_num] = new_field_wrap(1, 8, 3, 60, 0, 0));
-    set_field_buffer_wrap(rule_fields.burst_label_fld_ptr, 0, gettext("Burst"));
-    field_opts_off(rule_fields.burst_label_fld_ptr, O_ACTIVE);
-    set_field_back(rule_fields.burst_label_fld_ptr, vccnf.color_win);
-    set_field_fore(rule_fields.burst_label_fld_ptr, vccnf.color_win);
+    set_field_buffer_wrap(
+            ctx->widgets.burst_label_fld_ptr, 0, gettext("Burst"));
+    field_opts_off(ctx->widgets.burst_label_fld_ptr, O_ACTIVE);
+    set_field_back(ctx->widgets.burst_label_fld_ptr, vccnf.color_win);
+    set_field_fore(ctx->widgets.burst_label_fld_ptr, vccnf.color_win);
     field_num++;
 
     /* limit */
-    rule_fields.burst_fld_ptr =
+    ctx->widgets.burst_fld_ptr =
             (fields[field_num] = new_field_wrap(1, 4, 3, 69, 0, 0));
     if (rule_ptr->opt != NULL) {
         if (rule_ptr->opt->burst > 0) {
             snprintf(loglimit_string, sizeof(loglimit_string), "%u",
                     rule_ptr->opt->burst);
             set_field_buffer_wrap(
-                    rule_fields.burst_fld_ptr, 0, loglimit_string);
+                    ctx->widgets.burst_fld_ptr, 0, loglimit_string);
         }
     }
-    set_field_back(rule_fields.burst_fld_ptr, vccnf.color_win_rev);
-    set_field_fore(rule_fields.burst_fld_ptr, vccnf.color_win_rev | A_BOLD);
+    set_field_back(ctx->widgets.burst_fld_ptr, vccnf.color_win_rev);
+    set_field_fore(ctx->widgets.burst_fld_ptr, vccnf.color_win_rev | A_BOLD);
     field_num++;
 
     /* start disabled and set the field to dynamic */
-    field_opts_off(rule_fields.burst_fld_ptr, O_VISIBLE | O_STATIC);
-    field_opts_off(rule_fields.burst_label_fld_ptr, O_VISIBLE);
+    field_opts_off(ctx->widgets.burst_fld_ptr, O_VISIBLE | O_STATIC);
+    field_opts_off(ctx->widgets.burst_label_fld_ptr, O_VISIBLE);
 
     /* chain label */
-    rule_fields.chain_label_fld_ptr =
+    ctx->widgets.chain_label_fld_ptr =
             (fields[field_num] = new_field_wrap(1, 9, 5, 29, 0, 0));
-    set_field_buffer_wrap(rule_fields.chain_label_fld_ptr, 0, gettext("Chain"));
-    field_opts_off(rule_fields.chain_label_fld_ptr, O_ACTIVE);
-    set_field_back(rule_fields.chain_label_fld_ptr, vccnf.color_win);
-    set_field_fore(rule_fields.chain_label_fld_ptr, vccnf.color_win);
+    set_field_buffer_wrap(
+            ctx->widgets.chain_label_fld_ptr, 0, gettext("Chain"));
+    field_opts_off(ctx->widgets.chain_label_fld_ptr, O_ACTIVE);
+    set_field_back(ctx->widgets.chain_label_fld_ptr, vccnf.color_win);
+    set_field_fore(ctx->widgets.chain_label_fld_ptr, vccnf.color_win);
     field_num++;
 
     /* chain */
-    rule_fields.chain_fld_ptr =
+    ctx->widgets.chain_fld_ptr =
             (fields[field_num] = new_field_wrap(1, 32, 5, 40, 0, 0));
     if (rule_ptr->opt != NULL)
         set_field_buffer_wrap(
-                rule_fields.chain_fld_ptr, 0, rule_ptr->opt->chain);
+                ctx->widgets.chain_fld_ptr, 0, rule_ptr->opt->chain);
 
-    set_field_back(rule_fields.chain_fld_ptr, vccnf.color_win_rev);
-    set_field_fore(rule_fields.chain_fld_ptr, vccnf.color_win_rev | A_BOLD);
+    set_field_back(ctx->widgets.chain_fld_ptr, vccnf.color_win_rev);
+    set_field_fore(ctx->widgets.chain_fld_ptr, vccnf.color_win_rev | A_BOLD);
     field_num++;
 
     /* interface starts disabled */
-    field_opts_off(rule_fields.chain_label_fld_ptr, O_VISIBLE);
-    field_opts_off(rule_fields.chain_fld_ptr, O_VISIBLE);
+    field_opts_off(ctx->widgets.chain_label_fld_ptr, O_VISIBLE);
+    field_opts_off(ctx->widgets.chain_fld_ptr, O_VISIBLE);
 
     /* via label */
-    rule_fields.via_int_label_fld_ptr =
+    ctx->widgets.via_int_label_fld_ptr =
             (fields[field_num] = new_field_wrap(1, 9, 5, 29, 0, 0));
-    set_field_buffer_wrap(rule_fields.via_int_label_fld_ptr, 0, gettext("Via"));
-    field_opts_off(rule_fields.via_int_label_fld_ptr, O_ACTIVE);
-    set_field_back(rule_fields.via_int_label_fld_ptr, vccnf.color_win);
-    set_field_fore(rule_fields.via_int_label_fld_ptr, vccnf.color_win);
+    set_field_buffer_wrap(
+            ctx->widgets.via_int_label_fld_ptr, 0, gettext("Via"));
+    field_opts_off(ctx->widgets.via_int_label_fld_ptr, O_ACTIVE);
+    set_field_back(ctx->widgets.via_int_label_fld_ptr, vccnf.color_win);
+    set_field_fore(ctx->widgets.via_int_label_fld_ptr, vccnf.color_win);
     field_num++;
 
     /* chain */
-    rule_fields.via_int_fld_ptr =
+    ctx->widgets.via_int_fld_ptr =
             (fields[field_num] = new_field_wrap(1, 32, 5, 40, 0, 0));
     if (rule_ptr->opt != NULL)
         set_field_buffer_wrap(
-                rule_fields.via_int_fld_ptr, 0, rule_ptr->opt->via_int);
+                ctx->widgets.via_int_fld_ptr, 0, rule_ptr->opt->via_int);
 
-    set_field_back(rule_fields.via_int_fld_ptr, vccnf.color_win_rev);
-    set_field_fore(rule_fields.via_int_fld_ptr, vccnf.color_win_rev | A_BOLD);
+    set_field_back(ctx->widgets.via_int_fld_ptr, vccnf.color_win_rev);
+    set_field_fore(ctx->widgets.via_int_fld_ptr, vccnf.color_win_rev | A_BOLD);
     field_num++;
 
     /* interface starts disabled */
-    field_opts_off(rule_fields.via_int_fld_ptr, O_VISIBLE);
-    field_opts_off(rule_fields.via_int_fld_ptr, O_VISIBLE);
+    field_opts_off(ctx->widgets.via_int_fld_ptr, O_VISIBLE);
+    field_opts_off(ctx->widgets.via_int_fld_ptr, O_VISIBLE);
 
     /* Reject type label */
-    rule_fields.reject_label_fld_ptr =
+    ctx->widgets.reject_label_fld_ptr =
             (fields[field_num] = new_field_wrap(1, 12, 5, 29, 0, 0));
     set_field_buffer_wrap(
-            rule_fields.reject_label_fld_ptr, 0, gettext("Reject type"));
-    field_opts_off(rule_fields.reject_label_fld_ptr, O_ACTIVE);
-    set_field_back(rule_fields.reject_label_fld_ptr, vccnf.color_win);
-    set_field_fore(rule_fields.reject_label_fld_ptr, vccnf.color_win);
+            ctx->widgets.reject_label_fld_ptr, 0, gettext("Reject type"));
+    field_opts_off(ctx->widgets.reject_label_fld_ptr, O_ACTIVE);
+    set_field_back(ctx->widgets.reject_label_fld_ptr, vccnf.color_win);
+    set_field_fore(ctx->widgets.reject_label_fld_ptr, vccnf.color_win);
     field_num++;
 
     /* Reject type */
-    rule_fields.reject_fld_ptr =
+    ctx->widgets.reject_fld_ptr =
             (fields[field_num] = new_field_wrap(1, 23, 5, 48, 0, 0));
 
     if (rule_ptr->opt != NULL && rule_ptr->opt->reject_option == 1)
         set_field_buffer_wrap(
-                rule_fields.reject_fld_ptr, 0, rule_ptr->opt->reject_type);
+                ctx->widgets.reject_fld_ptr, 0, rule_ptr->opt->reject_type);
 
-    set_field_back(rule_fields.reject_fld_ptr, vccnf.color_win_rev);
-    set_field_fore(rule_fields.reject_fld_ptr, vccnf.color_win_rev | A_BOLD);
+    set_field_back(ctx->widgets.reject_fld_ptr, vccnf.color_win_rev);
+    set_field_fore(ctx->widgets.reject_fld_ptr, vccnf.color_win_rev | A_BOLD);
     field_num++;
 
     /* reject starts disabled */
-    field_opts_off(rule_fields.reject_label_fld_ptr, O_VISIBLE);
-    field_opts_off(rule_fields.reject_fld_ptr, O_VISIBLE);
+    field_opts_off(ctx->widgets.reject_label_fld_ptr, O_VISIBLE);
+    field_opts_off(ctx->widgets.reject_fld_ptr, O_VISIBLE);
 
     /* Redirectport label */
-    rule_fields.redirect_label_fld_ptr =
+    ctx->widgets.redirect_label_fld_ptr =
             (fields[field_num] = new_field_wrap(1, 14, 7, 45, 0, 0));
     set_field_buffer_wrap(
-            rule_fields.redirect_label_fld_ptr, 0, gettext("Redirect port"));
-    field_opts_off(rule_fields.redirect_label_fld_ptr, O_ACTIVE);
-    set_field_back(rule_fields.redirect_label_fld_ptr, vccnf.color_win);
-    set_field_fore(rule_fields.redirect_label_fld_ptr, vccnf.color_win);
+            ctx->widgets.redirect_label_fld_ptr, 0, gettext("Redirect port"));
+    field_opts_off(ctx->widgets.redirect_label_fld_ptr, O_ACTIVE);
+    set_field_back(ctx->widgets.redirect_label_fld_ptr, vccnf.color_win);
+    set_field_fore(ctx->widgets.redirect_label_fld_ptr, vccnf.color_win);
     field_num++;
 
     /* Redirectport */
-    rule_fields.redirect_fld_ptr =
+    ctx->widgets.redirect_fld_ptr =
             (fields[field_num] = new_field_wrap(1, 11, 7, 61, 0, 0));
     if (rule_ptr->opt != NULL &&
             (rule_ptr->opt->redirectport > 0 &&
                     rule_ptr->opt->redirectport <= 65535)) {
         snprintf(redirect_port, sizeof(redirect_port), "%d",
                 rule_ptr->opt->redirectport);
-        set_field_buffer_wrap(rule_fields.redirect_fld_ptr, 0, redirect_port);
+        set_field_buffer_wrap(ctx->widgets.redirect_fld_ptr, 0, redirect_port);
     }
-    set_field_back(rule_fields.redirect_fld_ptr, vccnf.color_win_rev);
-    set_field_fore(rule_fields.redirect_fld_ptr, vccnf.color_win_rev | A_BOLD);
+    set_field_back(ctx->widgets.redirect_fld_ptr, vccnf.color_win_rev);
+    set_field_fore(ctx->widgets.redirect_fld_ptr, vccnf.color_win_rev | A_BOLD);
     field_num++;
 
     /* start disabled */
-    field_opts_off(rule_fields.redirect_fld_ptr, O_VISIBLE);
-    field_opts_off(rule_fields.redirect_label_fld_ptr, O_VISIBLE);
+    field_opts_off(ctx->widgets.redirect_fld_ptr, O_VISIBLE);
+    field_opts_off(ctx->widgets.redirect_label_fld_ptr, O_VISIBLE);
 
     /* listenport (portfw) label */
     /* TRANSLATORS: max 11 chars */
-    rule_fields.listen_label_fld_ptr =
+    ctx->widgets.listen_label_fld_ptr =
             (fields[field_num] = new_field_wrap(1, 12, 7, 45, 0, 0));
     set_field_buffer_wrap(
-            rule_fields.listen_label_fld_ptr, 0, gettext("Listen port"));
-    field_opts_off(rule_fields.listen_label_fld_ptr, O_ACTIVE);
-    set_field_back(rule_fields.listen_label_fld_ptr, vccnf.color_win);
-    set_field_fore(rule_fields.listen_label_fld_ptr, vccnf.color_win);
+            ctx->widgets.listen_label_fld_ptr, 0, gettext("Listen port"));
+    field_opts_off(ctx->widgets.listen_label_fld_ptr, O_ACTIVE);
+    set_field_back(ctx->widgets.listen_label_fld_ptr, vccnf.color_win);
+    set_field_fore(ctx->widgets.listen_label_fld_ptr, vccnf.color_win);
     field_num++;
 
     /* listenport */
-    rule_fields.listen_fld_ptr =
+    ctx->widgets.listen_fld_ptr =
             (fields[field_num] = new_field_wrap(1, 14, 7, 58, 0, 0));
-    set_field_back(rule_fields.listen_fld_ptr, vccnf.color_win_rev);
-    set_field_fore(rule_fields.listen_fld_ptr, vccnf.color_win_rev | A_BOLD);
+    set_field_back(ctx->widgets.listen_fld_ptr, vccnf.color_win_rev);
+    set_field_fore(ctx->widgets.listen_fld_ptr, vccnf.color_win_rev | A_BOLD);
     field_num++;
 
     /* start disabled and set the field to dynamic */
-    field_opts_off(rule_fields.listen_fld_ptr, O_VISIBLE | O_STATIC);
-    field_opts_off(rule_fields.listen_label_fld_ptr, O_VISIBLE);
+    field_opts_off(ctx->widgets.listen_fld_ptr, O_VISIBLE | O_STATIC);
+    field_opts_off(ctx->widgets.listen_label_fld_ptr, O_VISIBLE);
 
     /* this is needed after declaring the field dynamic */
     if (rule_ptr->opt != NULL && rule_ptr->opt->listenport == 1) {
         char *str = vrmr_list_to_portopts(&rule_ptr->opt->ListenportList, NULL);
-        set_field_buffer_wrap(rule_fields.listen_fld_ptr, 0, str);
+        set_field_buffer_wrap(ctx->widgets.listen_fld_ptr, 0, str);
         free(str);
     }
 
     /* remoteport (portfw) label */
     /* TRANSLATORS: max 11 chars */
-    rule_fields.remote_label_fld_ptr =
+    ctx->widgets.remote_label_fld_ptr =
             (fields[field_num] = new_field_wrap(1, 12, 9, 45, 0, 0));
     set_field_buffer_wrap(
-            rule_fields.remote_label_fld_ptr, 0, gettext("Remote port"));
-    field_opts_off(rule_fields.remote_label_fld_ptr, O_ACTIVE);
-    set_field_back(rule_fields.remote_label_fld_ptr, vccnf.color_win);
-    set_field_fore(rule_fields.remote_label_fld_ptr, vccnf.color_win);
+            ctx->widgets.remote_label_fld_ptr, 0, gettext("Remote port"));
+    field_opts_off(ctx->widgets.remote_label_fld_ptr, O_ACTIVE);
+    set_field_back(ctx->widgets.remote_label_fld_ptr, vccnf.color_win);
+    set_field_fore(ctx->widgets.remote_label_fld_ptr, vccnf.color_win);
     field_num++;
 
     /* remoteport - total field size: 64 -> 50 offscreen */
-    rule_fields.remote_fld_ptr =
+    ctx->widgets.remote_fld_ptr =
             (fields[field_num] = new_field_wrap(1, 14, 9, 58, 0, 0));
-    set_field_back(rule_fields.remote_fld_ptr, vccnf.color_win_rev);
-    set_field_fore(rule_fields.remote_fld_ptr, vccnf.color_win_rev | A_BOLD);
+    set_field_back(ctx->widgets.remote_fld_ptr, vccnf.color_win_rev);
+    set_field_fore(ctx->widgets.remote_fld_ptr, vccnf.color_win_rev | A_BOLD);
     field_num++;
 
     /* start disabled and set the field to dynamic */
-    field_opts_off(rule_fields.remote_fld_ptr, O_VISIBLE | O_STATIC);
-    field_opts_off(rule_fields.remote_label_fld_ptr, O_VISIBLE);
+    field_opts_off(ctx->widgets.remote_fld_ptr, O_VISIBLE | O_STATIC);
+    field_opts_off(ctx->widgets.remote_label_fld_ptr, O_VISIBLE);
 
     /* this is needed after declaring the field dynamic */
     if (rule_ptr->opt != NULL && rule_ptr->opt->remoteport == 1) {
         char *str = vrmr_list_to_portopts(&rule_ptr->opt->RemoteportList, NULL);
-        set_field_buffer_wrap(rule_fields.remote_fld_ptr, 0, str);
+        set_field_buffer_wrap(ctx->widgets.remote_fld_ptr, 0, str);
         free(str);
     }
 
@@ -4512,20 +4520,20 @@ static void edit_rule_normal_apply_field_state(struct edit_rule_ctx *ctx)
     vrmr_fatal_if_null(rule_ptr);
         /* hide/disable fields we don't need */
         if (rule_ptr->action != VRMR_AT_REJECT) {
-            field_opts_off(rule_fields.reject_fld_ptr, O_VISIBLE);
-            field_opts_off(rule_fields.reject_label_fld_ptr, O_VISIBLE);
+            field_opts_off(ctx->widgets.reject_fld_ptr, O_VISIBLE);
+            field_opts_off(ctx->widgets.reject_label_fld_ptr, O_VISIBLE);
         }
         if (rule_ptr->action != VRMR_AT_CHAIN) {
-            field_opts_off(rule_fields.chain_fld_ptr, O_VISIBLE);
-            field_opts_off(rule_fields.chain_label_fld_ptr, O_VISIBLE);
+            field_opts_off(ctx->widgets.chain_fld_ptr, O_VISIBLE);
+            field_opts_off(ctx->widgets.chain_label_fld_ptr, O_VISIBLE);
         }
         if (rule_ptr->action != VRMR_AT_REDIRECT) {
-            field_opts_off(rule_fields.redirect_fld_ptr, O_VISIBLE);
-            field_opts_off(rule_fields.redirect_label_fld_ptr, O_VISIBLE);
+            field_opts_off(ctx->widgets.redirect_fld_ptr, O_VISIBLE);
+            field_opts_off(ctx->widgets.redirect_label_fld_ptr, O_VISIBLE);
         }
         if (rule_ptr->action != VRMR_AT_BOUNCE) {
-            field_opts_off(rule_fields.via_int_fld_ptr, O_VISIBLE);
-            field_opts_off(rule_fields.via_int_label_fld_ptr, O_VISIBLE);
+            field_opts_off(ctx->widgets.via_int_fld_ptr, O_VISIBLE);
+            field_opts_off(ctx->widgets.via_int_label_fld_ptr, O_VISIBLE);
         }
         if ((rule_ptr->action != VRMR_AT_SNAT &&
                     rule_ptr->action != VRMR_AT_MASQ &&
@@ -4533,80 +4541,80 @@ static void edit_rule_normal_apply_field_state(struct edit_rule_ctx *ctx)
                     rule_ptr->action != VRMR_AT_BOUNCE &&
                     rule_ptr->action != VRMR_AT_DNAT) ||
                 !advanced_mode) {
-            field_opts_off(rule_fields.random_brackets_fld_ptr, O_VISIBLE);
-            field_opts_off(rule_fields.random_label_fld_ptr, O_VISIBLE);
-            field_opts_off(rule_fields.random_fld_ptr, O_VISIBLE);
+            field_opts_off(ctx->widgets.random_brackets_fld_ptr, O_VISIBLE);
+            field_opts_off(ctx->widgets.random_label_fld_ptr, O_VISIBLE);
+            field_opts_off(ctx->widgets.random_fld_ptr, O_VISIBLE);
         }
         if (!advanced_mode) {
-            field_opts_off(rule_fields.burst_fld_ptr, O_VISIBLE | O_STATIC);
-            field_opts_off(rule_fields.burst_label_fld_ptr, O_VISIBLE);
+            field_opts_off(ctx->widgets.burst_fld_ptr, O_VISIBLE | O_STATIC);
+            field_opts_off(ctx->widgets.burst_label_fld_ptr, O_VISIBLE);
 
             field_opts_off(
-                    rule_fields.limit_unit_fld_ptr, O_VISIBLE | O_STATIC);
-            field_opts_off(rule_fields.limit_unit_label_fld_ptr, O_VISIBLE);
+                    ctx->widgets.limit_unit_fld_ptr, O_VISIBLE | O_STATIC);
+            field_opts_off(ctx->widgets.limit_unit_label_fld_ptr, O_VISIBLE);
 
-            field_opts_off(rule_fields.limit_fld_ptr, O_VISIBLE | O_STATIC);
-            field_opts_off(rule_fields.limit_label_fld_ptr, O_VISIBLE);
+            field_opts_off(ctx->widgets.limit_fld_ptr, O_VISIBLE | O_STATIC);
+            field_opts_off(ctx->widgets.limit_label_fld_ptr, O_VISIBLE);
         }
         if ((rule_ptr->action != VRMR_AT_PORTFW &&
                     rule_ptr->action != VRMR_AT_DNAT) ||
                 !advanced_mode) {
-            field_opts_off(rule_fields.listen_fld_ptr, O_VISIBLE);
-            field_opts_off(rule_fields.listen_label_fld_ptr, O_VISIBLE);
+            field_opts_off(ctx->widgets.listen_fld_ptr, O_VISIBLE);
+            field_opts_off(ctx->widgets.listen_label_fld_ptr, O_VISIBLE);
 
-            field_opts_off(rule_fields.remote_fld_ptr, O_VISIBLE);
-            field_opts_off(rule_fields.remote_label_fld_ptr, O_VISIBLE);
+            field_opts_off(ctx->widgets.remote_fld_ptr, O_VISIBLE);
+            field_opts_off(ctx->widgets.remote_label_fld_ptr, O_VISIBLE);
         }
         if (rule_ptr->action == VRMR_AT_LOG) {
-            field_opts_off(rule_fields.log_fld_ptr, O_ACTIVE);
+            field_opts_off(ctx->widgets.log_fld_ptr, O_ACTIVE);
         }
         if (((rule_ptr->action != VRMR_AT_NFQUEUE)) || !advanced_mode) {
-            field_opts_off(rule_fields.nfqueuenum_label_fld_ptr, O_VISIBLE);
-            field_opts_off(rule_fields.nfqueuenum_fld_ptr, O_VISIBLE);
+            field_opts_off(ctx->widgets.nfqueuenum_label_fld_ptr, O_VISIBLE);
+            field_opts_off(ctx->widgets.nfqueuenum_fld_ptr, O_VISIBLE);
         }
         if (((rule_ptr->action != VRMR_AT_NFLOG)) || !advanced_mode) {
-            field_opts_off(rule_fields.nflognum_label_fld_ptr, O_VISIBLE);
-            field_opts_off(rule_fields.nflognum_fld_ptr, O_VISIBLE);
+            field_opts_off(ctx->widgets.nflognum_label_fld_ptr, O_VISIBLE);
+            field_opts_off(ctx->widgets.nflognum_fld_ptr, O_VISIBLE);
         }
         if (rule_ptr->action != VRMR_AT_LOG || !advanced_mode) {
-            field_opts_off(rule_fields.loglimit_label_fld_ptr, O_VISIBLE);
-            field_opts_off(rule_fields.loglimit_fld_ptr, O_VISIBLE);
+            field_opts_off(ctx->widgets.loglimit_label_fld_ptr, O_VISIBLE);
+            field_opts_off(ctx->widgets.loglimit_fld_ptr, O_VISIBLE);
         }
         if (!advanced_mode || rule_ptr->action == VRMR_AT_SNAT ||
                 rule_ptr->action == VRMR_AT_DNAT ||
                 rule_ptr->action == VRMR_AT_MASQ) {
-            field_opts_off(rule_fields.nfmark_label_fld_ptr, O_VISIBLE);
-            field_opts_off(rule_fields.nfmark_fld_ptr, O_VISIBLE);
+            field_opts_off(ctx->widgets.nfmark_label_fld_ptr, O_VISIBLE);
+            field_opts_off(ctx->widgets.nfmark_fld_ptr, O_VISIBLE);
         }
         if (!advanced_mode ||
-                strncmp(field_buffer(rule_fields.fromzone_fld_ptr, 0),
+                strncmp(field_buffer(ctx->widgets.fromzone_fld_ptr, 0),
                         "firewall", 8) == 0) {
-            field_opts_off(rule_fields.in_int_label_fld_ptr, O_VISIBLE);
-            field_opts_off(rule_fields.in_int_fld_ptr, O_VISIBLE);
+            field_opts_off(ctx->widgets.in_int_label_fld_ptr, O_VISIBLE);
+            field_opts_off(ctx->widgets.in_int_fld_ptr, O_VISIBLE);
         }
         if (!advanced_mode ||
-                strncmp(field_buffer(rule_fields.tozone_fld_ptr, 0), "firewall",
-                        8) == 0) {
-            field_opts_off(rule_fields.out_int_label_fld_ptr, O_VISIBLE);
-            field_opts_off(rule_fields.out_int_fld_ptr, O_VISIBLE);
+                strncmp(field_buffer(ctx->widgets.tozone_fld_ptr, 0),
+                        "firewall", 8) == 0) {
+            field_opts_off(ctx->widgets.out_int_label_fld_ptr, O_VISIBLE);
+            field_opts_off(ctx->widgets.out_int_fld_ptr, O_VISIBLE);
         }
 
         /* show/enable fields we need */
         if (rule_ptr->action == VRMR_AT_REJECT) {
-            field_opts_on(rule_fields.reject_fld_ptr, O_VISIBLE);
-            field_opts_on(rule_fields.reject_label_fld_ptr, O_VISIBLE);
+            field_opts_on(ctx->widgets.reject_fld_ptr, O_VISIBLE);
+            field_opts_on(ctx->widgets.reject_label_fld_ptr, O_VISIBLE);
         }
         if (rule_ptr->action == VRMR_AT_CHAIN) {
-            field_opts_on(rule_fields.chain_fld_ptr, O_VISIBLE);
-            field_opts_on(rule_fields.chain_label_fld_ptr, O_VISIBLE);
+            field_opts_on(ctx->widgets.chain_fld_ptr, O_VISIBLE);
+            field_opts_on(ctx->widgets.chain_label_fld_ptr, O_VISIBLE);
         }
         if (rule_ptr->action == VRMR_AT_BOUNCE) {
-            field_opts_on(rule_fields.via_int_fld_ptr, O_VISIBLE);
-            field_opts_on(rule_fields.via_int_label_fld_ptr, O_VISIBLE);
+            field_opts_on(ctx->widgets.via_int_fld_ptr, O_VISIBLE);
+            field_opts_on(ctx->widgets.via_int_label_fld_ptr, O_VISIBLE);
         }
         if (rule_ptr->action == VRMR_AT_REDIRECT) {
-            field_opts_on(rule_fields.redirect_fld_ptr, O_VISIBLE);
-            field_opts_on(rule_fields.redirect_label_fld_ptr, O_VISIBLE);
+            field_opts_on(ctx->widgets.redirect_fld_ptr, O_VISIBLE);
+            field_opts_on(ctx->widgets.redirect_label_fld_ptr, O_VISIBLE);
         }
         if (rule_ptr->action == VRMR_AT_SNAT ||
                 rule_ptr->action == VRMR_AT_MASQ ||
@@ -4614,105 +4622,107 @@ static void edit_rule_normal_apply_field_state(struct edit_rule_ctx *ctx)
                 rule_ptr->action == VRMR_AT_PORTFW ||
                 rule_ptr->action == VRMR_AT_BOUNCE) {
             if (advanced_mode) {
-                field_opts_on(rule_fields.random_brackets_fld_ptr, O_VISIBLE);
-                field_opts_on(rule_fields.random_label_fld_ptr, O_VISIBLE);
-                field_opts_on(rule_fields.random_fld_ptr, O_VISIBLE);
+                field_opts_on(ctx->widgets.random_brackets_fld_ptr, O_VISIBLE);
+                field_opts_on(ctx->widgets.random_label_fld_ptr, O_VISIBLE);
+                field_opts_on(ctx->widgets.random_fld_ptr, O_VISIBLE);
             }
         }
         if ((rule_ptr->action == VRMR_AT_PORTFW ||
                     rule_ptr->action == VRMR_AT_DNAT) &&
                 advanced_mode) {
-            field_opts_on(rule_fields.listen_fld_ptr, O_VISIBLE);
-            field_opts_on(rule_fields.listen_label_fld_ptr, O_VISIBLE);
+            field_opts_on(ctx->widgets.listen_fld_ptr, O_VISIBLE);
+            field_opts_on(ctx->widgets.listen_label_fld_ptr, O_VISIBLE);
 
-            field_opts_on(rule_fields.remote_fld_ptr, O_VISIBLE);
-            field_opts_on(rule_fields.remote_label_fld_ptr, O_VISIBLE);
+            field_opts_on(ctx->widgets.remote_fld_ptr, O_VISIBLE);
+            field_opts_on(ctx->widgets.remote_label_fld_ptr, O_VISIBLE);
         }
         if (rule_ptr->action == VRMR_AT_NFQUEUE && advanced_mode) {
-            field_opts_on(rule_fields.nfqueuenum_label_fld_ptr, O_VISIBLE);
-            field_opts_on(rule_fields.nfqueuenum_fld_ptr, O_VISIBLE);
+            field_opts_on(ctx->widgets.nfqueuenum_label_fld_ptr, O_VISIBLE);
+            field_opts_on(ctx->widgets.nfqueuenum_fld_ptr, O_VISIBLE);
         }
         if (rule_ptr->action == VRMR_AT_NFLOG && advanced_mode) {
-            field_opts_on(rule_fields.nflognum_label_fld_ptr, O_VISIBLE);
-            field_opts_on(rule_fields.nflognum_fld_ptr, O_VISIBLE);
+            field_opts_on(ctx->widgets.nflognum_label_fld_ptr, O_VISIBLE);
+            field_opts_on(ctx->widgets.nflognum_fld_ptr, O_VISIBLE);
         }
 
         if (advanced_mode) {
-            field_opts_on(rule_fields.burst_fld_ptr, O_VISIBLE | O_STATIC);
-            field_opts_on(rule_fields.burst_label_fld_ptr, O_VISIBLE);
+            field_opts_on(ctx->widgets.burst_fld_ptr, O_VISIBLE | O_STATIC);
+            field_opts_on(ctx->widgets.burst_label_fld_ptr, O_VISIBLE);
 
-            field_opts_on(rule_fields.limit_unit_fld_ptr, O_VISIBLE | O_STATIC);
-            field_opts_on(rule_fields.limit_unit_label_fld_ptr, O_VISIBLE);
+            field_opts_on(
+                    ctx->widgets.limit_unit_fld_ptr, O_VISIBLE | O_STATIC);
+            field_opts_on(ctx->widgets.limit_unit_label_fld_ptr, O_VISIBLE);
 
-            field_opts_on(rule_fields.limit_fld_ptr, O_VISIBLE | O_STATIC);
-            field_opts_on(rule_fields.limit_label_fld_ptr, O_VISIBLE);
+            field_opts_on(ctx->widgets.limit_fld_ptr, O_VISIBLE | O_STATIC);
+            field_opts_on(ctx->widgets.limit_label_fld_ptr, O_VISIBLE);
         }
 
         if (rule_ptr->action != VRMR_AT_LOG) {
-            field_opts_on(rule_fields.log_fld_ptr, O_ACTIVE);
+            field_opts_on(ctx->widgets.log_fld_ptr, O_ACTIVE);
         }
         if (rule_ptr->action != VRMR_AT_LOG && advanced_mode) {
-            field_opts_on(rule_fields.loglimit_label_fld_ptr, O_VISIBLE);
-            field_opts_on(rule_fields.loglimit_fld_ptr, O_VISIBLE);
+            field_opts_on(ctx->widgets.loglimit_label_fld_ptr, O_VISIBLE);
+            field_opts_on(ctx->widgets.loglimit_fld_ptr, O_VISIBLE);
         }
         if (rule_ptr->action != VRMR_AT_SNAT &&
                 rule_ptr->action != VRMR_AT_DNAT &&
                 rule_ptr->action != VRMR_AT_MASQ && advanced_mode) {
-            field_opts_on(rule_fields.nfmark_label_fld_ptr, O_VISIBLE);
-            field_opts_on(rule_fields.nfmark_fld_ptr, O_VISIBLE);
+            field_opts_on(ctx->widgets.nfmark_label_fld_ptr, O_VISIBLE);
+            field_opts_on(ctx->widgets.nfmark_fld_ptr, O_VISIBLE);
         }
         if (advanced_mode) {
-            if (strncmp(field_buffer(rule_fields.fromzone_fld_ptr, 0),
+            if (strncmp(field_buffer(ctx->widgets.fromzone_fld_ptr, 0),
                         "firewall", 8) != 0) {
-                field_opts_on(rule_fields.in_int_label_fld_ptr, O_VISIBLE);
-                field_opts_on(rule_fields.in_int_fld_ptr, O_VISIBLE);
+                field_opts_on(ctx->widgets.in_int_label_fld_ptr, O_VISIBLE);
+                field_opts_on(ctx->widgets.in_int_fld_ptr, O_VISIBLE);
             }
 
-            if (strncmp(field_buffer(rule_fields.tozone_fld_ptr, 0), "firewall",
-                        8) != 0) {
-                field_opts_on(rule_fields.out_int_label_fld_ptr, O_VISIBLE);
-                field_opts_on(rule_fields.out_int_fld_ptr, O_VISIBLE);
+            if (strncmp(field_buffer(ctx->widgets.tozone_fld_ptr, 0),
+                        "firewall", 8) != 0) {
+                field_opts_on(ctx->widgets.out_int_label_fld_ptr, O_VISIBLE);
+                field_opts_on(ctx->widgets.out_int_fld_ptr, O_VISIBLE);
             }
         }
 
         /* do some nice coloring of the action field */
         if (rule_ptr->action == VRMR_AT_ACCEPT) {
             set_field_back(
-                    rule_fields.action_fld_ptr, vccnf.color_win_green_rev);
-            set_field_fore(rule_fields.action_fld_ptr,
+                    ctx->widgets.action_fld_ptr, vccnf.color_win_green_rev);
+            set_field_fore(ctx->widgets.action_fld_ptr,
                     vccnf.color_win_green_rev | A_BOLD);
         } else if (rule_ptr->action == VRMR_AT_DROP ||
                    rule_ptr->action == VRMR_AT_REJECT) {
-            set_field_back(rule_fields.action_fld_ptr, vccnf.color_win_red_rev);
-            set_field_fore(rule_fields.action_fld_ptr,
+            set_field_back(
+                    ctx->widgets.action_fld_ptr, vccnf.color_win_red_rev);
+            set_field_fore(ctx->widgets.action_fld_ptr,
                     vccnf.color_win_red_rev | A_BOLD);
         } else if (rule_ptr->action == VRMR_AT_LOG) {
             set_field_back(
-                    rule_fields.action_fld_ptr, vccnf.color_win_rev | A_BOLD);
+                    ctx->widgets.action_fld_ptr, vccnf.color_win_rev | A_BOLD);
             set_field_fore(
-                    rule_fields.action_fld_ptr, vccnf.color_win_rev | A_BOLD);
+                    ctx->widgets.action_fld_ptr, vccnf.color_win_rev | A_BOLD);
         } else {
-            set_field_back(rule_fields.action_fld_ptr, vccnf.color_win_rev);
+            set_field_back(ctx->widgets.action_fld_ptr, vccnf.color_win_rev);
             set_field_fore(
-                    rule_fields.action_fld_ptr, vccnf.color_win_rev | A_BOLD);
+                    ctx->widgets.action_fld_ptr, vccnf.color_win_rev | A_BOLD);
         }
 
         /* color firewall zones */
-        if (strncasecmp(field_buffer(rule_fields.fromzone_fld_ptr, 0),
+        if (strncasecmp(field_buffer(ctx->widgets.fromzone_fld_ptr, 0),
                     "firewall", 8) == 0)
-            set_field_fore(rule_fields.fromzone_fld_ptr,
+            set_field_fore(ctx->widgets.fromzone_fld_ptr,
                     vccnf.color_win_rev_yellow | A_BOLD);
         else
-            set_field_fore(
-                    rule_fields.fromzone_fld_ptr, vccnf.color_win_rev | A_BOLD);
+            set_field_fore(ctx->widgets.fromzone_fld_ptr,
+                    vccnf.color_win_rev | A_BOLD);
 
-        if (strncasecmp(field_buffer(rule_fields.tozone_fld_ptr, 0), "firewall",
-                    8) == 0)
-            set_field_fore(rule_fields.tozone_fld_ptr,
+        if (strncasecmp(field_buffer(ctx->widgets.tozone_fld_ptr, 0),
+                    "firewall", 8) == 0)
+            set_field_fore(ctx->widgets.tozone_fld_ptr,
                     vccnf.color_win_rev_yellow | A_BOLD);
         else
             set_field_fore(
-                    rule_fields.tozone_fld_ptr, vccnf.color_win_rev | A_BOLD);
+                    ctx->widgets.tozone_fld_ptr, vccnf.color_win_rev | A_BOLD);
 }
 
 static void edit_rule_normal_draw(struct ui_view *view, struct ui_app *app)
@@ -4738,67 +4748,67 @@ static void edit_rule_normal_draw(struct ui_view *view, struct ui_app *app)
         /*
             now give some help message in the status win
         */
-        if (cur == rule_fields.action_fld_ptr)
+        if (cur == ctx->widgets.action_fld_ptr)
             ui_status_print(gettext("Press SPACE to select an action."));
-        else if (cur == rule_fields.service_fld_ptr)
+        else if (cur == ctx->widgets.service_fld_ptr)
             ui_status_print(gettext("Press SPACE to select a service."));
-        else if (cur == rule_fields.fromzone_fld_ptr ||
-                 cur == rule_fields.tozone_fld_ptr)
+        else if (cur == ctx->widgets.fromzone_fld_ptr ||
+                 cur == ctx->widgets.tozone_fld_ptr)
             ui_status_print(gettext("Press SPACE to select a host, group "
                                         "or network, or the firewall."));
-        else if (cur == rule_fields.logprefix_fld_ptr)
+        else if (cur == ctx->widgets.logprefix_fld_ptr)
             ui_status_print(
                     gettext("Enter a text to be included in the log message."));
-        else if (cur == rule_fields.reject_fld_ptr)
+        else if (cur == ctx->widgets.reject_fld_ptr)
             ui_status_print(
                     gettext("Press SPACE to select a reject type."));
-        else if (cur == rule_fields.redirect_fld_ptr)
+        else if (cur == ctx->widgets.redirect_fld_ptr)
             ui_status_print(gettext("Enter a portnumber to redirect to."));
-        else if (cur == rule_fields.listen_fld_ptr)
+        else if (cur == ctx->widgets.listen_fld_ptr)
             ui_status_print(
                     gettext("Enter a comma-sepparated list of ports for the "
                             "firewall to listen on."));
-        else if (cur == rule_fields.remote_fld_ptr)
+        else if (cur == ctx->widgets.remote_fld_ptr)
             ui_status_print(
                     gettext("Enter a comma-sepparated list of ports for the "
                             "firewall to forward to."));
-        else if (cur == rule_fields.comment_fld_ptr)
+        else if (cur == ctx->widgets.comment_fld_ptr)
             ui_status_print(gettext("Enter a optional comment."));
-        else if (cur == rule_fields.loglimit_fld_ptr)
+        else if (cur == ctx->widgets.loglimit_fld_ptr)
             ui_status_print(gettext("Maximum number of loglines per second "
                                         "(to prevent DoS), 0 for no limit."));
-        else if (cur == rule_fields.log_fld_ptr)
+        else if (cur == ctx->widgets.log_fld_ptr)
             ui_status_print(
                     gettext("Press SPACE to toggle logging of this rule."));
-        else if (cur == rule_fields.nfqueuenum_fld_ptr)
+        else if (cur == ctx->widgets.nfqueuenum_fld_ptr)
             ui_status_print(
                     gettext("Queue number to use. Possible values: 0-65535."));
-        else if (cur == rule_fields.nflognum_fld_ptr)
+        else if (cur == ctx->widgets.nflognum_fld_ptr)
             ui_status_print(
                     gettext("NFLog number to use. Possible values: 0-65535."));
-        else if (cur == rule_fields.in_int_fld_ptr)
+        else if (cur == ctx->widgets.in_int_fld_ptr)
             ui_status_print(gettext("Press SPACE to select an interface to "
                                         "limit this rule to."));
-        else if (cur == rule_fields.out_int_fld_ptr)
+        else if (cur == ctx->widgets.out_int_fld_ptr)
             ui_status_print(gettext("Press SPACE to select an interface to "
                                         "limit this rule to."));
-        else if (cur == rule_fields.via_int_fld_ptr)
+        else if (cur == ctx->widgets.via_int_fld_ptr)
             ui_status_print(gettext("Press SPACE to select an interface. "
                                         "Read help for more info."));
-        else if (cur == rule_fields.nfmark_fld_ptr)
+        else if (cur == ctx->widgets.nfmark_fld_ptr)
             ui_status_print(gettext("Enter a nfmark. Use > 20.000.000 "
                                              "when using the QUEUE action."));
-        else if (cur == rule_fields.limit_fld_ptr)
+        else if (cur == ctx->widgets.limit_fld_ptr)
             ui_status_print(
                     gettext("Average new connections per amount of time (to "
                             "prevent DoS), 0 for no limit."));
-        else if (cur == rule_fields.limit_unit_fld_ptr)
+        else if (cur == ctx->widgets.limit_unit_fld_ptr)
             ui_status_print(
                     gettext("Unit for the limit: sec, min, hour, day."));
-        else if (cur == rule_fields.burst_fld_ptr)
+        else if (cur == ctx->widgets.burst_fld_ptr)
             ui_status_print(gettext("Maximum new connections per second "
                                         "(to prevent DoS), 0 for no limit."));
-        else if (cur == rule_fields.random_fld_ptr)
+        else if (cur == ctx->widgets.random_fld_ptr)
             ui_status_print(gettext("Randomize the source ports of "
                                              "NAT'd connections."));
 }
@@ -4852,21 +4862,21 @@ static int edit_rule_normal_key(struct ui_view *view, struct ui_app *app, int ch
     if (cur == NULL)
         return 0;
 
-    if (cur == rule_fields.logprefix_fld_ptr ||
-            cur == rule_fields.redirect_fld_ptr ||
-            cur == rule_fields.listen_fld_ptr ||
-            cur == rule_fields.loglimit_fld_ptr ||
-            cur == rule_fields.remote_fld_ptr ||
-            cur == rule_fields.comment_fld_ptr ||
-            cur == rule_fields.nfmark_fld_ptr ||
-            cur == rule_fields.chain_fld_ptr ||
-            cur == rule_fields.limit_fld_ptr ||
-            cur == rule_fields.nfqueuenum_fld_ptr ||
-            cur == rule_fields.nflognum_fld_ptr ||
-            cur == rule_fields.burst_fld_ptr) {
+    if (cur == ctx->widgets.logprefix_fld_ptr ||
+            cur == ctx->widgets.redirect_fld_ptr ||
+            cur == ctx->widgets.listen_fld_ptr ||
+            cur == ctx->widgets.loglimit_fld_ptr ||
+            cur == ctx->widgets.remote_fld_ptr ||
+            cur == ctx->widgets.comment_fld_ptr ||
+            cur == ctx->widgets.nfmark_fld_ptr ||
+            cur == ctx->widgets.chain_fld_ptr ||
+            cur == ctx->widgets.limit_fld_ptr ||
+            cur == ctx->widgets.nfqueuenum_fld_ptr ||
+            cur == ctx->widgets.nflognum_fld_ptr ||
+            cur == ctx->widgets.burst_fld_ptr) {
         not_defined = !(nav_field_simpletext(ctx->form, ch));
-    } else if (cur == rule_fields.random_fld_ptr ||
-               cur == rule_fields.log_fld_ptr) {
+    } else if (cur == ctx->widgets.random_fld_ptr ||
+               cur == ctx->widgets.log_fld_ptr) {
         not_defined = !(nav_field_toggleX(ctx->form, ch));
     } else {
         not_defined = 1;
@@ -4900,7 +4910,7 @@ static int edit_rule_normal_key(struct ui_view *view, struct ui_app *app, int ch
 
             case 32: /* space */
 
-                if (cur == rule_fields.action_fld_ptr) {
+                if (cur == ctx->widgets.action_fld_ptr) {
                     copy_field2buf(select_choice, field_buffer(cur, 0),
                             sizeof(select_choice));
 
@@ -4918,11 +4928,11 @@ static int edit_rule_normal_key(struct ui_view *view, struct ui_app *app, int ch
                         /* if action is LOG, disable the log option. */
                         if (rule_ptr->action == VRMR_AT_LOG) {
                             set_field_buffer_wrap(
-                                    rule_fields.log_fld_ptr, 0, " ");
+                                    ctx->widgets.log_fld_ptr, 0, " ");
                         }
                     }
-                } else if (cur == rule_fields.fromzone_fld_ptr ||
-                           cur == rule_fields.tozone_fld_ptr) {
+                } else if (cur == ctx->widgets.fromzone_fld_ptr ||
+                           cur == ctx->widgets.tozone_fld_ptr) {
                     for (zone_choices_n = 0, d_node = zones->list.top;
                             d_node; d_node = d_node->next) {
                         vrmr_fatal_if_null(d_node->data);
@@ -4986,7 +4996,7 @@ static int edit_rule_normal_key(struct ui_view *view, struct ui_app *app, int ch
 
                     free(zone_choices);
                     zone_choices = NULL;
-                } else if (cur == rule_fields.service_fld_ptr) {
+                } else if (cur == ctx->widgets.service_fld_ptr) {
                     service_choices_n = services->list.len + 1;
 
                     const char **service_choices =
@@ -5020,7 +5030,7 @@ static int edit_rule_normal_key(struct ui_view *view, struct ui_app *app, int ch
 
                     free(service_choices);
                     service_choices = NULL;
-                } else if (cur == rule_fields.reject_fld_ptr) {
+                } else if (cur == ctx->widgets.reject_fld_ptr) {
                     copy_field2buf(select_choice, field_buffer(cur, 0),
                             sizeof(select_choice));
 
@@ -5034,10 +5044,10 @@ static int edit_rule_normal_key(struct ui_view *view, struct ui_app *app, int ch
                             set_field_buffer_wrap(cur, 0, reject_ptr);
                         free(reject_ptr);
                     }
-                } else if (cur == rule_fields.in_int_fld_ptr) {
-                    if (field_buffer(rule_fields.fromzone_fld_ptr, 0)[0] ==
+                } else if (cur == ctx->widgets.in_int_fld_ptr) {
+                    if (field_buffer(ctx->widgets.fromzone_fld_ptr, 0)[0] ==
                                     '\0' ||
-                            field_buffer(rule_fields.fromzone_fld_ptr,
+                            field_buffer(ctx->widgets.fromzone_fld_ptr,
                                     0)[0] == ' ') {
                         vrmr_warning(
                                 VR_WARN, gettext("no from zone, please "
@@ -5050,7 +5060,7 @@ static int edit_rule_normal_key(struct ui_view *view, struct ui_app *app, int ch
                         /* any just use all interfaces */
                         if (strncasecmp(
                                     field_buffer(
-                                            rule_fields.fromzone_fld_ptr,
+                                            ctx->widgets.fromzone_fld_ptr,
                                             0),
                                     "any", 3) == 0) {
                             interfaces_list = &interfaces->list;
@@ -5058,7 +5068,7 @@ static int edit_rule_normal_key(struct ui_view *view, struct ui_app *app, int ch
                             /* copy the from field to the zonename buffer */
                             copy_field2buf(zonename,
                                     field_buffer(
-                                            rule_fields.fromzone_fld_ptr,
+                                            ctx->widgets.fromzone_fld_ptr,
                                             0),
                                     sizeof(zonename));
 
@@ -5133,11 +5143,11 @@ static int edit_rule_normal_key(struct ui_view *view, struct ui_app *app, int ch
                                 /* any means empty the field */
                                 if (strcmp(choice_ptr, gettext("Any")) == 0)
                                     set_field_buffer_wrap(
-                                            rule_fields.in_int_fld_ptr, 0,
+                                            ctx->widgets.in_int_fld_ptr, 0,
                                             "");
                                 else
                                     set_field_buffer_wrap(
-                                            rule_fields.in_int_fld_ptr, 0,
+                                            ctx->widgets.in_int_fld_ptr, 0,
                                             choice_ptr);
 
                                 free(choice_ptr);
@@ -5147,10 +5157,10 @@ static int edit_rule_normal_key(struct ui_view *view, struct ui_app *app, int ch
                             free(choices);
                         }
                     }
-                } else if (cur == rule_fields.out_int_fld_ptr) {
-                    if (field_buffer(rule_fields.tozone_fld_ptr, 0)[0] ==
+                } else if (cur == ctx->widgets.out_int_fld_ptr) {
+                    if (field_buffer(ctx->widgets.tozone_fld_ptr, 0)[0] ==
                                     '\0' ||
-                            field_buffer(rule_fields.tozone_fld_ptr,
+                            field_buffer(ctx->widgets.tozone_fld_ptr,
                                     0)[0] == ' ') {
                         vrmr_warning(
                                 VR_WARN, gettext("no 'to' zone, please "
@@ -5163,14 +5173,14 @@ static int edit_rule_normal_key(struct ui_view *view, struct ui_app *app, int ch
                         /* any just use all interfaces */
                         if (strncasecmp(
                                     field_buffer(
-                                            rule_fields.tozone_fld_ptr, 0),
+                                            ctx->widgets.tozone_fld_ptr, 0),
                                     "any", 3) == 0) {
                             interfaces_list = &interfaces->list;
                         } else {
                             /* copy the from field to the zonename buffer */
                             copy_field2buf(zonename,
                                     field_buffer(
-                                            rule_fields.tozone_fld_ptr, 0),
+                                            ctx->widgets.tozone_fld_ptr, 0),
                                     sizeof(zonename));
                             /* get the zone */
                             if (!(zone_ptr = vrmr_search_zonedata(
@@ -5243,11 +5253,11 @@ static int edit_rule_normal_key(struct ui_view *view, struct ui_app *app, int ch
                                 /* any means empty the field */
                                 if (strcmp(choice_ptr, gettext("Any")) == 0)
                                     set_field_buffer_wrap(
-                                            rule_fields.out_int_fld_ptr, 0,
+                                            ctx->widgets.out_int_fld_ptr, 0,
                                             "");
                                 else
                                     set_field_buffer_wrap(
-                                            rule_fields.out_int_fld_ptr, 0,
+                                            ctx->widgets.out_int_fld_ptr, 0,
                                             choice_ptr);
 
                                 free(choice_ptr);
@@ -5257,7 +5267,7 @@ static int edit_rule_normal_key(struct ui_view *view, struct ui_app *app, int ch
                             free(choices);
                         }
                     }
-                } else if (cur == rule_fields.via_int_fld_ptr) {
+                } else if (cur == ctx->widgets.via_int_fld_ptr) {
                     interfaces_list = &interfaces->list;
 
                     if (interfaces_list != NULL) {
@@ -5294,10 +5304,10 @@ static int edit_rule_normal_key(struct ui_view *view, struct ui_app *app, int ch
                         } else {
                             if (strcmp(choice_ptr, gettext("Any")) == 0)
                                 set_field_buffer_wrap(
-                                        rule_fields.via_int_fld_ptr, 0, "");
+                                        ctx->widgets.via_int_fld_ptr, 0, "");
                             else
                                 set_field_buffer_wrap(
-                                        rule_fields.via_int_fld_ptr, 0,
+                                        ctx->widgets.via_int_fld_ptr, 0,
                                         choice_ptr);
                             free(choice_ptr);
                         }
@@ -5305,7 +5315,7 @@ static int edit_rule_normal_key(struct ui_view *view, struct ui_app *app, int ch
                         /* cleanup */
                         free(choices);
                     }
-                } else if (cur == rule_fields.limit_unit_fld_ptr) {
+                } else if (cur == ctx->widgets.limit_unit_fld_ptr) {
                     const char *limit_unit_choices[] = {
                             "Sec",
                             "Min",
@@ -5339,8 +5349,8 @@ static int edit_rule_normal_key(struct ui_view *view, struct ui_app *app, int ch
             case 'Q':
             case KEY_F(10):
 
-                result = edit_rule_fields_to_rule(
-                        ctx->fields, ctx->n_fields, rule_ptr, reg);
+                result = edit_rule_fields_to_rule(ctx->fields,
+                        ctx->n_fields, &ctx->widgets, rule_ptr, reg);
                 if (result == 1) {
                     if (edit_rule_simple_check(rule_ptr) == 0 ||
                             edit_rule_check_action_opts(rule_ptr) == 0) {
@@ -5568,10 +5578,6 @@ int edit_rule_normal(struct vrmr_config *conf, struct vrmr_zones *zones,
     vrmr_debug(HIGH, "returning retval = %d.", ctx.retval);
     return (ctx.retval);
 }
-struct {
-    FIELD *comment_label_fld_ptr, *comment_fld_ptr;
-} sep_rule_fields;
-
 /*  edit_rule_fields_to_rule
 
     Returncodes:
@@ -5579,7 +5585,8 @@ struct {
          0: no changes
 */
 static int edit_seprule_fields_to_rule(FIELD **fields, size_t n_fields,
-        struct vrmr_rule *rule_ptr, struct vrmr_regex *reg)
+        FIELD *comment_fld_ptr, struct vrmr_rule *rule_ptr,
+        struct vrmr_regex *reg)
 {
     int z = 0, retval = 0;
     size_t i = 0;
@@ -5593,7 +5600,7 @@ static int edit_seprule_fields_to_rule(FIELD **fields, size_t n_fields,
         if (field_status(fields[i]) == FALSE)
             continue;
 
-        if (fields[i] != sep_rule_fields.comment_fld_ptr)
+        if (fields[i] != comment_fld_ptr)
             continue;
 
         int last_char = 0;
@@ -5729,22 +5736,17 @@ static void sep_rule_layout(
     ctx->startx = startx;
     ctx->starty = starty;
 
-    memset(&sep_rule_fields, 0, sizeof(sep_rule_fields));
     ctx->n_fields = 1;
     ctx->fields = (FIELD **)calloc(ctx->n_fields + 1, sizeof(FIELD *));
     vrmr_fatal_alloc("calloc", ctx->fields);
-    sep_rule_fields.comment_fld_ptr =
-            (ctx->fields[0] = new_field_wrap(1, 63, 1, 2, 0, 0));
-    vrmr_fatal_if_null(sep_rule_fields.comment_fld_ptr);
-    ctx->field = sep_rule_fields.comment_fld_ptr;
+    ctx->field = (ctx->fields[0] = new_field_wrap(1, 63, 1, 2, 0, 0));
+    vrmr_fatal_if_null(ctx->field);
     if (ctx->rule_ptr->opt != NULL && ctx->rule_ptr->opt->rule_comment == 1)
-        set_field_buffer_wrap(sep_rule_fields.comment_fld_ptr, 0,
-                ctx->rule_ptr->opt->comment);
-    set_field_back(sep_rule_fields.comment_fld_ptr, vccnf.color_win_rev);
-    set_field_fore(sep_rule_fields.comment_fld_ptr,
-            vccnf.color_win_rev | A_BOLD);
-    field_opts_off(sep_rule_fields.comment_fld_ptr, O_AUTOSKIP);
-    set_field_status(sep_rule_fields.comment_fld_ptr, FALSE);
+        set_field_buffer_wrap(ctx->field, 0, ctx->rule_ptr->opt->comment);
+    set_field_back(ctx->field, vccnf.color_win_rev);
+    set_field_fore(ctx->field, vccnf.color_win_rev | A_BOLD);
+    field_opts_off(ctx->field, O_AUTOSKIP);
+    set_field_status(ctx->field, FALSE);
     ctx->fields[1] = NULL;
 
     ctx->win = create_newwin(height, width, starty, startx,
@@ -5785,7 +5787,7 @@ static void sep_rule_draw(struct ui_view *view, struct ui_app *app)
         return;
     ctx->redraw_under = false;
     cur = current_field(ctx->form);
-    if (cur == sep_rule_fields.comment_fld_ptr)
+    if (cur == ctx->field)
         ui_status_print(gettext("Enter an optional comment."));
 }
 
@@ -5806,8 +5808,8 @@ static int sep_rule_key(struct ui_view *view, struct ui_app *app, int ch)
     }
     if (ch == 10 || ch == KEY_ENTER) {
         (void)form_driver_wrap(ctx->form, REQ_VALIDATION);
-        result = edit_seprule_fields_to_rule(
-                ctx->fields, ctx->n_fields, ctx->rule_ptr, ctx->reg);
+        result = edit_seprule_fields_to_rule(ctx->fields, ctx->n_fields,
+                ctx->field, ctx->rule_ptr, ctx->reg);
         if (result == 1)
             ctx->retval = 1;
         view->done = true;
