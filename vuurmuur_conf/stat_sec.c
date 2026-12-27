@@ -683,6 +683,7 @@ static int status_quiet_error(
     va_list ap;
     char msg[512] = "";
 
+    // coverity[uninit:FALSE] false positive: va_start initializes ap
     va_start(ap, fmt);
     vsnprintf(msg, sizeof(msg), fmt, ap);
     va_end(ap);

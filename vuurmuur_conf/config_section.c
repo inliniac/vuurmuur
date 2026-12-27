@@ -34,6 +34,7 @@ void config_audit_queue(const char *fmt, ...)
 
     if (config_audit_lines_n >= CONFIG_AUDIT_MAX)
         return;
+    // coverity[uninit:FALSE] false positive: va_start initializes ap
     va_start(ap, fmt);
     vsnprintf(config_audit_lines[config_audit_lines_n],
             sizeof(config_audit_lines[0]), fmt, ap);

@@ -500,7 +500,8 @@ static void print_plainlogrule(WINDOW *log_win, char *line,
         while (copy_len > 0 &&
                 (print_str[copy_len - 1] == '\n' ||
                         print_str[copy_len - 1] == '\r')) {
-            print_str[--copy_len] = '\0';
+            copy_len--;
+            print_str[copy_len] = '\0';
         }
         wprintw(log_win, "%s\n", print_str);
     }

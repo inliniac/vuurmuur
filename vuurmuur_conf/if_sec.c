@@ -720,10 +720,11 @@ static void shape_unit_layout(struct ui_view *view, struct ui_app *app,
             ctx->parent->win != NULL && ctx->field_idx >= 0 &&
             (unsigned int)ctx->field_idx < ctx->parent->form->nfields) {
         int h = 0, w = 0, i = 0;
-        field_info(ctx->parent->form->fields[ctx->field_idx], &i, &i, &h, &w,
-                &i, &i);
-        y = h + 2 + ctx->parent->win->y;
-        x = w - 1 + ctx->parent->win->x;
+        if (field_info(ctx->parent->form->fields[ctx->field_idx], &i, &i, &h,
+                    &w, &i, &i) == E_OK) {
+            y = h + 2 + ctx->parent->win->y;
+            x = w - 1 + ctx->parent->win->x;
+        }
     }
     ctx->y = y;
     ctx->x = x;
@@ -828,9 +829,10 @@ static char *shape_unit_select(struct shape_view_ctx *parent, FIELD *fld,
     ctx.menu_items = bps ? 4 : 2;
     if (parent->win != NULL && fld != NULL) {
         int h = 0, w = 0, i = 0;
-        field_info(fld, &i, &i, &h, &w, &i, &i);
-        ctx.y = h + 2 + parent->win->y;
-        ctx.x = w - 1 + parent->win->x;
+        if (field_info(fld, &i, &i, &h, &w, &i, &i) == E_OK) {
+            ctx.y = h + 2 + parent->win->y;
+            ctx.x = w - 1 + parent->win->x;
+        }
     }
     ctx.selected = 0;
 

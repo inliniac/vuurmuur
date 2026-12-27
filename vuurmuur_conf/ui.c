@@ -105,7 +105,7 @@ int ui_delwin(WINDOW *win)
         return 0;
     r = delwin(win);
     if (r != 0)
-        vrmr_debug(NONE, "delwin(%p) failed: %d", (void *)win, r);
+        vrmr_debug(NONE, "delwin() failed: %d", r);
     return r;
 }
 
