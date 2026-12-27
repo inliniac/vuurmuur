@@ -37,6 +37,8 @@ textdir-tell     tell_textdir: a failed write returns -1, leaves the object file
 linkedlist       vrmr_list_remove_top/bot on an empty list: the -1 error, not an
                  assert abort
 proc             vrmr_set_proc_entry: write/close failures and bash_out
+logfile-perms    open_vuurmuurlog/reopen_vuurmuurlog create a missing traffic
+                 log 0600 and still repair an existing one
 
 The list above is the unit check_PROGRAMs; TESTS also runs the five TUI programs
 (tui/conf-smoke, tui/conf-windows, tui/conf-modals, tui/conf-resize,

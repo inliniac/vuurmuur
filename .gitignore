@@ -93,6 +93,7 @@ tests/unit/conntrack
 tests/unit/mark2str
 tests/unit/proc
 tests/unit/ui-rect
+tests/unit/logfile-perms
 tests/script/script-cli
 
 # automake stamp files in build directories

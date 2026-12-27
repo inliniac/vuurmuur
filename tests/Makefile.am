@@ -209,6 +209,13 @@ unit_proc_LDADD = $(LIBVUURMUUR_LDADD)
 
 check_PROGRAMS += unit/proc
 
+unit_logfile_perms_SOURCES = unit/logfile_perms.c \
+	$(top_srcdir)/vuurmuur_log/logfile.c lib/tap.c lib/tap.h \
+	lib/vrmr_test.c lib/vrmr_test.h
+unit_logfile_perms_LDADD = $(LIBVUURMUUR_LDADD)
+
+check_PROGRAMS += unit/logfile-perms
+
 # automake does not export srcdir to test programs, and the binaries live under
 # the libtool wrapper: the .sh finds the fixtures and execs the program
 AM_TESTS_ENVIRONMENT = abs_srcdir="$(abs_srcdir)"; export abs_srcdir; \
@@ -221,7 +228,7 @@ TESTS = unit/rules-parse unit/rules-options unit/firewall-name unit/lineread \
 	unit/max-permission unit/port-range unit/devicename unit/ipaddr \
 	unit/range-strcpy unit/textdir-group-list unit/blocklist-read \
 	unit/textdir-tell unit/proc unit/nflog-bounds unit/logrecord unit/lognames \
-	unit/linkedlist unit/conntrack unit/ui-rect unit/mark2str \
+	unit/linkedlist unit/conntrack unit/ui-rect unit/mark2str unit/logfile-perms \
 	tui/conf-smoke tui/conf-windows tui/conf-modals tui/conf-resize \
 	tui/pty-resize script/script-cli gen/ruleset.sh gen/help-coverage.sh
 

@@ -20,6 +20,29 @@
 #include "vuurmuur_log.h"
 #include "logfile.h"
 
+#include <fcntl.h>
+
+/* Create the logfile owner-only before vuurmuur_fopen() sees it.
+ * vrmr_stat_ok() allows a missing file, so a plain fopen() would create it
+ * with the process umask and could leave the traffic log world-readable. */
+static int ensure_logfile_exists(const char *path)
+{
+    int fd;
+
+    fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    if (fd < 0) {
+        /* existing files go through vuurmuur_fopen() and vrmr_stat_ok() */
+        if (errno == EEXIST)
+            return (0);
+        return (-1);
+    }
+
+    if (close(fd) < 0)
+        return (-1);
+
+    return (0);
+}
+
 static int close_vuurmuurlog(
         const struct vrmr_config *conf, FILE **vuurmuur_log)
 {
@@ -43,6 +66,12 @@ FILE *open_logfile(
     FILE *fp = NULL;
 
     assert(path && mode);
+
+    if (ensure_logfile_exists(path) < 0) {
+        vrmr_error(-1, "Error", "creating the logfile '%s' failed: %s", path,
+                strerror(errno));
+        return (NULL);
+    }
 
     /* open the logfile */
     if (!(fp = vuurmuur_fopen(cnf, path, mode))) {
