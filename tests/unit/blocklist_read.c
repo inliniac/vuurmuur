@@ -229,6 +229,43 @@ static void test_empty_item(void)
     (void)vrmr_list_cleanup(&blocklist.list);
 }
 
+static void test_duplicates(void)
+{
+    struct vrmr_blocklist blocklist;
+
+    reset_stub();
+    memset(&blocklist, 0, sizeof(blocklist));
+    vrmr_list_setup(&blocklist.list, free);
+
+    tap_int_eq("first plain IP add succeeds",
+            vrmr_blocklist_add_one(&vrmr_test_ctx.zones, &blocklist, FALSE,
+                    FALSE, "203.0.113.7"),
+            0);
+    tap_int_eq("plain IP is in the list", (long)blocklist.list.len, 1);
+    tap_int_eq("duplicate plain IP add reports success",
+            vrmr_blocklist_add_one(&vrmr_test_ctx.zones, &blocklist, FALSE,
+                    FALSE, "203.0.113.7"),
+            0);
+    tap_int_eq("duplicate plain IP is not appended",
+            (long)blocklist.list.len, 1);
+    tap_str_eq("duplicate plain IP leaves one entry", blocklist.list.top->data,
+            "203.0.113.7");
+
+    tap_int_eq("first host/group name add succeeds",
+            vrmr_blocklist_add_one(&vrmr_test_ctx.zones, &blocklist, FALSE,
+                    FALSE, "long.host.example"),
+            0);
+    tap_int_eq("host/group name is in the list", (long)blocklist.list.len, 2);
+    tap_int_eq("duplicate host/group name add reports success",
+            vrmr_blocklist_add_one(&vrmr_test_ctx.zones, &blocklist, FALSE,
+                    FALSE, "long.host.example"),
+            0);
+    tap_int_eq("duplicate host/group name is not appended",
+            (long)blocklist.list.len, 2);
+
+    (void)vrmr_list_cleanup(&blocklist.list);
+}
+
 int main(void)
 {
     if (vrmr_test_setup() < 0) {
@@ -249,6 +286,7 @@ int main(void)
 
     test_parse();
     test_empty_item();
+    test_duplicates();
 
     vrmr_test_teardown();
 

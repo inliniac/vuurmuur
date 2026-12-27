@@ -31,6 +31,7 @@ range-strcpy     range_strcpy() bounds and 32-character zone/network/host names
 textdir-group-list  list_textdir() group names up to 32 characters: the
                     6-byte .group suffix bound and suffix matching
 blocklist-read   the blocklist file reader, including a read that fails halfway
+                 and duplicate add_one() suppression
 textdir-tell     tell_textdir: a failed write returns -1, leaves the object file
                  intact and cleans up its temp file; a good write keeps mode
                  and owner
