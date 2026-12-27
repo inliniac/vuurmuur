@@ -1219,20 +1219,36 @@ static int mm_reload_shm(struct vrmr_ctx *vctx)
     return (0);
 }
 
-struct {
-    FIELD *overallfld,
-
-            *backendfld, *configfld, *settingsfld,
-
-            *shmfld,
-
-            *systemfld;
-
+struct mm_status_form {
+    FIELD *overallfld;
+    FIELD *backendfld;
+    FIELD *configfld;
+    FIELD *settingsfld;
+    FIELD *shmfld;
+    FIELD *systemfld;
     FIELD **fields;
     size_t n_fields;
     FORM *form;
+};
 
-} StatusFlds;
+static void mm_status_form_cleanup(struct mm_status_form *status)
+{
+    size_t i = 0;
+
+    if (status->form != NULL) {
+        (void)unpost_form(status->form);
+        (void)free_form(status->form);
+        status->form = NULL;
+    }
+    if (status->fields != NULL) {
+        for (i = 0; i < status->n_fields; i++) {
+            if (status->fields[i] != NULL)
+                (void)free_field(status->fields[i]);
+        }
+        free(status->fields);
+    }
+    memset(status, 0, sizeof(*status));
+}
 
 /*
     we don't use set_field_just here because for some reason it
@@ -1260,17 +1276,17 @@ static void mm_set_status_field(int status, FIELD *fld)
     }
 }
 
-static void mm_update_status_fields(void)
+static void mm_update_status_fields(struct mm_status_form *status)
 {
     if (vccnf.draw_status == FALSE)
         return;
 
-    mm_set_status_field(vuurmuur_status.overall, StatusFlds.overallfld);
-    mm_set_status_field(vuurmuur_status.backend, StatusFlds.backendfld);
-    mm_set_status_field(vuurmuur_status.config, StatusFlds.configfld);
-    mm_set_status_field(vuurmuur_status.settings, StatusFlds.settingsfld);
-    mm_set_status_field(vuurmuur_status.shm, StatusFlds.shmfld);
-    mm_set_status_field(vuurmuur_status.system, StatusFlds.systemfld);
+    mm_set_status_field(vuurmuur_status.overall, status->overallfld);
+    mm_set_status_field(vuurmuur_status.backend, status->backendfld);
+    mm_set_status_field(vuurmuur_status.config, status->configfld);
+    mm_set_status_field(vuurmuur_status.settings, status->settingsfld);
+    mm_set_status_field(vuurmuur_status.shm, status->shmfld);
+    mm_set_status_field(vuurmuur_status.system, status->systemfld);
 }
 
 int vc_apply_changes(struct vrmr_ctx *vctx)
@@ -1369,6 +1385,7 @@ struct mm_view_ctx {
     bool draw_status;
     int cur_item;
     WINDOW *form_sub;
+    struct mm_status_form status;
     struct ui_topbar topbar;
     const char *key_choices[1];
     const char *cmd_choices[1];
@@ -1395,23 +1412,11 @@ static void mm_view_destroy_widgets(struct mm_view_ctx *ctx)
         free(ctx->menu_items);
         ctx->menu_items = NULL;
     }
-    if (StatusFlds.form != NULL) {
-        (void)unpost_form(StatusFlds.form);
-        (void)free_form(StatusFlds.form);
-        StatusFlds.form = NULL;
-    }
+    mm_status_form_cleanup(&ctx->status);
     if (ctx->form_sub != NULL) {
         (void)ui_delwin(ctx->form_sub);
         ctx->form_sub = NULL;
     }
-    if (StatusFlds.fields != NULL) {
-        for (i = 0; i < StatusFlds.n_fields; i++) {
-            if (StatusFlds.fields[i] != NULL)
-                (void)free_field(StatusFlds.fields[i]);
-        }
-        free(StatusFlds.fields);
-    }
-    memset(&StatusFlds, 0, sizeof(StatusFlds));
 
     if (ctx->mm_panel != NULL) {
         (void)del_panel(ctx->mm_panel);
@@ -1564,35 +1569,35 @@ static void mm_view_layout(struct ui_view *view, struct ui_app *app,
     /* the form for the status */
     if (draw_status) {
         size_t field_num = 0;
-        StatusFlds.n_fields = 6;
-        StatusFlds.fields =
-                (FIELD **)calloc(StatusFlds.n_fields + 1, sizeof(FIELD *));
+        ctx->status.n_fields = 6;
+        ctx->status.fields =
+                (FIELD **)calloc(ctx->status.n_fields + 1, sizeof(FIELD *));
 
-        StatusFlds.overallfld = (StatusFlds.fields[field_num] =
-                                         new_field_wrap(1, 6, 5 + sy_off, 0, 0, 0));
+        ctx->status.overallfld = (ctx->status.fields[field_num] =
+                                          new_field_wrap(1, 6, 5 + sy_off, 0, 0, 0));
         field_num++;
-        StatusFlds.backendfld = (StatusFlds.fields[field_num] =
-                                         new_field_wrap(1, 6, 8 + sy_off, 0, 0, 0));
+        ctx->status.backendfld = (ctx->status.fields[field_num] =
+                                          new_field_wrap(1, 6, 8 + sy_off, 0, 0, 0));
         field_num++;
-        StatusFlds.configfld = (StatusFlds.fields[field_num] =
-                                        new_field_wrap(1, 6, 9 + sy_off, 0, 0, 0));
+        ctx->status.configfld = (ctx->status.fields[field_num] =
+                                         new_field_wrap(1, 6, 9 + sy_off, 0, 0, 0));
         field_num++;
-        StatusFlds.settingsfld = (StatusFlds.fields[field_num] =
-                                          new_field_wrap(1, 6, 10 + sy_off, 0, 0, 0));
+        ctx->status.settingsfld = (ctx->status.fields[field_num] =
+                                           new_field_wrap(1, 6, 10 + sy_off, 0, 0, 0));
         field_num++;
-        StatusFlds.shmfld = (StatusFlds.fields[field_num] =
-                                     new_field_wrap(1, 6, 12 + sy_off, 0, 0, 0));
+        ctx->status.shmfld = (ctx->status.fields[field_num] =
+                                      new_field_wrap(1, 6, 12 + sy_off, 0, 0, 0));
         field_num++;
-        StatusFlds.systemfld = (StatusFlds.fields[field_num] =
-                                        new_field_wrap(1, 6, 14 + sy_off, 0, 0, 0));
+        ctx->status.systemfld = (ctx->status.fields[field_num] =
+                                         new_field_wrap(1, 6, 14 + sy_off, 0, 0, 0));
         field_num++;
-        StatusFlds.fields[field_num] = NULL;
+        ctx->status.fields[field_num] = NULL;
 
-        mm_update_status_fields();
+        mm_update_status_fields(&ctx->status);
 
-        StatusFlds.form = new_form(StatusFlds.fields);
-        scale_form(StatusFlds.form, &rows, &cols);
-        set_form_win(StatusFlds.form, ctx->mainmenu_win);
+        ctx->status.form = new_form(ctx->status.fields);
+        scale_form(ctx->status.form, &rows, &cols);
+        set_form_win(ctx->status.form, ctx->mainmenu_win);
         int fw_sub_w = cols;
         if (60 + fw_sub_w > x - 1)
             fw_sub_w = x - 60 - 1;
@@ -1605,7 +1610,7 @@ static void mm_view_layout(struct ui_view *view, struct ui_app *app,
             fw_sub_h = 1;
         ctx->form_sub = derwin(ctx->mainmenu_win, fw_sub_h, fw_sub_w, 1, 60);
         vrmr_fatal_if_null(ctx->form_sub);
-        set_form_sub(StatusFlds.form, ctx->form_sub);
+        set_form_sub(ctx->status.form, ctx->form_sub);
 
         mvwprintw(ctx->mainmenu_win, 2, 19,
                 gettext("Welcome to Vuurmuur_conf %s"),
@@ -1627,7 +1632,7 @@ static void mm_view_layout(struct ui_view *view, struct ui_app *app,
         mvwprintw(ctx->mainmenu_win, 15 + sy_off, 45, gettext("System"));
         mvwprintw(ctx->mainmenu_win, 15 + sy_off, 59, "[      ]");
 
-        post_form(StatusFlds.form);
+        post_form(ctx->status.form);
 
         if (vuurmuur_status.overall != 1) {
             mvwprintw(ctx->mainmenu_win, (y >= 20) ? 17 : 15, 45,
@@ -1847,7 +1852,7 @@ static int mm_view_key(struct ui_view *view, struct ui_app *app, int ch)
         mm_update_overall_status();
 
         if (ctx->draw_status)
-            mm_update_status_fields();
+            mm_update_status_fields(&ctx->status);
     }
     return 0;
 }
