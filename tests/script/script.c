@@ -703,6 +703,154 @@ static void test_errors_and_gate(void)
  * read optarg, so --debug and --debug 3 dereferenced NULL and died with
  * SIGSEGV, while --debug=3 and unknown options printed the help and exited 0.
  * Both spellings must work like -d and option errors must fail with status 1. */
+/* Zone, network and host/group names must have the number of dotted parts
+ * their type requires. A two-part host name used to split into an empty host
+ * component and create or move a hidden .host file; a dotted zone name was
+ * accepted for create and renamed the zone to its last part. */
+static void test_wrong_arity_host_names(void)
+{
+    char out[OUT_SIZE];
+    char *argv_seed_host_ok[] = {(char *)"vuurmuur_script", (char *)"-C",
+            (char *)"-o", (char *)"seed.home.lan", NULL};
+    char *argv_ren_host_bad[] = {(char *)"vuurmuur_script", (char *)"-v",
+            (char *)"-R", (char *)"-o", (char *)"pc1.dmznet.dmz",
+            (char *)"-S", (char *)"home.lan", NULL};
+    char *argv_create_host_bad[] = {(char *)"vuurmuur_script", (char *)"-C",
+            (char *)"-o", (char *)"emptynet.dmz", NULL};
+    char *argv_create_group_bad[] = {(char *)"vuurmuur_script", (char *)"-C",
+            (char *)"-g", (char *)"emptynet.dmz", NULL};
+    char *argv_create_host_ok[] = {(char *)"vuurmuur_script", (char *)"-C",
+            (char *)"-o", (char *)"pc2.emptynet.dmz", NULL};
+    char *argv_create_group_ok[] = {(char *)"vuurmuur_script", (char *)"-C",
+            (char *)"-g", (char *)"grp2.emptynet.dmz", NULL};
+    char *argv_ren_host_ok[] = {(char *)"vuurmuur_script", (char *)"-R",
+            (char *)"-o", (char *)"pc2.emptynet.dmz", (char *)"-S",
+            (char *)"pc3.emptynet.dmz", NULL};
+    int rc;
+
+    rc = run_script(argv_seed_host_ok, out, sizeof(out));
+    (void)tap_int_eq("creating a valid host in the target network exits 0",
+            rc, 0);
+
+    rc = run_script(argv_ren_host_bad, out, sizeof(out));
+    (void)tap_int_eq("renaming a host to a two-part name exits 1", rc, 1);
+    (void)tap_ok(out_has(out, "invalid host name"),
+            "the two-part host rename target is rejected");
+    (void)tap_ok(fixture_has_file(
+                        "state/zones/dmz/networks/dmznet/hosts/pc1.host"),
+            "the existing host stays in its network");
+    (void)tap_ok(!fixture_has_file(
+                        "state/zones/lan/networks/home/hosts/.host"),
+            "the rejected rename does not create a hidden host file");
+
+    rc = run_script(argv_create_host_bad, out, sizeof(out));
+    (void)tap_int_eq("creating a host with a two-part name exits 1", rc, 1);
+    (void)tap_ok(out_has(out, "invalid host name"),
+            "the two-part host create name is rejected");
+    (void)tap_ok(!fixture_has_file(
+                        "state/zones/dmz/networks/emptynet/hosts/.host"),
+            "the rejected create does not write a hidden host file");
+
+    rc = run_script(argv_create_group_bad, out, sizeof(out));
+    (void)tap_int_eq("creating a group with a two-part name exits 1", rc, 1);
+    (void)tap_ok(out_has(out, "invalid group name"),
+            "the two-part group create name is rejected");
+    (void)tap_ok(!fixture_has_file(
+                        "state/zones/dmz/networks/emptynet/groups/.group"),
+            "the rejected create does not write a hidden group file");
+
+    rc = run_script(argv_create_host_ok, out, sizeof(out));
+    (void)tap_int_eq("creating a host with three parts exits 0", rc, 0);
+    (void)tap_ok(fixture_has_file(
+                        "state/zones/dmz/networks/emptynet/hosts/pc2.host"),
+            "the valid host name creates the host file");
+
+    rc = run_script(argv_create_group_ok, out, sizeof(out));
+    (void)tap_int_eq("creating a group with three parts exits 0", rc, 0);
+    (void)tap_ok(fixture_has_file(
+                        "state/zones/dmz/networks/emptynet/groups/grp2.group"),
+            "the valid group name creates the group file");
+
+    rc = run_script(argv_ren_host_ok, out, sizeof(out));
+    (void)tap_int_eq("renaming a host to a valid name exits 0", rc, 0);
+    (void)tap_ok(fixture_has_file(
+                        "state/zones/dmz/networks/emptynet/hosts/pc3.host"),
+            "the valid host rename moves the file");
+    (void)tap_ok(!fixture_has_file(
+                        "state/zones/dmz/networks/emptynet/hosts/pc2.host"),
+            "the valid host rename removes the old file");
+}
+
+/* A zone is a single undotted name and a network is network.zone; a dotted
+ * zone name used to be accepted, making a rename either a silent no-op or a
+ * graft of the zone directory under its last dotted part. */
+static void test_wrong_arity_zone_network_names(void)
+{
+    char out[OUT_SIZE];
+    char *argv_create_zone_dotted[] = {(char *)"vuurmuur_script",
+            (char *)"-C", (char *)"-z", (char *)"a.b", NULL};
+    char *argv_create_network_short[] = {(char *)"vuurmuur_script",
+            (char *)"-C", (char *)"-n", (char *)"lan", NULL};
+    char *argv_create_network_long[] = {(char *)"vuurmuur_script",
+            (char *)"-C", (char *)"-n", (char *)"home.lan.extra", NULL};
+    char *argv_ren_zone_two_parts[] = {(char *)"vuurmuur_script",
+            (char *)"-v", (char *)"-R", (char *)"-z", (char *)"lan",
+            (char *)"-S", (char *)"evil.lan", NULL};
+    char *argv_ren_zone_three_parts[] = {(char *)"vuurmuur_script",
+            (char *)"-v", (char *)"-R", (char *)"-z", (char *)"lan",
+            (char *)"-S", (char *)"xyz.lan.host", NULL};
+    char *argv_ren_network_ok[] = {(char *)"vuurmuur_script", (char *)"-R",
+            (char *)"-n", (char *)"home.lan", (char *)"-S",
+            (char *)"home2.lan", NULL};
+    int rc;
+
+    rc = run_script(argv_create_zone_dotted, out, sizeof(out));
+    (void)tap_int_eq("creating a dotted zone name exits 1", rc, 1);
+    (void)tap_ok(out_has(out, "invalid zone name"),
+            "the dotted zone create name is rejected");
+    (void)tap_ok(!fixture_has_file("state/zones/b/zone.config"),
+            "the rejected zone create does not write the last part");
+
+    rc = run_script(argv_create_network_short, out, sizeof(out));
+    (void)tap_int_eq("creating a one-part network exits 1", rc, 1);
+    (void)tap_ok(out_has(out, "invalid network name"),
+            "the one-part network create name is rejected");
+    (void)tap_ok(!fixture_has_file("state/zones/lan/networks/network.config"),
+            "the rejected network create does not write networks/network.config");
+
+    rc = run_script(argv_create_network_long, out, sizeof(out));
+    (void)tap_int_eq("creating a three-part network exits 1", rc, 1);
+    (void)tap_ok(out_has(out, "invalid network name"),
+            "the three-part network create name is rejected");
+
+    rc = run_script(argv_ren_zone_two_parts, out, sizeof(out));
+    (void)tap_int_eq("renaming a zone to a two-part name exits 1", rc, 1);
+    (void)tap_ok(out_has(out, "invalid zone name"),
+            "the dotted zone rename target is rejected");
+    (void)tap_ok(fixture_has_file("state/zones/lan/zone.config"),
+            "the two-part zone rename leaves the original zone in place");
+    (void)tap_ok(!fixture_has_file("state/zones/evil.lan/zone.config"),
+            "the two-part zone rename does not create a dotted zone");
+
+    rc = run_script(argv_ren_zone_three_parts, out, sizeof(out));
+    (void)tap_int_eq("renaming a zone to a three-part name exits 1", rc, 1);
+    (void)tap_ok(out_has(out, "invalid zone name"),
+            "the three-part zone rename target is rejected");
+    (void)tap_ok(fixture_has_file("state/zones/lan/zone.config"),
+            "the three-part zone rename leaves the original zone in place");
+    (void)tap_ok(!fixture_has_file("state/zones/host/zone.config"),
+            "the three-part zone rename does not graft the zone directory");
+
+    rc = run_script(argv_ren_network_ok, out, sizeof(out));
+    (void)tap_int_eq("renaming a network to a valid name exits 0", rc, 0);
+    (void)tap_ok(fixture_has_file(
+                        "state/zones/lan/networks/home2/network.config"),
+            "the valid network rename moves the network");
+    (void)tap_ok(!fixture_has_file(
+                        "state/zones/lan/networks/home/network.config"),
+            "the valid network rename removes the old network");
+}
+
 static void test_debug_and_option_errors(void)
 {
     char out[OUT_SIZE];
@@ -816,6 +964,20 @@ int main(void)
         return EXIT_FAILURE;
     }
     test_errors_and_gate();
+    fixture_close();
+
+    if (fixture_open() != 0) {
+        (void)fprintf(stderr, "fixture setup failed\n");
+        return EXIT_FAILURE;
+    }
+    test_wrong_arity_host_names();
+    fixture_close();
+
+    if (fixture_open() != 0) {
+        (void)fprintf(stderr, "fixture setup failed\n");
+        return EXIT_FAILURE;
+    }
+    test_wrong_arity_zone_network_names();
     fixture_close();
 
     if (fixture_open() != 0) {

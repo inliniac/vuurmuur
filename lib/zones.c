@@ -1026,6 +1026,38 @@ int vrmr_validate_zonename(const char *zonename, int onlyvalidate, char *zone,
     return (retval);
 }
 
+/* Split the name and require the component count of the object type: a zone
+ * is one part, a network is network.zone and a host or group is
+ * host.network.zone. */
+int vrmr_validate_zonename_for_type(const char *zonename,
+        enum vrmr_objecttypes type, char *zone, char *network, char *host,
+        regex_t *reg_ex, char quiet)
+{
+    if (vrmr_validate_zonename(zonename, 0, zone, network, host, reg_ex,
+                quiet) != 0)
+        return (-1);
+
+    switch (type) {
+        case VRMR_TYPE_ZONE:
+            if (network[0] != '\0' || host[0] != '\0')
+                return (-1);
+            break;
+        case VRMR_TYPE_NETWORK:
+            if (network[0] == '\0' || host[0] != '\0')
+                return (-1);
+            break;
+        case VRMR_TYPE_HOST:
+        case VRMR_TYPE_GROUP:
+            if (network[0] == '\0' || host[0] == '\0')
+                return (-1);
+            break;
+        default:
+            return (-1);
+    }
+
+    return (0);
+}
+
 /*  vrmr_zones_group_save_members
 
     Save the group members to the backend.

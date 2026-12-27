@@ -1598,6 +1598,8 @@ int vrmr_zonelist_to_networklist(struct vrmr_zones *, struct vrmr_list *);
 int vrmr_add_broadcasts_zonelist(struct vrmr_zones *);
 int vrmr_validate_zonename(
         const char *, int, char *, char *, char *, regex_t *, char);
+int vrmr_validate_zonename_for_type(const char *, enum vrmr_objecttypes,
+        char *, char *, char *, regex_t *, char);
 int vrmr_zones_group_save_members(struct vrmr_ctx *, struct vrmr_zone *);
 int vrmr_zones_network_add_iface(
         struct vrmr_interfaces *, struct vrmr_zone *, char *);

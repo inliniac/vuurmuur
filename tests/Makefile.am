@@ -225,6 +225,13 @@ unit_textdir_tell_LDADD = $(LIBVUURMUUR_LDADD)
 
 check_PROGRAMS += unit/textdir-tell
 
+# an abandoned multi ask must not leave the next object reading the old file
+unit_textdir_ask_SOURCES = unit/textdir_ask.c lib/tap.c lib/tap.h \
+	lib/vrmr_test.c lib/vrmr_test.h
+unit_textdir_ask_LDADD = $(LIBVUURMUUR_LDADD)
+
+check_PROGRAMS += unit/textdir-ask
+
 unit_proc_SOURCES = unit/proc.c lib/tap.c lib/tap.h lib/vrmr_test.c \
 	lib/vrmr_test.h
 unit_proc_LDADD = $(LIBVUURMUUR_LDADD)
@@ -249,9 +256,9 @@ TESTS = unit/rules-parse unit/rules-options unit/firewall-name unit/lineread \
 	unit/ifstats unit/markers unit/exec-status unit/configfile unit/env \
 	unit/max-permission unit/port-range unit/devicename unit/ipaddr \
 	unit/range-strcpy unit/textdir-group-list unit/blocklist-read \
-	unit/textdir-tell unit/proc unit/nflog-bounds unit/nflog-recv \
-	unit/logrecord unit/lognames unit/linkedlist unit/conntrack \
-	unit/ui-rect unit/mark2str unit/logfile-perms \
+	unit/textdir-tell unit/proc unit/nflog-bounds unit/nflog-recv unit/logrecord \
+	unit/lognames unit/linkedlist unit/conntrack unit/ui-rect unit/mark2str \
+	unit/logfile-perms unit/textdir-ask \
 	unit/stats unit/rules-read-stopped \
 	tui/conf-smoke tui/conf-windows tui/conf-modals tui/conf-resize \
 	tui/pty-resize script/script-cli gen/ruleset.sh gen/help-coverage.sh

@@ -23,6 +23,9 @@
 int script_rename(struct vuurmuur_script *vr_script)
 {
     char found = FALSE;
+    char set_zone[VRMR_MAX_ZONE] = "",
+         set_net[VRMR_MAX_NETWORK] = "",
+         set_host[VRMR_MAX_HOST] = "";
 
     /*
         see if the source object exists
@@ -108,7 +111,8 @@ int script_rename(struct vuurmuur_script *vr_script)
             vr_script->type == VRMR_TYPE_HOST ||
             vr_script->type == VRMR_TYPE_GROUP) {
         /* validate and split the new name */
-        if (vrmr_validate_zonename(vr_script->set, 1, NULL, NULL, NULL,
+        if (vrmr_validate_zonename_for_type(vr_script->set, vr_script->type,
+                    set_zone, set_net, set_host,
                     vr_script->vctx.reg.zonename, VRMR_VERBOSE) != 0) {
             if (vr_script->type == VRMR_TYPE_ZONE)
                 vrmr_error(VRS_ERR_COMMANDLINE, VR_ERR,

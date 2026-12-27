@@ -660,7 +660,8 @@ int main(int argc, char *argv[])
                 vr_script.type == VRMR_TYPE_HOST ||
                 vr_script.type == VRMR_TYPE_GROUP) {
             /* validate and split the new name */
-            if (vrmr_validate_zonename(vr_script.name, 0, vr_script.name_zone,
+            if (vrmr_validate_zonename_for_type(vr_script.name,
+                        vr_script.type, vr_script.name_zone,
                         vr_script.name_net, vr_script.name_host,
                         vr_script.vctx.reg.zonename, VRMR_VERBOSE) != 0) {
                 if (vr_script.type == VRMR_TYPE_ZONE)

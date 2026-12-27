@@ -50,6 +50,8 @@ struct textdir_backend {
     DIR *rule_p;
 
     FILE *file;
+    /* the object file tb->file is open for */
+    char ask_file_location[512];
 
     char cur_zone[VRMR_MAX_ZONE], cur_network[VRMR_MAX_NETWORK],
             cur_host[VRMR_MAX_HOST];

@@ -203,6 +203,15 @@ static int validate_name(struct guarded_names *names, const char *name)
             names->host, vrmr_test_ctx.reg.zonename, VRMR_QUIET);
 }
 
+static int validate_name_for_type(struct guarded_names *names,
+        const char *name, enum vrmr_objecttypes type)
+{
+    init_names(names);
+    return vrmr_validate_zonename_for_type(name, type, names->zone,
+            names->network, names->host, vrmr_test_ctx.reg.zonename,
+            VRMR_QUIET);
+}
+
 static void test_validate_zonename_parts(void)
 {
     char z31[64] = "", z32[64] = "", z33[64] = "";
@@ -294,6 +303,39 @@ static void test_validate_zonename_parts(void)
     tap_int_eq("zonename: 33-char host rejected", rc, -1);
 }
 
+static void test_validate_zonename_arity(void)
+{
+    struct guarded_names names;
+    int rc = 0;
+
+    rc = validate_name_for_type(&names, "lan", VRMR_TYPE_ZONE);
+    tap_int_eq("arity: one-part zone accepted", rc, 0);
+    rc = validate_name_for_type(&names, "a.b", VRMR_TYPE_ZONE);
+    tap_int_eq("arity: two-part zone rejected", rc, -1);
+    rc = validate_name_for_type(&names, "a.b.c", VRMR_TYPE_ZONE);
+    tap_int_eq("arity: three-part zone rejected", rc, -1);
+
+    rc = validate_name_for_type(&names, "net.lan", VRMR_TYPE_NETWORK);
+    tap_int_eq("arity: two-part network accepted", rc, 0);
+    rc = validate_name_for_type(&names, "lan", VRMR_TYPE_NETWORK);
+    tap_int_eq("arity: one-part network rejected", rc, -1);
+    rc = validate_name_for_type(&names, "net.lan.extra", VRMR_TYPE_NETWORK);
+    tap_int_eq("arity: three-part network rejected", rc, -1);
+
+    rc = validate_name_for_type(&names, "host.net.lan", VRMR_TYPE_HOST);
+    tap_int_eq("arity: three-part host accepted", rc, 0);
+    rc = validate_name_for_type(&names, "net.lan", VRMR_TYPE_HOST);
+    tap_int_eq("arity: two-part host rejected", rc, -1);
+
+    rc = validate_name_for_type(&names, "group.net.lan", VRMR_TYPE_GROUP);
+    tap_int_eq("arity: three-part group accepted", rc, 0);
+    rc = validate_name_for_type(&names, "net.lan", VRMR_TYPE_GROUP);
+    tap_int_eq("arity: two-part group rejected", rc, -1);
+
+    rc = validate_name_for_type(&names, "bad name", VRMR_TYPE_ZONE);
+    tap_int_eq("arity: invalid syntax is still rejected", rc, -1);
+}
+
 int main(void)
 {
     if (vrmr_test_setup() < 0) {
@@ -303,6 +345,7 @@ int main(void)
 
     test_range_strcpy_bounds();
     test_validate_zonename_parts();
+    test_validate_zonename_arity();
 
     vrmr_test_teardown();
 

@@ -117,6 +117,9 @@ tests/unit/rules-read-stopped.trs
 tests/unit/textdir-tell
 tests/unit/textdir-tell.log
 tests/unit/textdir-tell.trs
+tests/unit/textdir-ask
+tests/unit/textdir-ask.log
+tests/unit/textdir-ask.trs
 
 # TUI log fixtures are tracked despite the *.log rule
 !tests/tui/cases/common/log/*.log

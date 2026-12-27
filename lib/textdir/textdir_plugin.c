@@ -76,8 +76,9 @@ char *get_filelocation(
         case VRMR_TYPE_GROUP:
         case VRMR_TYPE_HOST:
             /* validate the name */
-            if (vrmr_validate_zonename(name, 0, zonename, networkname, hostname,
-                        tb->zonename_reg, VRMR_VERBOSE) != 0) {
+            if (vrmr_validate_zonename_for_type(name, type, zonename,
+                        networkname, hostname, tb->zonename_reg,
+                        VRMR_VERBOSE) != 0) {
                 vrmr_error(-1, "Error", "zonename '%s' is not valid", name);
                 return (NULL);
             }
@@ -382,6 +383,13 @@ int close_textdir(void *backend, enum vrmr_backend_types type)
         tb->backend_open = false;
     }
 
+    if (tb->file != NULL) {
+        vrmr_debug(HIGH, "closing the open object file.");
+        (void)fclose(tb->file);
+        tb->file = NULL;
+        tb->ask_file_location[0] = '\0';
+    }
+
     /* cleanup regex */
     if (type == VRMR_BT_ZONES && tb->zonename_reg != NULL) {
         vrmr_debug(HIGH, "cleaning up regex.");
@@ -471,8 +479,9 @@ int add_textdir(void *backend, const char *name, enum vrmr_objecttypes type)
     if (type == VRMR_TYPE_ZONE || type == VRMR_TYPE_NETWORK ||
             type == VRMR_TYPE_HOST || type == VRMR_TYPE_GROUP) {
         /* split up the name */
-        if (vrmr_validate_zonename(name, 0, zonename, networkname, hostname,
-                    tb->zonename_reg, VRMR_VERBOSE) != 0) {
+        if (vrmr_validate_zonename_for_type(name, type, zonename,
+                    networkname, hostname, tb->zonename_reg,
+                    VRMR_VERBOSE) != 0) {
             vrmr_error(-1, "Error", "Zonename '%s' is not valid.", name);
 
             free(file_location);
@@ -736,8 +745,9 @@ int del_textdir(void *backend, const char *name, enum vrmr_objecttypes type,
     */
     if (type == VRMR_TYPE_ZONE || type == VRMR_TYPE_NETWORK) {
         // split up the name
-        if (vrmr_validate_zonename(name, 0, zonename, networkname, hostname,
-                    tb->zonename_reg, VRMR_VERBOSE) != 0) {
+        if (vrmr_validate_zonename_for_type(name, type, zonename,
+                    networkname, hostname, tb->zonename_reg,
+                    VRMR_VERBOSE) != 0) {
             vrmr_error(-1, "Error", "Zonename '%s' is not valid", name);
             return (-1);
         }
@@ -977,15 +987,17 @@ int rename_textdir(void *backend, const char *name, const char *newname,
     /* validate and split the new and the old names for zones and networks */
     if (type == VRMR_TYPE_ZONE || type == VRMR_TYPE_NETWORK) {
         /* validate the name */
-        if (vrmr_validate_zonename(name, 0, old_zone_name, old_net_name,
-                    old_host_name, tb->zonename_reg, VRMR_VERBOSE) != 0) {
+        if (vrmr_validate_zonename_for_type(name, type, old_zone_name,
+                    old_net_name, old_host_name, tb->zonename_reg,
+                    VRMR_VERBOSE) != 0) {
             vrmr_error(-1, "Error", "zonename '%s' is not valid", newname);
             return (-1);
         }
 
         /* validate the name */
-        if (vrmr_validate_zonename(newname, 0, vrmr_new_zone_name, new_net_name,
-                    new_host_name, tb->zonename_reg, VRMR_VERBOSE) != 0) {
+        if (vrmr_validate_zonename_for_type(newname, type,
+                    vrmr_new_zone_name, new_net_name, new_host_name,
+                    tb->zonename_reg, VRMR_VERBOSE) != 0) {
             vrmr_error(-1, "Error", "zonename '%s' is not valid", newname);
             return (-1);
         }
@@ -1176,6 +1188,7 @@ int setup_textdir(const struct vrmr_config *cfg, void **backend)
     tb->rule_p = NULL;
 
     tb->file = NULL;
+    tb->ask_file_location[0] = '\0';
 
     tb->zonename_reg = NULL;
     tb->servicename_reg = NULL;

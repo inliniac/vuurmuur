@@ -60,6 +60,17 @@ int ask_textdir(void *backend, const char *name, const char *question,
 
         fclose(tb->file);
         tb->file = NULL;
+        tb->ask_file_location[0] = '\0';
+    } else if (tb->file != NULL &&
+            strcmp(tb->ask_file_location, file_location) != 0) {
+        vrmr_warning("Warning",
+                "the last 'multi' call for '%s' was not finished; closing it "
+                "before reading '%s'",
+                tb->ask_file_location, file_location);
+
+        fclose(tb->file);
+        tb->file = NULL;
+        tb->ask_file_location[0] = '\0';
     }
 
     /* now open and read the file, but only if it is not already open */
@@ -70,6 +81,8 @@ int ask_textdir(void *backend, const char *name, const char *question,
             free(file_location);
             return (-1);
         }
+        (void)strlcpy(tb->ask_file_location, file_location,
+                sizeof(tb->ask_file_location));
     }
 
     /* start (or continue) looping trough the file */
@@ -83,6 +96,7 @@ int ask_textdir(void *backend, const char *name, const char *question,
             free(file_location);
             fclose(tb->file);
             tb->file = NULL;
+            tb->ask_file_location[0] = '\0';
             return (-1);
         }
 
@@ -159,6 +173,7 @@ int ask_textdir(void *backend, const char *name, const char *question,
             free(file_location);
             fclose(tb->file);
             tb->file = NULL;
+            tb->ask_file_location[0] = '\0';
             return (-1);
         }
 
@@ -195,6 +210,7 @@ int ask_textdir(void *backend, const char *name, const char *question,
             retval = -1;
         }
         tb->file = NULL;
+        tb->ask_file_location[0] = '\0';
     }
 
     /* cleanup filelocation */

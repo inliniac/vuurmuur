@@ -45,6 +45,9 @@ rules-read-stopped  the rules file reader, including a read that fails halfway:
 textdir-tell     tell_textdir: a failed write returns -1, leaves the object file
                  intact and cleans up its temp file; a good write keeps mode
                  and owner
+textdir-ask      ask_textdir: an abandoned multi loop leaves the handle bound to
+                 its object, so the next multi ask reads its own file, and
+                 closing the backend releases the open handle
 linkedlist       vrmr_list_remove_top/bot on an empty list: the -1 error, not an
                  assert abort
 proc             vrmr_set_proc_entry: write/close failures and bash_out
