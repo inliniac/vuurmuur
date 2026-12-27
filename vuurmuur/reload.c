@@ -901,8 +901,6 @@ int reload_zonedata_check(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
                     vrmr_new_zone_ptr->active = FALSE;
                 }
 
-                status = VRMR_ST_KEEP;
-
                 if (zone_ptr->active == vrmr_new_zone_ptr->active) {
                     /* ipaddress */
                     if (strcmp(zone_ptr->ipv4.ipaddress,

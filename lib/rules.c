@@ -1723,10 +1723,8 @@ static int assemble_options_string(struct vrmr_rule_options *opt,
             ports_ptr =
                     vrmr_list_to_portopts(&opt->ListenportList, "listenport");
             if (ports_ptr != NULL) {
-                if (opt_buf_append(&buf, ports_ptr) < 0) {
-                    free(ports_ptr);
+                if (opt_buf_append(&buf, ports_ptr) < 0)
                     goto fail;
-                }
                 free(ports_ptr);
                 ports_ptr = NULL;
 
@@ -1737,10 +1735,8 @@ static int assemble_options_string(struct vrmr_rule_options *opt,
             ports_ptr =
                     vrmr_list_to_portopts(&opt->RemoteportList, "remoteport");
             if (ports_ptr != NULL) {
-                if (opt_buf_append(&buf, ports_ptr) < 0) {
-                    free(ports_ptr);
+                if (opt_buf_append(&buf, ports_ptr) < 0)
                     goto fail;
-                }
                 free(ports_ptr);
                 ports_ptr = NULL;
 
