@@ -605,16 +605,17 @@ static void se_conn_menu_layout(struct ui_view *view, struct ui_app *app,
     ctx->have_geometry = true;
 
     /* create the window and put it in the middle of the screen */
-    ctx->win = VrNewWin(ctx->menu_items + 2, ctx->width, 0, 0, vccnf.color_win);
+    ctx->win = vrmr_gui_win_new(
+            ctx->menu_items + 2, ctx->width, 0, 0, vccnf.color_win);
     vrmr_fatal_if_null(ctx->win);
-    VrWinSetTitle(ctx->win, ctx->title);
+    vrmr_gui_win_set_title(ctx->win, ctx->title);
 
-    ctx->menu = VrNewMenu(ctx->menu_items, ctx->width - 2, 1, 1,
+    ctx->menu = vrmr_gui_menu_new(ctx->menu_items, ctx->width - 2, 1, 1,
             ctx->menu_items, vccnf.color_win, vccnf.color_win_rev);
     vrmr_fatal_if_null(ctx->menu);
-    VrMenuSetDescFreeFunc(ctx->menu, free);
-    VrMenuSetupNameList(ctx->menu);
-    VrMenuSetupDescList(ctx->menu);
+    vrmr_gui_menu_set_desc_free_func(ctx->menu, free);
+    vrmr_gui_menu_setup_name_list(ctx->menu);
+    vrmr_gui_menu_setup_desc_list(ctx->menu);
 
     /* setup menu items */
     if (con->cnt == 1)
@@ -623,32 +624,32 @@ static void se_conn_menu_layout(struct ui_view *view, struct ui_app *app,
         str = vrmr_get_string(gettext("Kill all %u connections with this "
                                       "service/source/destination"),
                 con->cnt);
-    VrMenuAddItem(ctx->menu, "1", str);
+    vrmr_gui_menu_add_item(ctx->menu, "1", str);
 
     str = vrmr_get_string("--- %s ---", gettext("Kill options"));
-    VrMenuAddSepItem(ctx->menu, str);
+    vrmr_gui_menu_add_sep_item(ctx->menu, str);
     str = vrmr_get_string(
             gettext("Kill all connections with source %s"), con->src_ip);
-    VrMenuAddItem(ctx->menu, "2", str);
+    vrmr_gui_menu_add_item(ctx->menu, "2", str);
     str = vrmr_get_string(
             gettext("Kill all connections with destination %s"), con->dst_ip);
-    VrMenuAddItem(ctx->menu, "3", str);
+    vrmr_gui_menu_add_item(ctx->menu, "3", str);
     str = vrmr_get_string(gettext("Kill all connections of %s"), con->src_ip);
-    VrMenuAddItem(ctx->menu, "4", str);
+    vrmr_gui_menu_add_item(ctx->menu, "4", str);
     str = vrmr_get_string(gettext("Kill all connections of %s"), con->dst_ip);
-    VrMenuAddItem(ctx->menu, "5", str);
+    vrmr_gui_menu_add_item(ctx->menu, "5", str);
     str = vrmr_get_string("--- %s ---", gettext("BlockList options"));
-    VrMenuAddSepItem(ctx->menu, str);
+    vrmr_gui_menu_add_sep_item(ctx->menu, str);
     str = vrmr_get_string(gettext("Add source %s to BlockList"), con->src_ip);
-    VrMenuAddItem(ctx->menu, "6", str);
+    vrmr_gui_menu_add_item(ctx->menu, "6", str);
     str = vrmr_get_string(
             gettext("Add destination %s to BlockList"), con->dst_ip);
-    VrMenuAddItem(ctx->menu, "7", str);
+    vrmr_gui_menu_add_item(ctx->menu, "7", str);
     str = vrmr_get_string(
             gettext("Add both source and destination to BlockList"));
-    VrMenuAddItem(ctx->menu, "8", str);
-    VrMenuConnectToWin(ctx->menu, ctx->win);
-    VrMenuPost(ctx->menu);
+    vrmr_gui_menu_add_item(ctx->menu, "8", str);
+    vrmr_gui_menu_connect_to_win(ctx->menu, ctx->win);
+    vrmr_gui_menu_post(ctx->menu);
     se_menu_restore(ctx->menu, ctx->sel_index, ctx->has_sel);
 }
 
@@ -809,7 +810,7 @@ static int se_conn_menu_key(struct ui_view *view, struct ui_app *app, int ch)
 
         default:
             if (ctx->menu != NULL)
-                (void)VrMenuDefaultNavigation(ctx->menu, ch);
+                (void)vrmr_gui_menu_default_navigation(ctx->menu, ch);
             break;
     }
     (void)app;
@@ -999,46 +1000,47 @@ static void se_log_menu_layout(struct ui_view *view, struct ui_app *app,
     ctx->have_geometry = true;
 
     /* create the window and put it in the middle of the screen */
-    ctx->win = VrNewWin(ctx->menu_items + 2, ctx->width, 0, 0, vccnf.color_win);
+    ctx->win = vrmr_gui_win_new(
+            ctx->menu_items + 2, ctx->width, 0, 0, vccnf.color_win);
     vrmr_fatal_if_null(ctx->win);
-    VrWinSetTitle(ctx->win, ctx->title);
+    vrmr_gui_win_set_title(ctx->win, ctx->title);
 
-    ctx->menu = VrNewMenu(ctx->menu_items, ctx->width - 2, 1, 1,
+    ctx->menu = vrmr_gui_menu_new(ctx->menu_items, ctx->width - 2, 1, 1,
             ctx->menu_items, vccnf.color_win, vccnf.color_win_rev);
     vrmr_fatal_if_null(ctx->menu);
-    VrMenuSetDescFreeFunc(ctx->menu, free);
-    VrMenuSetupNameList(ctx->menu);
-    VrMenuSetupDescList(ctx->menu);
+    vrmr_gui_menu_set_desc_free_func(ctx->menu, free);
+    vrmr_gui_menu_setup_name_list(ctx->menu);
+    vrmr_gui_menu_setup_desc_list(ctx->menu);
 
     if (ctx->action != VRMR_AT_DROP && ctx->action != VRMR_AT_REJECT) {
         /* setup menu items */
         str = vrmr_get_string(gettext("Kill this connection"));
-        VrMenuAddItem(ctx->menu, "1", str);
+        vrmr_gui_menu_add_item(ctx->menu, "1", str);
     }
     str = vrmr_get_string("--- %s ---", gettext("Kill options"));
-    VrMenuAddSepItem(ctx->menu, str);
+    vrmr_gui_menu_add_sep_item(ctx->menu, str);
     str = vrmr_get_string(
             gettext("Kill all connections with source %s"), log->src_ip);
-    VrMenuAddItem(ctx->menu, "2", str);
+    vrmr_gui_menu_add_item(ctx->menu, "2", str);
     str = vrmr_get_string(
             gettext("Kill all connections with destination %s"), log->dst_ip);
-    VrMenuAddItem(ctx->menu, "3", str);
+    vrmr_gui_menu_add_item(ctx->menu, "3", str);
     str = vrmr_get_string(gettext("Kill all connections of %s"), log->src_ip);
-    VrMenuAddItem(ctx->menu, "4", str);
+    vrmr_gui_menu_add_item(ctx->menu, "4", str);
     str = vrmr_get_string(gettext("Kill all connections of %s"), log->dst_ip);
-    VrMenuAddItem(ctx->menu, "5", str);
+    vrmr_gui_menu_add_item(ctx->menu, "5", str);
     str = vrmr_get_string("--- %s ---", gettext("BlockList options"));
-    VrMenuAddSepItem(ctx->menu, str);
+    vrmr_gui_menu_add_sep_item(ctx->menu, str);
     str = vrmr_get_string(gettext("Add source %s to BlockList"), log->src_ip);
-    VrMenuAddItem(ctx->menu, "6", str);
+    vrmr_gui_menu_add_item(ctx->menu, "6", str);
     str = vrmr_get_string(
             gettext("Add destination %s to BlockList"), log->dst_ip);
-    VrMenuAddItem(ctx->menu, "7", str);
+    vrmr_gui_menu_add_item(ctx->menu, "7", str);
     str = vrmr_get_string(
             gettext("Add both source and destination to BlockList"));
-    VrMenuAddItem(ctx->menu, "8", str);
-    VrMenuConnectToWin(ctx->menu, ctx->win);
-    VrMenuPost(ctx->menu);
+    vrmr_gui_menu_add_item(ctx->menu, "8", str);
+    vrmr_gui_menu_connect_to_win(ctx->menu, ctx->win);
+    vrmr_gui_menu_post(ctx->menu);
     se_menu_restore(ctx->menu, ctx->sel_index, ctx->has_sel);
 }
 
@@ -1186,7 +1188,7 @@ static int se_log_menu_key(struct ui_view *view, struct ui_app *app, int ch)
 
         default:
             if (ctx->menu != NULL)
-                (void)VrMenuDefaultNavigation(ctx->menu, ch);
+                (void)vrmr_gui_menu_default_navigation(ctx->menu, ch);
             break;
     }
     (void)app;
@@ -1376,17 +1378,17 @@ static void se_list_layout(struct ui_view *view, struct ui_app *app,
     ctx->last_maxx = maxx;
     ctx->have_geometry = true;
 
-    ctx->win = VrNewWin(maxy - 6, maxx - 2, 3, 1, vccnf.color_win_rev);
+    ctx->win = vrmr_gui_win_new(maxy - 6, maxx - 2, 3, 1, vccnf.color_win_rev);
     vrmr_fatal_if_null(ctx->win);
-    VrWinSetTitle(ctx->win, ctl->title_str);
+    vrmr_gui_win_set_title(ctx->win, ctl->title_str);
 
-    ctx->menu = VrNewMenu(maxy - 8, maxx - 4, 1, 1, ctl->list.len,
+    ctx->menu = vrmr_gui_menu_new(maxy - 8, maxx - 4, 1, 1, ctl->list.len,
             vccnf.color_win_rev, vccnf.color_win);
     vrmr_fatal_if_null(ctx->menu);
-    VrMenuSetNameFreeFunc(ctx->menu, free);
-    VrMenuSetDescFreeFunc(ctx->menu, free);
-    VrMenuSetupNameList(ctx->menu);
-    VrMenuSetupDescList(ctx->menu);
+    vrmr_gui_menu_set_name_free_func(ctx->menu, free);
+    vrmr_gui_menu_set_desc_free_func(ctx->menu, free);
+    vrmr_gui_menu_setup_name_list(ctx->menu);
+    vrmr_gui_menu_setup_desc_list(ctx->menu);
 
     for (d_node = ctl->list.top; d_node; d_node = d_node->next) {
         vrmr_fatal_if_null(d_node->data);
@@ -1428,12 +1430,12 @@ static void se_list_layout(struct ui_view *view, struct ui_app *app,
             num++;
 
             /* add the item to the menu */
-            VrMenuAddItem(ctx->menu, name_str, desc_str);
+            vrmr_gui_menu_add_item(ctx->menu, name_str, desc_str);
         }
     }
 
-    VrMenuConnectToWin(ctx->menu, ctx->win);
-    VrMenuPost(ctx->menu);
+    vrmr_gui_menu_connect_to_win(ctx->menu, ctx->win);
+    vrmr_gui_menu_post(ctx->menu);
     se_menu_restore(ctx->menu, ctx->sel_index, ctx->has_sel);
 }
 
@@ -1508,7 +1510,7 @@ static int se_list_key(struct ui_view *view, struct ui_app *app, int ch)
 
         default:
             if (ctx->menu != NULL)
-                (void)VrMenuDefaultNavigation(ctx->menu, ch);
+                (void)vrmr_gui_menu_default_navigation(ctx->menu, ch);
             break;
     }
     return 0;

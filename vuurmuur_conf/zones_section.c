@@ -802,7 +802,7 @@ static void zones_edit_host_layout(struct ui_view *view, struct ui_app *app,
     }
     ctx->force_rebuild = false;
 
-    VrWinGetOffset(-1, -1, height, width, state->h_yle + 1,
+    vrmr_gui_win_get_offset(-1, -1, height, width, state->h_yle + 1,
             state->n_xre + 1, &starty, &startx);
     edit_zone_host_init(
             state, ctx->vctx, height, width, starty, startx, ctx->zone_ptr);
@@ -1061,7 +1061,7 @@ static void zones_section_menu_hosts_init(struct zones_section_state *state,
     }
 
     /* place on the same y as zones list */
-    VrWinGetOffset(
+    vrmr_gui_win_get_offset(
             -1, -1, height, width, 4, state->n_xre + 1, &starty, &startx);
     state->h_yle = starty + height;
     state->h_xre = startx + width;
@@ -1882,7 +1882,7 @@ static void edit_zone_group_members_init(struct zones_section_state *state,
         height = max_height - 6;
     }
     /* place on the same y as zones list */
-    VrWinGetOffset(
+    vrmr_gui_win_get_offset(
             -1, -1, height, width, 4, state->h_xre + 1, &starty, &startx);
 
     /* load the items */
@@ -2364,7 +2364,7 @@ static void edit_zone_group_init(struct zones_section_state *state,
     if (height > max_height - 8)
         height = max_height - 8;
     width = 54;
-    VrWinGetOffset(-1, -1, height, width, state->h_yle + 1,
+    vrmr_gui_win_get_offset(-1, -1, height, width, state->h_yle + 1,
             state->n_xre + 1, &starty, &startx);
 
     memset(&state->group, 0, sizeof(state->group));
@@ -2910,7 +2910,7 @@ static void zones_section_menu_groups_init(struct zones_section_state *state,
     width = 54; // same as edit zone: group win
 
     /* place on the same y as zones list */
-    VrWinGetOffset(
+    vrmr_gui_win_get_offset(
             -1, -1, height, width, 4, state->n_xre + 1, &starty, &startx);
     state->h_yle = starty + height;
     state->h_xre = startx + width;
@@ -5317,7 +5317,7 @@ static void zones_edit_network_layout(struct ui_view *view, struct ui_app *app,
     }
     ctx->force_rebuild = false;
 
-    VrWinGetOffset(-1, -1, height, width, 4, state->n_xre + 1, &starty,
+    vrmr_gui_win_get_offset(-1, -1, height, width, 4, state->n_xre + 1, &starty,
             &startx);
     edit_zone_network_init(state, ctx->vctx, ctx->zones, ctx->name, height,
             width, starty, startx, ctx->zone_ptr);
@@ -5609,7 +5609,7 @@ static void zones_section_menu_networks_init(
     }
 
     /* place on the same y as zones list */
-    VrWinGetOffset(
+    vrmr_gui_win_get_offset(
             -1, -1, height, width, 4, state->z_xre + 1, &starty, &startx);
     state->n_yle = starty + height;
     state->n_xre = startx + width;
@@ -6440,7 +6440,7 @@ static void zones_edit_zone_layout(struct ui_view *view, struct ui_app *app,
     }
     ctx->force_rebuild = false;
 
-    VrWinGetOffset(-1, -1, height, width, 4, state->z_xre + 1, &starty,
+    vrmr_gui_win_get_offset(-1, -1, height, width, 4, state->z_xre + 1, &starty,
             &startx);
     edit_zone_zone_init(state, ctx->vctx, ctx->zones, ctx->name, height,
             width, starty, startx, ctx->zone_ptr);

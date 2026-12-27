@@ -241,7 +241,7 @@ struct tcpmss_iface_cnf {
     struct vrmr_ctx *vctx;
 };
 
-static void VrTcpmssIfaceSetup(
+static void tcpmss_iface_setup(
         struct tcpmss_iface_cnf *c, struct vrmr_interface *iface_ptr)
 {
     vrmr_fatal_if_null(c);
@@ -251,7 +251,7 @@ static void VrTcpmssIfaceSetup(
     c->enabled = iface_ptr->tcpmss_clamp;
 }
 
-static int VrTcpmssIfaceSave(void *ctx, char *name, char *value)
+static int tcpmss_iface_save(void *ctx, char *name, char *value)
 {
     struct tcpmss_iface_cnf *c = (struct tcpmss_iface_cnf *)ctx;
     int result = 0;
@@ -316,19 +316,19 @@ static void tcpmss_view_layout(struct ui_view *view, struct ui_app *app,
     tcpmss_view_destroy_widgets(ctx);
 
     /* create the window and put it in the middle of the screen */
-    ctx->win = VrNewWin(11, 51, 0, 0, vccnf.color_win);
+    ctx->win = vrmr_gui_win_new(11, 51, 0, 0, vccnf.color_win);
     vrmr_fatal_if_null(ctx->win);
-    VrWinSetTitle(ctx->win, gettext("Tcpmss"));
+    vrmr_gui_win_set_title(ctx->win, gettext("Tcpmss"));
 
-    ctx->form = VrNewForm(
+    ctx->form = vrmr_gui_form_new(
             9, 58, 1, 1, vccnf.color_win, vccnf.color_win_rev | A_BOLD);
-    VrFormSetSaveFunc(ctx->form, VrTcpmssIfaceSave, &ctx->cfg);
-    VrFormAddLabelField(ctx->form, 1, 25, 1, 1, vccnf.color_win,
+    vrmr_gui_form_set_save_func(ctx->form, tcpmss_iface_save, &ctx->cfg);
+    vrmr_gui_form_add_label_field(ctx->form, 1, 25, 1, 1, vccnf.color_win,
             gettext("Enable TCP MSS clamping"));
-    VrFormAddCheckboxField(ctx->form, 1, 28, vccnf.color_win, "S",
+    vrmr_gui_form_add_checkbox_field(ctx->form, 1, 28, vccnf.color_win, "S",
             ctx->form_enabled);
-    VrFormConnectToWin(ctx->form, ctx->win);
-    VrFormPost(ctx->form);
+    vrmr_gui_form_connect_to_win(ctx->form, ctx->win);
+    vrmr_gui_form_post(ctx->form);
     if (saved != NULL) {
         vr_form_restore_buffers(ctx->form, saved, saved_n, saved_cur);
         vr_form_free_buffers(saved, saved_n);
@@ -341,7 +341,7 @@ static void tcpmss_view_draw(struct ui_view *view, struct ui_app *app)
 
     (void)app;
     if (ctx->form != NULL)
-        VrFormDrawMarker(ctx->win, ctx->form);
+        vrmr_gui_form_draw_marker(ctx->win, ctx->form);
 }
 
 static int tcpmss_view_key(struct ui_view *view, struct ui_app *app, int ch)
@@ -355,14 +355,14 @@ static int tcpmss_view_key(struct ui_view *view, struct ui_app *app, int ch)
     ctx->form->cur = current_field(ctx->form->f);
 
     /* check OK/Cancel buttons */
-    result = VrFormCheckOKCancel(ctx->form, ch);
+    result = vrmr_gui_form_check_ok_cancel(ctx->form, ch);
     if (result != 0) {
         ctx->result = result;
         view->done = true;
         return 0;
     }
 
-    if (VrFormDefaultNavigation(ctx->form, ch) == FALSE) {
+    if (!vrmr_gui_form_default_navigation(ctx->form, ch)) {
         switch (ch) {
             case KEY_DOWN:
             case 10: // enter
@@ -411,7 +411,7 @@ static const struct ui_view_ops tcpmss_view_ops = {
     .destroy = tcpmss_view_destroy,
 };
 
-void VrTcpmssIface(
+static void tcpmss_iface_dialog(
         struct vrmr_ctx *vctx, struct vrmr_interface *iface_ptr)
 {
     struct ui_app *app = ui_app_current();
@@ -423,7 +423,7 @@ void VrTcpmssIface(
     memset(&ctx, 0, sizeof(ctx));
     ctx.vctx = vctx;
     ctx.iface_ptr = iface_ptr;
-    VrTcpmssIfaceSetup(&ctx.cfg, iface_ptr);
+    tcpmss_iface_setup(&ctx.cfg, iface_ptr);
     ctx.form_enabled = ctx.cfg.enabled;
 
     view = ui_view_new(&tcpmss_view_ops, &ctx, UI_LAYER_MODAL);
@@ -438,7 +438,7 @@ struct shape_iface_cnf {
     struct vrmr_ctx *vctx;
 };
 
-static void VrShapeIfaceSetup(
+static void shape_iface_setup(
         struct shape_iface_cnf *c, struct vrmr_interface *iface_ptr)
 {
     vrmr_fatal_if_null(c);
@@ -479,7 +479,7 @@ static int shape_parse_rate(const char *value, uint32_t *out)
     return (0);
 }
 
-static int VrShapeIfaceSave(void *ctx, char *name, char *value)
+static int shape_iface_save(void *ctx, char *name, char *value)
 {
     struct shape_iface_cnf *c = (struct shape_iface_cnf *)ctx;
     int result = 0;
@@ -638,32 +638,32 @@ static void shape_view_layout(struct ui_view *view, struct ui_app *app,
     shape_view_destroy_widgets(ctx);
 
     /* create the window and put it in the middle of the screen */
-    ctx->win = VrNewWin(11, 51, 0, 0, vccnf.color_win);
+    ctx->win = vrmr_gui_win_new(11, 51, 0, 0, vccnf.color_win);
     vrmr_fatal_if_null(ctx->win);
-    VrWinSetTitle(ctx->win, gettext("Shaping"));
-    ctx->form = VrNewForm(
+    vrmr_gui_win_set_title(ctx->win, gettext("Shaping"));
+    ctx->form = vrmr_gui_form_new(
             9, 58, 1, 1, vccnf.color_win, vccnf.color_win_rev | A_BOLD);
-    VrFormSetSaveFunc(ctx->form, VrShapeIfaceSave, &ctx->cfg);
+    vrmr_gui_form_set_save_func(ctx->form, shape_iface_save, &ctx->cfg);
 
-    VrFormAddLabelField(ctx->form, 1, 25, 1, 1, vccnf.color_win,
+    vrmr_gui_form_add_label_field(ctx->form, 1, 25, 1, 1, vccnf.color_win,
             gettext("Enable shaping"));
-    VrFormAddCheckboxField(ctx->form, 1, 28, vccnf.color_win, "S",
+    vrmr_gui_form_add_checkbox_field(ctx->form, 1, 28, vccnf.color_win, "S",
             ctx->form_enabled);
-    VrFormAddLabelField(ctx->form, 1, 25, 3, 1, vccnf.color_win,
+    vrmr_gui_form_add_label_field(ctx->form, 1, 25, 3, 1, vccnf.color_win,
             gettext("Incoming bandwidth"));
-    VrFormAddTextField(ctx->form, 1, 10, 3, 28,
+    vrmr_gui_form_add_text_field(ctx->form, 1, 10, 3, 28,
             vccnf.color_win_rev | A_BOLD, "in", ctx->cfg.in);
-    VrFormAddTextField(ctx->form, 1, 5, 3, 41,
+    vrmr_gui_form_add_text_field(ctx->form, 1, 5, 3, 41,
             vccnf.color_win_rev | A_BOLD, "unit1", ctx->cfg.in_unit);
-    VrFormAddLabelField(ctx->form, 1, 25, 5, 1, vccnf.color_win,
+    vrmr_gui_form_add_label_field(ctx->form, 1, 25, 5, 1, vccnf.color_win,
             gettext("Outgoing bandwidth"));
-    VrFormAddTextField(ctx->form, 1, 10, 5, 28,
+    vrmr_gui_form_add_text_field(ctx->form, 1, 10, 5, 28,
             vccnf.color_win_rev | A_BOLD, "out", ctx->cfg.out);
-    VrFormAddTextField(ctx->form, 1, 5, 5, 41,
+    vrmr_gui_form_add_text_field(ctx->form, 1, 5, 5, 41,
             vccnf.color_win_rev | A_BOLD, "unit2", ctx->cfg.out_unit);
 
-    VrFormConnectToWin(ctx->form, ctx->win);
-    VrFormPost(ctx->form);
+    vrmr_gui_form_connect_to_win(ctx->form, ctx->win);
+    vrmr_gui_form_post(ctx->form);
     if (saved != NULL) {
         vr_form_restore_buffers(ctx->form, saved, saved_n, saved_cur);
         vr_form_free_buffers(saved, saved_n);
@@ -676,7 +676,7 @@ static void shape_view_draw(struct ui_view *view, struct ui_app *app)
 
     (void)app;
     if (ctx->form != NULL)
-        VrFormDrawMarker(ctx->win, ctx->form);
+        vrmr_gui_form_draw_marker(ctx->win, ctx->form);
 }
 
 struct shape_unit_ctx {
@@ -729,21 +729,21 @@ static void shape_unit_layout(struct ui_view *view, struct ui_app *app,
     ctx->x = x;
     shape_unit_destroy_widgets(ctx);
 
-    ctx->win = VrNewWin(ctx->menu_items + 2, 8, y, x, vccnf.color_win);
+    ctx->win = vrmr_gui_win_new(ctx->menu_items + 2, 8, y, x, vccnf.color_win);
     vrmr_fatal_if_null(ctx->win);
-    ctx->menu = VrNewMenu(ctx->menu_items, 6, 1, 1, ctx->menu_items,
+    ctx->menu = vrmr_gui_menu_new(ctx->menu_items, 6, 1, 1, ctx->menu_items,
             vccnf.color_win, vccnf.color_win_rev);
     vrmr_fatal_if_null(ctx->menu);
-    VrMenuSetDescFreeFunc(ctx->menu, NULL);
-    VrMenuSetupNameList(ctx->menu);
-    VrMenuAddItem(ctx->menu, "kbit", NULL);
-    VrMenuAddItem(ctx->menu, "mbit", NULL);
+    vrmr_gui_menu_set_desc_free_func(ctx->menu, NULL);
+    vrmr_gui_menu_setup_name_list(ctx->menu);
+    vrmr_gui_menu_add_item(ctx->menu, "kbit", NULL);
+    vrmr_gui_menu_add_item(ctx->menu, "mbit", NULL);
     if (ctx->menu_items > 2) {
-        VrMenuAddItem(ctx->menu, "kbps", NULL);
-        VrMenuAddItem(ctx->menu, "mbps", NULL);
+        vrmr_gui_menu_add_item(ctx->menu, "kbps", NULL);
+        vrmr_gui_menu_add_item(ctx->menu, "mbps", NULL);
     }
-    VrMenuConnectToWin(ctx->menu, ctx->win);
-    VrMenuPost(ctx->menu);
+    vrmr_gui_menu_connect_to_win(ctx->menu, ctx->win);
+    vrmr_gui_menu_post(ctx->menu);
     if (ctx->selected < 0 || ctx->selected >= ctx->menu_items)
         ctx->selected = 0;
     (void)set_current_item(ctx->menu->m, ctx->menu->i[ctx->selected]);
@@ -782,7 +782,7 @@ static int shape_unit_key(struct ui_view *view, struct ui_app *app, int ch)
         case '?':
             break;
         default:
-            (void)VrMenuDefaultNavigation(ctx->menu, ch);
+            (void)vrmr_gui_menu_default_navigation(ctx->menu, ch);
             break;
     }
     return 0;
@@ -851,7 +851,7 @@ static int shape_view_key(struct ui_view *view, struct ui_app *app, int ch)
     ctx->form->cur = current_field(ctx->form->f);
 
     /* check OK/Cancel buttons */
-    result = VrFormCheckOKCancel(ctx->form, ch);
+    result = vrmr_gui_form_check_ok_cancel(ctx->form, ch);
     if (result != 0) {
         ctx->result = result;
         view->done = true;
@@ -872,7 +872,7 @@ static int shape_view_key(struct ui_view *view, struct ui_app *app, int ch)
             }
             free(u);
         }
-    } else if (VrFormDefaultNavigation(ctx->form, ch) == FALSE) {
+    } else if (!vrmr_gui_form_default_navigation(ctx->form, ch)) {
         switch (ch) {
             case KEY_DOWN:
             case 10: // enter
@@ -921,7 +921,8 @@ static const struct ui_view_ops shape_view_ops = {
     .destroy = shape_view_destroy,
 };
 
-void VrShapeIface(struct vrmr_ctx *vctx, struct vrmr_interface *iface_ptr)
+static void shape_iface_dialog(
+        struct vrmr_ctx *vctx, struct vrmr_interface *iface_ptr)
 {
     struct ui_app *app = ui_app_current();
     struct shape_view_ctx ctx;
@@ -932,7 +933,7 @@ void VrShapeIface(struct vrmr_ctx *vctx, struct vrmr_interface *iface_ptr)
     memset(&ctx, 0, sizeof(ctx));
     ctx.vctx = vctx;
     ctx.iface_ptr = iface_ptr;
-    VrShapeIfaceSetup(&ctx.cfg, iface_ptr);
+    shape_iface_setup(&ctx.cfg, iface_ptr);
     ctx.form_enabled = ctx.cfg.enabled;
 
     view = ui_view_new(&shape_view_ops, &ctx, UI_LAYER_MODAL);
@@ -1359,7 +1360,8 @@ static void edit_iface_widgets_build(struct edit_iface_ctx *ctx,
     vrmr_fatal_if(ctx->n_fields != field_num);
 
     /* create the window & panel */
-    VrWinGetOffset(-1, -1, height, width, starty, startx, &starty, &startx);
+    vrmr_gui_win_get_offset(
+            -1, -1, height, width, starty, startx, &starty, &startx);
 
     ctx->win = create_newwin(height, width, starty, startx,
             gettext("Edit Interface"), vccnf.color_win);
@@ -1507,8 +1509,8 @@ static void edit_iface_layout(struct ui_view *view, struct ui_app *app,
     edit_iface_state_capture(ctx, &state);
     edit_iface_widgets_free(ctx);
 
-    (void)VrWinGetOffset(-1, -1, height, width, 4, ctx->xre + 1, &starty,
-            &startx);
+    (void)vrmr_gui_win_get_offset(-1, -1, height, width, 4, ctx->xre + 1,
+            &starty, &startx);
     edit_iface_widgets_build(
             ctx, ctx->iface_ptr, &state, height, width, starty, startx);
     edit_iface_state_free(&state);
@@ -2158,7 +2160,7 @@ static int edit_iface_key(struct ui_view *view, struct ui_app *app, int ch)
             case 'S':
                 if (ctx->devicevirtualfld != NULL &&
                         field_buffer(ctx->devicevirtualfld, 0)[0] != 'X')
-                    VrShapeIface(ctx->vctx, ctx->iface_ptr);
+                    shape_iface_dialog(ctx->vctx, ctx->iface_ptr);
                 else
                     vrmr_warning(VR_WARN,
                             gettext("shaping is not supported on a virtual "
@@ -2169,7 +2171,7 @@ static int edit_iface_key(struct ui_view *view, struct ui_app *app, int ch)
             case 'T':
                 if (ctx->devicevirtualfld != NULL &&
                         field_buffer(ctx->devicevirtualfld, 0)[0] != 'X')
-                    VrTcpmssIface(ctx->vctx, ctx->iface_ptr);
+                    tcpmss_iface_dialog(ctx->vctx, ctx->iface_ptr);
                 else
                     vrmr_warning(VR_WARN,
                             gettext("tcpmss is not supported on a virtual "

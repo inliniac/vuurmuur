@@ -18,8 +18,10 @@
  *   59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.             *
  ***************************************************************************/
 
-#ifndef __GUI_H__
-#define __GUI_H__
+#ifndef VRMR_GUI_H
+#define VRMR_GUI_H
+
+#include <stdbool.h>
 
 /* menu wrapper */
 struct vrmr_gui_menu {
@@ -27,11 +29,11 @@ struct vrmr_gui_menu {
     ITEM **i;
     unsigned int nitems;
 
-    char use_namelist;
+    bool use_namelist;
     struct vrmr_list name;
     void (*free_name)(void *ptr);
 
-    char use_desclist;
+    bool use_desclist;
     struct vrmr_list desc;
     void (*free_desc)(void *ptr);
 
@@ -64,7 +66,7 @@ struct vrmr_gui_form_field {
     const char *name;
     union {
         const char *value_str;
-        int value_bool;
+        bool value_bool;
     } v;
 };
 
@@ -102,50 +104,51 @@ struct vrmr_gui_win {
     int height, width;
 
     int y, x;
-
-    /* TODO: add menu? */
 };
 
-int VrWinGetOffset(
+int vrmr_gui_win_get_offset(
         int yj, int xj, int h, int w, int yo, int xo, int *y, int *x);
-struct vrmr_gui_win *VrNewWin(int h, int w, int y, int x, chtype cp);
-void VrDelWin(struct vrmr_gui_win *win);
-int VrWinSetTitle(struct vrmr_gui_win *win, const char *title);
+struct vrmr_gui_win *vrmr_gui_win_new(int h, int w, int y, int x, chtype cp);
+void vrmr_gui_win_delete(struct vrmr_gui_win *win);
+int vrmr_gui_win_set_title(struct vrmr_gui_win *win, const char *title);
 
-struct vrmr_gui_menu *VrNewMenu(
+struct vrmr_gui_menu *vrmr_gui_menu_new(
         int h, int w, int y, int x, unsigned int n, chtype bg, chtype fg);
-void VrDelMenu(struct vrmr_gui_menu *);
-void VrMenuSetupNameList(struct vrmr_gui_menu *menu);
-void VrMenuSetupDescList(struct vrmr_gui_menu *menu);
-void VrMenuSetNameFreeFunc(
+void vrmr_gui_menu_delete(struct vrmr_gui_menu *menu);
+void vrmr_gui_menu_setup_name_list(struct vrmr_gui_menu *menu);
+void vrmr_gui_menu_setup_desc_list(struct vrmr_gui_menu *menu);
+void vrmr_gui_menu_set_name_free_func(
         struct vrmr_gui_menu *menu, void (*free_func)(void *ptr));
-void VrMenuSetDescFreeFunc(
+void vrmr_gui_menu_set_desc_free_func(
         struct vrmr_gui_menu *menu, void (*free_func)(void *ptr));
-int VrMenuAddItem(
+int vrmr_gui_menu_add_item(
         struct vrmr_gui_menu *menu, const char *name, const char *desc);
-int VrMenuAddSepItem(struct vrmr_gui_menu *menu, const char *desc);
-void VrMenuConnectToWin(struct vrmr_gui_menu *menu, struct vrmr_gui_win *win);
-char VrMenuDefaultNavigation(struct vrmr_gui_menu *menu, int key);
-void VrMenuPost(struct vrmr_gui_menu *);
-void VrMenuUnPost(struct vrmr_gui_menu *);
+int vrmr_gui_menu_add_sep_item(struct vrmr_gui_menu *menu, const char *desc);
+void vrmr_gui_menu_connect_to_win(
+        struct vrmr_gui_menu *menu, struct vrmr_gui_win *win);
+bool vrmr_gui_menu_default_navigation(struct vrmr_gui_menu *menu, int key);
+void vrmr_gui_menu_post(struct vrmr_gui_menu *menu);
+void vrmr_gui_menu_unpost(struct vrmr_gui_menu *menu);
 
-struct vrmr_gui_form *VrNewForm(
+struct vrmr_gui_form *vrmr_gui_form_new(
         int h, int w, int y, int x, chtype bg, chtype fg);
-void VrDelForm(struct vrmr_gui_form *form);
-void VrFormPost(struct vrmr_gui_form *form);
-void VrFormUnPost(struct vrmr_gui_form *form);
-void VrFormAddTextField(struct vrmr_gui_form *form, int height, int width,
-        int toprow, int leftcol, chtype cp, const char *name,
+void vrmr_gui_form_delete(struct vrmr_gui_form *form);
+void vrmr_gui_form_post(struct vrmr_gui_form *form);
+void vrmr_gui_form_unpost(struct vrmr_gui_form *form);
+void vrmr_gui_form_add_text_field(struct vrmr_gui_form *form, int height,
+        int width, int toprow, int leftcol, chtype cp, const char *name,
         const char *value);
-void VrFormAddLabelField(struct vrmr_gui_form *form, int height, int width,
-        int toprow, int leftcol, chtype cp, const char *value);
-void VrFormAddCheckboxField(struct vrmr_gui_form *form, int toprow, int leftcol,
-        chtype cp, const char *name, char enabled);
-void VrFormConnectToWin(struct vrmr_gui_form *form, struct vrmr_gui_win *win);
-char VrFormDefaultNavigation(struct vrmr_gui_form *form, int key);
-int VrFormCheckOKCancel(struct vrmr_gui_form *form, int key);
-void VrFormDrawMarker(struct vrmr_gui_win *win, struct vrmr_gui_form *form);
-int VrFormSetSaveFunc(struct vrmr_gui_form *form,
+void vrmr_gui_form_add_label_field(struct vrmr_gui_form *form, int height,
+        int width, int toprow, int leftcol, chtype cp, const char *value);
+void vrmr_gui_form_add_checkbox_field(struct vrmr_gui_form *form, int toprow,
+        int leftcol, chtype cp, const char *name, bool enabled);
+void vrmr_gui_form_connect_to_win(
+        struct vrmr_gui_form *form, struct vrmr_gui_win *win);
+bool vrmr_gui_form_default_navigation(struct vrmr_gui_form *form, int key);
+int vrmr_gui_form_check_ok_cancel(struct vrmr_gui_form *form, int key);
+void vrmr_gui_form_draw_marker(
+        struct vrmr_gui_win *win, struct vrmr_gui_form *form);
+void vrmr_gui_form_set_save_func(struct vrmr_gui_form *form,
         int (*save)(void *ctx, char *name, char *value), void *ctx);
 
-#endif /* __GUI_H__ */
+#endif /* VRMR_GUI_H */

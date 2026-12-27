@@ -18,9 +18,7 @@
  *   59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.             *
  ***************************************************************************/
 
-/*  helper functions for building the GUI
-
-*/
+/* Helpers for building ncurses-based menus, forms and windows. */
 
 #include "main.h"
 
@@ -28,7 +26,8 @@
  *  \param yj y justify: -1 up, 0 center, 1 down
  *  \param xj x justify: -1 left, 0 center, 1 right
  */
-int VrWinGetOffset(int yj, int xj, int h, int w, int yo, int xo, int *y, int *x)
+int vrmr_gui_win_get_offset(
+        int yj, int xj, int h, int w, int yo, int xo, int *y, int *x)
 {
     int maxy, maxx;
     int starty, startx;
@@ -104,8 +103,7 @@ int VrWinGetOffset(int yj, int xj, int h, int w, int yo, int xo, int *y, int *x)
     return 0;
 }
 
-struct vrmr_gui_win *VrNewWin(
-        int h, int w, int y, int x, chtype cp)
+struct vrmr_gui_win *vrmr_gui_win_new(int h, int w, int y, int x, chtype cp)
 {
     struct vrmr_gui_win *win;
     int maxx = 0, maxy = 0;
@@ -139,9 +137,8 @@ struct vrmr_gui_win *VrNewWin(
     if (x + w > maxx)
         x = maxx - w;
 
-    win = malloc(sizeof(struct vrmr_gui_win));
-    vrmr_fatal_alloc("malloc", win);
-    memset(win, 0, sizeof(*win));
+    win = calloc(1, sizeof(*win));
+    vrmr_fatal_alloc("calloc", win);
 
     win->w = newwin(h, w, y, x);
     vrmr_fatal_if_null(win->w);
@@ -150,177 +147,169 @@ struct vrmr_gui_win *VrNewWin(
 
     box(win->w, 0, 0);
     wbkgd(win->w, cp);
-    keypad(win->w, TRUE);
+    keypad(win->w, true);
 
     win->height = h;
     win->width = w;
     win->y = y;
     win->x = x;
-    return (win);
+    return win;
 }
 
-void VrDelWin(struct vrmr_gui_win *win)
+void vrmr_gui_win_delete(struct vrmr_gui_win *win)
 {
-    /* cleanup window and panel */
-    nodelay(win->w, FALSE);
-    del_panel(win->p);
+    if (win == NULL)
+        return;
+    (void)nodelay(win->w, false);
+    if (win->p != NULL)
+        (void)del_panel(win->p);
     destroy_win(win->w);
-    /* free memory */
     free(win);
 }
 
-int VrWinSetTitle(struct vrmr_gui_win *win, const char *title)
+int vrmr_gui_win_set_title(struct vrmr_gui_win *win, const char *title)
 {
-    size_t len = StrLen(title);
-    size_t printstart = 0;
+    size_t len = 0;
+    int printstart = 0;
 
-    if ((int)(len - 4) > win->width) {
-        return (0);
-    }
-
-    printstart = (win->width - len - 2) / 2;
-    mvwprintw(win->w, 0, (int)printstart, " %s ", title);
-    return (0);
+    if (win == NULL || title == NULL)
+        return 0;
+    len = StrLen(title);
+    if (len + 2 > (size_t)win->width)
+        return 0;
+    printstart = ((int)win->width - (int)len - 2) / 2;
+    mvwprintw(win->w, 0, printstart, " %s ", title);
+    return 0;
 }
 
-struct vrmr_gui_menu *ATTR_RETURNS_NONNULL VrNewMenu(
+struct vrmr_gui_menu *ATTR_RETURNS_NONNULL vrmr_gui_menu_new(
         int h, int w, int y, int x, unsigned int n, chtype bg, chtype fg)
 {
-    struct vrmr_gui_menu *menu = malloc(sizeof(struct vrmr_gui_menu));
-    vrmr_fatal_alloc("malloc", menu);
-    memset(menu, 0, sizeof(struct vrmr_gui_menu));
+    struct vrmr_gui_menu *menu = calloc(1, sizeof(*menu));
 
+    vrmr_fatal_alloc("calloc", menu);
     menu->h = h;
     menu->w = w;
     menu->y = y;
     menu->x = x;
-
     menu->i = calloc(n + 1, sizeof(ITEM *));
     vrmr_fatal_alloc("calloc", menu->i);
-    memset(menu->i, 0, (sizeof(ITEM *) * (n + 1)));
     menu->nitems = n;
-
-    menu->free_name = NULL;
-    menu->use_namelist = FALSE;
-    menu->free_desc = NULL;
-    menu->use_desclist = FALSE;
     menu->fg = fg;
     menu->bg = bg;
-    return (menu);
+    return menu;
 }
 
-void VrMenuSetupNameList(struct vrmr_gui_menu *menu)
+void vrmr_gui_menu_setup_name_list(struct vrmr_gui_menu *menu)
 {
     vrmr_list_setup(&menu->name, menu->free_name);
-    menu->use_namelist = TRUE;
+    menu->use_namelist = true;
 }
 
-void VrMenuSetupDescList(struct vrmr_gui_menu *menu)
+void vrmr_gui_menu_setup_desc_list(struct vrmr_gui_menu *menu)
 {
     vrmr_list_setup(&menu->desc, menu->free_desc);
-    menu->use_desclist = TRUE;
+    menu->use_desclist = true;
 }
 
-void VrMenuSetNameFreeFunc(
+void vrmr_gui_menu_set_name_free_func(
         struct vrmr_gui_menu *menu, void (*free_func)(void *ptr))
 {
     menu->free_name = free_func;
 }
 
-void VrMenuSetDescFreeFunc(
+void vrmr_gui_menu_set_desc_free_func(
         struct vrmr_gui_menu *menu, void (*free_func)(void *ptr))
 {
     menu->free_desc = free_func;
 }
 
-void VrDelMenu(struct vrmr_gui_menu *menu)
+void vrmr_gui_menu_delete(struct vrmr_gui_menu *menu)
 {
     size_t i = 0;
 
-    if (menu->m) {
-        unpost_menu(menu->m);
-        free_menu(menu->m);
+    if (menu == NULL)
+        return;
+    if (menu->m != NULL) {
+        (void)unpost_menu(menu->m);
+        (void)free_menu(menu->m);
     }
-
-    if (menu->dw)
+    if (menu->dw != NULL)
         destroy_win(menu->dw);
-
-    for (i = 0; i < menu->nitems; i++) {
-        free_item(menu->i[i]);
-    }
-    /* free items */
-    if (menu->i != NULL)
+    if (menu->i != NULL) {
+        for (i = 0; i < menu->nitems; i++) {
+            if (menu->i[i] != NULL)
+                (void)free_item(menu->i[i]);
+        }
         free(menu->i);
-
-    /* clear the lists if used */
-    if (menu->use_namelist == TRUE)
+    }
+    if (menu->use_namelist)
         vrmr_list_cleanup(&menu->name);
-    if (menu->use_desclist == TRUE)
+    if (menu->use_desclist)
         vrmr_list_cleanup(&menu->desc);
-
-    /* free memory */
     free(menu);
 }
 
-int VrMenuAddItem(
+int vrmr_gui_menu_add_item(
         struct vrmr_gui_menu *menu, const char *name, const char *desc)
 {
     if (menu->cur_item >= menu->nitems) {
         vrmr_error(-1, VR_ERR, "menu full: all %u items already added",
                 menu->nitems);
-        return (-1);
+        return -1;
     }
 
-    if (menu->use_namelist == TRUE) {
+    if (menu->use_namelist) {
         if (vrmr_list_append(&menu->name, name) == NULL) {
             vrmr_error(-1, VR_ERR, "vrmr_list_append failed");
-            return (-1);
+            return -1;
         }
     }
-    if (menu->use_desclist == TRUE) {
+    if (menu->use_desclist) {
         if (vrmr_list_append(&menu->desc, desc) == NULL) {
             vrmr_error(-1, VR_ERR, "vrmr_list_append failed");
-            return (-1);
+            return -1;
         }
     }
 
     menu->i[menu->cur_item] = new_item(name, desc);
     if (menu->i[menu->cur_item] == NULL) {
         vrmr_error(-1, VR_ERR, "new_item failed");
-        return (-1);
+        return -1;
     }
     menu->cur_item++;
 
-    return (0);
+    return 0;
 }
 
-int VrMenuAddSepItem(struct vrmr_gui_menu *menu, const char *desc)
+int vrmr_gui_menu_add_sep_item(struct vrmr_gui_menu *menu, const char *desc)
 {
     if (menu->cur_item >= menu->nitems) {
         vrmr_error(-1, VR_ERR, "menu full: all %u items already added",
                 menu->nitems);
-        return (-1);
+        return -1;
     }
 
-    if (menu->use_desclist == TRUE) {
+    if (menu->use_desclist) {
         if (vrmr_list_append(&menu->desc, desc) == NULL) {
             vrmr_error(-1, VR_ERR, "vrmr_list_append failed");
-            return (-1);
+            return -1;
         }
     }
 
     menu->i[menu->cur_item] = new_item(" ", desc);
     if (menu->i[menu->cur_item] == NULL) {
         vrmr_error(-1, VR_ERR, "new_item failed");
-        return (-1);
+        return -1;
     }
     item_opts_off(menu->i[menu->cur_item], O_SELECTABLE);
 
     menu->cur_item++;
-    return (0);
+    return 0;
 }
 
-void VrMenuConnectToWin(struct vrmr_gui_menu *menu, struct vrmr_gui_win *win)
+void vrmr_gui_menu_connect_to_win(
+        struct vrmr_gui_menu *menu, struct vrmr_gui_win *win)
 {
     int result;
 
@@ -354,128 +343,122 @@ void VrMenuConnectToWin(struct vrmr_gui_menu *menu, struct vrmr_gui_win *win)
         home
         end
 
-    returns TRUE if the key matched, false if not
+    returns true if the key matched, false if not
 */
-char VrMenuDefaultNavigation(struct vrmr_gui_menu *menu, int key)
+bool vrmr_gui_menu_default_navigation(struct vrmr_gui_menu *menu, int key)
 {
-    char match = FALSE;
+    bool match = false;
 
     switch (key) {
         case KEY_DOWN:
-            menu_driver(menu->m, REQ_DOWN_ITEM);
-            match = TRUE;
+            (void)menu_driver(menu->m, REQ_DOWN_ITEM);
+            match = true;
             break;
         case KEY_UP:
-            menu_driver(menu->m, REQ_UP_ITEM);
-            match = TRUE;
+            (void)menu_driver(menu->m, REQ_UP_ITEM);
+            match = true;
             break;
         case KEY_NPAGE:
             if (menu_driver(menu->m, REQ_SCR_DPAGE) != E_OK) {
                 while (menu_driver(menu->m, REQ_DOWN_ITEM) == E_OK)
                     ;
             }
-            match = TRUE;
+            match = true;
             break;
         case KEY_PPAGE:
             if (menu_driver(menu->m, REQ_SCR_UPAGE) != E_OK) {
                 while (menu_driver(menu->m, REQ_UP_ITEM) == E_OK)
                     ;
             }
-            match = TRUE;
+            match = true;
             break;
         case KEY_HOME:
-            menu_driver(menu->m, REQ_FIRST_ITEM);
-            match = TRUE;
+            (void)menu_driver(menu->m, REQ_FIRST_ITEM);
+            match = true;
             break;
         case KEY_END:
-            menu_driver(menu->m, REQ_LAST_ITEM);
-            match = TRUE;
+            (void)menu_driver(menu->m, REQ_LAST_ITEM);
+            match = true;
             break;
         case 9: /* TAB */
-            menu_driver(menu->m, REQ_NEXT_ITEM);
-            match = TRUE;
+            (void)menu_driver(menu->m, REQ_NEXT_ITEM);
+            match = true;
             break;
     }
 
-    return (match);
+    return match;
 }
 
-void VrMenuPost(struct vrmr_gui_menu *menu)
+void vrmr_gui_menu_post(struct vrmr_gui_menu *menu)
 {
     int result = post_menu(menu->m);
     vrmr_fatal_if(result != E_OK);
 }
 
-void VrMenuUnPost(struct vrmr_gui_menu *menu)
+void vrmr_gui_menu_unpost(struct vrmr_gui_menu *menu)
 {
     int result = unpost_menu(menu->m);
     vrmr_fatal_if(result != E_OK);
 }
 
-struct vrmr_gui_form *ATTR_RETURNS_NONNULL VrNewForm(
+struct vrmr_gui_form *ATTR_RETURNS_NONNULL vrmr_gui_form_new(
         int h, int w, int y, int x, chtype bg, chtype fg)
 {
-    struct vrmr_gui_form *form = malloc(sizeof(*form));
-    vrmr_fatal_alloc("malloc", form);
-    memset(form, 0, sizeof(*form));
+    struct vrmr_gui_form *form = calloc(1, sizeof(*form));
 
+    vrmr_fatal_alloc("calloc", form);
     form->h = h;
     form->w = w;
     form->y = y;
     form->x = x;
     form->fg = fg;
     form->bg = bg;
-    form->save = NULL;
-    form->save_ctx = NULL;
-
     vrmr_list_setup(&form->list, free);
-    return (form);
+    return form;
 }
 
-void VrDelForm(struct vrmr_gui_form *form)
+void vrmr_gui_form_delete(struct vrmr_gui_form *form)
 {
     size_t i = 0;
 
-    if (form->f) {
-        unpost_form(form->f);
-        free_form(form->f);
+    if (form == NULL)
+        return;
+    if (form->f != NULL) {
+        (void)unpost_form(form->f);
+        (void)free_form(form->f);
     }
-
-    if (form->dw)
+    if (form->dw != NULL)
         destroy_win(form->dw);
-
-    for (i = 0; i < form->nfields; i++) {
-        free_field(form->fields[i]);
-    }
-    /* free items */
-    if (form->fields != NULL)
+    if (form->fields != NULL) {
+        for (i = 0; i < form->nfields; i++) {
+            if (form->fields[i] != NULL)
+                (void)free_field(form->fields[i]);
+        }
         free(form->fields);
-
+    }
     vrmr_list_cleanup(&form->list);
-
-    /* free memory */
     free(form);
 }
 
-void VrFormPost(struct vrmr_gui_form *form)
+void vrmr_gui_form_post(struct vrmr_gui_form *form)
 {
     int result = post_form(form->f);
     vrmr_fatal_if(result != E_OK);
 }
 
-void VrFormUnPost(struct vrmr_gui_form *form)
+void vrmr_gui_form_unpost(struct vrmr_gui_form *form)
 {
     int result = unpost_form(form->f);
     vrmr_fatal_if(result != E_OK);
 }
 
-static void VrFormStoreField(struct vrmr_gui_form *form,
+static void vrmr_gui_form_store_field(struct vrmr_gui_form *form,
         enum vrmr_gui_form_field_types type, chtype cp, int h, int w,
         int toprow, int leftcol, const char *name, const char *value_str,
-        int value_bool)
+        bool value_bool)
 {
-    struct vrmr_gui_form_field *fld = malloc(sizeof(*fld));
-    vrmr_fatal_alloc("malloc", fld);
+    struct vrmr_gui_form_field *fld = calloc(1, sizeof(*fld));
+    vrmr_fatal_alloc("calloc", fld);
 
     fld->type = type;
     fld->cp = cp;
@@ -498,33 +481,34 @@ static void VrFormStoreField(struct vrmr_gui_form *form,
     vrmr_fatal_if(vrmr_list_append(&form->list, fld) == NULL);
 }
 
-void VrFormAddTextField(struct vrmr_gui_form *form, int height, int width,
-        int toprow, int leftcol, chtype cp, const char *name, const char *value)
+void vrmr_gui_form_add_text_field(struct vrmr_gui_form *form, int height,
+        int width, int toprow, int leftcol, chtype cp, const char *name,
+        const char *value)
 {
     vrmr_fatal_if((int)StrLen(name) > width);
-    VrFormStoreField(form, VRMR_GUI_FORM_FIELD_TYPE_TEXT, cp, height, width,
-            toprow, leftcol, name, value, 0);
+    vrmr_gui_form_store_field(form, VRMR_GUI_FORM_FIELD_TYPE_TEXT, cp, height,
+            width, toprow, leftcol, name, value, false);
 }
 
-void VrFormAddLabelField(struct vrmr_gui_form *form, int height, int width,
-        int toprow, int leftcol, chtype cp, const char *value)
+void vrmr_gui_form_add_label_field(struct vrmr_gui_form *form, int height,
+        int width, int toprow, int leftcol, chtype cp, const char *value)
 {
-    VrFormStoreField(form, VRMR_GUI_FORM_FIELD_TYPE_LABEL, cp, height, width,
-            toprow, leftcol, NULL, value, 0);
+    vrmr_gui_form_store_field(form, VRMR_GUI_FORM_FIELD_TYPE_LABEL, cp, height,
+            width, toprow, leftcol, NULL, value, false);
 }
 
-void VrFormAddCheckboxField(struct vrmr_gui_form *form, int toprow, int leftcol,
-        chtype cp, const char *name, char enabled)
+void vrmr_gui_form_add_checkbox_field(struct vrmr_gui_form *form, int toprow,
+        int leftcol, chtype cp, const char *name, bool enabled)
 {
     int height = 1;
     int width = 1;
 
     vrmr_fatal_if((int)StrLen(name) > width);
-    VrFormStoreField(form, VRMR_GUI_FORM_FIELD_TYPE_CHECKBOX, cp, height, width,
-            toprow, leftcol, name, NULL, (int)enabled);
+    vrmr_gui_form_store_field(form, VRMR_GUI_FORM_FIELD_TYPE_CHECKBOX, cp,
+            height, width, toprow, leftcol, name, NULL, enabled);
 }
 
-static void VrFormCreateField(
+static void vrmr_gui_form_create_field(
         struct vrmr_gui_form *form, struct vrmr_gui_form_field *fld)
 {
     int result = 0;
@@ -585,7 +569,7 @@ static void VrFormCreateField(
     }
 }
 
-static void VrFormAddOKCancel(struct vrmr_gui_form *form)
+static void vrmr_gui_form_add_ok_cancel(struct vrmr_gui_form *form)
 {
     int result;
 
@@ -623,7 +607,8 @@ static void VrFormAddOKCancel(struct vrmr_gui_form *form)
     form->cur_field++;
 }
 
-void VrFormConnectToWin(struct vrmr_gui_form *form, struct vrmr_gui_win *win)
+void vrmr_gui_form_connect_to_win(
+        struct vrmr_gui_form *form, struct vrmr_gui_win *win)
 {
     int result;
     int rows, cols;
@@ -648,15 +633,14 @@ void VrFormConnectToWin(struct vrmr_gui_form *form, struct vrmr_gui_win *win)
     form->nfields = fields;
     form->fields = calloc(form->nfields + 1, sizeof(FIELD *));
     vrmr_fatal_alloc("calloc", form->fields);
-    memset(form->fields, 0, (sizeof(FIELD *) * (form->nfields + 1)));
 
     for (node = form->list.top; node; node = node->next) {
         struct vrmr_gui_form_field *fld = node->data;
-        VrFormCreateField(form, fld);
+        vrmr_gui_form_create_field(form, fld);
     }
 
     /* add OK and Cancel fields */
-    VrFormAddOKCancel(form);
+    vrmr_gui_form_add_ok_cancel(form);
 
     /* we are done adding fields, so reset counter */
     form->cur_field = 0;
@@ -677,9 +661,9 @@ void VrFormConnectToWin(struct vrmr_gui_form *form, struct vrmr_gui_win *win)
     vrmr_fatal_if(result != E_OK);
 }
 
-static char VrFormTextNavigation(struct vrmr_gui_form *form, int key)
+static bool vrmr_gui_form_text_navigation(struct vrmr_gui_form *form, int key)
 {
-    char match = FALSE;
+    bool match = false;
 
     switch (key) {
         case 127:
@@ -692,91 +676,89 @@ static char VrFormTextNavigation(struct vrmr_gui_form *form, int key)
             break;
         case KEY_RIGHT:
             form_driver_wrap(form->f, REQ_NEXT_CHAR);
-            match = TRUE;
+            match = true;
             break;
         case KEY_LEFT:
             form_driver_wrap(form->f, REQ_PREV_CHAR);
-            match = TRUE;
+            match = true;
             break;
         case KEY_DOWN:
             form_driver_wrap(form->f, REQ_NEXT_FIELD);
-            match = TRUE;
+            match = true;
             break;
         case KEY_UP:
             form_driver_wrap(form->f, REQ_PREV_FIELD);
-            match = TRUE;
+            match = true;
             break;
         case KEY_NPAGE:
             if (form_driver_wrap(form->f, REQ_NEXT_PAGE) != E_OK) {
                 while (form_driver_wrap(form->f, REQ_NEXT_FIELD) == E_OK)
                     ;
             }
-            match = TRUE;
+            match = true;
             break;
         case KEY_PPAGE:
             if (form_driver_wrap(form->f, REQ_PREV_PAGE) != E_OK) {
                 while (form_driver_wrap(form->f, REQ_PREV_FIELD) == E_OK)
                     ;
             }
-            match = TRUE;
+            match = true;
             break;
             /* TODO last pos in field */
         case KEY_HOME:
             form_driver_wrap(form->f, REQ_BEG_LINE);
-            match = TRUE;
+            match = true;
             break;
         case KEY_END:
             form_driver_wrap(form->f, REQ_END_LINE);
-            match = TRUE;
+            match = true;
             break;
         case 9: /* TAB */
             form_driver_wrap(form->f, REQ_NEXT_FIELD);
-            match = TRUE;
+            match = true;
             break;
         default:
-            // vrmr_info(VR_INFO, "default");
             if (isprint(key)) {
-                // vrmr_info(VR_INFO, "default %d", key);
                 form_driver_wrap(form->f, key);
-                match = TRUE;
+                match = true;
             }
             break;
     }
 
-    return (match);
+    return match;
 }
 
-static char VrFormCheckboxNavigation(
+static bool vrmr_gui_form_checkbox_navigation(
         struct vrmr_gui_form *form, FIELD *fld, int key)
 {
-    char match = FALSE;
+    bool match = false;
 
     switch (key) {
         case KEY_DOWN:
             form_driver_wrap(form->f, REQ_NEXT_FIELD);
-            match = TRUE;
+            match = true;
             break;
         case KEY_UP:
             form_driver_wrap(form->f, REQ_PREV_FIELD);
-            match = TRUE;
+            match = true;
             break;
         case KEY_NPAGE:
             if (form_driver_wrap(form->f, REQ_NEXT_PAGE) != E_OK) {
                 while (form_driver_wrap(form->f, REQ_NEXT_FIELD) == E_OK)
                     ;
             }
-            match = TRUE;
+            match = true;
             break;
         case KEY_PPAGE:
             if (form_driver_wrap(form->f, REQ_PREV_PAGE) != E_OK) {
                 while (form_driver_wrap(form->f, REQ_PREV_FIELD) == E_OK)
                     ;
             }
-            match = TRUE;
+            match = true;
             break;
         case 9: /* TAB */
             form_driver_wrap(form->f, REQ_NEXT_FIELD);
-            match = TRUE;
+            match = true;
             break;
         case 32: /* SPACE */
         {
@@ -787,12 +769,12 @@ static char VrFormCheckboxNavigation(
                 set_field_buffer_wrap(fld, 0, "X");
             }
 
-            match = TRUE;
+            match = true;
             break;
         }
     }
 
-    return (match);
+    return match;
 }
 
 /*  default keys:
@@ -803,83 +785,83 @@ static char VrFormCheckboxNavigation(
         home
         end
 
-    returns TRUE if the key matched, false if not
+    returns true if the key matched, false if not
 */
-char VrFormDefaultNavigation(struct vrmr_gui_form *form, int key)
+bool vrmr_gui_form_default_navigation(struct vrmr_gui_form *form, int key)
 {
-    char match = FALSE;
-
+    bool match = false;
     FIELD *fld = current_field(form->f);
-    if (fld == NULL)
-        return (FALSE);
+    char *buf = NULL;
 
-    char *buf = field_buffer(fld, 2);
+    if (fld == NULL)
+        return false;
+    buf = field_buffer(fld, 2);
     if (buf == NULL)
-        return (FALSE);
+        return false;
 
     if (strncmp(buf, "txt", 3) == 0)
-        return (VrFormTextNavigation(form, key));
+        return vrmr_gui_form_text_navigation(form, key);
     else if (strncmp(buf, "C", 1) == 0)
-        return (VrFormCheckboxNavigation(form, fld, key));
+        return vrmr_gui_form_checkbox_navigation(form, fld, key);
 
     switch (key) {
         case KEY_RIGHT:
             form_driver_wrap(form->f, REQ_NEXT_CHAR);
-            match = TRUE;
+            match = true;
             break;
         case KEY_LEFT:
             form_driver_wrap(form->f, REQ_PREV_CHAR);
-            match = TRUE;
+            match = true;
             break;
         case KEY_DOWN:
             form_driver_wrap(form->f, REQ_NEXT_FIELD);
-            match = TRUE;
+            match = true;
             break;
         case KEY_UP:
             form_driver_wrap(form->f, REQ_PREV_FIELD);
-            match = TRUE;
+            match = true;
             break;
         case KEY_NPAGE:
             if (form_driver_wrap(form->f, REQ_NEXT_PAGE) != E_OK) {
                 while (form_driver_wrap(form->f, REQ_NEXT_FIELD) == E_OK)
                     ;
             }
-            match = TRUE;
+            match = true;
             break;
         case KEY_PPAGE:
             if (form_driver_wrap(form->f, REQ_PREV_PAGE) != E_OK) {
                 while (form_driver_wrap(form->f, REQ_PREV_FIELD) == E_OK)
                     ;
             }
-            match = TRUE;
+            match = true;
             break;
             /* TODO last pos in field */
         case KEY_HOME:
             form_driver_wrap(form->f, REQ_FIRST_FIELD);
-            match = TRUE;
+            match = true;
             break;
         case KEY_END:
             form_driver_wrap(form->f, REQ_LAST_FIELD);
-            match = TRUE;
+            match = true;
             break;
         case 9: /* TAB */
             form_driver_wrap(form->f, REQ_NEXT_FIELD);
-            match = TRUE;
+            match = true;
             break;
     }
 
-    return (match);
+    return match;
 }
 
-static int VrFormGetFields(struct vrmr_gui_form *form, char *name, size_t nlen,
-        char *value, size_t vlen)
+static int vrmr_gui_form_get_fields(struct vrmr_gui_form *form, char *name,
+        size_t nlen, char *value, size_t vlen)
 {
     FIELD *field = NULL;
     char *n = NULL, *v = NULL;
 
     if (form->cur_field >= form->nfields) {
         form->cur_field = 0;
-        return (0);
+        return 0;
     }
 
     /* skip past non active (label) fields,
@@ -889,9 +871,7 @@ static int VrFormGetFields(struct vrmr_gui_form *form, char *name, size_t nlen,
         char *buf = field_buffer(form->fields[form->cur_field], 2);
 
         if (buf != NULL && (strncmp(buf, "btn", 3) == 0)) {
-            // vrmr_info(VR_INFO, "button field");
         } else if (!(opts & O_ACTIVE)) {
-            // vrmr_info(VR_INFO, "inactive field");
         } else {
             break;
         }
@@ -899,7 +879,7 @@ static int VrFormGetFields(struct vrmr_gui_form *form, char *name, size_t nlen,
         form->cur_field++;
     }
     if (form->cur_field >= form->nfields)
-        return (0);
+        return 0;
 
     field = form->fields[form->cur_field];
     form->cur_field++;
@@ -913,25 +893,24 @@ static int VrFormGetFields(struct vrmr_gui_form *form, char *name, size_t nlen,
     v = field_buffer(field, 0);
     copy_field2buf(value, v, vlen);
 
-    // vrmr_info(VR_INFO, "name %s value %s", name, value);
-    return (1);
+    return 1;
 }
 
-int VrFormCheckOKCancel(struct vrmr_gui_form *form, int key)
+int vrmr_gui_form_check_ok_cancel(struct vrmr_gui_form *form, int key)
 {
     FIELD *fld = NULL;
     char *buf = NULL;
 
     fld = current_field(form->f);
     if (fld == NULL)
-        return (-1);
+        return -1;
 
     buf = field_buffer(fld, 1);
     if (buf == NULL)
-        return (-1);
+        return -1;
 
     if (key == 27 || key == KEY_F(10))
-        return (2);
+        return 2;
 
     if (key == 10 && strncmp(buf, "save", 4) == 0) {
         if (form->save != NULL && form->save_ctx != NULL) {
@@ -941,27 +920,32 @@ int VrFormCheckOKCancel(struct vrmr_gui_form *form, int key)
             form_driver_wrap(form->f, REQ_VALIDATION);
 
             /* save */
-            while ((VrFormGetFields(form, name, sizeof(name), value,
+            while ((vrmr_gui_form_get_fields(form, name, sizeof(name), value,
                             sizeof(value)) == 1)) {
                 form->save(form->save_ctx, name, value);
             }
         }
-        return (1);
+        return 1;
 
     } else if (key == 10 && strncmp(buf, "nosave", 6) == 0) {
-        return (2);
+        return 2;
     }
 
-    return (0);
+    return 0;
 }
 
-void VrFormDrawMarker(struct vrmr_gui_win *win, struct vrmr_gui_form *form)
+void vrmr_gui_form_draw_marker(
+        struct vrmr_gui_win *win, struct vrmr_gui_form *form)
 {
     int pos_x, pos_y, x, y, off_row, wrk_buff;
     int ch = vccnf.color_win_mark | A_BOLD;
 
+    if (win == NULL || form == NULL || form->f == NULL)
+        return;
     form->prev = form->cur;
     form->cur = current_field(form->f);
+    if (form->cur == NULL)
+        return;
 
     /* if supplied we remove the previous marking */
     if (form->prev) {
@@ -984,14 +968,12 @@ void VrFormDrawMarker(struct vrmr_gui_win *win, struct vrmr_gui_form *form)
     wrefresh(win->w);
 
     /* restore cursor position */
-    pos_form_cursor(form->f);
-    return;
+    (void)pos_form_cursor(form->f);
 }
 
-int VrFormSetSaveFunc(struct vrmr_gui_form *form,
+void vrmr_gui_form_set_save_func(struct vrmr_gui_form *form,
         int (*save)(void *ctx, char *name, char *value), void *ctx)
 {
     form->save_ctx = ctx;
     form->save = save;
-    return (0);
 }

@@ -2719,7 +2719,7 @@ struct edit_conntrack_cnf {
     struct vrmr_config *conf;
 };
 
-static int VrEditConntrackSetup(
+static int edit_conntrack_setup(
         struct edit_conntrack_cnf *c, struct vrmr_config *conf)
 {
     vrmr_fatal_if_null(c);
@@ -2730,7 +2730,7 @@ static int VrEditConntrackSetup(
     return (0);
 }
 
-static int VrEditConntrackSave(void *ctx, char *name, char *value)
+static int edit_conntrack_save(void *ctx, char *name, char *value)
 {
     struct edit_conntrack_cnf *c = (struct edit_conntrack_cnf *)ctx;
 
@@ -2876,24 +2876,24 @@ static void conntrack_view_layout(
     conntrack_cleanup(ctx);
 
     /* create the window and put it in the middle of the screen */
-    ctx->win = VrNewWin(11, 51, 0, 0, vccnf.color_win);
+    ctx->win = vrmr_gui_win_new(11, 51, 0, 0, vccnf.color_win);
     vrmr_fatal_if_null(ctx->win);
-    VrWinSetTitle(ctx->win, gettext("Conntrack"));
-    ctx->form = VrNewForm(
+    vrmr_gui_win_set_title(ctx->win, gettext("Conntrack"));
+    ctx->form = vrmr_gui_form_new(
             9, 58, 1, 1, vccnf.color_win, vccnf.color_win_rev | A_BOLD);
-    VrFormSetSaveFunc(ctx->form, VrEditConntrackSave, &ctx->config);
+    vrmr_gui_form_set_save_func(ctx->form, edit_conntrack_save, &ctx->config);
 
-    VrFormAddLabelField(ctx->form, 1, 35, 1, 1, vccnf.color_win,
+    vrmr_gui_form_add_label_field(ctx->form, 1, 35, 1, 1, vccnf.color_win,
             gettext("Enable dropping INVALID packets"));
-    VrFormAddCheckboxField(ctx->form, 1, 38, vccnf.color_win, "S",
+    vrmr_gui_form_add_checkbox_field(ctx->form, 1, 38, vccnf.color_win, "S",
             ctx->ui_invalid_drop);
-    VrFormAddLabelField(ctx->form, 1, 35, 3, 1, vccnf.color_win,
+    vrmr_gui_form_add_label_field(ctx->form, 1, 35, 3, 1, vccnf.color_win,
             gettext("Enable conntrack accounting"));
-    VrFormAddCheckboxField(ctx->form, 3, 38, vccnf.color_win, "A",
+    vrmr_gui_form_add_checkbox_field(ctx->form, 3, 38, vccnf.color_win, "A",
             ctx->ui_accounting);
 
-    VrFormConnectToWin(ctx->form, ctx->win);
-    VrFormPost(ctx->form);
+    vrmr_gui_form_connect_to_win(ctx->form, ctx->win);
+    vrmr_gui_form_post(ctx->form);
     if (had_form && ctx->form->fields != NULL && cur_field >= 0 &&
             (unsigned int)cur_field < ctx->form->nfields &&
             ctx->form->fields[cur_field] != NULL) {
@@ -2908,7 +2908,7 @@ static void conntrack_view_draw(struct ui_view *view, struct ui_app *app)
     (void)app;
     if (ctx->win == NULL || ctx->form == NULL)
         return;
-    VrFormDrawMarker(ctx->win, ctx->form);
+    vrmr_gui_form_draw_marker(ctx->win, ctx->form);
 }
 
 static int conntrack_view_key(struct ui_view *view, struct ui_app *app, int ch)
@@ -2921,7 +2921,7 @@ static int conntrack_view_key(struct ui_view *view, struct ui_app *app, int ch)
         return 0;
 
     /* check OK/Cancel buttons */
-    result = VrFormCheckOKCancel(ctx->form, ch);
+    result = vrmr_gui_form_check_ok_cancel(ctx->form, ch);
     if (result != 0) {
         conntrack_finish(ctx, result);
         view->result = ctx->retval;
@@ -2929,7 +2929,7 @@ static int conntrack_view_key(struct ui_view *view, struct ui_app *app, int ch)
         return 0;
     }
 
-    if (VrFormDefaultNavigation(ctx->form, ch) == FALSE) {
+    if (!vrmr_gui_form_default_navigation(ctx->form, ch)) {
         switch (ch) {
             case KEY_DOWN:
             case 10: // enter
@@ -2989,7 +2989,7 @@ static const struct ui_view_ops conntrack_view_ops = {
     .destroy = conntrack_view_destroy,
 };
 
-static int VrEditConntrack(struct vrmr_config *conf)
+static int edit_conntrack_dialog(struct vrmr_config *conf)
 {
     struct ui_app *app = ui_app_current();
     struct conntrack_view_ctx ctx;
@@ -3001,7 +3001,7 @@ static int VrEditConntrack(struct vrmr_config *conf)
     memset(&ctx, 0, sizeof(ctx));
     ctx.conf = conf;
     ctx.draft = draft;
-    vrmr_fatal_if(VrEditConntrackSetup(&ctx.config, &ctx.draft) < 0);
+    vrmr_fatal_if(edit_conntrack_setup(&ctx.config, &ctx.draft) < 0);
     ctx.ui_invalid_drop = ctx.config.invalid_drop;
     ctx.ui_accounting = ctx.config.accounting;
     view = ui_view_new(&conntrack_view_ops, &ctx, UI_LAYER_MODAL);
@@ -3535,7 +3535,7 @@ static int config_menu_view_key(struct ui_view *view, struct ui_app *app, int ch
             ctx->child_open = false;
         } else if (strcmp(choice_ptr, VROPT_CONNTRACK) == 0) {
             ctx->child_open = true;
-            if (VrEditConntrack(ctx->conf) < 0)
+            if (edit_conntrack_dialog(ctx->conf) < 0)
                 ctx->menu_ret = -1;
             ctx->child_open = false;
         } else if (strcmp(choice_ptr, VROPT_LOGGING) == 0) {

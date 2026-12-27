@@ -44,7 +44,7 @@ void ui_busy_create(struct ui_app *app)
 {
     if (app == NULL || app->busy != NULL)
         return;
-    app->busy = VrNewWin(5, 20, 0, 0, vccnf.color_win);
+    app->busy = vrmr_gui_win_new(5, 20, 0, 0, vccnf.color_win);
     vrmr_fatal_if_null(app->busy);
     mvwprintw(app->busy->w, 2, 4, gettext("Please Wait"));
 }
@@ -71,7 +71,7 @@ void ui_busy_destroy(struct ui_app *app)
 {
     if (app == NULL || app->busy == NULL)
         return;
-    VrDelWin(app->busy);
+    vrmr_gui_win_delete(app->busy);
     app->busy = NULL;
 }
 

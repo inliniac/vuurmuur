@@ -252,7 +252,8 @@ static int status_section_init(struct stat_section_ctx *ctx, int height,
     size_t i = 0;
 
     int maxy = getmaxy(stdscr);
-    VrWinGetOffset(-1, -1, height, width, starty, startx, &starty, &startx);
+    vrmr_gui_win_get_offset(
+            -1, -1, height, width, starty, startx, &starty, &startx);
 
     {
         int max_ifaces = height - 14;
@@ -1059,7 +1060,7 @@ static void status_section_layout(struct ui_view *view, struct ui_app *app,
         height = maxy - 4;
     if (height > 15 + (int)ctx->interfaces->list.len)
         height = 15 + (int)ctx->interfaces->list.len;
-    (void)VrWinGetOffset(
+    (void)vrmr_gui_win_get_offset(
             -1, -1, height, width, starty, startx, &starty, &startx);
 
     max_ifaces = height - 14;

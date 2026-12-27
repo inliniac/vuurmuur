@@ -319,7 +319,6 @@ int edit_rule(struct vrmr_config *conf, struct vrmr_rules *,
 int edit_rule_normal(struct vrmr_config *conf, struct vrmr_zones *,
         struct vrmr_interfaces *, struct vrmr_services *, struct vrmr_rule *,
         struct vrmr_regex *);
-char *VrShapeUnitMenu(char *, int, int, char);
 
 /*
     io
@@ -514,8 +513,6 @@ void fix_wide_menu(MENU *, ITEM **);
 
 void form_test(void);
 
-void VrShapeRule(struct vrmr_rule_options *opt);
-void VrShapeIface(struct vrmr_ctx *, struct vrmr_interface *iface_ptr);
 
 #ifdef USE_WIDEC
 #define wsizeof(s) sizeof(s) / sizeof(wchar_t)

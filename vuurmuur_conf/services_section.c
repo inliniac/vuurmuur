@@ -1880,8 +1880,8 @@ static void portrange_build(struct portrange_ctx *ctx)
     if (height < 8)
         height = 8;
     /* place on the same y as "edit service" */
-    VrWinGetOffset(-1, -1, height, width, 4, (*ctx->edit_se_xre) + 1, &starty,
-            &startx);
+    vrmr_gui_win_get_offset(-1, -1, height, width,
+            4, (*ctx->edit_se_xre) + 1, &starty, &startx);
 
     // string item list
     vrmr_list_setup(&ctx->item_list, free);
@@ -2555,8 +2555,8 @@ static void service_edit_build(struct service_edit_ctx *ctx, bool rebuild)
     ctx->portranges_lines = portranges_lines;
 
     /* place on the same y as "edit service" */
-    VrWinGetOffset(-1, -1, height, width, 4, (*ctx->sl_xre) + 1, &starty,
-            &startx);
+    vrmr_gui_win_get_offset(-1, -1, height, width,
+            4, (*ctx->sl_xre) + 1, &starty, &startx);
     ctx->se_xre = startx + width;
     ctx->se_yle = starty + height;
 
@@ -3142,7 +3142,7 @@ static void services_list_build(struct services_view_ctx *ctx)
 
     height = getmaxy(stdscr) - 8;
     /* place on the same y as "edit service" */
-    VrWinGetOffset(-1, -1, height, width, 4, 1, &starty, &startx);
+    vrmr_gui_win_get_offset(-1, -1, height, width, 4, 1, &starty, &startx);
     ctx->sl_xre = startx + width;
     ctx->sl_yle = starty + height;
 

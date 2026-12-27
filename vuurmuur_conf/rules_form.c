@@ -246,7 +246,7 @@ static const struct ui_view_ops shape_unit_ops = {
     .destroy = shape_unit_destroy,
 };
 
-char *VrShapeUnitMenu(char *unit, int y, int x, char bps)
+static char *shape_unit_menu(char *unit, int y, int x, char bps)
 {
     struct ui_app *app = ui_app_current();
     struct shape_unit_ctx ctx;
@@ -273,7 +273,7 @@ struct shape_rule_cnf {
     char in_min_unit[5], out_min_unit[5], in_max_unit[5], out_max_unit[5];
 };
 
-static void VrShapeRuleSetup(
+static void shape_rule_setup(
         struct shape_rule_cnf *c, struct vrmr_rule_options *opt)
 {
     vrmr_fatal_if_null(c);
@@ -314,7 +314,7 @@ static void VrShapeRuleSetup(
     return;
 }
 
-static int VrShapeRuleSave(void *ctx, char *name, char *value)
+static int shape_rule_save(void *ctx, char *name, char *value)
 {
     struct shape_rule_cnf *c = (struct shape_rule_cnf *)ctx;
 
@@ -720,7 +720,7 @@ static void shape_rule_save_fields(struct shape_rule_ctx *ctx)
         copy_field2buf(value, field_buffer(f, 0), sizeof(value));
         (void)strlcpy(
                 (char *)&ctx->config + map[i].offset, value, map[i].size);
-        VrShapeRuleSave(&ctx->config, (char *)map[i].name, value);
+        shape_rule_save(&ctx->config, (char *)map[i].name, value);
     }
 }
 
@@ -759,7 +759,7 @@ static int shape_rule_key(struct ui_view *view, struct ui_app *app, int ch)
         int h = 0, w = 0, i = 0;
 
         field_info(cur, &i, &i, &h, &w, &i, &i);
-        char *u = VrShapeUnitMenu(field_buffer(cur, 0),
+        char *u = shape_unit_menu(field_buffer(cur, 0),
                 h + 2 + ctx->y, w - 1 + ctx->x, /* draw bps */ 1);
         vrmr_debug(NONE, "u %s", u);
         if (u) {
@@ -917,7 +917,7 @@ static const struct ui_view_ops shape_rule_ops = {
     .destroy = shape_rule_destroy,
 };
 
-void VrShapeRule(struct vrmr_rule_options *opt)
+static void shape_rule_dialog(struct vrmr_rule_options *opt)
 {
     struct ui_app *app = ui_app_current();
     struct shape_rule_ctx ctx;
@@ -926,7 +926,7 @@ void VrShapeRule(struct vrmr_rule_options *opt)
     if (app == NULL || !app->initialized)
         return;
     memset(&ctx, 0, sizeof(ctx));
-    VrShapeRuleSetup(&ctx.config, opt);
+    shape_rule_setup(&ctx.config, opt);
     ctx.cur_index = SHAPE_FLD_IN_MIN;
     view = ui_view_new(&shape_rule_ops, &ctx, UI_LAYER_MODAL);
     (void)ui_app_modal_run(app, view);
@@ -4892,7 +4892,7 @@ static int edit_rule_normal_key(struct ui_view *view, struct ui_app *app, int ch
                     vrmr_fatal_alloc(
                             "vrmr_rule_option_malloc", rule_ptr->opt);
                 }
-                VrShapeRule(rule_ptr->opt);
+                shape_rule_dialog(rule_ptr->opt);
                 break;
             case KEY_DOWN:
             case 10: // enter
