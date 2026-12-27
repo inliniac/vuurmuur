@@ -44,10 +44,44 @@ static char saved_question[32] = "";
 static char saved_answer[64] = "";
 static int saved_tell_calls = 0;
 
+#define MAX_SAVED_TELL 32
+static struct {
+    char question[32];
+    char answer[64];
+} saved_calls[MAX_SAVED_TELL];
+
+static void reset_saved_calls(void)
+{
+    saved_tell_calls = 0;
+    saved_question[0] = '\0';
+    saved_answer[0] = '\0';
+    memset(saved_calls, 0, sizeof(saved_calls));
+}
+
+/* The last call that used this key, or -1 when the key was never written. */
+static int last_saved_call(const char *question)
+{
+    int i = 0, found = -1;
+
+    for (i = 0; i < saved_tell_calls && i < MAX_SAVED_TELL; i++) {
+        if (strcmp(saved_calls[i].question, question) == 0)
+            found = i;
+    }
+    return found;
+}
+
 static int capture_tell(void *backend ATTR_UNUSED, const char *name ATTR_UNUSED,
         const char *question, const char *answer, int overwrite ATTR_UNUSED,
         enum vrmr_objecttypes type ATTR_UNUSED)
 {
+    if (saved_tell_calls >= 0 && saved_tell_calls < MAX_SAVED_TELL) {
+        (void)snprintf(saved_calls[saved_tell_calls].question,
+                sizeof(saved_calls[saved_tell_calls].question), "%s",
+                question != NULL ? question : "");
+        (void)snprintf(saved_calls[saved_tell_calls].answer,
+                sizeof(saved_calls[saved_tell_calls].answer), "%s",
+                answer != NULL ? answer : "");
+    }
     saved_tell_calls++;
     (void)snprintf(saved_question, sizeof(saved_question), "%s",
             question != NULL ? question : "");
@@ -188,6 +222,29 @@ int main(void)
     (void)tap_int_eq("portrange: RANGE protocol", pd.protocol, 6);
     (void)tap_int_eq("portrange: RANGE dst low", pd.dst_low, 80);
 
+    /* a protocol the rule generator cannot represent is refused instead of
+     * silently emitting a rule with no -p match at all */
+    (void)tap_int_eq("portrange: RANGE protocol 300 is refused",
+            parse("RANGE", "300;80:80*0:0", &count), -1);
+    (void)tap_int_eq("portrange: RANGE protocol 0 is refused",
+            parse("RANGE", "0;80:80*0:0", &count), -1);
+    (void)tap_int_eq("portrange: RANGE protocol 255 is accepted",
+            parse("RANGE", "255;0*0", &count), 0);
+
+    /* SCTP ports are real ports and have to survive parsing and saving */
+    (void)tap_int_eq("portrange: SCTP portrange is accepted",
+            parse("RANGE", "132;80:80*0:0", &count), 0);
+    parse_first("RANGE", "132;80:80*0:0", &pd);
+    (void)tap_int_eq("portrange: SCTP protocol", pd.protocol, 132);
+    (void)tap_int_eq("portrange: SCTP dst low", pd.dst_low, 80);
+    (void)tap_int_eq("portrange: SCTP dst high", pd.dst_high, 80);
+
+    /* protocols that carry no ports accept the portless 0*0 form only */
+    (void)tap_int_eq("portrange: GRE without ports is accepted",
+            parse("RANGE", "47;0*0", &count), 0);
+    (void)tap_int_eq("portrange: GRE with a destination port is refused",
+            parse("RANGE", "47;80*0", &count), -1);
+
     /* not a number: atoi() answered 0, which is IP, and kept the entry */
     (void)tap_int_eq("portrange: RANGE with a junk protocol is refused",
             parse("RANGE", "abc;80:90", &count), -1);
@@ -303,6 +360,8 @@ int main(void)
             make_service("icmp6reply", "RANGE", "58;129:0*0"),
             make_service("icmp6param", "RANGE", "58;4:1*0"),
             make_service("icmp4reply", "ICMP", "0:0*0:0"),
+            make_service("icmp4dest", "RANGE", "1;3:3*0:0"),
+            make_service("icmp4echo", "RANGE", "1;8:0*0:0"),
         };
         struct vrmr_list svc_list;
         struct vrmr_hash_table hash;
@@ -408,6 +467,28 @@ int main(void)
         (void)tap_str_eq("hash: protocol 1 type 0 service matches",
                 found ? found->name : "(not found)", "icmp4reply");
 
+        /* Finding 165: a protocol-1 row match on the type must still compare
+         * the code; a mismatch is not a match. */
+        found = vrmr_search_service_in_hash(3, 3, 1, &hash);
+        (void)tap_str_eq("hash: protocol 1 type/code matches exactly",
+                found ? found->name : "(not found)", "icmp4dest");
+
+        found = vrmr_search_service_in_hash(3, 0, 1, &hash);
+        (void)tap_ok(found == NULL,
+                "hash: protocol 1 service rejects another code 0");
+
+        found = vrmr_search_service_in_hash(3, 255, 1, &hash);
+        (void)tap_ok(found == NULL,
+                "hash: protocol 1 service rejects another code 255");
+
+        found = vrmr_search_service_in_hash(8, 0, 1, &hash);
+        (void)tap_str_eq("hash: protocol 1 echo type/code 8:0 matches",
+                found ? found->name : "(not found)", "icmp4echo");
+
+        found = vrmr_search_service_in_hash(8, 5, 1, &hash);
+        (void)tap_ok(found == NULL,
+                "hash: protocol 1 service rejects another code 5");
+
         (void)vrmr_hash_cleanup(&hash);
         (void)vrmr_list_cleanup(&svc_list);
         for (i = 0; i < sizeof(svcs) / sizeof(svcs[0]); i++)
@@ -425,9 +506,7 @@ int main(void)
         memset(&sf, 0, sizeof(sf));
         sf.tell = capture_tell;
         vctx.sf = &sf;
-        saved_tell_calls = 0;
-        saved_question[0] = '\0';
-        saved_answer[0] = '\0';
+        reset_saved_calls();
 
         (void)tap_int_eq("save: protocol 58 service saves",
                 svc != NULL ? vrmr_services_save_portranges(&vctx, svc) : -1,
@@ -440,13 +519,49 @@ int main(void)
         free_service(svc);
 
         svc = make_service("icmp4echo", "ICMP", "8:0*0");
-        saved_tell_calls = 0;
-        saved_answer[0] = '\0';
+        reset_saved_calls();
         (void)tap_int_eq("save: protocol 1 service saves",
                 svc != NULL ? vrmr_services_save_portranges(&vctx, svc) : -1,
                 0);
         (void)tap_str_eq("save: protocol 1 type/code is unchanged",
                 saved_answer, "1;8:0*0:0");
+        free_service(svc);
+
+        svc = make_service("sctp80", "RANGE", "132;80:80*0:0");
+        reset_saved_calls();
+        (void)tap_int_eq("save: protocol 132 service saves",
+                svc != NULL ? vrmr_services_save_portranges(&vctx, svc) : -1,
+                0);
+        (void)tap_str_eq("save: protocol 132 ports are preserved",
+                saved_answer, "132;80:80*0");
+        free_service(svc);
+
+        /* Finding 170: deleting the last range of a legacy service must not
+         * leave TCP/UDP/... behind for the loader to resurrect. */
+        svc = make_service("legacy", "TCP", "22");
+        reset_saved_calls();
+        (void)tap_int_eq("save empty: last range is removed",
+                svc != NULL ? vrmr_list_remove_top(&svc->PortrangeList) : -1,
+                0);
+        (void)tap_int_eq("save empty: empty list saves",
+                svc != NULL ? vrmr_services_save_portranges(&vctx, svc) : -1,
+                0);
+        {
+            static const char *const keys[] = {"RANGE", "TCP", "UDP", "ICMP",
+                    "GRE", "AH", "ESP", "PROTO_41"};
+            size_t k = 0;
+
+            for (k = 0; k < sizeof(keys) / sizeof(keys[0]); k++) {
+                char desc[96] = "";
+                int idx = last_saved_call(keys[k]);
+
+                (void)snprintf(desc, sizeof(desc),
+                        "save empty: legacy key %s is cleared", keys[k]);
+                (void)tap_ok(idx >= 0 &&
+                                saved_calls[idx].answer[0] == '\0',
+                        desc);
+            }
+        }
         free_service(svc);
     }
 

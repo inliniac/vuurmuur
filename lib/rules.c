@@ -34,6 +34,53 @@ static int is_firewall_pseudo_zone(const char *name)
            strcasecmp(name, "firewall(any)") == 0;
 }
 
+/*  vrmr_validate_chainname
+
+    A custom chain name is written verbatim into --new <name> and -j <name>.
+    Keep it within iptables' 28-character chain-name limit, restrict it to the
+    safe name characters, and refuse builtin verdicts, iptables builtin chains
+    and Vuurmuur's own internal chains: those would collide with an already
+    defined chain or change the rule's target.
+
+    Returncodes:
+         0: valid
+        -1: invalid
+*/
+int vrmr_validate_chainname(const char *name)
+{
+    static const char *const reserved[] = {"ACCEPT", "DROP", "REJECT",
+            "RETURN", "LOG", "NFLOG", "NFQUEUE", "QUEUE", "MASQUERADE", "SNAT",
+            "DNAT", "REDIRECT", "MARK", "CONNMARK", "CT", "TPROXY", "INPUT",
+            "FORWARD", "OUTPUT", "PREROUTING", "POSTROUTING", "ANTISPOOF",
+            "BLOCKLIST", "BLOCK", "NEWACCEPT", "NEWQUEUE", "ESTRELNFQUEUE",
+            "NEWNFQUEUE", "ESTRELNFLOG", "NEWNFLOG", "SYNLIMIT", "UDPLIMIT",
+            "TCPRESET", "SHAPEIN", "SHAPEOUT", "SHAPEFW", NULL};
+    size_t i = 0;
+
+    if (name == NULL || name[0] == '\0')
+        return (-1);
+
+    if (strlen(name) > 28)
+        return (-1);
+
+    for (i = 0; name[i] != '\0'; i++) {
+        unsigned char c = (unsigned char)name[i];
+
+        if (!isalnum(c) && c != '_' && c != '-')
+            return (-1);
+    }
+
+    if (strncasecmp(name, "PRE-VRMR-", 9) == 0)
+        return (-1);
+
+    for (i = 0; reserved[i] != NULL; i++) {
+        if (strcasecmp(name, reserved[i]) == 0)
+            return (-1);
+    }
+
+    return (0);
+}
+
 /* - determine_action -
  * In this function we translate the 'accept' or 'drop' from the 'rules.conf'
  * file to the values that iptables understands, like 'ACCEPT, DROP, REJECT'.
@@ -386,11 +433,17 @@ int vrmr_rules_analyze_rule(struct vrmr_rule *rule_ptr,
             return (-1);
         }
 
-        if (rule_ptr->action == VRMR_AT_CHAIN &&
-                (rule_ptr->opt == NULL || rule_ptr->opt->chain[0] == '\0')) {
-            vrmr_error(-1, "Error",
-                    "the CHAIN target needs option 'chain' to be set");
-            return (-1);
+        if (rule_ptr->action == VRMR_AT_CHAIN) {
+            if (rule_ptr->opt == NULL || rule_ptr->opt->chain[0] == '\0') {
+                vrmr_error(-1, "Error",
+                        "the CHAIN target needs option 'chain' to be set");
+                return (-1);
+            }
+            if (vrmr_validate_chainname(rule_ptr->opt->chain) < 0) {
+                vrmr_error(-1, "Error", "invalid chain name '%s'",
+                        rule_ptr->opt->chain);
+                return (-1);
+            }
         }
 
         /* make sure we only porfw to a host */
@@ -1184,61 +1237,141 @@ int vrmr_rules_parse_line(
 }
 
 /*
+ * Growable string for the canonical option and rule serialization. The
+ * parser accepts up to VRMR_MAX_OPTIONS_LENGTH bytes, but canonical output
+ * adds quotes and separators, so a fixed buffer of that size truncates valid
+ * options. Growth is bounded only by the fields' own limits.
+ */
+struct opt_buf {
+    char *data;
+    size_t len;
+    size_t cap;
+};
+
+static void opt_buf_free(struct opt_buf *buf)
+{
+    free(buf->data);
+    buf->data = NULL;
+    buf->len = 0;
+    buf->cap = 0;
+}
+
+static int opt_buf_reserve(struct opt_buf *buf, size_t need)
+{
+    size_t cap = 0;
+    char *data = NULL;
+
+    if (need <= buf->cap)
+        return (0);
+
+    cap = buf->cap != 0 ? buf->cap : 128;
+    while (cap < need)
+        cap *= 2;
+
+    data = realloc(buf->data, cap);
+    if (data == NULL) {
+        vrmr_error(-1, "Error", "malloc failed: %s", strerror(errno));
+        return (-1);
+    }
+
+    buf->data = data;
+    buf->cap = cap;
+    return (0);
+}
+
+static int opt_buf_append(struct opt_buf *buf, const char *str)
+{
+    size_t len = strlen(str);
+
+    if (opt_buf_reserve(buf, buf->len + len + 1) < 0)
+        return (-1);
+
+    memcpy(buf->data + buf->len, str, len + 1);
+    buf->len += len;
+    return (0);
+}
+
+static int opt_buf_appendf(struct opt_buf *buf, const char *fmt, ...)
+        ATTR_FMT_PRINTF(2, 3);
+static int opt_buf_appendf(struct opt_buf *buf, const char *fmt, ...)
+{
+    va_list ap, ap_copy;
+    int len = 0;
+
+    va_start(ap, fmt);
+    va_copy(ap_copy, ap);
+    len = vsnprintf(NULL, 0, fmt, ap);
+    va_end(ap);
+    if (len < 0) {
+        va_end(ap_copy);
+        return (-1);
+    }
+
+    if (opt_buf_reserve(buf, buf->len + (size_t)len + 1) < 0) {
+        va_end(ap_copy);
+        return (-1);
+    }
+
+    (void)vsnprintf(buf->data + buf->len, buf->cap - buf->len, fmt, ap_copy);
+    va_end(ap_copy);
+    buf->len += (size_t)len;
+    return (0);
+}
+
+static int assemble_options_string(struct vrmr_rule_options *opt,
+        const char *action, char **out);
+
+/*
     returns a pointer to the assembled line
 */
 char *vrmr_rules_assemble_rule(struct vrmr_rule *rule_ptr)
 {
-    char *line = NULL, buf[512] = "", *option_ptr = NULL;
-    size_t bufsize = 0;
+    struct opt_buf buf = {0};
+    char *line = NULL, *option_ptr = NULL;
+    const char *action = NULL;
 
     assert(rule_ptr);
 
+    action = vrmr_rules_itoaction(rule_ptr->action);
+
     /* assemble the line */
     if (rule_ptr->action == VRMR_AT_SEPARATOR) {
-        snprintf(buf, sizeof(buf), "separator");
+        if (opt_buf_append(&buf, "separator") < 0)
+            goto fail;
     } else {
         if (rule_ptr->active == TRUE) {
-            snprintf(buf, sizeof(buf), "%s service %s from %s to %s",
-                    vrmr_rules_itoaction(rule_ptr->action), rule_ptr->service,
-                    rule_ptr->from, rule_ptr->to);
+            if (opt_buf_appendf(&buf, "%s service %s from %s to %s", action,
+                        rule_ptr->service, rule_ptr->from, rule_ptr->to) < 0)
+                goto fail;
         } else {
-            snprintf(buf, sizeof(buf), ";%s service %s from %s to %s",
-                    vrmr_rules_itoaction(rule_ptr->action), rule_ptr->service,
-                    rule_ptr->from, rule_ptr->to);
+            if (opt_buf_appendf(&buf, ";%s service %s from %s to %s", action,
+                        rule_ptr->service, rule_ptr->from, rule_ptr->to) < 0)
+                goto fail;
         }
     }
 
-    option_ptr = vrmr_rules_assemble_options_string(
-            rule_ptr->opt, vrmr_rules_itoaction(rule_ptr->action));
+    if (assemble_options_string(rule_ptr->opt, action, &option_ptr) < 0)
+        goto fail;
     if (option_ptr != NULL) {
-        if (strlcat(buf, " ", sizeof(buf)) >= sizeof(buf)) {
-            vrmr_error(-1, "Internal Error", "string overflow");
-            free(option_ptr);
-            return (NULL);
-        }
-        if (strlcat(buf, option_ptr, sizeof(buf)) >= sizeof(buf)) {
-            vrmr_error(-1, "Internal Error", "string overflow");
-            free(option_ptr);
-            return (NULL);
-        }
+        if (opt_buf_append(&buf, " ") < 0 || opt_buf_append(&buf, option_ptr) < 0)
+            goto fail;
         free(option_ptr);
+        option_ptr = NULL;
     }
 
-    if (strlcat(buf, "\n", sizeof(buf)) >= sizeof(buf)) {
-        vrmr_error(-1, "Internal Error", "string overflow");
-        return (NULL);
-    }
+    if (opt_buf_append(&buf, "\n") < 0)
+        goto fail;
 
     /* assembling done */
-    bufsize = strlen(buf) + 1; /* size of the line + nul */
-
-    if (!(line = malloc(bufsize))) {
-        vrmr_error(-1, "Error", "malloc failed: %s", strerror(errno));
-        return (NULL);
-    }
-
-    strlcpy(line, buf, bufsize);
+    line = buf.data;
+    buf.data = NULL;
+    opt_buf_free(&buf);
     return (line);
+
+fail:
+    free(option_ptr);
+    opt_buf_free(&buf);
+    return (NULL);
 }
 
 int vrmr_rules_save_list(struct vrmr_ctx *vctx, struct vrmr_rules *rules,
@@ -1469,101 +1602,75 @@ int vrmr_rules_insert_list(struct vrmr_rules *rules, unsigned int place,
     return (retval);
 }
 
-char *vrmr_rules_assemble_options_string(
-        struct vrmr_rule_options *opt, const char *action)
+#define OPT_APPEND(str)                                                        \
+    do {                                                                       \
+        if (opt_buf_append(&buf, (str)) < 0)                                   \
+            goto fail;                                                         \
+    } while (0)
+
+/*
+ * Returncodes:
+ *      0: ok; *out is the option string, or NULL when there are no options
+ *     -1: error
+ */
+static int assemble_options_string(struct vrmr_rule_options *opt,
+        const char *action, char **out)
 {
-    char *option_ptr = NULL, options[VRMR_MAX_OPTIONS_LENGTH] = "",
-         *ports_ptr = NULL;
-    char redirect_port[6] = "", limit_string[17] = "", nfmark_string[11] = "";
-    /* out_int="rtl8193", : out_int (7) = (1) " (1) " (1) , (1) \0 (1) = 12 */
-    char interfacestr[VRMR_MAX_INTERFACE + 12] = "";
-    char chainstr[48] = "";
+    struct opt_buf buf = {0};
+    char *ports_ptr = NULL;
     int action_type = 0;
-    /* nfqueuenum="50000", : nfqueue (10) = (1) " (1) 65535 (5) " (1) , (1) \0
-     * (1) = 20 */
-    char nfqueue_string[20] = "";
-    char nflog_string[20] = "";
-    /* in_max="1000000000kbit" = 23 */
-    char bw_string[24] = "";
+
+    *out = NULL;
 
     /* safety - this is not an error! */
     if (opt == NULL || action == NULL)
-        return (NULL);
+        return (0);
 
     vrmr_debug(LOW, "action: '%s'.", action);
 
     action_type = vrmr_rules_actiontoi(action);
     if (action_type <= VRMR_AT_ERROR || action_type >= VRMR_AT_TOO_BIG) {
         vrmr_error(-1, "Error", "unknown action '%s'", action);
-        return (NULL);
+        return (-1);
     }
 
-    /* init */
-    strlcpy(options, "options ", sizeof(options));
+    if (action_type == VRMR_AT_CHAIN && opt->chain[0] != '\0' &&
+            vrmr_validate_chainname(opt->chain) < 0) {
+        vrmr_error(-1, "Error", "invalid chain name '%s'", opt->chain);
+        return (-1);
+    }
+
+    OPT_APPEND("options ");
 
     /* this one comes first so it's clearly visible in vuurmuur_conf */
     if (opt->via_int[0] != '\0' && action_type == VRMR_AT_BOUNCE) {
-        snprintf(interfacestr, sizeof(interfacestr), "via_int=\"%s\",",
-                opt->via_int);
-
-        if (strlcat(options, interfacestr, sizeof(options)) >=
-                sizeof(options)) {
-            vrmr_error(-1, "Internal Error", "string overflow");
-            return (NULL);
-        }
+        if (opt_buf_appendf(&buf, "via_int=\"%s\",", opt->via_int) < 0)
+            goto fail;
     }
 
     if (opt->in_int[0] != '\0') {
-        snprintf(interfacestr, sizeof(interfacestr), "in_int=\"%s\",",
-                opt->in_int);
-
-        if (strlcat(options, interfacestr, sizeof(options)) >=
-                sizeof(options)) {
-            vrmr_error(-1, "Internal Error", "string overflow");
-            return (NULL);
-        }
+        if (opt_buf_appendf(&buf, "in_int=\"%s\",", opt->in_int) < 0)
+            goto fail;
     }
     /* this one comes first so it's clearly visible in vuurmuur_conf */
     if (opt->out_int[0] != '\0') {
-        snprintf(interfacestr, sizeof(interfacestr), "out_int=\"%s\",",
-                opt->out_int);
-
-        if (strlcat(options, interfacestr, sizeof(options)) >=
-                sizeof(options)) {
-            vrmr_error(-1, "Internal Error", "string overflow");
-            return (NULL);
-        }
+        if (opt_buf_appendf(&buf, "out_int=\"%s\",", opt->out_int) < 0)
+            goto fail;
     }
 
     if (action_type == VRMR_AT_NFQUEUE) {
-        snprintf(nfqueue_string, sizeof(nfqueue_string), "nfqueuenum=\"%u\",",
-                opt->nfqueue_num);
-
-        if (strlcat(options, nfqueue_string, sizeof(options)) >=
-                sizeof(options)) {
-            vrmr_error(-1, "Internal Error", "string overflow");
-            return (NULL);
-        }
+        if (opt_buf_appendf(&buf, "nfqueuenum=\"%u\",", opt->nfqueue_num) < 0)
+            goto fail;
     }
 
     if (action_type == VRMR_AT_NFLOG) {
-        snprintf(nflog_string, sizeof(nflog_string), "nflognum=\"%u\",",
-                opt->nflog_num);
-
-        if (strlcat(options, nflog_string, sizeof(options)) >=
-                sizeof(options)) {
-            vrmr_error(-1, "Internal Error", "string overflow");
-            return (NULL);
-        }
+        if (opt_buf_appendf(&buf, "nflognum=\"%u\",", opt->nflog_num) < 0)
+            goto fail;
     }
 
     if (opt->chain[0] != '\0' && action_type == VRMR_AT_CHAIN) {
-        snprintf(chainstr, sizeof(chainstr), "chain=\"%s\",", opt->chain);
-
-        if (strlcat(options, chainstr, sizeof(options)) >= sizeof(options)) {
-            vrmr_error(-1, "Internal Error", "string overflow");
-            return (NULL);
-        }
+        if (opt_buf_appendf(&buf, "chain=\"%s\",", opt->chain) < 0)
+            goto fail;
     }
 
     /* the log options are also valid for the action LOG */
@@ -1571,48 +1678,19 @@ char *vrmr_rules_assemble_options_string(
             action_type != VRMR_AT_SEPARATOR) {
         /* log option is only valid when action is not LOG */
         if (opt->rule_log == TRUE && action_type != VRMR_AT_LOG) {
-            if (strlcat(options, "log,", sizeof(options)) >= sizeof(options)) {
-                vrmr_error(-1, "Internal Error", "string overflow");
-                return (NULL);
-            }
+            OPT_APPEND("log,");
         }
 
         /* loglimit */
         if (opt->loglimit > 0) {
-            snprintf(limit_string, sizeof(limit_string), "%u", opt->loglimit);
-
-            if (strlcat(options, "loglimit=\"", sizeof(options)) >=
-                    sizeof(options)) {
-                vrmr_error(-1, "Internal Error", "string overflow");
-                return (NULL);
-            }
-            if (strlcat(options, limit_string, sizeof(options)) >=
-                    sizeof(options)) {
-                vrmr_error(-1, "Internal Error", "string overflow");
-                return (NULL);
-            }
-            if (strlcat(options, "\",", sizeof(options)) >= sizeof(options)) {
-                vrmr_error(-1, "Internal Error", "string overflow");
-                return (NULL);
-            }
+            if (opt_buf_appendf(&buf, "loglimit=\"%u\",", opt->loglimit) < 0)
+                goto fail;
         }
 
         /* log prefix */
         if (opt->rule_logprefix == 1 && strcmp(opt->logprefix, "") != 0) {
-            if (strlcat(options, "logprefix=\"", sizeof(options)) >=
-                    sizeof(options)) {
-                vrmr_error(-1, "Internal Error", "string overflow");
-                return (NULL);
-            }
-            if (strlcat(options, opt->logprefix, sizeof(options)) >=
-                    sizeof(options)) {
-                vrmr_error(-1, "Internal Error", "string overflow");
-                return (NULL);
-            }
-            if (strlcat(options, "\",", sizeof(options)) >= sizeof(options)) {
-                vrmr_error(-1, "Internal Error", "string overflow");
-                return (NULL);
-            }
+            if (opt_buf_appendf(&buf, "logprefix=\"%s\",", opt->logprefix) < 0)
+                goto fail;
         }
     }
 
@@ -1622,262 +1700,131 @@ char *vrmr_rules_assemble_options_string(
             ports_ptr =
                     vrmr_list_to_portopts(&opt->ListenportList, "listenport");
             if (ports_ptr != NULL) {
-                if (strlcat(options, ports_ptr, sizeof(options)) >=
-                        sizeof(options)) {
-                    vrmr_error(-1, "Internal Error", "string overflow");
+                if (opt_buf_append(&buf, ports_ptr) < 0) {
                     free(ports_ptr);
-                    return (NULL);
+                    goto fail;
                 }
                 free(ports_ptr);
+                ports_ptr = NULL;
 
-                if (strlcat(options, ",", sizeof(options)) >= sizeof(options)) {
-                    vrmr_error(-1, "Internal Error", "string overflow");
-                    return (NULL);
-                }
+                OPT_APPEND(",");
             }
         }
         if (opt->remoteport == 1) {
             ports_ptr =
                     vrmr_list_to_portopts(&opt->RemoteportList, "remoteport");
             if (ports_ptr != NULL) {
-                if (strlcat(options, ports_ptr, sizeof(options)) >=
-                        sizeof(options)) {
-                    vrmr_error(-1, "Internal Error", "string overflow");
+                if (opt_buf_append(&buf, ports_ptr) < 0) {
                     free(ports_ptr);
-                    return (NULL);
+                    goto fail;
                 }
                 free(ports_ptr);
+                ports_ptr = NULL;
 
-                if (strlcat(options, ",", sizeof(options)) >= sizeof(options)) {
-                    vrmr_error(-1, "Internal Error", "string overflow");
-                    return (NULL);
-                }
+                OPT_APPEND(",");
             }
         }
     }
 
     if (opt->reject_option == 1) {
         if (action_type == VRMR_AT_REJECT) {
-            if (strlcat(options, "rejecttype=\"", sizeof(options)) >=
-                    sizeof(options)) {
-                vrmr_error(-1, "Internal Error", "string overflow");
-                return (NULL);
-            }
-            if (strlcat(options, opt->reject_type, sizeof(options)) >=
-                    sizeof(options)) {
-                vrmr_error(-1, "Internal Error", "string overflow");
-                return (NULL);
-            }
-            if (strlcat(options, "\",", sizeof(options)) >= sizeof(options)) {
-                vrmr_error(-1, "Internal Error", "string overflow");
-                return (NULL);
-            }
+            if (opt_buf_appendf(&buf, "rejecttype=\"%s\",",
+                        opt->reject_type) < 0)
+                goto fail;
         }
     }
 
     if (opt->redirectport > 0 && opt->redirectport <= 65535) {
         if (action_type == VRMR_AT_REDIRECT) {
-            snprintf(redirect_port, sizeof(redirect_port), "%d",
-                    opt->redirectport);
-
-            if (strlcat(options, "redirectport=\"", sizeof(options)) >=
-                    sizeof(options)) {
-                vrmr_error(-1, "Internal Error", "string overflow");
-                return (NULL);
-            }
-            if (strlcat(options, redirect_port, sizeof(options)) >=
-                    sizeof(options)) {
-                vrmr_error(-1, "Internal Error", "string overflow");
-                return (NULL);
-            }
-            if (strlcat(options, "\",", sizeof(options)) >= sizeof(options)) {
-                vrmr_error(-1, "Internal Error", "string overflow");
-                return (NULL);
-            }
+            if (opt_buf_appendf(&buf, "redirectport=\"%d\",",
+                        opt->redirectport) < 0)
+                goto fail;
         }
     }
 
     if (opt->nfmark > 0) {
-        snprintf(nfmark_string, sizeof(nfmark_string), "%" PRIu32, opt->nfmark);
-
-        if (strlcat(options, "nfmark=\"", sizeof(options)) >= sizeof(options)) {
-            vrmr_error(-1, "Internal Error", "string overflow");
-            return (NULL);
-        }
-        if (strlcat(options, nfmark_string, sizeof(options)) >=
-                sizeof(options)) {
-            vrmr_error(-1, "Internal Error", "string overflow");
-            return (NULL);
-        }
-        if (strlcat(options, "\",", sizeof(options)) >= sizeof(options)) {
-            vrmr_error(-1, "Internal Error", "string overflow");
-            return (NULL);
-        }
+        if (opt_buf_appendf(&buf, "nfmark=\"%" PRIu32 "\",", opt->nfmark) < 0)
+            goto fail;
     }
 
     /* limit */
     if (opt->limit > 0) {
-        snprintf(limit_string, sizeof(limit_string), "%u/%s", opt->limit,
-                opt->limit_unit[0] ? opt->limit_unit : "sec");
+        const char *unit = opt->limit_unit[0] ? opt->limit_unit : "sec";
 
-        if (strlcat(options, "limit=\"", sizeof(options)) >= sizeof(options)) {
-            vrmr_error(-1, "Internal Error", "string overflow");
-            return (NULL);
-        }
-        if (strlcat(options, limit_string, sizeof(options)) >=
-                sizeof(options)) {
-            vrmr_error(-1, "Internal Error", "string overflow");
-            return (NULL);
-        }
-        if (strlcat(options, "\",", sizeof(options)) >= sizeof(options)) {
-            vrmr_error(-1, "Internal Error", "string overflow");
-            return (NULL);
-        }
+        if (opt_buf_appendf(&buf, "limit=\"%u/%s\",", opt->limit, unit) < 0)
+            goto fail;
 
         if (opt->burst > 0) {
-            snprintf(limit_string, sizeof(limit_string), "%u", opt->burst);
-
-            if (strlcat(options, "burst=\"", sizeof(options)) >=
-                    sizeof(options)) {
-                vrmr_error(-1, "Internal Error", "string overflow");
-                return (NULL);
-            }
-            if (strlcat(options, limit_string, sizeof(options)) >=
-                    sizeof(options)) {
-                vrmr_error(-1, "Internal Error", "string overflow");
-                return (NULL);
-            }
-            if (strlcat(options, "\",", sizeof(options)) >= sizeof(options)) {
-                vrmr_error(-1, "Internal Error", "string overflow");
-                return (NULL);
-            }
+            if (opt_buf_appendf(&buf, "burst=\"%u\",", opt->burst) < 0)
+                goto fail;
         }
     }
 
     if (opt->bw_in_max > 0 && strcmp(opt->bw_in_max_unit, "") != 0) {
-        snprintf(bw_string, sizeof(bw_string), "%u%s", opt->bw_in_max,
-                opt->bw_in_max_unit);
-
-        if (strlcat(options, "in_max=\"", sizeof(options)) >= sizeof(options)) {
-            vrmr_error(-1, "Internal Error", "string overflow");
-            return (NULL);
-        }
-        if (strlcat(options, bw_string, sizeof(options)) >= sizeof(options)) {
-            vrmr_error(-1, "Internal Error", "string overflow");
-            return (NULL);
-        }
-        if (strlcat(options, "\",", sizeof(options)) >= sizeof(options)) {
-            vrmr_error(-1, "Internal Error", "string overflow");
-            return (NULL);
-        }
+        if (opt_buf_appendf(&buf, "in_max=\"%u%s\",", opt->bw_in_max,
+                    opt->bw_in_max_unit) < 0)
+            goto fail;
     }
     if (opt->bw_out_max > 0 && strcmp(opt->bw_out_max_unit, "") != 0) {
-        snprintf(bw_string, sizeof(bw_string), "%u%s", opt->bw_out_max,
-                opt->bw_out_max_unit);
-
-        if (strlcat(options, "out_max=\"", sizeof(options)) >=
-                sizeof(options)) {
-            vrmr_error(-1, "Internal Error", "string overflow");
-            return (NULL);
-        }
-        if (strlcat(options, bw_string, sizeof(options)) >= sizeof(options)) {
-            vrmr_error(-1, "Internal Error", "string overflow");
-            return (NULL);
-        }
-        if (strlcat(options, "\",", sizeof(options)) >= sizeof(options)) {
-            vrmr_error(-1, "Internal Error", "string overflow");
-            return (NULL);
-        }
+        if (opt_buf_appendf(&buf, "out_max=\"%u%s\",", opt->bw_out_max,
+                    opt->bw_out_max_unit) < 0)
+            goto fail;
     }
     if (opt->bw_in_min > 0 && strcmp(opt->bw_in_min_unit, "") != 0) {
-        snprintf(bw_string, sizeof(bw_string), "%u%s", opt->bw_in_min,
-                opt->bw_in_min_unit);
-
-        if (strlcat(options, "in_min=\"", sizeof(options)) >= sizeof(options)) {
-            vrmr_error(-1, "Internal Error", "string overflow");
-            return (NULL);
-        }
-        if (strlcat(options, bw_string, sizeof(options)) >= sizeof(options)) {
-            vrmr_error(-1, "Internal Error", "string overflow");
-            return (NULL);
-        }
-        if (strlcat(options, "\",", sizeof(options)) >= sizeof(options)) {
-            vrmr_error(-1, "Internal Error", "string overflow");
-            return (NULL);
-        }
+        if (opt_buf_appendf(&buf, "in_min=\"%u%s\",", opt->bw_in_min,
+                    opt->bw_in_min_unit) < 0)
+            goto fail;
     }
     if (opt->bw_out_min > 0 && strcmp(opt->bw_out_min_unit, "") != 0) {
-        snprintf(bw_string, sizeof(bw_string), "%u%s", opt->bw_out_min,
-                opt->bw_out_min_unit);
-
-        if (strlcat(options, "out_min=\"", sizeof(options)) >=
-                sizeof(options)) {
-            vrmr_error(-1, "Internal Error", "string overflow");
-            return (NULL);
-        }
-        if (strlcat(options, bw_string, sizeof(options)) >= sizeof(options)) {
-            vrmr_error(-1, "Internal Error", "string overflow");
-            return (NULL);
-        }
-        if (strlcat(options, "\",", sizeof(options)) >= sizeof(options)) {
-            vrmr_error(-1, "Internal Error", "string overflow");
-            return (NULL);
-        }
+        if (opt_buf_appendf(&buf, "out_min=\"%u%s\",", opt->bw_out_min,
+                    opt->bw_out_min_unit) < 0)
+            goto fail;
     }
     if (opt->prio > 0) {
-        snprintf(bw_string, sizeof(bw_string), "%u", opt->prio);
-
-        if (strlcat(options, "prio=\"", sizeof(options)) >= sizeof(options)) {
-            vrmr_error(-1, "Internal Error", "string overflow");
-            return (NULL);
-        }
-        if (strlcat(options, bw_string, sizeof(options)) >= sizeof(options)) {
-            vrmr_error(-1, "Internal Error", "string overflow");
-            return (NULL);
-        }
-        if (strlcat(options, "\",", sizeof(options)) >= sizeof(options)) {
-            vrmr_error(-1, "Internal Error", "string overflow");
-            return (NULL);
-        }
+        if (opt_buf_appendf(&buf, "prio=\"%u\",", opt->prio) < 0)
+            goto fail;
     }
 
     if (opt->random == TRUE) {
-        if (strlcat(options, "random,", sizeof(options)) >= sizeof(options)) {
-            vrmr_error(-1, "Internal Error", "string overflow");
-            return (NULL);
-        }
+        OPT_APPEND("random,");
     }
 
     /* comment */
     if (opt->rule_comment == 1 && strcmp(opt->comment, "") != 0) {
-        if (strlcat(options, "comment=\"", sizeof(options)) >=
-                sizeof(options)) {
-            vrmr_error(-1, "Internal Error", "string overflow");
-            return (NULL);
-        }
-        if (strlcat(options, opt->comment, sizeof(options)) >=
-                sizeof(options)) {
-            vrmr_error(-1, "Internal Error", "string overflow");
-            return (NULL);
-        }
-        if (strlcat(options, "\",", sizeof(options)) >= sizeof(options)) {
-            vrmr_error(-1, "Internal Error", "string overflow");
-            return (NULL);
-        }
+        if (opt_buf_appendf(&buf, "comment=\"%s\",", opt->comment) < 0)
+            goto fail;
     }
 
     /* terminate the string */
-    options[strlen(options) - 1] = '\0';
+    if (buf.len > 0)
+        buf.data[--buf.len] = '\0';
 
     /* check if we did anything */
-    if (strcmp(options, "options") != 0) {
-        if (!(option_ptr = strdup(options))) {
-            vrmr_error(-1, "Error", "strdup failed: %s.", strerror(errno));
-            return (NULL);
-        }
+    if (strcmp(buf.data, "options") != 0) {
+        *out = buf.data;
+        buf.data = NULL;
     }
 
-    vrmr_debug(MEDIUM, "option_ptr: '%s'.", option_ptr);
+    opt_buf_free(&buf);
+    vrmr_debug(MEDIUM, "option_ptr: '%s'.", *out);
+    return (0);
+#undef OPT_APPEND
+
+fail:
+    free(ports_ptr);
+    opt_buf_free(&buf);
+    return (-1);
+}
+
+char *vrmr_rules_assemble_options_string(
+        struct vrmr_rule_options *opt, const char *action)
+{
+    char *option_ptr = NULL;
+
+    if (assemble_options_string(opt, action, &option_ptr) < 0) {
+        free(option_ptr);
+        return (NULL);
+    }
     return (option_ptr);
 }
 
@@ -1906,11 +1853,13 @@ int vrmr_rules_compare_options(struct vrmr_rule_options *old_opt,
     }
 
     /* from here on, we are sure we have two options */
-    if (!(old_str = vrmr_rules_assemble_options_string(old_opt, action)))
+    if (assemble_options_string(old_opt, action, &old_str) < 0 || old_str == NULL)
         return (-1);
 
-    if (!(new_str = vrmr_rules_assemble_options_string(new_opt, action))) {
+    if (assemble_options_string(new_opt, action, &new_str) < 0 ||
+            new_str == NULL) {
         free(old_str);
+        free(new_str);
         return (-1);
     }
 
@@ -2316,6 +2265,11 @@ static int parse_option(const char *curopt, struct vrmr_rule_options *op)
 
         copy_option_string_value(curopt, strlen("chain"), op->chain,
                 sizeof(op->chain), sizeof(op->chain) - 1);
+
+        if (vrmr_validate_chainname(op->chain) < 0) {
+            vrmr_error(-1, "Error", "invalid chain name '%s'", op->chain);
+            return (-1);
+        }
     }
     /* nfqueuenum */
     else if (strncmp(curopt, "nfqueuenum", strlen("nfqueuenum")) == 0) {
@@ -2838,6 +2792,11 @@ int vrmr_rules_get_custom_chains(struct vrmr_rules *rules)
 
         if (rule_ptr->opt != NULL) {
             if (rule_ptr->opt->chain[0] != '\0') {
+                if (vrmr_validate_chainname(rule_ptr->opt->chain) < 0) {
+                    vrmr_error(-1, "Error", "invalid chain name '%s'",
+                            rule_ptr->opt->chain);
+                    return (-1);
+                }
                 /* see if the chain is already in our list */
                 if (vrmr_rules_chain_in_list(
                             &rules->custom_chain_list, rule_ptr->opt->chain)) {

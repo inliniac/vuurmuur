@@ -58,6 +58,39 @@
 
 #define PIDFILE "/var/run/vuurmuur.pid"
 
+/* Action strings live in the same field for iptables targets and for custom
+ * chain names (a chain action copies the chain name into it). A target is
+ * matched only as a whole word: LOGFOO is a user chain, not the LOG target. */
+static inline int vrmr_action_is_target(const char *action, const char *target)
+{
+    size_t n = strlen(target);
+
+    return strncmp(action, target, n) == 0 &&
+           (action[n] == '\0' || action[n] == ' ');
+}
+
+static inline int vrmr_action_is_nflog(const char *action)
+{
+    return vrmr_action_is_target(action, "NFLOG") ||
+           strcmp(action, "NEWNFLOG") == 0;
+}
+
+static inline int vrmr_action_is_logging(const char *action)
+{
+    return vrmr_action_is_target(action, "LOG") || vrmr_action_is_nflog(action);
+}
+
+static inline int vrmr_action_is_nfqueue(const char *action)
+{
+    return strcmp(action, "NEWNFQUEUE") == 0 ||
+           vrmr_action_is_target(action, "NFQUEUE");
+}
+
+static inline int vrmr_action_is_reject(const char *action)
+{
+    return vrmr_action_is_target(action, "REJECT");
+}
+
 /* define these here so converting to gettext will be easier */
 #define VR_ERR "Error"
 #define VR_INTERR "Internal Error"

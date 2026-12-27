@@ -595,6 +595,70 @@ static void test_partial_failure(void)
     vrmr_rules_free_options(opt);
 }
 
+
+/* Finding 91: a custom chain name becomes --new <name> and -j <name>, so it
+ * must fit iptables' chain-name limit, use only safe name characters, and not
+ * take over a builtin target/chain or a Vuurmuur internal chain. Prefixes
+ * such as LOGFOO and NFLOGX are legal user chains and must stay accepted. */
+static void test_chain_validation(void)
+{
+    static const struct {
+        const char *optstr;
+        int expected;
+        const char *value;
+    } cases[] = {
+            {"chain=\"CH1\"", 0, "CH1"},
+            {"chain=\"LOGFOO\"", 0, "LOGFOO"},
+            {"chain=\"NFLOGX\"", 0, "NFLOGX"},
+            {"chain=\"logfoo\"", 0, "logfoo"},
+            {"chain=\"1234567890123456789012345678\"", 0,
+                    "1234567890123456789012345678"},
+            {"chain=\"\"", -1, ""},
+            {"chain=\"BADCHAIN X\"", -1, ""},
+            {"chain=\"BAD!CHAIN\"", -1, ""},
+            {"chain=\"12345678901234567890123456789\"", -1, ""},
+            {"chain=\"ACCEPT\"", -1, ""},
+            {"chain=\"DROP\"", -1, ""},
+            {"chain=\"REJECT\"", -1, ""},
+            {"chain=\"LOG\"", -1, ""},
+            {"chain=\"NFLOG\"", -1, ""},
+            {"chain=\"NFQUEUE\"", -1, ""},
+            {"chain=\"NEWACCEPT\"", -1, ""},
+            {"chain=\"NEWNFLOG\"", -1, ""},
+            {"chain=\"BLOCK\"", -1, ""},
+            {"chain=\"BLOCKLIST\"", -1, ""},
+            {"chain=\"ANTISPOOF\"", -1, ""},
+            {"chain=\"TCPRESET\"", -1, ""},
+            {"chain=\"INPUT\"", -1, ""},
+            {"chain=\"PRE-VRMR-FORWARD\"", -1, ""},
+            {"chain=\"PRE-VRMR-ANY\"", -1, ""},
+    };
+    size_t i = 0;
+
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        struct vrmr_rule_options *opt = vrmr_test_opt_new();
+        char desc[160] = "";
+        int rc = -1;
+
+        if (opt == NULL) {
+            (void)tap_note("chain validation: no options struct");
+            return;
+        }
+
+        rc = vrmr_test_opt_read(opt, cases[i].optstr);
+        (void)snprintf(desc, sizeof(desc), "chain validation: %s",
+                cases[i].optstr);
+        (void)tap_int_eq(desc, rc, cases[i].expected);
+        if (rc == 0) {
+            (void)snprintf(desc, sizeof(desc), "chain validation value: %s",
+                    cases[i].optstr);
+            (void)tap_str_eq(desc, opt->chain, cases[i].value);
+        }
+
+        vrmr_rules_free_options(opt);
+    }
+}
+
 int main(void)
 {
     if (vrmr_test_setup() < 0) {
@@ -606,6 +670,7 @@ int main(void)
     test_partial_failure();
     test_string_option_roundtrip();
     test_string_option_rule_roundtrip();
+    test_chain_validation();
 
     vrmr_test_teardown();
 

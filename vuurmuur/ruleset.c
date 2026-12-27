@@ -764,6 +764,11 @@ static int ruleset_fill_file(struct vrmr_ctx *vctx, struct rule_set *ruleset,
                 return (-1);
             }
 
+            if (vrmr_validate_chainname(cname) < 0) {
+                vrmr_error(-1, "Error", "invalid chain name '%s'", cname);
+                return (-1);
+            }
+
             if (!vrmr_rules_chain_in_list(
                         &vctx->rules.system_chain_filter, cname)) {
                 snprintf(cmd, sizeof(cmd), "--new %s\n", cname);

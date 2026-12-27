@@ -54,7 +54,7 @@ void create_logprefix_string(struct vrmr_config *conf ATTR_UNUSED,
         (void)strlcat(str, "QUEUE", LOGPREFIX_LOG_MAXLEN);
     else if (strcmp(action, "NEWNFQUEUE") == 0)
         (void)strlcat(str, "NFQUEUE", LOGPREFIX_LOG_MAXLEN);
-    else if (strncmp(action, "DNAT", 4) == 0) {
+    else if (vrmr_action_is_target(action, "DNAT")) {
         if (ruletype == VRMR_RT_PORTFW)
             (void)strlcat(str, "PORTFW", LOGPREFIX_LOG_MAXLEN);
         else if (ruletype == VRMR_RT_DNAT)
@@ -475,9 +475,13 @@ int create_all_rules(struct vrmr_ctx *vctx, int create_prerules)
 static int create_rule_set_ports(
         struct rule_scratch *rule, struct vrmr_portdata *portrange_ptr)
 {
-    /* from */
-    if (portrange_ptr->protocol == 6 || portrange_ptr->protocol == 17) {
-        if (portrange_ptr->src_high == 0)
+    /* An omitted/unspecified port is 0:0 in the parser, and emitting
+     * --sport 0/--dport 0 would match port 0 literally instead of matching
+     * every port. Leave the string empty (a single space) for "any". */
+    if (vrmr_protocol_has_ports(portrange_ptr->protocol)) {
+        if (portrange_ptr->src_low == 0 && portrange_ptr->src_high == 0)
+            snprintf(rule->temp_src_port, sizeof(rule->temp_src_port), " ");
+        else if (portrange_ptr->src_high == 0)
             snprintf(rule->temp_src_port, sizeof(rule->temp_src_port),
                     "--sport %d", portrange_ptr->src_low);
         else
@@ -491,8 +495,10 @@ static int create_rule_set_ports(
         snprintf(rule->temp_src_port, sizeof(rule->temp_src_port), " ");
 
     /* to */
-    if (portrange_ptr->protocol == 6 || portrange_ptr->protocol == 17) {
-        if (portrange_ptr->dst_high == 0)
+    if (vrmr_protocol_has_ports(portrange_ptr->protocol)) {
+        if (portrange_ptr->dst_low == 0 && portrange_ptr->dst_high == 0)
+            snprintf(rule->temp_dst_port, sizeof(rule->temp_dst_port), " ");
+        else if (portrange_ptr->dst_high == 0)
             snprintf(rule->temp_dst_port, sizeof(rule->temp_dst_port),
                     "--dport %d", portrange_ptr->dst_low);
         else
@@ -546,13 +552,24 @@ static int create_rule_set_proto(
         /* gre */
         else if (rule->portrange_ptr->protocol == 47)
             (void)strlcpy(rule->proto, "-p gre", sizeof(rule->proto));
-        else {
-            if (rule->portrange_ptr->protocol > 0 &&
-                    rule->portrange_ptr->protocol <= 255)
-                snprintf(rule->proto, sizeof(rule->proto), "-p %d",
-                        rule->portrange_ptr->protocol);
-            else
-                (void)strlcpy(rule->proto, "", sizeof(rule->proto));
+        /* dccp, sctp, udp-lite: port-bearing protocols with a match module */
+        else if (rule->portrange_ptr->protocol == 33)
+            (void)strlcpy(rule->proto, "-p dccp -m dccp", sizeof(rule->proto));
+        else if (rule->portrange_ptr->protocol == 132)
+            (void)strlcpy(rule->proto, "-p sctp -m sctp", sizeof(rule->proto));
+        else if (rule->portrange_ptr->protocol == 136)
+            (void)strlcpy(
+                    rule->proto, "-p udplite -m udplite", sizeof(rule->proto));
+        else if (rule->portrange_ptr->protocol >= 1 &&
+                rule->portrange_ptr->protocol <= 255) {
+            snprintf(rule->proto, sizeof(rule->proto), "-p %d",
+                    rule->portrange_ptr->protocol);
+        } else {
+            /* Never emit an empty -p match: that would match every IP
+             * protocol instead of the configured one. */
+            vrmr_error(-1, "Error", "invalid protocol %d for service rule",
+                    rule->portrange_ptr->protocol);
+            return (-1);
         }
     }
 
@@ -969,8 +986,7 @@ static int rulecreate_create_rule_and_options(struct vrmr_config *conf,
             create->ruletype, action, "%s", create->option.logprefix);
 
     /* action LOG requires some extra attention */
-    if (strncasecmp(create->action, "LOG", 3) == 0 ||
-            strncasecmp(create->action, "NFLOG", 5) == 0) {
+    if (vrmr_action_is_logging(create->action)) {
         if (conf->vrmr_check_iptcaps == 0 || VR_CAP(rule->ipv, iptcap->match_limit, iptcap->match_ip6_limit) == 1) {
             limit = create->option.limit;
             burst = create->option.burst;

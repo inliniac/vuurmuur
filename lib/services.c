@@ -479,6 +479,18 @@ static int portrange_take(
     return (0);
 }
 
+/*  vrmr_protocol_has_ports
+
+    Returns 1 for the protocols Vuurmuur can emit an iptables port match for.
+    The port-bearing protocols beyond TCP/UDP are the ones iptables has match
+    modules for: DCCP (33), SCTP (132) and UDP-Lite (136).
+*/
+int vrmr_protocol_has_ports(int protocol)
+{
+    return protocol == 6 || protocol == 17 || protocol == 33 ||
+           protocol == 132 || protocol == 136;
+}
+
 /*  vrmr_process_portrange
 
     Splits up a portranges string and inserts the portranges into the portranges
@@ -574,7 +586,7 @@ int vrmr_process_portrange(
                 errno = 0;
                 l = strtol(protostr, &end, 10);
                 if (errno != 0 || end == protostr ||
-                        (end != NULL && *end != '\0') || l < 0 || l > 65535) {
+                        (end != NULL && *end != '\0') || l < 1 || l > 255) {
                     vrmr_error(-1, "Error", "invalid protocol '%s'", protostr);
                     free(portrange_ptr);
                     return (-1);
@@ -653,6 +665,24 @@ int vrmr_process_portrange(
                     split_portrange_internal(src_portrange,
                             &portrange_ptr->src_low,
                             &portrange_ptr->src_high, require_order) < 0) {
+                free(portrange_ptr);
+                return (-1);
+            }
+
+            /* Only TCP/UDP/DCCP/SCTP/UDP-Lite carry ports and only ICMP/
+             * ICMPv6 carry type/code. A port written for any other protocol
+             * would be dropped at emission time and widen the rule, so refuse
+             * it here; the portless form (0*0) stays valid. */
+            if (!vrmr_protocol_has_ports(portrange_ptr->protocol) &&
+                    portrange_ptr->protocol != 1 &&
+                    portrange_ptr->protocol != 58 &&
+                    (portrange_ptr->dst_low != 0 ||
+                            portrange_ptr->dst_high != 0 ||
+                            portrange_ptr->src_low != 0 ||
+                            portrange_ptr->src_high != 0)) {
+                vrmr_error(-1, "Error",
+                        "protocol %d does not carry ports in portrange '%s'",
+                        portrange_ptr->protocol, current_portrange);
                 free(portrange_ptr);
                 return (-1);
             }
@@ -855,12 +885,20 @@ int vrmr_services_save_portranges(
 
     assert(ser_ptr);
 
-    /* empty list, so clear all */
+    /* empty list, so clear all. The legacy per-protocol keys have to be
+     * cleared too: leave TCP="22" next to RANGE="" and vrmr_read_service()
+     * falls back to the legacy keys and resurrects the deleted ports. */
     if (ser_ptr->PortrangeList.len == 0) {
-        if (vctx->sf->tell(vctx->serv_backend, ser_ptr->name, "RANGE", "", 1,
-                    VRMR_TYPE_SERVICE) < 0) {
-            vrmr_error(-1, "Internal Error", "sf->tell() failed");
-            return (-1);
+        static const char *const legacy_keys[] = {"RANGE", "TCP", "UDP",
+                "ICMP", "GRE", "AH", "ESP", "PROTO_41"};
+        size_t k = 0;
+
+        for (k = 0; k < sizeof(legacy_keys) / sizeof(legacy_keys[0]); k++) {
+            if (vctx->sf->tell(vctx->serv_backend, ser_ptr->name,
+                        legacy_keys[k], "", 1, VRMR_TYPE_SERVICE) < 0) {
+                vrmr_error(-1, "Internal Error", "sf->tell() failed");
+                return (-1);
+            }
         }
     } else {
         /* safe the ports */
@@ -874,8 +912,8 @@ int vrmr_services_save_portranges(
             snprintf(prot_format, sizeof(prot_format), "%d;",
                     port_ptr->protocol);
 
-            /* tcp and udp*/
-            if (port_ptr->protocol == 6 || port_ptr->protocol == 17) {
+            /* tcp, udp and the other port-bearing protocols */
+            if (vrmr_protocol_has_ports(port_ptr->protocol)) {
                 /* assemble the string */
                 if (port_ptr->dst_high == 0)
                     snprintf(frmt_dst, sizeof(frmt_dst), "%d",

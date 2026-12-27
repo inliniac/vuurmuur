@@ -256,6 +256,12 @@ static const struct {
         {"\n", "syntax: a bare newline is refused"},
         {"accept service http from lan to dmz options comment=\"unbalanced",
                 "options: unbalanced quote is refused"},
+        {"chain service http from lan to dmz options chain=\"NEWACCEPT\"",
+                "options: reserved internal chain name is refused"},
+        {"chain service http from lan to dmz options chain=\"ACCEPT\"",
+                "options: builtin target chain name is refused"},
+        {"chain service http from lan to dmz options chain=\"BADCHAIN X\"",
+                "options: chain name with whitespace is refused"},
 };
 
 /*
@@ -538,6 +544,79 @@ static void test_assemble_roundtrip(void)
     vrmr_test_rule_free(rule);
 }
 
+/*
+ * Finding 124: the parser accepts up to 255 option bytes, but the canonical
+ * options string adds quotes and separators and can therefore be longer. It
+ * must assemble without dropping the options on the floor.
+ */
+static void test_assemble_long_options(void)
+{
+    char comment[59] = "";
+    char line[1024] = "";
+    struct vrmr_rule *rule = NULL;
+    struct vrmr_rule *again = NULL;
+    char *options = NULL, *assembled = NULL;
+
+    memset(comment, 'A', sizeof(comment) - 1);
+    (void)snprintf(line, sizeof(line),
+            "drop service ssh from lan to wan options "
+            "comment=\"%s\",log,loglimit=25,logprefix=\"WEB\",limit=100/sec,"
+            "burst=5,nfmark=123,prio=3,in_max=1kbit,out_max=1kbit,"
+            "in_min=1kbit,out_min=1kbit,in_int=\"eth0\",out_int=\"eth1\","
+            "random",
+            comment);
+
+    rule = vrmr_test_rule_parse(line);
+    tap_non_null("assemble: parser accepts long options", rule);
+    if (rule == NULL)
+        return;
+    tap_non_null("assemble: long options parsed", rule->opt);
+    if (rule->opt == NULL) {
+        vrmr_test_rule_free(rule);
+        return;
+    }
+
+    options = vrmr_rules_assemble_options_string(rule->opt, "drop");
+    tap_non_null("assemble: long options string assembles", options);
+    free(options);
+
+    assembled = vrmr_rules_assemble_rule(rule);
+    tap_non_null("assemble: long options rule assembles", assembled);
+    if (assembled != NULL) {
+        (void)tap_ok(strstr(assembled, " options ") != NULL,
+                "assemble: long rule keeps its options");
+
+        again = vrmr_test_rule_parse(assembled);
+        tap_non_null("assemble: long options output parses again", again);
+        if (again != NULL) {
+            tap_non_null("assemble: long options survive", again->opt);
+            if (again->opt != NULL) {
+                (void)tap_int_eq("assemble: long log survives",
+                        again->opt->rule_log, 1);
+                (void)tap_int_eq("assemble: long limit survives",
+                        again->opt->limit, 100u);
+                (void)tap_int_eq("assemble: long burst survives",
+                        again->opt->burst, 5u);
+                (void)tap_int_eq("assemble: long nfmark survives",
+                        again->opt->nfmark, 123u);
+                (void)tap_int_eq("assemble: long prio survives",
+                        again->opt->prio, 3u);
+                (void)tap_int_eq("assemble: long random survives",
+                        again->opt->random, 1);
+                (void)tap_str_eq("assemble: long in_int survives",
+                        again->opt->in_int, "eth0");
+                (void)tap_str_eq("assemble: long out_int survives",
+                        again->opt->out_int, "eth1");
+                (void)tap_str_eq("assemble: long comment survives",
+                        again->opt->comment, comment);
+            }
+            vrmr_test_rule_free(again);
+        }
+        free(assembled);
+    }
+    vrmr_test_rule_free(rule);
+}
+
 int main(void)
 {
     if (vrmr_test_setup() < 0) {
@@ -557,6 +636,7 @@ int main(void)
     test_overlong_tokens();
     test_encode_decode();
     test_assemble_roundtrip();
+    test_assemble_long_options();
 
     vrmr_test_teardown();
 

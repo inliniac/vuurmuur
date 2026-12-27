@@ -261,8 +261,7 @@ int vrmr_compare_ports(const void *serv_hash, const void *serv_req)
 
             both can be in a range or an exact match.
         */
-        else if (table_port_ptr->protocol == 6 ||
-                 table_port_ptr->protocol == 17) {
+        else if (vrmr_protocol_has_ports(table_port_ptr->protocol)) {
             if ((table_port_ptr->dst_high == 0 &&
                         table_port_ptr->dst_low ==
                                 search_port_ptr->dst_low) || /* not a range */
@@ -496,8 +495,7 @@ int vrmr_init_services_hashtable(unsigned int n_rows,
                         we don't do this check for GRE, because dst_low and
                        vrmr_hash_port are both 0
                     */
-                    if ((portrange_ptr->protocol == 6 ||
-                                portrange_ptr->protocol == 17) &&
+                    if (vrmr_protocol_has_ports(portrange_ptr->protocol) &&
                             portrange_ptr->dst_low == ser_ptr->vrmr_hash_port) {
                         vrmr_debug(HIGH,
                                 "dupe! service '%s': hashport: %d, prot: %d, "
@@ -508,8 +506,7 @@ int vrmr_init_services_hashtable(unsigned int n_rows,
                                 portrange_ptr->src_high, portrange_ptr->dst_low,
                                 portrange_ptr->dst_high);
                     } else {
-                        if (!(portrange_ptr->protocol == 6 ||
-                                    portrange_ptr->protocol == 17))
+                        if (!vrmr_protocol_has_ports(portrange_ptr->protocol))
                             ser_ptr->vrmr_hash_port = portrange_ptr->protocol;
                         else
                             ser_ptr->vrmr_hash_port = portrange_ptr->dst_low;
@@ -614,7 +611,7 @@ void *vrmr_search_service_in_hash(const int src, const int dst,
 
     vrmr_debug(HIGH, "src: %d, dst: %d, protocol: %d.", src, dst, protocol);
 
-    if (protocol == 6 || protocol == 17) {
+    if (vrmr_protocol_has_ports(protocol)) {
         vrmr_hash_port = dst;
         src_port = src;
         dst_port = dst;

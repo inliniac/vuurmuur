@@ -313,6 +313,9 @@ EXTRA_DIST = DESIGN.md unit/README tui/README script/README gen/ruleset.sh gen/h
 	cases/common/etc/vuurmuur/plugins/textdir.conf \
 	cases/empty/etc/state/rules/rules.conf \
 	cases/counters/etc/state/rules/rules.conf \
+	cases/customchain/etc/state/rules/rules.conf \
+	cases/portproto/etc/state/rules/rules.conf \
+	cases/portproto/etc/state/services/sctp80 \
 	cases/dynamic/etc/state/interfaces/lan.conf \
 	cases/dynamic/etc/state/rules/rules.conf \
 	cases/dyndown/etc/state/interfaces/lan.conf \

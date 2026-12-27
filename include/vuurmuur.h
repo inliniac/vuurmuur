@@ -1643,6 +1643,7 @@ int vrmr_delete_service(
 int vrmr_validate_servicename(const char *, regex_t *);
 int vrmr_services_save_portranges(struct vrmr_ctx *, struct vrmr_service *);
 int vrmr_valid_tcpudp_port(int);
+int vrmr_protocol_has_ports(int);
 int vrmr_services_check(struct vrmr_service *);
 int vrmr_services_load(
         struct vrmr_ctx *, struct vrmr_services *, struct vrmr_regex *);
@@ -1704,6 +1705,7 @@ char *vrmr_rules_assemble_rule(struct vrmr_rule *);
 int vrmr_rules_save_list(
         struct vrmr_ctx *, struct vrmr_rules *, struct vrmr_config *);
 int vrmr_rules_get_custom_chains(struct vrmr_rules *);
+int vrmr_validate_chainname(const char *);
 int vrmr_rules_chain_in_list(struct vrmr_list *, const char *);
 int vrmr_rules_get_system_chains(
         struct vrmr_rules *, struct vrmr_config *, int);

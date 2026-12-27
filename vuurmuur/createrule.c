@@ -462,21 +462,19 @@ int create_rule_input(struct vrmr_config *conf, struct rule_scratch *rule,
     /* check caps */
     if (conf->vrmr_check_iptcaps == TRUE) {
         if (VR_CAP(rule->ipv, iptcap->target_nfqueue, iptcap->target_ip6_nfqueue) == FALSE &&
-                (strcmp(rule->action, "NEWNFQUEUE") == 0 ||
-                        strncmp(rule->action, "NFQUEUE", 7) == 0)) {
+                vrmr_action_is_nfqueue(rule->action)) {
             vrmr_warning("Warning", "input rule not "
                                     "created: NFQUEUE not supported by "
                                     "this system.");
             return (0); /* this is not an error */
         } else if (VR_CAP(rule->ipv, iptcap->target_nflog, iptcap->target_ip6_nflog) == FALSE &&
-                   (strcmp(rule->action, "NEWNFLOG") == 0 ||
-                        strncmp(rule->action, "NFLOG", 5) == 0)) {
+                   vrmr_action_is_nflog(rule->action)) {
             vrmr_warning("Warning", "input rule not "
                                     "created: NFLOG not supported by "
                                     "this system.");
             return (0); /* this is not an error */
         } else if (VR_CAP(rule->ipv, iptcap->target_reject, iptcap->target_ip6_reject) == FALSE &&
-                   strncmp(rule->action, "REJECT", 6) == 0) {
+                   vrmr_action_is_reject(rule->action)) {
             vrmr_warning("Warning", "input rule not "
                                     "created: REJECT not supported by "
                                     "this system.");
@@ -652,7 +650,7 @@ int create_rule_input(struct vrmr_config *conf, struct rule_scratch *rule,
         if the protocol is ICMP, we dont create mark rules
     */
     if ((create->option.nfmark > 0 &&
-                strncasecmp(rule->action, "LOG", 3) != 0) &&
+                !vrmr_action_is_logging(rule->action)) &&
             (rule->portrange_ptr == NULL ||
                     rule->portrange_ptr->protocol != 1)) {
         nfmark = create->option.nfmark;
@@ -932,21 +930,19 @@ int create_rule_output(struct vrmr_config *conf, struct rule_scratch *rule,
     /* check caps */
     if (conf->vrmr_check_iptcaps == TRUE) {
         if (VR_CAP(rule->ipv, iptcap->target_nfqueue, iptcap->target_ip6_nfqueue) == FALSE &&
-                (strcmp(rule->action, "NEWNFQUEUE") == 0 ||
-                        strncmp(rule->action, "NFQUEUE", 7) == 0)) {
+                vrmr_action_is_nfqueue(rule->action)) {
             vrmr_warning("Warning", "output rule not "
                                     "created: NFQUEUE not supported by "
                                     "this system.");
             return (0); /* this is not an error */
         } else if (VR_CAP(rule->ipv, iptcap->target_nflog, iptcap->target_ip6_nflog) == FALSE &&
-                   (strcmp(rule->action, "NEWNFLOG") == 0 ||
-                        strncmp(rule->action, "NFLOG", 5) == 0)) {
+                   vrmr_action_is_nflog(rule->action)) {
             vrmr_warning("Warning", "output rule not "
                                     "created: NFLOG not supported by "
                                     "this system.");
             return (0); /* this is not an error */
         } else if (VR_CAP(rule->ipv, iptcap->target_reject, iptcap->target_ip6_reject) == FALSE &&
-                   strncmp(rule->action, "REJECT", 6) == 0) {
+                   vrmr_action_is_reject(rule->action)) {
             vrmr_warning("Warning", "output rule not "
                                     "created: REJECT not supported by "
                                     "this system.");
@@ -1117,7 +1113,7 @@ int create_rule_output(struct vrmr_config *conf, struct rule_scratch *rule,
         if nfmark is set as well, unless we handle the LOG rule
     */
     if ((create->option.nfmark > 0 &&
-                strncasecmp(rule->action, "LOG", 3) != 0) &&
+                !vrmr_action_is_logging(rule->action)) &&
             (rule->portrange_ptr == NULL ||
                     rule->portrange_ptr->protocol != 1)) {
         nfmark = create->option.nfmark;
@@ -1401,21 +1397,19 @@ int create_rule_forward(struct vrmr_config *conf, struct rule_scratch *rule,
     /* check caps */
     if (conf->vrmr_check_iptcaps == TRUE) {
         if (VR_CAP(rule->ipv, iptcap->target_nfqueue, iptcap->target_ip6_nfqueue) == FALSE &&
-                (strcmp(rule->action, "NEWNFQUEUE") == 0 ||
-                        strncmp(rule->action, "NFQUEUE", 7) == 0)) {
+                vrmr_action_is_nfqueue(rule->action)) {
             vrmr_warning("Warning", "forward rule not "
                                     "created: NFQUEUE not supported by "
                                     "this system.");
             return (0); /* this is not an error */
         } else if (VR_CAP(rule->ipv, iptcap->target_nflog, iptcap->target_ip6_nflog) == FALSE &&
-                   (strcmp(rule->action, "NEWNFLOG") == 0 ||
-                        strncmp(rule->action, "NFLOG", 5) == 0)) {
+                   vrmr_action_is_nflog(rule->action)) {
             vrmr_warning("Warning", "forward rule not "
                                     "created: NFLOG not supported by "
                                     "this system.");
             return (0); /* this is not an error */
         } else if (VR_CAP(rule->ipv, iptcap->target_reject, iptcap->target_ip6_reject) == FALSE &&
-                   strncmp(rule->action, "REJECT", 6) == 0) {
+                   vrmr_action_is_reject(rule->action)) {
             vrmr_warning("Warning", "forward rule not "
                                     "created: REJECT not supported by "
                                     "this system.");
@@ -1610,7 +1604,7 @@ int create_rule_forward(struct vrmr_config *conf, struct rule_scratch *rule,
         if nfmark is set as well, unless we handle the LOG rule
     */
     if ((create->option.nfmark > 0 &&
-                strncasecmp(rule->action, "LOG", 3) != 0) &&
+                !vrmr_action_is_logging(rule->action)) &&
             (rule->portrange_ptr == NULL ||
                     rule->portrange_ptr->protocol != 1)) {
         nfmark = create->option.nfmark;
@@ -2081,7 +2075,7 @@ int create_rule_portfw(struct vrmr_config *conf, struct rule_scratch *rule,
     }
 
     /* we set this here because we need remoteip */
-    if (strncmp(rule->action, "DNAT", 4) == 0) {
+    if (vrmr_action_is_target(rule->action, "DNAT")) {
         snprintf(rule->action, sizeof(rule->action),
                 "DNAT --to-destination %s %s", rule->remoteip, rule->random);
     }
@@ -2103,9 +2097,7 @@ int create_rule_portfw(struct vrmr_config *conf, struct rule_scratch *rule,
 
     /* here we pipe the rule, but only if its not a log rule, because we only
      * log the forward rule for portfw */
-    if (strncasecmp(rule->action, "LOG", 3) != 0 &&
-            strncasecmp(rule->action, "NFLOG", 5) != 0 &&
-            strncasecmp(rule->action, "NEWNFLOG", 8) != 0) {
+    if (!vrmr_action_is_logging(rule->action)) {
         if (rule->serverip[0] == '\0') {
             /* from=any has no interface IP; without a -d match the
              * PREROUTING DNAT would rewrite all incoming traffic of
@@ -2165,7 +2157,7 @@ int create_rule_portfw(struct vrmr_config *conf, struct rule_scratch *rule,
     }
 
     /* set the action */
-    if (strncmp(rule->action, "DNAT", 4) == 0) {
+    if (vrmr_action_is_target(rule->action, "DNAT")) {
         snprintf(rule->action, sizeof(rule->action), "NEWACCEPT");
     }
 
@@ -2220,9 +2212,7 @@ int create_rule_redirect(struct vrmr_config *conf, struct rule_scratch *rule,
 
     /* here we pipe the rule, but only if its not a log rule, because we only
      * log the forward rule for portfw */
-    if (strncasecmp(rule->action, "LOG", 3) != 0 &&
-            strncasecmp(rule->action, "NFLOG", 5) != 0 &&
-            strncasecmp(rule->action, "NEWNFLOG", 8) != 0) {
+    if (!vrmr_action_is_logging(rule->action)) {
         /* src & dst */
         create_srcdst_string(SRCDST_SOURCE, rule->from_ip, rule->from_netmask,
                 rule->temp_src, sizeof(rule->temp_src));
@@ -2257,18 +2247,14 @@ int create_rule_redirect(struct vrmr_config *conf, struct rule_scratch *rule,
     /* temp store the realports */
     (void)strlcpy(tmp_port, rule->temp_dst_port, sizeof(tmp_port));
     /* temp store the action */
-    if (strncasecmp(rule->action, "LOG", 3) != 0 &&
-            strncasecmp(rule->action, "NFLOG", 5) != 0 &&
-            strncasecmp(rule->action, "NEWNFLOG", 8) != 0)
+    if (!vrmr_action_is_logging(rule->action))
         (void)strlcpy(tmp_action, rule->action, sizeof(tmp_action));
 
     /* set the redirectport to rule->temp_dst_port */
     snprintf(rule->temp_dst_port, sizeof(rule->temp_dst_port), "--dport %d",
             create->option.redirectport);
     /* set the action */
-    if (strncasecmp(rule->action, "LOG", 3) != 0 &&
-            strncasecmp(rule->action, "NFLOG", 5) != 0 &&
-            strncasecmp(rule->action, "NEWNFLOG", 8) != 0) {
+    if (!vrmr_action_is_logging(rule->action)) {
         snprintf(rule->action, sizeof(rule->action), "NEWACCEPT");
     }
     if (create->to_firewall == FALSE && create->from_any == FALSE) {
@@ -2292,9 +2278,7 @@ int create_rule_redirect(struct vrmr_config *conf, struct rule_scratch *rule,
     /* restore the chain */
     //    (void)strlcpy(create->chain, tmp_chain, sizeof(create->chain));
     /* restore the action */
-    if (strncasecmp(rule->action, "LOG", 3) != 0 &&
-            strncasecmp(rule->action, "NFLOG", 5) != 0 &&
-            strncasecmp(rule->action, "NEWNFLOG", 8) != 0)
+    if (!vrmr_action_is_logging(rule->action))
         (void)strlcpy(rule->action, tmp_action, sizeof(rule->action));
     if (create->to_firewall == FALSE) {
         (void)strlcpy(rule->to_ip, tmp_ipaddress, sizeof(rule->to_ip));
@@ -2370,7 +2354,7 @@ int create_rule_dnat(struct vrmr_config *conf, struct rule_scratch *rule,
     }
 
     /* we set this here because we need remoteip */
-    if (strncmp(rule->action, "DNAT", 4) == 0) {
+    if (vrmr_action_is_target(rule->action, "DNAT")) {
         snprintf(rule->action, sizeof(rule->action),
                 "DNAT --to-destination %s %s", rule->remoteip, rule->random);
     }
@@ -2474,14 +2458,12 @@ int create_rule_bounce(struct vrmr_config *conf, struct rule_scratch *rule,
 
     /* here we pipe the rule, but only if its not a log rule, because we only
      * log the forward rule for portfw */
-    if (strncasecmp(rule->action, "LOG", 3) != 0 &&
-            strncasecmp(rule->action, "NFLOG", 5) != 0 &&
-            strncasecmp(rule->action, "NEWNFLOG", 8) != 0) {
+    if (!vrmr_action_is_logging(rule->action)) {
         /* see pp 278 linux firewall 2nd edition for portforwarding */
         snprintf(rule->remoteip, sizeof(rule->remoteip), "%s",
                 create->to->ipv4.ipaddress);
         /* we set this here because we need remoteip */
-        if (strncmp(rule->action, "DNAT", 4) == 0) {
+        if (vrmr_action_is_target(rule->action, "DNAT")) {
             snprintf(rule->action, sizeof(rule->action),
                     "DNAT --to-destination %s %s", rule->remoteip,
                     rule->random);
@@ -2566,8 +2548,8 @@ int create_rule_bounce(struct vrmr_config *conf, struct rule_scratch *rule,
     }
 
     /* set the action */
-    if (strncmp(rule->action, "DNAT", 4) == 0 ||
-            strncmp(rule->action, "SNAT", 4) == 0) {
+    if (vrmr_action_is_target(rule->action, "DNAT") ||
+            vrmr_action_is_target(rule->action, "SNAT")) {
         snprintf(rule->action, sizeof(rule->action), "NEWACCEPT");
     }
 
@@ -2606,21 +2588,19 @@ int create_rule_input_broadcast(struct vrmr_config *conf,
     /* check caps */
     if (conf->vrmr_check_iptcaps == TRUE) {
         if (VR_CAP(rule->ipv, iptcap->target_nfqueue, iptcap->target_ip6_nfqueue) == FALSE &&
-                (strcmp(rule->action, "NEWNFQUEUE") == 0 ||
-                        strncmp(rule->action, "NFQUEUE", 7) == 0)) {
+                vrmr_action_is_nfqueue(rule->action)) {
             vrmr_warning("Warning", "input rule not "
                                     "created: NFQUEUE not supported by "
                                     "this system.");
             return (0); /* this is not an error */
         } else if (VR_CAP(rule->ipv, iptcap->target_nflog, iptcap->target_ip6_nflog) == FALSE &&
-                   (strcmp(rule->action, "NEWNFLOG") == 0 ||
-                        strncmp(rule->action, "NFLOG", 5) == 0)) {
+                   vrmr_action_is_nflog(rule->action)) {
             vrmr_warning("Warning", "input rule not "
                                     "created: NFLOG not supported by "
                                     "this system.");
             return (0); /* this is not an error */
         } else if (VR_CAP(rule->ipv, iptcap->target_reject, iptcap->target_ip6_reject) == FALSE &&
-                   strncmp(rule->action, "REJECT", 6) == 0) {
+                   vrmr_action_is_reject(rule->action)) {
             vrmr_warning("Warning", "input rule not "
                                     "created: REJECT not supported by "
                                     "this system.");
@@ -2656,9 +2636,7 @@ int create_rule_input_broadcast(struct vrmr_config *conf,
         if the protocol is ICMP, we dont create mark rules
     */
     if ((create->option.nfmark > 0 &&
-                strncasecmp(rule->action, "LOG", 3) != 0 &&
-                strncasecmp(rule->action, "NFLOG", 5) != 0 &&
-                strncasecmp(rule->action, "NEWNFLOG", 8) != 0) &&
+                !vrmr_action_is_logging(rule->action)) &&
             (rule->portrange_ptr == NULL ||
                     rule->portrange_ptr->protocol != 1)) {
         nfmark = create->option.nfmark;
@@ -2716,21 +2694,19 @@ int create_rule_output_broadcast(struct vrmr_config *conf,
     /* check caps */
     if (conf->vrmr_check_iptcaps == TRUE) {
         if (VR_CAP(rule->ipv, iptcap->target_nfqueue, iptcap->target_ip6_nfqueue) == FALSE &&
-                (strcmp(rule->action, "NEWNFQUEUE") == 0 ||
-                        strncmp(rule->action, "NFQUEUE", 7) == 0)) {
+                vrmr_action_is_nfqueue(rule->action)) {
             vrmr_warning("Warning", "output rule not "
                                     "created: NFQUEUE not supported by "
                                     "this system.");
             return (0); /* this is not an error */
         } else if (VR_CAP(rule->ipv, iptcap->target_nflog, iptcap->target_ip6_nflog) == FALSE &&
-                   (strcmp(rule->action, "NEWNFLOG") == 0 ||
-                        strncmp(rule->action, "NFLOG", 5) == 0)) {
+                   vrmr_action_is_nflog(rule->action)) {
             vrmr_warning("Warning", "output rule not "
                                     "created: NFLOG not supported by "
                                     "this system.");
             return (0); /* this is not an error */
         } else if (VR_CAP(rule->ipv, iptcap->target_reject, iptcap->target_ip6_reject) == FALSE &&
-                   strncmp(rule->action, "REJECT", 6) == 0) {
+                   vrmr_action_is_reject(rule->action)) {
             vrmr_warning("Warning", "output rule not "
                                     "created: REJECT not supported by "
                                     "this system.");
@@ -2763,9 +2739,7 @@ int create_rule_output_broadcast(struct vrmr_config *conf,
         if nfmark is set as well, unless we handle the LOG rule
     */
     if ((create->option.nfmark > 0 &&
-                strncasecmp(rule->action, "LOG", 3) != 0 &&
-                strncasecmp(rule->action, "NFLOG", 5) != 0 &&
-                strncasecmp(rule->action, "NEWNFLOG", 8) != 0) &&
+                !vrmr_action_is_logging(rule->action)) &&
             (rule->portrange_ptr == NULL ||
                     rule->portrange_ptr->protocol != 1)) {
         nfmark = create->option.nfmark;
