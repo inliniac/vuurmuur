@@ -42,6 +42,10 @@ blocklist-read   the blocklist file reader, including a read that fails halfway
                  and duplicate add_one() suppression
 rules-read-stopped  the rules file reader, including a read that fails halfway:
                     a stopped read is an error, not a short ruleset
+rules-runtime    runtime properties of generation: load_ruleset() validates
+                 both families before applying, bash output flushes no table
+                 and keeps PRE-VRMR chains, and a missing CONNMARK target
+                 falls back to plain state rules instead of dead mark guards
 rule-errors      invalid in_int/out_int/via_int options fail analysis and
                  rule build failures propagate out of create_normal_rules()
 textdir-tell     tell_textdir: a failed write returns -1, leaves the object file
@@ -59,13 +63,26 @@ stats            vuurmuur_log per-record totals, vuurmuur/other split, invalid
                  and protocol counters
 zones-membership group/network membership mutators: a failed backend save
                  leaves lists, refcounts and active_interfaces unchanged
+pidfile          vrmr_check_pidfile: malformed contents (empty, non-numeric,
+                 zero, negative, overflowing) read as stale, never as a live
+                 PID 0/-1 that -K would hand to kill()
+shm-lock         vrmr_shm_lock: SEM_UNDO restores the count when a holder is
+                 killed, unlock balances it, and SIGTERM interrupts a waiter
+                 instead of spinning on EINTR forever
+reload           tier 1 reload semantics over the sandbox corpus: deleted
+                 objects go inactive, failed validation deactivates unchanged
+                 children, protect-rule service changes are detected, a failed
+                 backend reload restores the old backends, and an empty rules
+                 list is refused without --force-start
+startup          tier 0/1 startup: -c applies before the initial config load,
+                 and a failed blocklist load is fatal with no partial list left
 
 The list above is the unit check_PROGRAMs; TESTS also runs the five TUI programs
 (tui/conf-smoke, tui/conf-windows, tui/conf-modals, tui/conf-resize,
 tui/pty-resize), the script CLI program (script/script-cli) and the two gen
 shell drivers (gen/ruleset.sh over the gen/ruleset check_PROGRAM, and
-gen/help-coverage.sh). With 29 unit programs, five TUI programs, one script CLI
-program and two drivers, `# TOTAL: 37` is not program-count evidence in either
+gen/help-coverage.sh). With 37 unit programs, five TUI programs, one script CLI
+program and two drivers, `# TOTAL: 45` is not program-count evidence in either
 direction.
 
 Each is a check_PROGRAM and runs under `make check` with no root, no

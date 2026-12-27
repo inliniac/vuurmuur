@@ -83,8 +83,8 @@ COMMIT
 -A FORWARD -i eth1 -o eth2 -p tcp -m tcp --syn -s 10.1.0.0/255.255.255.0 --sport 80 -d 203.0.113.0/255.255.255.0   -m conntrack --ctstate RELATED -m connmark --mark 0 -j CONNMARK --set-mark 1
 -A FORWARD -i eth0 -o eth1 -p tcp -m tcp --syn -s 10.0.0.0/255.255.255.0   -d 10.1.0.0/255.255.255.0 --dport 80  -m conntrack --ctstate NEW,RELATED -m connmark --mark 0 -j CONNMARK --set-mark 1
 -A FORWARD -i eth1 -o eth0 -p tcp -m tcp --syn -s 10.1.0.0/255.255.255.0 --sport 80 -d 10.0.0.0/255.255.255.0   -m conntrack --ctstate RELATED -m connmark --mark 0 -j CONNMARK --set-mark 1
--A FORWARD  -o eth1 -p tcp -m tcp --syn -s 10.0.0.128/255.255.255.128   -d 10.1.0.0/255.255.255.0 --dport 80  -m conntrack --ctstate NEW,RELATED -m connmark --mark 0 -j CONNMARK --set-mark 1
--A FORWARD -i eth1  -p tcp -m tcp --syn -s 10.1.0.0/255.255.255.0 --sport 80 -d 10.0.0.128/255.255.255.128   -m conntrack --ctstate RELATED -m connmark --mark 0 -j CONNMARK --set-mark 1
+-A FORWARD -i eth0 -o eth1 -p tcp -m tcp --syn -s 10.0.0.128/255.255.255.128   -d 10.1.0.0/255.255.255.0 --dport 80  -m conntrack --ctstate NEW,RELATED -m connmark --mark 0 -j CONNMARK --set-mark 1
+-A FORWARD -i eth1 -o eth0 -p tcp -m tcp --syn -s 10.1.0.0/255.255.255.0 --sport 80 -d 10.0.0.128/255.255.255.128   -m conntrack --ctstate RELATED -m connmark --mark 0 -j CONNMARK --set-mark 1
 -A OUTPUT -j PRE-VRMR-OUTPUT
 -A OUTPUT -j SHAPEOUT
 -A POSTROUTING -j PRE-VRMR-POSTROUTING
@@ -195,7 +195,7 @@ COMMIT
 -A FORWARD -m conntrack --ctstate INVALID -j DROP
 -A FORWARD -i eth2 -o eth1 -p tcp -m tcp --syn -s 203.0.113.0/255.255.255.0   -d 10.1.0.0/255.255.255.0 --dport 80   -m conntrack --ctstate NEW -j NEWACCEPT
 -A FORWARD -i eth0 -o eth1 -p tcp -m tcp --syn -s 10.0.0.0/255.255.255.0   -d 10.1.0.0/255.255.255.0 --dport 80   -m conntrack --ctstate NEW -j NEWACCEPT
--A FORWARD  -o eth1 -p tcp -m tcp --syn -s 10.0.0.128/255.255.255.128   -d 10.1.0.0/255.255.255.0 --dport 80   -m conntrack --ctstate NEW -j NEWACCEPT
+-A FORWARD -i eth0 -o eth1 -p tcp -m tcp --syn -s 10.0.0.128/255.255.255.128   -d 10.1.0.0/255.255.255.0 --dport 80   -m conntrack --ctstate NEW -j NEWACCEPT
 -A FORWARD -m limit --limit 30/s --limit-burst 60 -j NFLOG --nflog-prefix "vrmr: DROP fw policy " --nflog-group 8
 -A OUTPUT -j PRE-VRMR-OUTPUT
 -A OUTPUT -o lo -j ACCEPT
