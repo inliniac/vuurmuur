@@ -198,7 +198,7 @@ static int process_connrecord(struct vrmr_log_record *lr)
     return 0;
 }
 
-static int record_cb(const struct nlmsghdr *nlh, void *data)
+int vrmr_log_conntrack_record_cb(const struct nlmsghdr *nlh, void *data)
 {
     uint32_t type = NFCT_T_UNKNOWN;
     struct vrmr_log_record *lr = (struct vrmr_log_record *)data;
@@ -221,9 +221,16 @@ static int record_cb(const struct nlmsghdr *nlh, void *data)
     struct nf_conntrack *ct = nfct_new();
     if (ct == NULL)
         return MNL_CB_OK;
-    nfct_nlmsg_parse(nlh, ct);
 
-    vrmr_conntrack_ct2lr(type, ct, lr);
+    if (nfct_nlmsg_parse(nlh, ct) < 0) {
+        nfct_destroy(ct);
+        return MNL_CB_OK;
+    }
+
+    if (vrmr_conntrack_ct2lr(type, ct, lr) == 0) {
+        nfct_destroy(ct);
+        return MNL_CB_OK;
+    }
 
     process_connrecord(lr);
 
@@ -294,7 +301,7 @@ int conntrack_read(struct vrmr_log_record *lr)
         return -1;
     }
 
-    ret = mnl_cb_run(buf, ret, 0, 0, record_cb, (void *)lr);
+    ret = mnl_cb_run(buf, ret, 0, 0, vrmr_log_conntrack_record_cb, (void *)lr);
     if (ret == -1) {
         vrmr_warning("Warning", "mnl_cb_run failed: %s", strerror(errno));
         return -1;

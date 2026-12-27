@@ -14,7 +14,9 @@ nflog-bounds     the NFLOG packet decoder: truncated IPv4 headers, IPv6 UDP
 lognames         what get_names() writes as the service name, and what the
                  two ends of the line are called
 conntrack        vrmr_conn_hash_name: the connection grouping hash adds
-                 every character of a name, including the first
+                 every character of a name, including the first; ct2lr/ct2ae
+                 skip missing or unknown L3PROTO and missing STOP timestamps,
+                 and record_cb drops skipped or unparseable records
 mark2str         vrmr_mark2str: connmark action labels, including the
                  NFQUEUE 65533..65535 and NFLOG 0 boundaries
 exec-status      vrmr_cmdout_open/nextline/close: a command's output and its exit

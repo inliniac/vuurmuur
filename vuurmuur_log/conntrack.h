@@ -24,5 +24,6 @@
 int conntrack_subscribe(struct vrmr_log_record *);
 int conntrack_disconnect(void);
 int conntrack_read(struct vrmr_log_record *);
+int vrmr_log_conntrack_record_cb(const struct nlmsghdr *nlh, void *data);
 
 #endif /* __CONNTRACK_H__ */

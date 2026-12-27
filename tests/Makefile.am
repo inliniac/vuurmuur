@@ -71,7 +71,8 @@ check_PROGRAMS += unit/linkedlist
 
 unit_conntrack_SOURCES = unit/conntrack.c lib/tap.c lib/tap.h \
 	lib/vrmr_test.c lib/vrmr_test.h
-unit_conntrack_LDADD = $(LIBVUURMUUR_LDADD)
+unit_conntrack_LDADD = $(top_builddir)/vuurmuur_log/libvuurmuur_log_conv.la \
+	$(LIBVUURMUUR_LDADD) $(top_builddir)/lib/libvuurmuur.la
 
 check_PROGRAMS += unit/conntrack
 

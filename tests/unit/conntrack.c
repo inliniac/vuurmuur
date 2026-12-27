@@ -22,17 +22,469 @@
  * The hash buckets connections by service, source and destination name; the
  * lookup still compares the full names, so collisions are correctness-neutral,
  * but skipping a character turns every pair that differs only there into a
- * collision. This pins the byte range the function promises to hash. */
+ * collision. This pins the byte range the function promises to hash.
+ *
+ * Also the conntrack-to-log conversions: ct2lr()/ct2ae() must skip records
+ * without a usable L3PROTO instead of aborting, and a missing stop timestamp
+ * must not underflow the age. record_cb() has to skip those records and the
+ * loopback skip without handing an empty record to the formatter. */
 
 #include "config.h"
 #include "vuurmuur.h"
 
+#include <endian.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "../lib/tap.h"
 #include "../lib/vrmr_test.h"
+#include "../../lib/conntrack.h"
+#include "../../vuurmuur_log/conntrack.h"
+
+/* globals vuurmuur_log/conntrack.c expects from vuurmuur_log.c */
+struct vrmr_hash_table zone_htbl;
+struct vrmr_hash_table service_htbl;
+FILE *g_connections_log_fp;
+FILE *g_conn_new_log_fp;
+
+#define TEST_CONNTRACK_MSG_MAX 512
+
+struct test_conntrack_msg {
+    uint8_t cmd;
+    uint16_t flags;
+    int with_tuple;
+    int with_reply;
+    int with_start;
+    uint64_t ts_start;
+    int with_stop;
+    uint64_t ts_stop;
+    uint32_t src;
+    uint32_t dst;
+    uint16_t sp;
+    uint16_t dp;
+};
+
+static void put_ipv4_tuple(struct nlmsghdr *nlh, uint16_t type, uint32_t src,
+        uint32_t dst, uint16_t sp, uint16_t dp)
+{
+    struct nlattr *tuple = mnl_attr_nest_start(nlh, type);
+    struct nlattr *ip = mnl_attr_nest_start(nlh, CTA_TUPLE_IP);
+
+    mnl_attr_put_u32(nlh, CTA_IP_V4_SRC, htonl(src));
+    mnl_attr_put_u32(nlh, CTA_IP_V4_DST, htonl(dst));
+    mnl_attr_nest_end(nlh, ip);
+
+    struct nlattr *proto = mnl_attr_nest_start(nlh, CTA_TUPLE_PROTO);
+    mnl_attr_put_u8(nlh, CTA_PROTO_NUM, IPPROTO_TCP);
+    mnl_attr_put_u16(nlh, CTA_PROTO_SRC_PORT, htons(sp));
+    mnl_attr_put_u16(nlh, CTA_PROTO_DST_PORT, htons(dp));
+    mnl_attr_nest_end(nlh, proto);
+
+    mnl_attr_nest_end(nlh, tuple);
+}
+
+static struct nlmsghdr *build_conntrack_msg(char *buf, size_t size,
+        const struct test_conntrack_msg *msg)
+{
+    memset(buf, 0, size);
+
+    struct nlmsghdr *nlh = mnl_nlmsg_put_header(buf);
+    nlh->nlmsg_type = (NFNL_SUBSYS_CTNETLINK << 8) | msg->cmd;
+    nlh->nlmsg_flags = NLM_F_REQUEST | msg->flags;
+    nlh->nlmsg_seq = 1;
+
+    struct nfgenmsg *nfg = mnl_nlmsg_put_extra_header(nlh, sizeof(*nfg));
+    nfg->nfgen_family = AF_INET;
+    nfg->version = NFNETLINK_V0;
+    nfg->res_id = htons(0);
+
+    if (msg->with_tuple) {
+        put_ipv4_tuple(
+                nlh, CTA_TUPLE_ORIG, msg->src, msg->dst, msg->sp, msg->dp);
+        if (msg->with_reply)
+            put_ipv4_tuple(
+                    nlh, CTA_TUPLE_REPLY, msg->dst, msg->src, msg->dp, msg->sp);
+    }
+
+    if (msg->with_start || msg->with_stop) {
+        struct nlattr *ts = mnl_attr_nest_start(nlh, CTA_TIMESTAMP);
+        if (msg->with_start)
+            mnl_attr_put_u64(
+                    nlh, CTA_TIMESTAMP_START, htobe64(msg->ts_start));
+        if (msg->with_stop)
+            mnl_attr_put_u64(nlh, CTA_TIMESTAMP_STOP, htobe64(msg->ts_stop));
+        mnl_attr_nest_end(nlh, ts);
+    }
+
+    return nlh;
+}
+
+static struct nf_conntrack *parse_conntrack_msg(
+        char *buf, size_t size, const struct test_conntrack_msg *msg,
+        const char *what)
+{
+    struct nlmsghdr *nlh = build_conntrack_msg(buf, size, msg);
+    struct nf_conntrack *ct = nfct_new();
+
+    if (ct == NULL) {
+        tap_ok(0, what);
+        return NULL;
+    }
+
+    int ret = nfct_nlmsg_parse(nlh, ct);
+    if (ret < 0) {
+        nfct_destroy(ct);
+        tap_int_eq(what, ret, 0);
+        return NULL;
+    }
+    (void)tap_int_eq(what, ret, 0);
+
+    return ct;
+}
+
+static struct nf_conntrack *new_ipv4_ct(
+        uint8_t l3proto, uint32_t src, uint32_t dst)
+{
+    struct nf_conntrack *ct = nfct_new();
+
+    if (ct == NULL)
+        return NULL;
+
+    nfct_set_attr_u8(ct, ATTR_L3PROTO, l3proto);
+    nfct_set_attr_u8(ct, ATTR_L4PROTO, IPPROTO_TCP);
+    nfct_set_attr_u32(ct, ATTR_IPV4_SRC, htonl(src));
+    nfct_set_attr_u32(ct, ATTR_IPV4_DST, htonl(dst));
+    nfct_set_attr_u32(ct, ATTR_REPL_IPV4_SRC, htonl(dst));
+    nfct_set_attr_u32(ct, ATTR_REPL_IPV4_DST, htonl(src));
+    nfct_set_attr_u16(ct, ATTR_PORT_SRC, htons(12345));
+    nfct_set_attr_u16(ct, ATTR_PORT_DST, htons(80));
+
+    return ct;
+}
+
+static const uint64_t ts_start_ns = 1750000000ULL * 1000000000ULL;
+
+static void test_ct2lr_timestamps(void)
+{
+    struct vrmr_log_record lr;
+    char buf[TEST_CONNTRACK_MSG_MAX];
+
+    struct test_conntrack_msg msg = {
+        .cmd = IPCTNL_MSG_CT_DELETE,
+        .with_tuple = 1,
+        .with_reply = 1,
+        .with_start = 1,
+        .ts_start = ts_start_ns,
+        .src = 0x0a000001,
+        .dst = 0x08080808,
+        .sp = 12345,
+        .dp = 80,
+    };
+
+    struct nf_conntrack *ct =
+            parse_conntrack_msg(buf, sizeof(buf), &msg,
+                    "ct2lr: DESTROY with only START parses");
+    if (ct != NULL) {
+        memset(&lr, 0, sizeof(lr));
+        (void)tap_int_eq("ct2lr: DESTROY with only START is kept",
+                vrmr_conntrack_ct2lr(NFCT_T_DESTROY, ct, &lr), 1);
+        (void)tap_int_eq("ct2lr: missing STOP timestamp yields age 0",
+                (long)lr.conn_rec.age_s, 0);
+        (void)tap_str_eq("ct2lr: parsed src_ip", lr.src_ip, "10.0.0.1");
+        (void)tap_str_eq("ct2lr: parsed dst_ip", lr.dst_ip, "8.8.8.8");
+        (void)tap_int_eq("ct2lr: parsed protocol", lr.protocol, IPPROTO_TCP);
+        (void)tap_int_eq("ct2lr: parsed src_port", lr.src_port, 12345);
+        (void)tap_int_eq("ct2lr: parsed dst_port", lr.dst_port, 80);
+        nfct_destroy(ct);
+    }
+
+    msg.with_stop = 1;
+    msg.ts_stop = ts_start_ns + 5ULL * 1000000000ULL;
+    ct = parse_conntrack_msg(buf, sizeof(buf), &msg,
+            "ct2lr: DESTROY with START and STOP parses");
+    if (ct != NULL) {
+        memset(&lr, 0, sizeof(lr));
+        (void)tap_int_eq("ct2lr: DESTROY with START and STOP is kept",
+                vrmr_conntrack_ct2lr(NFCT_T_DESTROY, ct, &lr), 1);
+        (void)tap_int_eq("ct2lr: STOP minus START is the age",
+                (long)lr.conn_rec.age_s, 5);
+        nfct_destroy(ct);
+    }
+}
+
+static void test_ct2ae_timestamps(void)
+{
+    struct vrmr_conntrack_api_entry ae;
+    char buf[TEST_CONNTRACK_MSG_MAX];
+
+    struct test_conntrack_msg msg = {
+        .cmd = IPCTNL_MSG_CT_NEW,
+        .flags = NLM_F_CREATE | NLM_F_EXCL,
+        .with_tuple = 1,
+        .with_reply = 1,
+        .with_start = 1,
+        .ts_start = ts_start_ns,
+        .src = 0x0a000001,
+        .dst = 0x08080808,
+        .sp = 12345,
+        .dp = 80,
+    };
+
+    struct nf_conntrack *ct =
+            parse_conntrack_msg(buf, sizeof(buf), &msg,
+                    "ct2ae: event with only START parses");
+    if (ct != NULL) {
+        memset(&ae, 0, sizeof(ae));
+        (void)tap_int_eq("ct2ae: event with only START is kept",
+                vrmr_conntrack_ct2ae(NFCT_T_NEW, ct, &ae), 1);
+        (void)tap_int_eq("ct2ae: missing STOP timestamp yields age 0",
+                (long)ae.age_s, 0);
+        nfct_destroy(ct);
+    }
+
+    msg.with_stop = 1;
+    msg.ts_stop = ts_start_ns + 5ULL * 1000000000ULL;
+    ct = parse_conntrack_msg(buf, sizeof(buf), &msg,
+            "ct2ae: event with START and STOP parses");
+    if (ct != NULL) {
+        memset(&ae, 0, sizeof(ae));
+        (void)tap_int_eq("ct2ae: event with START and STOP is kept",
+                vrmr_conntrack_ct2ae(NFCT_T_NEW, ct, &ae), 1);
+        (void)tap_int_eq("ct2ae: STOP minus START is the age",
+                (long)ae.age_s, 5);
+        nfct_destroy(ct);
+    }
+}
+
+static void test_missing_and_unknown_l3proto(void)
+{
+    struct vrmr_log_record lr;
+    struct vrmr_conntrack_api_entry ae;
+    struct nf_conntrack *ct;
+
+    ct = nfct_new();
+    if (ct == NULL) {
+        tap_ok(0, "ct2lr: allocate empty conntrack");
+        return;
+    }
+    memset(&lr, 0, sizeof(lr));
+    (void)tap_int_eq("ct2lr: missing L3PROTO is skipped, not aborted",
+            vrmr_conntrack_ct2lr(NFCT_T_DESTROY, ct, &lr), 0);
+    (void)tap_int_eq("ct2lr: missing L3PROTO yields age 0",
+            (long)lr.conn_rec.age_s, 0);
+    nfct_destroy(ct);
+
+    ct = new_ipv4_ct(99, 0x0a000001, 0x08080808);
+    if (ct == NULL) {
+        tap_ok(0, "ct2lr: allocate unknown-L3PROTO conntrack");
+        return;
+    }
+    memset(&lr, 0, sizeof(lr));
+    (void)tap_int_eq("ct2lr: unknown L3PROTO is skipped, not aborted",
+            vrmr_conntrack_ct2lr(NFCT_T_DESTROY, ct, &lr), 0);
+    nfct_destroy(ct);
+
+    ct = nfct_new();
+    if (ct == NULL) {
+        tap_ok(0, "ct2ae: allocate empty conntrack");
+        return;
+    }
+    memset(&ae, 0, sizeof(ae));
+    (void)tap_int_eq("ct2ae: missing L3PROTO is skipped, not aborted",
+            vrmr_conntrack_ct2ae(NFCT_T_NEW, ct, &ae), 0);
+    nfct_destroy(ct);
+
+    ct = new_ipv4_ct(99, 0x0a000001, 0x08080808);
+    if (ct == NULL) {
+        tap_ok(0, "ct2ae: allocate unknown-L3PROTO conntrack");
+        return;
+    }
+    memset(&ae, 0, sizeof(ae));
+    (void)tap_int_eq("ct2ae: unknown L3PROTO is skipped, not aborted",
+            vrmr_conntrack_ct2ae(NFCT_T_NEW, ct, &ae), 0);
+    nfct_destroy(ct);
+}
+
+static void test_valid_ipv4_conversions(void)
+{
+    struct vrmr_log_record lr;
+    struct vrmr_conntrack_api_entry ae;
+    struct nf_conntrack *ct = new_ipv4_ct(AF_INET, 0x0a000001, 0x08080808);
+
+    if (ct == NULL) {
+        tap_ok(0, "conversions: allocate valid IPv4 conntrack");
+        return;
+    }
+
+    memset(&lr, 0, sizeof(lr));
+    (void)tap_int_eq("ct2lr: valid IPv4 NEW event is kept",
+            vrmr_conntrack_ct2lr(NFCT_T_NEW, ct, &lr), 1);
+    (void)tap_int_eq("ct2lr: NEW event type",
+            (long)lr.conn_rec.type, VRMR_LOG_CONN_NEW);
+    (void)tap_str_eq("ct2lr: valid src_ip", lr.src_ip, "10.0.0.1");
+    (void)tap_str_eq("ct2lr: valid dst_ip", lr.dst_ip, "8.8.8.8");
+    (void)tap_int_eq("ct2lr: valid protocol", lr.protocol, IPPROTO_TCP);
+    (void)tap_int_eq("ct2lr: valid src_port", lr.src_port, 12345);
+    (void)tap_int_eq("ct2lr: valid dst_port", lr.dst_port, 80);
+
+    memset(&ae, 0, sizeof(ae));
+    (void)tap_int_eq("ct2ae: valid IPv4 event is kept",
+            vrmr_conntrack_ct2ae(NFCT_T_NEW, ct, &ae), 1);
+    (void)tap_int_eq("ct2ae: valid family", ae.family, AF_INET);
+    (void)tap_str_eq("ct2ae: valid src_ip", ae.src_ip, "10.0.0.1");
+    (void)tap_str_eq("ct2ae: valid dst_ip", ae.dst_ip, "8.8.8.8");
+    (void)tap_int_eq("ct2ae: valid protocol", ae.protocol, IPPROTO_TCP);
+    (void)tap_int_eq("ct2ae: valid sp", ae.sp, 12345);
+    (void)tap_int_eq("ct2ae: valid dp", ae.dp, 80);
+
+    nfct_destroy(ct);
+
+    /* loopback is skipped before the record reaches the log */
+    ct = new_ipv4_ct(AF_INET, 0x7f000001, 0x08080808);
+    if (ct == NULL) {
+        tap_ok(0, "ct2lr: allocate loopback conntrack");
+        return;
+    }
+    memset(&lr, 0, sizeof(lr));
+    (void)tap_int_eq("ct2lr: loopback event is skipped",
+            vrmr_conntrack_ct2lr(NFCT_T_DESTROY, ct, &lr), 0);
+    nfct_destroy(ct);
+}
+
+static int open_log_files(void)
+{
+    g_connections_log_fp = tmpfile();
+    g_conn_new_log_fp = tmpfile();
+
+    if (g_connections_log_fp == NULL || g_conn_new_log_fp == NULL) {
+        if (g_connections_log_fp != NULL)
+            (void)fclose(g_connections_log_fp);
+        if (g_conn_new_log_fp != NULL)
+            (void)fclose(g_conn_new_log_fp);
+        g_connections_log_fp = NULL;
+        g_conn_new_log_fp = NULL;
+        return -1;
+    }
+
+    return 0;
+}
+
+static void close_log_files(void)
+{
+    if (g_connections_log_fp != NULL)
+        (void)fclose(g_connections_log_fp);
+    if (g_conn_new_log_fp != NULL)
+        (void)fclose(g_conn_new_log_fp);
+    g_connections_log_fp = NULL;
+    g_conn_new_log_fp = NULL;
+}
+
+static void read_log_file(FILE *fp, char *buf, size_t size)
+{
+    size_t n;
+
+    (void)fflush(fp);
+    rewind(fp);
+    n = fread(buf, 1, size - 1, fp);
+    buf[n] = '\0';
+    clearerr(fp);
+}
+
+static void test_record_cb_skips(void)
+{
+    struct vrmr_log_record lr;
+    char buf[TEST_CONNTRACK_MSG_MAX];
+    char out[512] = "";
+
+    struct test_conntrack_msg missing_l3 = {
+        .cmd = IPCTNL_MSG_CT_DELETE,
+        .with_tuple = 0,
+    };
+
+    if (open_log_files() < 0) {
+        tap_ok(0, "record_cb: open temporary log files");
+        return;
+    }
+
+    memset(&lr, 0, sizeof(lr));
+    struct nlmsghdr *nlh =
+            build_conntrack_msg(buf, sizeof(buf), &missing_l3);
+    (void)tap_int_eq("record_cb: record without L3PROTO is skipped",
+            vrmr_log_conntrack_record_cb(nlh, &lr), MNL_CB_OK);
+    read_log_file(g_connections_log_fp, out, sizeof(out));
+    (void)tap_str_eq("record_cb: skipped record writes no completed line", out,
+            "");
+    read_log_file(g_conn_new_log_fp, out, sizeof(out));
+    (void)tap_str_eq("record_cb: skipped record writes no new line", out, "");
+
+    struct test_conntrack_msg loopback = {
+        .cmd = IPCTNL_MSG_CT_DELETE,
+        .with_tuple = 1,
+        .with_reply = 1,
+        .src = 0x7f000001,
+        .dst = 0x08080808,
+        .sp = 12345,
+        .dp = 80,
+    };
+    memset(&lr, 0, sizeof(lr));
+    nlh = build_conntrack_msg(buf, sizeof(buf), &loopback);
+    (void)tap_int_eq("record_cb: loopback record is skipped",
+            vrmr_log_conntrack_record_cb(nlh, &lr), MNL_CB_OK);
+    read_log_file(g_connections_log_fp, out, sizeof(out));
+    (void)tap_str_eq("record_cb: skipped loopback writes no completed line",
+            out, "");
+    read_log_file(g_conn_new_log_fp, out, sizeof(out));
+    (void)tap_str_eq("record_cb: skipped loopback writes no new line", out, "");
+
+    close_log_files();
+}
+
+static void test_record_cb_logs_valid(void)
+{
+    struct vrmr_log_record lr;
+    char msg_buf[TEST_CONNTRACK_MSG_MAX];
+    char out[1024] = "";
+
+    struct test_conntrack_msg msg = {
+        .cmd = IPCTNL_MSG_CT_DELETE,
+        .with_tuple = 1,
+        .with_reply = 1,
+        .with_start = 1,
+        .ts_start = ts_start_ns,
+        .with_stop = 1,
+        .ts_stop = ts_start_ns + 5ULL * 1000000000ULL,
+        .src = 0x0a000001,
+        .dst = 0x08080808,
+        .sp = 12345,
+        .dp = 80,
+    };
+
+    if (open_log_files() < 0) {
+        tap_ok(0, "record_cb: open temporary log files");
+        return;
+    }
+
+    memset(&lr, 0, sizeof(lr));
+    struct nlmsghdr *nlh = build_conntrack_msg(msg_buf, sizeof(msg_buf), &msg);
+    (void)tap_int_eq("record_cb: valid completed record is accepted",
+            vrmr_log_conntrack_record_cb(nlh, &lr), MNL_CB_OK);
+    read_log_file(g_connections_log_fp, out, sizeof(out));
+    (void)tap_ok(strstr(out, "COMPLETE") != NULL,
+            "record_cb: completed record logs COMPLETE");
+    (void)tap_ok(strstr(out, "10.0.0.1") != NULL,
+            "record_cb: completed record logs the source address");
+    (void)tap_ok(strstr(out, "8.8.8.8") != NULL,
+            "record_cb: completed record logs the destination address");
+    (void)tap_ok(strstr(out, "5s") != NULL,
+            "record_cb: completed record logs the 5s age");
+    (void)tap_ok(strstr(out, "TCP") != NULL,
+            "record_cb: completed record logs TCP");
+    read_log_file(g_conn_new_log_fp, out, sizeof(out));
+    (void)tap_str_eq("record_cb: completed record writes no new line", out, "");
+
+    close_log_files();
+}
 
 /* the additive byte sum the function implements, spelled out independently */
 static unsigned int reference_sum(const char *name)
@@ -143,6 +595,24 @@ int main(void)
         (void)tap_int_eq(msg, vrmr_conn_hash_name(sums[i]),
                 reference_sum(sums[i]));
     }
+
+    test_ct2lr_timestamps();
+    test_ct2ae_timestamps();
+    test_missing_and_unknown_l3proto();
+    test_valid_ipv4_conversions();
+
+    (void)tap_int_eq("zone hash setup",
+            vrmr_hash_setup(&zone_htbl, 10, vrmr_hash_ipaddress,
+                    vrmr_compare_ipaddress, NULL),
+            0);
+    (void)tap_int_eq("service hash setup",
+            vrmr_hash_setup(&service_htbl, 10, vrmr_hash_port,
+                    vrmr_compare_ports, NULL),
+            0);
+    test_record_cb_skips();
+    test_record_cb_logs_valid();
+    vrmr_hash_cleanup(&zone_htbl);
+    vrmr_hash_cleanup(&service_htbl);
 
     vrmr_test_teardown();
 

@@ -22,6 +22,21 @@
 #include "conntrack.h"
 #include "vuurmuur.h"
 
+char *conn_status[] = {
+        "UNDEFINED",
+        "TCP_ESTABLISHED",
+        "UDP_ESTABLISHED",
+        "SYN_SENT",
+        "SYN_RECV",
+        "FIN_WAIT",
+        "TIME_WAIT",
+        "CLOSE",
+        "CLOSE_WAIT",
+        "UNREPLIED",
+        "NONE",
+        "ERROR",
+};
+
 static void free_conntrack_entry(struct vrmr_conntrack_entry *ce)
 {
     if (ce->from == NULL)
@@ -265,33 +280,6 @@ static const char *state_to_string(enum tcp_conntrack tcp_state)
     }
 }
 
-struct vrmr_conntrack_api_entry {
-    uint32_t status;
-    uint8_t family;
-    uint8_t protocol;
-    uint16_t sp;
-    uint16_t alt_sp;
-    uint16_t dp;
-    uint16_t alt_dp;
-    uint32_t nfmark;
-    uint32_t age_s; /**< age in seconds */
-
-    uint8_t tcp_state;
-    uint8_t tcp_flags_ts;
-    uint8_t tcp_flags_tc;
-
-    char src_ip[46];
-    char dst_ip[46];
-    char orig_dst_ip[46];
-
-    uint64_t toserver_packets;
-    uint64_t toserver_bytes;
-    uint64_t toclient_packets;
-    uint64_t toclient_bytes;
-
-    char helper[30];
-};
-
 /*
     This function analyzes the api entry supplied through the 'ae' ptr.
     It should never fail, unless we have a serious problem: malloc failure
@@ -502,7 +490,11 @@ int vrmr_conntrack_ct2ae(uint32_t type ATTR_UNUSED, struct nf_conntrack *ct,
 {
     uint64_t ts_start = nfct_get_attr_u64(ct, ATTR_TIMESTAMP_START);
     uint64_t ts_stop = nfct_get_attr_u64(ct, ATTR_TIMESTAMP_STOP);
-    uint64_t ts_delta = ts_stop - ts_start;
+    uint64_t ts_delta = 0;
+
+    if (ts_stop > ts_start)
+        ts_delta = ts_stop - ts_start;
+
     uint32_t ts_delta_sec = ts_delta / 1000000000UL;
 
     lr->age_s = ts_delta_sec;
@@ -557,7 +549,7 @@ int vrmr_conntrack_ct2ae(uint32_t type ATTR_UNUSED, struct nf_conntrack *ct,
             break;
         }
         default:
-            abort();
+            goto skip;
     }
     lr->family = ipv;
 
@@ -609,7 +601,11 @@ int vrmr_conntrack_ct2lr(
 
             uint64_t ts_start = nfct_get_attr_u64(ct, ATTR_TIMESTAMP_START);
             uint64_t ts_stop = nfct_get_attr_u64(ct, ATTR_TIMESTAMP_STOP);
-            uint64_t ts_delta = ts_stop - ts_start;
+            uint64_t ts_delta = 0;
+
+            if (ts_stop > ts_start)
+                ts_delta = ts_stop - ts_start;
+
             uint32_t ts_delta_sec = ts_delta / 1000000000UL;
 
             lr->conn_rec.age_s = ts_delta_sec;
@@ -655,7 +651,7 @@ int vrmr_conntrack_ct2lr(
             break;
         }
         default:
-            abort();
+            goto skip;
     }
 
     lr->protocol = nfct_get_attr_u8(ct, ATTR_L4PROTO);
