@@ -32,6 +32,7 @@ static void test_rates(void)
 {
     struct vrmr_conn_rate_table *table = vrmr_conn_rate_setup();
     uint64_t sb = 1, db = 1, sp = 1, dp = 1;
+    bool sc = true, dc = true;
     const uint64_t sec = 1000000000ULL;
 
     (void)tap_non_null("rates: table setup", table);
@@ -41,18 +42,20 @@ static void test_rates(void)
 
     (void)tap_int_eq("rates: first sample succeeds",
             vrmr_conn_rate_update(table, "key-a", 10, 100, 20, 200, sec, true,
-                    &sb, &db, &sp, &dp),
+                    &sb, &db, &sp, &dp, &sc, &dc),
             0);
     (void)tap_int_eq("rates: first sample bps zero", sb, 0);
     (void)tap_int_eq("rates: first sample dst bps zero", db, 0);
     (void)tap_int_eq("rates: first sample pps zero", sp, 0);
     (void)tap_int_eq("rates: first sample dst pps zero", dp, 0);
+    (void)tap_int_eq("rates: first sample not changed", sc, false);
+    (void)tap_int_eq("rates: first sample dst not changed", dc, false);
     (void)tap_int_eq("rates: one entry tracked", vrmr_conn_rate_count(table),
             1);
 
     (void)tap_int_eq("rates: second entry succeeds",
             vrmr_conn_rate_update(table, "key-b", 1, 1, 1, 1, sec, true, NULL,
-                    NULL, NULL, NULL),
+                    NULL, NULL, NULL, NULL, NULL),
             0);
     (void)tap_int_eq("rates: two entries tracked", vrmr_conn_rate_count(table),
             2);
@@ -60,39 +63,46 @@ static void test_rates(void)
     /* Non-sampling lookup returns the last rates and keeps the baseline. */
     (void)tap_int_eq("rates: lookup sample=false succeeds",
             vrmr_conn_rate_update(table, "key-a", 1000, 10000, 2000, 20000,
-                    2 * sec, false, &sb, &db, &sp, &dp),
+                    2 * sec, false, &sb, &db, &sp, &dp, &sc, &dc),
             0);
     (void)tap_int_eq("rates: lookup keeps last bps", sb, 0);
     (void)tap_int_eq("rates: lookup keeps last pps", sp, 0);
+    (void)tap_int_eq("rates: lookup keeps changed flag", sc, false);
+    (void)tap_int_eq("rates: lookup keeps dst changed flag", dc, false);
 
     /* One second later: 100 src bytes/packets and 200 dst bytes/packets. */
     (void)tap_int_eq("rates: second sample succeeds",
             vrmr_conn_rate_update(table, "key-a", 20, 200, 40, 400, 2 * sec,
-                    true, &sb, &db, &sp, &dp),
+                    true, &sb, &db, &sp, &dp, &sc, &dc),
             0);
     (void)tap_int_eq("rates: src bytes/sec", sb, 100);
     (void)tap_int_eq("rates: src packets/sec", sp, 10);
     (void)tap_int_eq("rates: dst bytes/sec", db, 200);
     (void)tap_int_eq("rates: dst packets/sec", dp, 20);
+    (void)tap_int_eq("rates: totals changed flags src", sc, true);
+    (void)tap_int_eq("rates: totals changed flags dst", dc, true);
 
     /* Two seconds later: 0.5s-equivalent delta over 2s -> rates are half. */
     (void)tap_int_eq("rates: two-second sample succeeds",
             vrmr_conn_rate_update(table, "key-a", 30, 400, 60, 800, 4 * sec,
-                    true, &sb, &db, &sp, &dp),
+                    true, &sb, &db, &sp, &dp, &sc, &dc),
             0);
     (void)tap_int_eq("rates: average src bps over 2s", sb, 100);
     (void)tap_int_eq("rates: average src pps over 2s", sp, 5);
+    (void)tap_int_eq("rates: total change flags even with same rate", sc,
+            true);
 
     /* Counter reset: cur < prev resets the baseline and reports 0. */
     (void)tap_int_eq("rates: reset sample succeeds",
             vrmr_conn_rate_update(table, "key-a", 1, 1, 1, 1, 5 * sec, true,
-                    &sb, &db, &sp, &dp),
+                    &sb, &db, &sp, &dp, &sc, &dc),
             0);
     (void)tap_int_eq("rates: reset src bps zero", sb, 0);
     (void)tap_int_eq("rates: reset dst pps zero", dp, 0);
+    (void)tap_int_eq("rates: reset counts as changed", sc, true);
     (void)tap_int_eq("rates: post-reset sample succeeds",
             vrmr_conn_rate_update(table, "key-a", 11, 101, 21, 201, 6 * sec,
-                    true, &sb, &db, &sp, &dp),
+                    true, &sb, &db, &sp, &dp, &sc, &dc),
             0);
     (void)tap_int_eq("rates: post-reset src bps", sb, 100);
     (void)tap_int_eq("rates: post-reset dst pps", dp, 20);
@@ -100,13 +110,16 @@ static void test_rates(void)
     /* Zero elapsed keeps the previous rate and does not move the baseline. */
     (void)tap_int_eq("rates: same timestamp succeeds",
             vrmr_conn_rate_update(table, "key-a", 100, 1000, 100, 1000,
-                    6 * sec, true, &sb, &db, &sp, &dp),
+                    6 * sec, true, &sb, &db, &sp, &dp, &sc, &dc),
             0);
     (void)tap_int_eq("rates: same timestamp keeps src bps", sb, 100);
     (void)tap_int_eq("rates: same timestamp keeps dst bps", db, 200);
+    (void)tap_int_eq("rates: same timestamp marks changed totals", sc, true);
+    (void)tap_int_eq("rates: same timestamp marks dst changed totals", dc,
+            true);
     (void)tap_int_eq("rates: later sample uses old baseline",
             vrmr_conn_rate_update(table, "key-a", 21, 201, 41, 401, 7 * sec,
-                    true, &sb, &db, &sp, &dp),
+                    true, &sb, &db, &sp, &dp, &sc, &dc),
             0);
     (void)tap_int_eq("rates: cumulative delta src bps", sb, 100);
     (void)tap_int_eq("rates: cumulative delta src pps", sp, 10);
@@ -115,20 +128,55 @@ static void test_rates(void)
     vrmr_conn_rate_begin(table);
     (void)tap_int_eq("rates: seen resample succeeds",
             vrmr_conn_rate_update(table, "key-a", 22, 202, 42, 402, 8 * sec,
-                    true, &sb, &db, &sp, &dp),
+                    true, &sb, &db, &sp, &dp, &sc, &dc),
             0);
     vrmr_conn_rate_prune(table);
     (void)tap_int_eq("rates: unseen entry pruned",
             vrmr_conn_rate_count(table), 1);
     (void)tap_int_eq("rates: pruned lookup returns zero",
             vrmr_conn_rate_update(table, "key-b", 1, 1, 1, 1, 9 * sec, false,
-                    &sb, &db, &sp, &dp),
+                    &sb, &db, &sp, &dp, &sc, &dc),
             0);
     (void)tap_int_eq("rates: pruned lookup bps zero", sb, 0);
+    (void)tap_int_eq("rates: pruned lookup not changed", sc, false);
 
     vrmr_conn_rate_reset(table);
     (void)tap_int_eq("rates: reset empties table",
             vrmr_conn_rate_count(table), 0);
+
+    /* After reset, baseline the new entry, then track per-direction changes. */
+    (void)tap_int_eq("rates: post-reset new entry succeeds",
+            vrmr_conn_rate_update(table, "key-c", 5, 50, 5, 50, sec, true,
+                    &sb, &db, &sp, &dp, &sc, &dc),
+            0);
+    (void)tap_int_eq("rates: new baseline not changed", sc, false);
+    (void)tap_int_eq("rates: new baseline dst not changed", dc, false);
+    (void)tap_int_eq("rates: unchanged sample succeeds",
+            vrmr_conn_rate_update(table, "key-c", 5, 50, 5, 50, 2 * sec, true,
+                    &sb, &db, &sp, &dp, &sc, &dc),
+            0);
+    (void)tap_int_eq("rates: unchanged sample src flag", sc, false);
+    (void)tap_int_eq("rates: unchanged sample dst flag", dc, false);
+    (void)tap_int_eq("rates: src-only change succeeds",
+            vrmr_conn_rate_update(table, "key-c", 6, 51, 5, 50, 3 * sec, true,
+                    &sb, &db, &sp, &dp, &sc, &dc),
+            0);
+    (void)tap_int_eq("rates: src-only change flags src", sc, true);
+    (void)tap_int_eq("rates: src-only change flags dst", dc, false);
+    (void)tap_int_eq("rates: stopped flow succeeds",
+            vrmr_conn_rate_update(table, "key-c", 6, 51, 5, 50, 4 * sec, true,
+                    &sb, &db, &sp, &dp, &sc, &dc),
+            0);
+    (void)tap_int_eq("rates: stopped flow src bps zero", sb, 0);
+    (void)tap_int_eq("rates: stopped flow rate change flags src", sc, true);
+    (void)tap_int_eq("rates: stopped flow dst stays unchanged", dc, false);
+    (void)tap_int_eq("rates: steady zero succeeds",
+            vrmr_conn_rate_update(table, "key-c", 6, 51, 5, 50, 5 * sec, true,
+                    &sb, &db, &sp, &dp, &sc, &dc),
+            0);
+    (void)tap_int_eq("rates: steady zero src unchanged", sc, false);
+    (void)tap_int_eq("rates: steady zero dst unchanged", dc, false);
+
     vrmr_conn_rate_cleanup(table);
 }
 

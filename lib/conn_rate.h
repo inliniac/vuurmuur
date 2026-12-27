@@ -36,7 +36,8 @@ unsigned int vrmr_conn_rate_count(const struct vrmr_conn_rate_table *table);
 int vrmr_conn_rate_update(struct vrmr_conn_rate_table *table, const char *key,
         uint64_t src_packets, uint64_t src_bytes, uint64_t dst_packets,
         uint64_t dst_bytes, uint64_t now_ns, bool sample, uint64_t *src_bps,
-        uint64_t *dst_bps, uint64_t *src_pps, uint64_t *dst_pps);
+        uint64_t *dst_bps, uint64_t *src_pps, uint64_t *dst_pps,
+        bool *src_changed, bool *dst_changed);
 void vrmr_conn_rate_format_bps(uint64_t value, char *buf, size_t size);
 void vrmr_conn_rate_format_pps(uint64_t value, char *buf, size_t size);
 

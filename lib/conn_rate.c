@@ -38,7 +38,8 @@ struct vrmr_conn_rate_entry {
     uint64_t src_pps;
     uint64_t dst_pps;
     uint64_t sample_ns;
-    bool have_sample;
+    bool src_changed;
+    bool dst_changed;
     bool seen;
 };
 
@@ -66,8 +67,9 @@ static uint64_t conn_rate_per_sec(uint64_t delta, uint64_t elapsed_ns)
 }
 
 static void conn_rate_set_outputs(uint64_t *src_bps, uint64_t *dst_bps,
-        uint64_t *src_pps, uint64_t *dst_pps, uint64_t sb, uint64_t db,
-        uint64_t sp, uint64_t dp)
+        uint64_t *src_pps, uint64_t *dst_pps, bool *src_changed,
+        bool *dst_changed, uint64_t sb, uint64_t db, uint64_t sp, uint64_t dp,
+        bool sc, bool dc)
 {
     if (src_bps != NULL)
         *src_bps = sb;
@@ -77,6 +79,10 @@ static void conn_rate_set_outputs(uint64_t *src_bps, uint64_t *dst_bps,
         *src_pps = sp;
     if (dst_pps != NULL)
         *dst_pps = dp;
+    if (src_changed != NULL)
+        *src_changed = sc;
+    if (dst_changed != NULL)
+        *dst_changed = dc;
 }
 
 static uint64_t conn_rate_hash(const char *key)
@@ -256,20 +262,22 @@ unsigned int vrmr_conn_rate_count(const struct vrmr_conn_rate_table *table)
 int vrmr_conn_rate_update(struct vrmr_conn_rate_table *table, const char *key,
         uint64_t src_packets, uint64_t src_bytes, uint64_t dst_packets,
         uint64_t dst_bytes, uint64_t now_ns, bool sample, uint64_t *src_bps,
-        uint64_t *dst_bps, uint64_t *src_pps, uint64_t *dst_pps)
+        uint64_t *dst_bps, uint64_t *src_pps, uint64_t *dst_pps,
+        bool *src_changed, bool *dst_changed)
 {
     struct vrmr_conn_rate_entry *entry = NULL;
 
     if (table == NULL || key == NULL) {
-        conn_rate_set_outputs(src_bps, dst_bps, src_pps, dst_pps, 0, 0, 0, 0);
+        conn_rate_set_outputs(src_bps, dst_bps, src_pps, dst_pps, src_changed,
+                dst_changed, 0, 0, 0, 0, false, false);
         return -1;
     }
 
     entry = conn_rate_find(table, key);
     if (entry == NULL) {
         if (!sample) {
-            conn_rate_set_outputs(
-                    src_bps, dst_bps, src_pps, dst_pps, 0, 0, 0, 0);
+            conn_rate_set_outputs(src_bps, dst_bps, src_pps, dst_pps,
+                    src_changed, dst_changed, 0, 0, 0, 0, false, false);
             return 0;
         }
         if ((table->count + 1) * 2 >= table->capacity &&
@@ -288,37 +296,46 @@ int vrmr_conn_rate_update(struct vrmr_conn_rate_table *table, const char *key,
         entry->dst_packets = dst_packets;
         entry->dst_bytes = dst_bytes;
         entry->sample_ns = now_ns;
-        entry->have_sample = true;
         entry->seen = true;
         if (conn_rate_insert_slot(table, entry) != 0) {
             free(entry->key);
             free(entry);
             return -1;
         }
-        conn_rate_set_outputs(src_bps, dst_bps, src_pps, dst_pps, 0, 0, 0, 0);
+        conn_rate_set_outputs(src_bps, dst_bps, src_pps, dst_pps, src_changed,
+                dst_changed, 0, 0, 0, 0, false, false);
         return 0;
     }
 
     if (sample) {
-        uint64_t elapsed_ns = 0;
-        uint64_t src_b_delta = src_bytes >= entry->src_bytes
-                                       ? src_bytes - entry->src_bytes
-                                       : 0;
-        uint64_t dst_b_delta = dst_bytes >= entry->dst_bytes
-                                       ? dst_bytes - entry->dst_bytes
-                                       : 0;
-        uint64_t src_p_delta = src_packets >= entry->src_packets
-                                       ? src_packets - entry->src_packets
-                                       : 0;
-        uint64_t dst_p_delta = dst_packets >= entry->dst_packets
-                                       ? dst_packets - entry->dst_packets
-                                       : 0;
-
         entry->seen = true;
-        if (entry->have_sample && now_ns > entry->sample_ns) {
-            elapsed_ns = now_ns - entry->sample_ns;
-            entry->src_bps = conn_rate_per_sec(src_b_delta, elapsed_ns);
-            entry->dst_bps = conn_rate_per_sec(dst_b_delta, elapsed_ns);
+        if (now_ns > entry->sample_ns) {
+            const uint64_t elapsed_ns = now_ns - entry->sample_ns;
+            const uint64_t src_b_delta = src_bytes >= entry->src_bytes
+                                                 ? src_bytes - entry->src_bytes
+                                                 : 0;
+            const uint64_t dst_b_delta = dst_bytes >= entry->dst_bytes
+                                                 ? dst_bytes - entry->dst_bytes
+                                                 : 0;
+            const uint64_t src_p_delta =
+                    src_packets >= entry->src_packets
+                            ? src_packets - entry->src_packets
+                            : 0;
+            const uint64_t dst_p_delta =
+                    dst_packets >= entry->dst_packets
+                            ? dst_packets - entry->dst_packets
+                            : 0;
+            const uint64_t new_src_bps =
+                    conn_rate_per_sec(src_b_delta, elapsed_ns);
+            const uint64_t new_dst_bps =
+                    conn_rate_per_sec(dst_b_delta, elapsed_ns);
+
+            entry->src_changed = src_bytes != entry->src_bytes ||
+                                 new_src_bps != entry->src_bps;
+            entry->dst_changed = dst_bytes != entry->dst_bytes ||
+                                 new_dst_bps != entry->dst_bps;
+            entry->src_bps = new_src_bps;
+            entry->dst_bps = new_dst_bps;
             entry->src_pps = conn_rate_per_sec(src_p_delta, elapsed_ns);
             entry->dst_pps = conn_rate_per_sec(dst_p_delta, elapsed_ns);
             entry->src_packets = src_packets;
@@ -326,18 +343,20 @@ int vrmr_conn_rate_update(struct vrmr_conn_rate_table *table, const char *key,
             entry->dst_packets = dst_packets;
             entry->dst_bytes = dst_bytes;
             entry->sample_ns = now_ns;
-        } else if (!entry->have_sample) {
-            entry->src_packets = src_packets;
-            entry->src_bytes = src_bytes;
-            entry->dst_packets = dst_packets;
-            entry->dst_bytes = dst_bytes;
-            entry->sample_ns = now_ns;
-            entry->have_sample = true;
+        } else {
+            const bool src_bytes_changed = src_bytes != entry->src_bytes;
+            const bool dst_bytes_changed = dst_bytes != entry->dst_bytes;
+
+            if (src_bytes_changed)
+                entry->src_changed = true;
+            if (dst_bytes_changed)
+                entry->dst_changed = true;
         }
     }
 
-    conn_rate_set_outputs(src_bps, dst_bps, src_pps, dst_pps, entry->src_bps,
-            entry->dst_bps, entry->src_pps, entry->dst_pps);
+    conn_rate_set_outputs(src_bps, dst_bps, src_pps, dst_pps, src_changed,
+            dst_changed, entry->src_bps, entry->dst_bps, entry->src_pps,
+            entry->dst_pps, entry->src_changed, entry->dst_changed);
     return 0;
 }
 

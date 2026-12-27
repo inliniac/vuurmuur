@@ -796,6 +796,8 @@ static int conn_process_api_entry(struct dump_cb_ctx *ctx,
 
     if (ctx->req->rate_table != NULL) {
         char rate_key[384] = "";
+        bool src_changed = false;
+        bool dst_changed = false;
 
         conn_rate_make_key(cae, rate_key, sizeof(rate_key));
         if (vrmr_conn_rate_update(ctx->req->rate_table, rate_key,
@@ -803,11 +805,14 @@ static int conn_process_api_entry(struct dump_cb_ctx *ctx,
                     cae->toserver_packets, cae->toserver_bytes, ctx->now_ns,
                     ctx->req->sample_rates != FALSE,
                     &ce->to_src_bytes_sec, &ce->to_dst_bytes_sec,
-                    &ce->to_src_packets_sec, &ce->to_dst_packets_sec) != 0) {
+                    &ce->to_src_packets_sec, &ce->to_dst_packets_sec,
+                    &src_changed, &dst_changed) != 0) {
             vrmr_error(-1, "Error", "updating connection rates failed");
             free_conntrack_entry(ce);
             return -1;
         }
+        ce->to_src_changed = src_changed ? 1 : 0;
+        ce->to_dst_changed = dst_changed ? 1 : 0;
     }
 
     /*  we ignore the local loopback connections
@@ -836,6 +841,8 @@ static int conn_process_api_entry(struct dump_cb_ctx *ctx,
         found->to_dst_bytes_sec += ce->to_dst_bytes_sec;
         found->to_src_packets_sec += ce->to_src_packets_sec;
         found->to_dst_packets_sec += ce->to_dst_packets_sec;
+        found->to_src_changed |= ce->to_src_changed;
+        found->to_dst_changed |= ce->to_dst_changed;
         found->cnt++;
 
         free_conntrack_entry(ce);

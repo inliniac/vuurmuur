@@ -68,9 +68,10 @@ snapshot plus TAP assertions for the action it exercises:
   status        status section labels (no snapshot: hostname, kernel, load,
                 memory and statistics are environment-dependent)
   traffic-volume traffic volume table rows
-  connections   bytes/sec rates alongside byte totals, optional pps toggle
-                (off by default), optional conntrack error popup, empty
-                panel, and a long three-part host name at both sizes
+  connections   bytes/sec rates alongside byte totals, changed totals/rates
+                highlighted in bold, optional pps toggle (off by default),
+                optional conntrack error popup, empty panel, and a long
+                three-part host name at both sizes
   apply-error   apply changes daemon error dialog (assertions; error text
                 embeds the build-time source path, so it is not snapshotted)
 
