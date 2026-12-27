@@ -170,33 +170,69 @@ static void add_zone(const char *ip, const char *name, int type)
 }
 
 /*
- * Structural precondition, asserted rather than commented: two addresses either do or do
- * not land in one row, and which one decides whether the comparator is even offered the
- * pair. Rows come from hash_func(key) % rows (lib/hash.c:110) and vrmr_hash_ipaddress()
- * truncates to (s_addr - ntohl(s_addr)) / 100000, so a pair collides exactly when
- * rows | (h1 - h2): 198.51.100.1/.3 (d = 336) and 192.0.2.1/.1 (d = 976) share rows at 16
- * and split at 32; 198.51.100.2/.77 (d = 12583) are apart at both. So every colliding pair
- * in this file is 16-specific, which is the whole reason the check is asserted. A daemon
- * sizes rows at table_size * 3
- * (lib/config.c:1770), so this fixture's 16 is the dense case, not the typical one: if
- * HASH_ROWS ever changes, say here, loudly, instead of letting the name assertions below
- * stop discriminating in silence.
+ * Rows come from hash_func(key) % rows (lib/hash.c:110). vrmr_hash_ipaddress()
+ * returns the address in host byte order, so two addresses share a row exactly
+ * when rows | (addr1 - addr2). This fixture's HASH_ROWS is 16, so the colliding
+ * pair below is deliberately 16 apart (198.51.100.1/.17) and the apart pair is
+ * not (198.51.100.2/.77). Assert the placement as a precondition: if HASH_ROWS
+ * or the hash changes, this must fail loudly instead of letting the comparator
+ * assertions below stop being offered a competing entry.
  */
+static unsigned int zone_row_for(const char *ip, unsigned int rows)
+{
+    struct vrmr_zone z;
+
+    memset(&z, 0, sizeof(z));
+    snprintf(z.ipv4.ipaddress, sizeof(z.ipv4.ipaddress), "%.15s", ip);
+    return vrmr_hash_ipaddress(&z) % rows;
+}
+
 static void expect_same_row(const char *ip1, const char *ip2, int same)
 {
-    struct vrmr_zone a, b;
     char msg[160];
     unsigned int r1, r2;
 
-    memset(&a, 0, sizeof(a));
-    memset(&b, 0, sizeof(b));
-    snprintf(a.ipv4.ipaddress, sizeof(a.ipv4.ipaddress), "%s", ip1);
-    snprintf(b.ipv4.ipaddress, sizeof(b.ipv4.ipaddress), "%s", ip2);
-    r1 = vrmr_hash_ipaddress(&a) % HASH_ROWS;
-    r2 = vrmr_hash_ipaddress(&b) % HASH_ROWS;
+    r1 = zone_row_for(ip1, HASH_ROWS);
+    r2 = zone_row_for(ip2, HASH_ROWS);
     snprintf(msg, sizeof(msg), "%s row %u, %s row %u: expected %s", ip1, r1, ip2, r2,
             same ? "one row" : "two");
     t_ok((r1 == r2) == (same == 1), msg);
+}
+
+/*
+ * Regression for the old hash's collision cliff. It reduced an address to
+ * (s_addr - ntohl(s_addr)) / 100000, a stride of 168 between neighbours, so
+ * any row count dividing 168 put 195 of the 253 adjacent pairs in
+ * 198.51.100.0/24 in one bucket. The daemon sizes rows as table_size * 3
+ * (lib/config.c:1770, vuurmuur_log/vuurmuur_log.c:502,
+ * vuurmuur_conf/conn_sec.c:425), so table_size in {1,2,4,7,8,14,28,56} hits
+ * those exact counts. With the host-order address hash adjacent hosts differ
+ * by one and separate for every row count > 1.
+ */
+static void zone_hash_distribution(void)
+{
+    static const unsigned int production_rows[] = {3, 6, 12, 21, 24, 42, 84,
+            168};
+    unsigned int idx;
+
+    for (idx = 0; idx < sizeof(production_rows) / sizeof(production_rows[0]);
+            idx++) {
+        unsigned int rows = production_rows[idx];
+        unsigned int adjacent_collisions = 0;
+        unsigned int i;
+
+        for (i = 1; i < 254; i++) {
+            char a[32], b[32];
+
+            snprintf(a, sizeof(a), "198.51.100.%u", i);
+            snprintf(b, sizeof(b), "198.51.100.%u", i + 1);
+            if (zone_row_for(a, rows) == zone_row_for(b, rows))
+                adjacent_collisions++;
+        }
+        t_ok(adjacent_collisions == 0,
+                "rows %u: %u adjacent /24 host pairs share a row", rows,
+                adjacent_collisions);
+    }
 }
 
 /* -------------------------------------------------------------- the record */
@@ -596,23 +632,21 @@ static void zone_names(void)
     expect_names(&lr, "guest", "198.51.100.2");
 
     /*
-     * A network object is reported as the firewall whatever it is called - but only
-     * for a table the daemon could not have built: the single path into a zone hash
-     * admits VRMR_TYPE_HOST and VRMR_TYPE_FIREWALL and nothing else
-     * (lib/hash.c:539-541), and even broadcast entries are retyped firewall
-     * (lib/zones.c:891). So this pins the branch, not a line a user will read.
+     * A network entry cannot enter the daemon's zone hash
+     * (zone_hash_filter() below), so this direct insert builds a table the
+     * daemon cannot. get_names() no longer has a network-only rewrite: the
+     * stored zone name is used like any other entry. The old
+     * VRMR_TYPE_NETWORK -> "firewall" branch was unreachable and is removed.
      */
     add_zone("198.51.100.2", "internal", VRMR_TYPE_NETWORK);
     mk(&lr, 6, 443, 80, -1, -1);
     t_ok(vrmr_log_record_get_names(&lr, &zone_hash, &service_hash) == 1,
             "a record whose destination is a hand-inserted network returns 1");
-    expect_names(&lr, "guest", "firewall");
+    expect_names(&lr, "guest", "internal");
 
     /*
-     * The overwrite is duplicated for the source side (lib/log.c:435-437 vs
-     * 456-458), so the case above leaves that copy unrun; asserting one half of a
-     * pair says nothing about the other. Same caveat: hand-inserted type, no path
-     * from a running daemon.
+     * The removed rewrite existed for the source side too; both sides now copy
+     * the stored name, and a hand-inserted network is called by its own name.
      */
     add_zone("203.0.113.9", "edge", VRMR_TYPE_NETWORK);
     mk(&lr, 6, 1234, 22, -1, -1);
@@ -620,7 +654,7 @@ static void zone_names(void)
     snprintf(lr.dst_ip, sizeof(lr.dst_ip), "%s", "192.0.2.1");
     t_ok(vrmr_log_record_get_names(&lr, &zone_hash, &service_hash) == 1,
             "a record whose source is a hand-inserted network returns 1");
-    expect_names(&lr, "firewall", "guest");
+    expect_names(&lr, "edge", "guest");
 
     /*
      * The reachable naming, stated as the manual now states it: the name is the
@@ -670,8 +704,8 @@ static void zone_names(void)
      * Order is load-bearing: vrmr_hash_insert() appends (lib/hash.c:113), so the near
      * miss has to be filed FIRST for the compare to be offered it before the answer.
      */
-    expect_same_row("198.51.100.1", "198.51.100.3", 1);
-    add_zone("198.51.100.3", "wrong-host", VRMR_TYPE_HOST);
+    expect_same_row("198.51.100.1", "198.51.100.17", 1);
+    add_zone("198.51.100.17", "wrong-host", VRMR_TYPE_HOST);
     add_zone("198.51.100.1", "right-host", VRMR_TYPE_HOST);
     mk(&lr, 6, 1234, 22, -1, -1);
     snprintf(lr.src_ip, sizeof(lr.src_ip), "%s", "198.51.100.1");
@@ -692,6 +726,83 @@ static void zone_names(void)
     t_ok(vrmr_log_record_get_names(&lr, &zone_hash, &service_hash) == 1,
             "an ipv6 record returns 1");
     expect_names(&lr, "2001:db8::1", "2001:db8::2");
+}
+
+/*
+ * The production insertion path, vrmr_init_zonedata_hashtable(), admits only
+ * VRMR_TYPE_HOST and VRMR_TYPE_FIREWALL (lib/hash.c), which is what made the
+ * removed network special-case in get_names() unreachable. Pin that filter so
+ * admitting networks or zones later is a red test rather than a silent change
+ * in traffic.log rendering.
+ */
+static void zone_hash_filter(void)
+{
+    struct vrmr_list list;
+    struct vrmr_hash_table zone_filter_hash;
+    struct vrmr_zone *host = vrmr_zone_malloc();
+    struct vrmr_zone *network = vrmr_zone_malloc();
+    struct vrmr_zone *zone = vrmr_zone_malloc();
+    struct vrmr_zone *firewall = vrmr_zone_malloc();
+    int rc;
+
+    if (host == NULL || network == NULL || zone == NULL || firewall == NULL) {
+        t_ok(0, "filter fixture zones allocated");
+        vrmr_zone_free(host);
+        vrmr_zone_free(network);
+        vrmr_zone_free(zone);
+        vrmr_zone_free(firewall);
+        return;
+    }
+
+    snprintf(host->ipv4.ipaddress, sizeof(host->ipv4.ipaddress), "%s",
+            "192.0.2.1");
+    snprintf(host->name, sizeof(host->name), "%s", "host");
+    host->type = VRMR_TYPE_HOST;
+    snprintf(network->ipv4.ipaddress, sizeof(network->ipv4.ipaddress), "%s",
+            "192.0.2.2");
+    snprintf(network->name, sizeof(network->name), "%s", "network");
+    network->type = VRMR_TYPE_NETWORK;
+    snprintf(zone->ipv4.ipaddress, sizeof(zone->ipv4.ipaddress), "%s",
+            "192.0.2.3");
+    snprintf(zone->name, sizeof(zone->name), "%s", "zone");
+    zone->type = VRMR_TYPE_ZONE;
+    snprintf(firewall->ipv4.ipaddress, sizeof(firewall->ipv4.ipaddress), "%s",
+            "192.0.2.4");
+    snprintf(firewall->name, sizeof(firewall->name), "%s", "firewall(wan0)");
+    firewall->type = VRMR_TYPE_FIREWALL;
+
+    vrmr_list_setup(&list, NULL);
+    (void)vrmr_list_append(&list, host);
+    (void)vrmr_list_append(&list, network);
+    (void)vrmr_list_append(&list, zone);
+    (void)vrmr_list_append(&list, firewall);
+
+    rc = vrmr_init_zonedata_hashtable(list.len * 3, &list,
+            vrmr_hash_ipaddress, vrmr_compare_ipaddress, &zone_filter_hash);
+    t_ok(rc == 0, "zone hash built from a four-object zone list");
+    if (rc == 0) {
+        t_ok(zone_filter_hash.cells == 2,
+                "zone hash admits only host and firewall (%u cells)",
+                zone_filter_hash.cells);
+        t_ok(vrmr_search_zone_in_hash_with_ipv4("192.0.2.1",
+                      &zone_filter_hash) == host,
+                "host is inserted into the zone hash");
+        t_ok(vrmr_search_zone_in_hash_with_ipv4("192.0.2.2",
+                      &zone_filter_hash) == NULL,
+                "network is filtered out of the zone hash");
+        t_ok(vrmr_search_zone_in_hash_with_ipv4("192.0.2.3",
+                      &zone_filter_hash) == NULL,
+                "zone is filtered out of the zone hash");
+        t_ok(vrmr_search_zone_in_hash_with_ipv4("192.0.2.4",
+                      &zone_filter_hash) == firewall,
+                "firewall is inserted into the zone hash");
+        vrmr_hash_cleanup(&zone_filter_hash);
+    }
+    vrmr_list_cleanup(&list);
+    vrmr_zone_free(host);
+    vrmr_zone_free(network);
+    vrmr_zone_free(zone);
+    vrmr_zone_free(firewall);
 }
 
 /* The edges a caller can put in a record, and what the function does with them. */
@@ -750,6 +861,9 @@ int main(void)
 
     t_ok(tables_setup(), "both hash tables set up over %u rows",
             (unsigned int)HASH_ROWS);
+
+    zone_hash_distribution();
+    zone_hash_filter();
 
     service_renderings();
     icmp_names();

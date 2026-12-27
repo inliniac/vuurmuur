@@ -1039,3 +1039,19 @@ so `logprefix=" policy"` produces it. The case lives in `unit/logrecord`, and it
 came from the coverage artifact rather than the TAP stream - the suite had been
 green for two rounds with those two lines never executed once, which is the kind
 of thing a line-transition table shows and an assertion count cannot.
+
+The zone half of `unit/lognames` pins two related changes. The zone hash
+insertion filter admits only `VRMR_TYPE_HOST` and `VRMR_TYPE_FIREWALL`, so the
+old `VRMR_TYPE_NETWORK` rewrite of a resolved name to `firewall` in
+`lib/log.c` was unreachable and is removed; the test asserts the filter directly
+and shows a hand-inserted network keeps its stored name. `vrmr_hash_ipaddress()`
+now returns `ntohl(ip.s_addr)` instead of `(s_addr - ntohl(s_addr)) / 100000`.
+The old reduction discarded the low bits and gave neighbours a stride of 168, so
+adjacent `/24` hosts collided whenever `rows` divided 168 - which includes the
+daemon's `table_size * 3` for `table_size` in {1,2,4,7,8,14,28,56}. The fixture
+keeps a deliberately colliding pair at its 16-row table (`198.51.100.1` and
+`.17`, 16 apart) so the comparator is still offered a wrong candidate and a
+prefix-test mutation costs something, and separately asserts adjacent hosts
+separate at every one of those old cliff row counts. The row-collision
+precondition is now `rows | (addr1 - addr2)`, not the old 168-divisibility
+cliff.

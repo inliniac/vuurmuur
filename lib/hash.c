@@ -336,14 +336,13 @@ unsigned int vrmr_hash_ipaddress(const void *key)
     if (inet_aton(zone_ptr->ipv4.ipaddress, &ip) == 0)
         return (1);
 
-    uint32_t ip_i = ntohl(ip.s_addr);
-
-    int result = (int)((ip.s_addr - ip_i) / 100000);
-    /* convert to possive number if needed */
-    if (result < 0)
-        result = result * -1;
-
-    return (unsigned int)result;
+    /* Hash the full address in host byte order. The old reduction
+     * (s_addr - ntohl(s_addr)) / 100000 discarded the low bits that separate
+     * neighbouring hosts and gave them a stride of 168, colliding whenever
+     * the caller's row count divided 168. Callers take % rows, so returning
+     * the address itself makes consecutive addresses differ by one and
+     * separate for every row count > 1. */
+    return (unsigned int)ntohl(ip.s_addr);
 }
 
 unsigned int vrmr_hash_string(const void *key)

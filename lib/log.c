@@ -432,6 +432,10 @@ int vrmr_log_record_get_names(struct vrmr_log_record *log_record,
                     sizeof(log_record->to_name)) >= sizeof(log_record->to_name))
             vrmr_error(-1, "Error", "buffer overflow attempt");
     } else {
+        /* The zone hash only admits hosts and firewalls
+         * (vrmr_init_zonedata_hashtable()), whose stored names are already the
+         * log rendering, so the name is used as-is. */
+
         /* search in the hash with the ipaddress */
         if (!(zone = vrmr_search_zone_in_hash_with_ipv4(
                       log_record->src_ip, zone_hash))) {
@@ -446,10 +450,6 @@ int vrmr_log_record_get_names(struct vrmr_log_record *log_record,
                         sizeof(log_record->from_name)) >=
                     sizeof(log_record->from_name))
                 vrmr_error(-1, "Error", "buffer overflow attempt");
-
-            if (zone->type == VRMR_TYPE_NETWORK)
-                strlcpy(log_record->from_name, "firewall",
-                        sizeof(log_record->from_name));
         }
         zone = NULL;
 
@@ -467,10 +467,6 @@ int vrmr_log_record_get_names(struct vrmr_log_record *log_record,
                         sizeof(log_record->to_name)) >=
                     sizeof(log_record->to_name))
                 vrmr_error(-1, "Error", "buffer overflow attempt");
-
-            if (zone->type == VRMR_TYPE_NETWORK)
-                strlcpy(log_record->to_name, "firewall",
-                        sizeof(log_record->to_name));
         }
         zone = NULL;
     }
