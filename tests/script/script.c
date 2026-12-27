@@ -196,6 +196,24 @@ static int fixture_file_lacks(const char *rel, const char *needle)
     return strstr(buf, needle) == NULL;
 }
 
+static int fixture_write(const char *rel, const char *content)
+{
+    char path[PATH_MAX];
+    FILE *fp = NULL;
+    size_t len = strlen(content);
+
+    if (fixture_path(path, sizeof(path), rel) < 0)
+        return -1;
+    fp = fopen(path, "w");
+    if (fp == NULL)
+        return -1;
+    if (len > 0 && fwrite(content, 1, len, fp) != len) {
+        (void)fclose(fp);
+        return -1;
+    }
+    return fclose(fp) == 0 ? 0 : -1;
+}
+
 static void test_version_help_paths(void)
 {
     char out[OUT_SIZE];
@@ -309,6 +327,62 @@ static void test_lists_and_prints(void)
     (void)tap_int_eq("print rules exits 0", rc, 0);
     (void)tap_ok(out_has(out, "RULE=\"accept service http from lan to dmz\""),
             "print rules shows the first rule");
+}
+
+/* A service saved by the TUI keeps its port definition in RANGE lines, not
+ * in the legacy TCP/UDP/... keys. Printing must expose RANGE instead of only
+ * showing the empty legacy fields. */
+static void test_print_service_range(void)
+{
+    char out[OUT_SIZE];
+    const char range_service[] = "ACTIVE=\"Yes\"\n"
+                                 "RANGE=\"6;8080*1024:65535\"\n"
+                                 "RANGE=\"17;53*1024:65535\"\n"
+                                 "TCP=\"\"\n"
+                                 "UDP=\"\"\n"
+                                 "COMMENT=\"RANGE only\"\n";
+    char *argv_print_range_any[] = {(char *)"vuurmuur_script",
+            (char *)"-P", (char *)"-s", (char *)"rangesvc", (char *)"-V",
+            (char *)"any", NULL};
+    char *argv_print_range_only[] = {(char *)"vuurmuur_script",
+            (char *)"-P", (char *)"-s", (char *)"rangesvc", (char *)"-V",
+            (char *)"RANGE", NULL};
+    char *argv_print_http_range[] = {(char *)"vuurmuur_script",
+            (char *)"-P", (char *)"-s", (char *)"http", (char *)"-V",
+            (char *)"RANGE", NULL};
+    char *argv_print_http_any[] = {(char *)"vuurmuur_script",
+            (char *)"-P", (char *)"-s", (char *)"http", (char *)"-V",
+            (char *)"any", NULL};
+    int rc;
+
+    rc = fixture_write("state/services/rangesvc", range_service);
+    (void)tap_int_eq("range fixture service is written", rc, 0);
+
+    rc = run_script(argv_print_range_any, out, sizeof(out));
+    (void)tap_int_eq("print RANGE service with -V any exits 0", rc, 0);
+    (void)tap_ok(out_has_line(out, "RANGE=\"6;8080*1024:65535\""),
+            "-V any prints the first RANGE line");
+    (void)tap_ok(out_has_line(out, "RANGE=\"17;53*1024:65535\""),
+            "-V any prints the second RANGE line");
+
+    rc = run_script(argv_print_range_only, out, sizeof(out));
+    (void)tap_int_eq("print RANGE service with -V RANGE exits 0", rc, 0);
+    (void)tap_ok(out_has_line(out, "RANGE=\"6;8080*1024:65535\""),
+            "-V RANGE prints the first RANGE line");
+    (void)tap_ok(out_has_line(out, "RANGE=\"17;53*1024:65535\""),
+            "-V RANGE prints the second RANGE line");
+
+    rc = run_script(argv_print_http_range, out, sizeof(out));
+    (void)tap_int_eq("print legacy service with -V RANGE exits 0", rc, 0);
+    (void)tap_ok(out_has_line(out, "RANGE=\"\""),
+            "a service without RANGE prints an empty RANGE line");
+
+    rc = run_script(argv_print_http_any, out, sizeof(out));
+    (void)tap_int_eq("print legacy service with -V any exits 0", rc, 0);
+    (void)tap_ok(out_has_line(out, "RANGE=\"\""),
+            "-V any prints an empty RANGE line when the service has none");
+    (void)tap_ok(out_has_line(out, "TCP=\"80\""),
+            "-V any still prints the legacy TCP portrange");
 }
 
 static void test_crud(void)
@@ -728,6 +802,13 @@ int main(void)
         return EXIT_FAILURE;
     }
     test_append_to_placeholder();
+    fixture_close();
+
+    if (fixture_open() != 0) {
+        (void)fprintf(stderr, "fixture setup failed\n");
+        return EXIT_FAILURE;
+    }
+    test_print_service_range();
     fixture_close();
 
     if (fixture_open() != 0) {

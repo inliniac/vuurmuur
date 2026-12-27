@@ -6,6 +6,7 @@ tests/tui overlay for rules, blocklist, hosts and groups). It checks:
 
   usage        --version, --help, --list-paths and the startup warnings
   lists        -L for every object type, -P for a service and a ruleset
+  print-range  -P exposes a service's RANGE lines (single, multiple, empty)
   crud         zone/service add, modify, print, rename and delete; rules
                append; blocklist --block/--unblock/--list-blocked
   append       -A on freshly created objects replaces the empty placeholder

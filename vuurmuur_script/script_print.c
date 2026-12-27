@@ -421,6 +421,21 @@ int script_print(struct vuurmuur_script *vr_script)
                 printf("PROTO_41=\"\"\n");
         }
 
+        /* RANGE */
+        if (strcasecmp(vr_script->var, "any") == 0 ||
+                strcmp(vr_script->var, "RANGE") == 0) {
+            result = 0;
+            while (vr_script->vctx.sf->ask(vr_script->vctx.serv_backend,
+                           vr_script->name, "RANGE", vr_script->bdat,
+                           sizeof(vr_script->bdat), VRMR_TYPE_SERVICE,
+                           1) == 1) {
+                printf("RANGE=\"%s\"\n", vr_script->bdat);
+                result = 1;
+            }
+            if (result == 0)
+                printf("RANGE=\"\"\n");
+        }
+
         /* Comment */
         if (strcasecmp(vr_script->var, "any") == 0 ||
                 strcmp(vr_script->var, "COMMENT") == 0) {
