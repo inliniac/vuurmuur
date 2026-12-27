@@ -34,6 +34,8 @@ textdir-group-list  list_textdir() group names up to 32 characters: the
                     6-byte .group suffix bound and suffix matching
 blocklist-read   the blocklist file reader, including a read that fails halfway
                  and duplicate add_one() suppression
+rules-read-stopped  the rules file reader, including a read that fails halfway:
+                    a stopped read is an error, not a short ruleset
 textdir-tell     tell_textdir: a failed write returns -1, leaves the object file
                  intact and cleans up its temp file; a good write keeps mode
                  and owner
@@ -42,13 +44,15 @@ linkedlist       vrmr_list_remove_top/bot on an empty list: the -1 error, not an
 proc             vrmr_set_proc_entry: write/close failures and bash_out
 logfile-perms    open_vuurmuurlog/reopen_vuurmuurlog create a missing traffic
                  log 0600 and still repair an existing one
+stats            vuurmuur_log per-record totals, vuurmuur/other split, invalid
+                 and protocol counters
 
 The list above is the unit check_PROGRAMs; TESTS also runs the five TUI programs
 (tui/conf-smoke, tui/conf-windows, tui/conf-modals, tui/conf-resize,
 tui/pty-resize), the script CLI program (script/script-cli) and the two gen
 shell drivers (gen/ruleset.sh over the gen/ruleset check_PROGRAM, and
-gen/help-coverage.sh). With 24 unit programs, five TUI programs, one script CLI
-program and two drivers, `# TOTAL: 32` is not program-count evidence in either
+gen/help-coverage.sh). With 28 unit programs, five TUI programs, one script CLI
+program and two drivers, `# TOTAL: 36` is not program-count evidence in either
 direction.
 
 Each is a check_PROGRAM and runs under `make check` with no root, no
