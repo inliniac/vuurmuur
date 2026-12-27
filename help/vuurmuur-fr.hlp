@@ -209,12 +209,9 @@ d'autres vérifications mineures.
 Si vous lisez ceci, c'est que le fichier d'aide est correctement
 chargé, inutile donc de vous dire comment rentrer le chemin vers ce fichier ;-).
 
-Si vous utilisez le contrôle de la bande passante, vous devez avoir
-installer le script 'iptrafvol.pl'. Il n'est pas installé par défaut
-avec Vuurmuur. Vous pouvez télécharger IPTrafVol   depuis: 
-http://iptrafficvolume.sourceforge.net/ et les instruction pour
-l'utiliser avec Vuurmuur sont fournit ici:
-http://sourceforge.net/docman/display_doc.php?docid=26869&group_id=114382
+L'historique du volume de trafic est collecté automatiquement par le démon
+vuurmuur. Aucun logiciel ni réglage supplémentaire n'est nécessaire; voir la
+section d'aide 'Statistiques du trafic'.
 
 
 :[END]:
@@ -225,15 +222,9 @@ Statistiques du trafic
 
 Ici on peut voir les statistiques du trafic sur la journée, hier, la
 semaine, le mois courant, le mois dernier.
-Si aucune donnée n'est disponible un '-' s'affichera. Si vous voyez
-la mention 'erreur' affichée au lieu d'une valeur, veuillez vérifier:
-
-1. que le script 'iptrafvol.pl' est installé et que le chemin correct
-est défini dans les 'Paramètres (Vuurmuur_conf)'.
-2. que vous pouvez lancé le script 'iptrafvol.pl -d' depuis la ligne de commande.
-
-cf. cette adresse pour plus d'instruction concernant la configuration:
-http://sourceforge.net/docman/display_doc.php?docid=25631&group_id=114382
+Si aucune donnée n'est disponible un '-' s'affichera. Le trafic est collecté
+automatiquement par le démon vuurmuur; si vous voyez la mention 'erreur' au
+lieu d'une valeur, consultez le journal du démon.
 
 :[END]:
 

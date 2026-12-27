@@ -119,6 +119,11 @@ set; see ENVIRONMENT.
 .I /var/run/vuurmuur.pid
 Pid file. It holds the process id and the id of the shared memory segment.
 .TP
+.I /var/lib/vuurmuur/traffic
+Per-device traffic statistics: one directory per kernel device containing one
+file per local day with 24 hourly rows of received/transmitted bytes and
+packets. Kept for 13 months.
+.TP
 .I /tmp/vuurmuur-XXXXXX
 The generated ruleset, in iptables-restore format. Removed at exit unless
 \fB\-k\fR was given.

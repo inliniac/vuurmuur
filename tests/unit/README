@@ -6,6 +6,8 @@ firewall-name    tier 0: only firewall/firewall(any) are the pseudo-zone;
                  prefixed host names validate, resolve and check ACTIVE
 lineread         tier 0: vrmr_lineread, the tail-safe reader behind the log viewer
 ifstats          counter parsing of an iptables -S listing, from a fixture
+traffic          daemon traffic accounting: 64-bit hourly buckets, resets,
+                 rollover, restart merge, reader ranges and 13-month pruning
 markers          the sandbox's own guards: fixture problems, refused path joins
 logrecord        the nflog prefix decoder and the traffic-log line builder
 nflog-bounds     the NFLOG packet decoder: truncated IPv4 headers, IPv6 UDP
@@ -84,8 +86,8 @@ The list above is the unit check_PROGRAMs; TESTS also runs the five TUI programs
 (tui/conf-smoke, tui/conf-windows, tui/conf-modals, tui/conf-resize,
 tui/pty-resize), the script CLI program (script/script-cli) and the two gen
 shell drivers (gen/ruleset.sh over the gen/ruleset check_PROGRAM, and
-gen/help-coverage.sh). With 38 unit programs, five TUI programs, one script CLI
-program and two drivers, `# TOTAL: 46` is not program-count evidence in either
+gen/help-coverage.sh). With 39 unit programs, five TUI programs, one script CLI
+program and two drivers, `# TOTAL: 47` is not program-count evidence in either
 direction.
 
 Each is a check_PROGRAM and runs under `make check` with no root, no

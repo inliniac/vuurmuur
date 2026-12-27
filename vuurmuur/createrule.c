@@ -3467,8 +3467,7 @@ static int pre_rules_interface_counters_ipv4(struct vrmr_config *conf,
 
         /* Check for empty device string and virtual device. */
         if (strcmp(iface_ptr->device, "") != 0 && !iface_ptr->device_virtual) {
-            /* create a chain name for use with IP Traffic Volume Logger
-               WITHOUT -A !!! */
+            /* accounting chain name used without -A */
             snprintf(acc_chain_name, sizeof(acc_chain_name), "ACC-%s",
                     iface_ptr->device);
 
@@ -3479,21 +3478,19 @@ static int pre_rules_interface_counters_ipv4(struct vrmr_config *conf,
                 (void)vrmr_pipe_command(conf, cmd, VRMR_PIPE_QUIET);
             }
 
-            /* create a chain name for use with IP Traffic Volume Logger
-               WITH -A !!! */
+            /* accounting chain name used with -A */
             snprintf(acc_chain_name, sizeof(acc_chain_name), "-A ACC-%s",
                     iface_ptr->device);
 
-            /* create an outgoing rule for in the chain (IPTRAFVOL wants
-             * outgoing first) */
+            /* create the outgoing rule first (accounting reader expects
+             * that order) */
             snprintf(cmd, sizeof(cmd), "-o %s -j RETURN", iface_ptr->device);
             (void)process_rule(conf, ruleset, VRMR_IPV4, TB_FILTER,
                     acc_chain_name, cmd,
                     iface_ptr->cnt ? iface_ptr->cnt->acc_out_packets : 0,
                     iface_ptr->cnt ? iface_ptr->cnt->acc_out_bytes : 0);
 
-            /* create an incoming rule for in the chain (IPTRAFVOL wants
-             * imcoming second) */
+            /* create the incoming rule second */
             snprintf(cmd, sizeof(cmd), "-i %s -j RETURN", iface_ptr->device);
             (void)process_rule(conf, ruleset, VRMR_IPV4, TB_FILTER,
                     acc_chain_name, cmd,

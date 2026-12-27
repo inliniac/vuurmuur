@@ -139,6 +139,7 @@
 #define VRMR_DEFAULT_IP6TABLES_REST_LOCATION "/sbin/ip6tables-restore"
 #define VRMR_DEFAULT_RULES_LOCATION "rules.conf"
 #define VRMR_DEFAULT_LOGDIR_LOCATION "/var/log/vuurmuur"
+#define VRMR_DEFAULT_TRAFFIC_DIR "/var/lib/vuurmuur/traffic"
 #define VRMR_DEFAULT_SYSTEMLOG_LOCATION "/var/log/messages"
 #define VRMR_DEFAULT_MODPROBE_LOCATION "/sbin/modprobe"
 #define VRMR_DEFAULT_TC_LOCATION "/sbin/tc"
@@ -509,6 +510,9 @@ struct vrmr_config {
     /* configfile */
     char configfile[256];
 
+    /* per-interface traffic statistics store */
+    char traffic_dir[256];
+
     char vuurmuur_logdir_location[64];
 
     /* program locations */
@@ -757,7 +761,7 @@ struct vrmr_interface_counters {
     uint64_t forwardout_packets;
     uint64_t forwardout_bytes;
 
-    /* for the accounting rules for IPTrafVol */
+    /* counters for the per-interface accounting chains */
     uint64_t acc_in_packets;
     uint64_t acc_in_bytes;
     uint64_t acc_out_packets;
@@ -1858,6 +1862,28 @@ int vrmr_ins_iface_into_zonelist(
 int vrmr_rem_iface_from_zonelist(struct vrmr_list *zonelist);
 int vrmr_get_iface_stats(
         const char *, uint32_t *, uint32_t *, uint32_t *, uint32_t *);
+
+/*
+    traffic.c
+*/
+struct vrmr_traffic_counters {
+    uint64_t rx_bytes;
+    uint64_t rx_packets;
+    uint64_t tx_bytes;
+    uint64_t tx_packets;
+};
+
+struct vrmr_traffic;
+
+struct vrmr_traffic *vrmr_traffic_new(const struct vrmr_config *cnf);
+void vrmr_traffic_free(struct vrmr_traffic *traffic);
+int vrmr_traffic_sample(struct vrmr_traffic *traffic, time_t now);
+int vrmr_traffic_flush(struct vrmr_traffic *traffic);
+int vrmr_traffic_prune(const struct vrmr_config *cnf, time_t now);
+int vrmr_traffic_read_days(const struct vrmr_config *cnf, const char *device,
+        int year, int month, int start_day, int days,
+        struct vrmr_traffic_counters *sum);
+
 int vrmr_get_iface_stats_from_ipt(struct vrmr_config *cfg,
         const char *iface_name, const char *chain, uint64_t *recv_packets,
         uint64_t *recv_bytes, uint64_t *trans_packets, uint64_t *trans_bytes);

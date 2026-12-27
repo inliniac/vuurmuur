@@ -1851,8 +1851,7 @@ struct vcconfig_view_ctx {
     struct config_form_snapshot snap;
     struct config_form_state ui;
     FIELD *newrule_loglimitfld, *newrule_logfld, *logview_bufsizefld,
-            *advancedmodefld, *mainmenu_statusfld, *backgroundfld,
-            *iptrafvollocfld;
+            *advancedmodefld, *mainmenu_statusfld, *backgroundfld;
     char number[8];
     FIELD *prev_draw;
     struct ui_topbar topbar;
@@ -1868,7 +1867,7 @@ static void edit_vcconfig_init(struct vcconfig_view_ctx *ctx,
     size_t i = 0;
     int rows = 0, cols = 0;
 
-    ctx->ui.n_fields = 7;
+    ctx->ui.n_fields = 6;
     ctx->ui.fields =
             (FIELD **)calloc(ctx->ui.n_fields + 1, sizeof(FIELD *));
 
@@ -1885,8 +1884,6 @@ static void edit_vcconfig_init(struct vcconfig_view_ctx *ctx,
             (ctx->ui.fields[4] = new_field_wrap(1, 1, 7, 53, 0, 0));
     ctx->backgroundfld =
             (ctx->ui.fields[5] = new_field_wrap(1, 1, 8, 53, 0, 0));
-    ctx->iptrafvollocfld =
-            (ctx->ui.fields[6] = new_field_wrap(1, 64, 11, 1, 0, 0));
     ctx->ui.fields[ctx->ui.n_fields] = NULL;
 
     /* create win & pan */
@@ -1914,8 +1911,6 @@ static void edit_vcconfig_init(struct vcconfig_view_ctx *ctx,
             ctx->mainmenu_statusfld, 0, vccnf.draw_status ? "X" : " ");
     set_field_buffer_wrap(
             ctx->backgroundfld, 0, vccnf.background ? "X" : " ");
-    set_field_buffer_wrap(
-            ctx->iptrafvollocfld, 0, vccnf.iptrafvol_location);
 
     for (i = 0; i < ctx->ui.n_fields; i++) {
         set_field_back(ctx->ui.fields[i], vccnf.color_win_rev | A_BOLD);
@@ -1963,9 +1958,6 @@ static void edit_vcconfig_init(struct vcconfig_view_ctx *ctx,
     mvwprintw(ctx->ui.win, 9, 2, gettext("Use black background?:"));
     mvwprintw(ctx->ui.win, 9, 54, "[");
     mvwprintw(ctx->ui.win, 9, 56, "]");
-
-    mvwprintw(ctx->ui.win, 11, 2,
-            gettext("iptrafvol.pl location (full path)"));
 }
 
 static void edit_vcconfig_save(struct vcconfig_view_ctx *ctx)
@@ -2021,14 +2013,6 @@ static void edit_vcconfig_save(struct vcconfig_view_ctx *ctx)
             if (bufsize > 0) {
                 cnf->logview_bufsize = (unsigned int)bufsize;
             }
-        } else if (ctx->ui.fields[i] == ctx->iptrafvollocfld) {
-            /* synlimit */
-            copy_field2buf(cnf->iptrafvol_location,
-                    field_buffer(ctx->ui.fields[i], 0),
-                    sizeof(cnf->iptrafvol_location));
-
-            vrmr_sanitize_path(cnf->iptrafvol_location,
-                    sizeof(cnf->iptrafvol_location));
         } else {
             vrmr_fatal("unknown field");
         }
@@ -2102,8 +2086,7 @@ static int vcconfig_view_key(struct ui_view *view, struct ui_app *app, int ch)
     if (cur == NULL)
         return 0;
     if (cur == ctx->newrule_loglimitfld ||
-            cur == ctx->logview_bufsizefld ||
-            cur == ctx->iptrafvollocfld) {
+            cur == ctx->logview_bufsizefld) {
         not_defined = !(nav_field_simpletext(ctx->ui.form, ch));
     } else if (cur == ctx->newrule_logfld ||
                cur == ctx->advancedmodefld ||

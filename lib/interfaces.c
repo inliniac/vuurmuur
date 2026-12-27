@@ -21,6 +21,7 @@
 #include "config.h"
 #include "vuurmuur.h"
 #include "vrmr_exec_priv.h"
+#include "netdev.h"
 
 static int vrmr_insert_interface_list(struct vrmr_interfaces *interfaces,
         const struct vrmr_interface *iface_ptr)
@@ -1051,6 +1052,92 @@ int vrmr_rem_iface_from_zonelist(struct vrmr_list *zonelist)
     return (0);
 }
 
+/*  vrmr_netdev_parse_line
+
+    Parse one /proc/net/dev line into `entry'. Handles the normal format and
+    the old fused-bytes format (`eth2:999 ...'). Header lines and lines with
+    fewer fields than expected are rejected rather than reported as zero.
+
+    Returncodes:
+         0: parsed
+         1: not a device line / incomplete
+*/
+int vrmr_netdev_parse_line(const char *line, struct vrmr_netdev_entry *entry)
+{
+    char token[VRMR_NETDEV_NAME_MAX] = "";
+    const char *p = line;
+    const char *colon = NULL;
+    const char *rest = NULL;
+    size_t iface_len = 0;
+    uint64_t recv_bytes = 0, recv_packets = 0, trans_bytes = 0,
+             trans_packets = 0;
+    uint32_t errs = 0, drop = 0, fifo = 0, frame = 0, comp = 0, multi = 0;
+    int r = 0;
+
+    if (line == NULL || entry == NULL)
+        return 1;
+
+    while (*p != '\0' && isspace((unsigned char)*p))
+        p++;
+    if (*p == '\0' || *p == '\n')
+        return 1;
+
+    if (sscanf(p, "%63s", token) != 1)
+        return 1;
+
+    colon = strchr(token, ':');
+    if (colon == NULL || colon == token)
+        return 1;
+
+    iface_len = (size_t)(colon - token);
+    if (iface_len >= sizeof(entry->device))
+        return 1;
+
+    memset(entry, 0, sizeof(*entry));
+    memcpy(entry->device, token, iface_len);
+    entry->device[iface_len] = '\0';
+
+    /* everything after the first token */
+    rest = p + strlen(token);
+
+    if (colon[1] == '\0') {
+        /* normal format: `name: rx_bytes rx_packets ...' */
+        r = sscanf(rest,
+                " %" SCNu64 " %" SCNu64
+                " %u %u %u %u %u %u %" SCNu64 " %" SCNu64
+                " %u %u %u %u %u %u",
+                &recv_bytes, &recv_packets, &errs, &drop, &fifo, &frame, &comp,
+                &multi, &trans_bytes, &trans_packets, &errs, &drop, &fifo,
+                &frame, &comp, &multi);
+        if (r != 16)
+            return 1;
+    } else {
+        /* old format: the receive byte count is fused to the colon.
+         * `eth2:999 99 0 ...' */
+        char *end = NULL;
+
+        errno = 0;
+        recv_bytes = strtoull(colon + 1, &end, 10);
+        if (errno != 0 || end == colon + 1 || *end != '\0')
+            return 1;
+
+        r = sscanf(rest,
+                " %" SCNu64 " %u %u %u %u %u %u %" SCNu64 " %" SCNu64
+                " %u %u %u %u %u %u",
+                &recv_packets, &errs, &drop, &fifo, &frame, &comp, &multi,
+                &trans_bytes, &trans_packets, &errs, &drop, &fifo, &frame,
+                &comp, &multi);
+        if (r != 15)
+            return 1;
+    }
+
+    entry->recv_bytes = recv_bytes;
+    entry->recv_packets = recv_packets;
+    entry->trans_bytes = trans_bytes;
+    entry->trans_packets = trans_packets;
+    return 0;
+}
+
 /*  vrmr_get_iface_stats
 
     Gets information about an interface from /proc/net/dev. It can also be used
@@ -1065,28 +1152,11 @@ int vrmr_get_iface_stats(const char *iface_name, uint32_t *recv_bytes,
         uint32_t *recv_packets, uint32_t *trans_bytes, uint32_t *trans_packets)
 {
     char proc_net_dev[PATH_MAX] = "";
-    char line[256] = "",
-
-         /*
-             NOTE: if you change the length of the interface, also change it in
-             sscanf!!!!
-         */
-            interface[64] = "", device[64] = "";
-
+    char line[512] = "";
     int found = 0; /* indicates that the interface was found */
-
     FILE *fp = NULL;
 
-    struct {
-        uint64_t bytes; /* a long because otherwise it would max handle 2gb */
-        uint64_t packets;
-        uint32_t errors;
-        uint32_t drop;
-        uint32_t fifo;
-        uint32_t frame;
-        uint32_t comp;
-        uint32_t multi;
-    } recv = {0, 0, 0, 0, 0, 0, 0, 0}, trans = {0, 0, 0, 0, 0, 0, 0, 0};
+    assert(iface_name != NULL);
 
     /* first reset */
     if (recv_bytes != NULL)
@@ -1107,102 +1177,35 @@ int vrmr_get_iface_stats(const char *iface_name, uint32_t *recv_bytes,
         return (-1);
     }
 
-    /* loop trough the file */
     while (fgets(line, (int)sizeof(line), fp) != NULL) {
-        size_t iface_len;
-        char *colon;
+        struct vrmr_netdev_entry entry;
 
-        if (strlen(line) == 0 || line[0] == '\n')
+        if (vrmr_netdev_parse_line(line, &entry) != 0)
             continue;
 
-        /*  first scan only the first string, here you can see why (from the
-           file): lo: 3335005   17735 ... eth0:1055472756 4679465 ...
-
-            notice that with eth0 there is no space between the semicolon and
-           the number. Thats where we test for.
-        */
-        if (sscanf(line, "%63s", interface) != 1)
+        if (strcmp(entry.device, iface_name) != 0)
             continue;
 
-        /* The device token is 'name:' or, in the old glued format,
-         * 'name:bytes'. Compare the name itself, not a prefix of the token:
-         * eth1 must not match eth10:. */
-        iface_len = strlen(interface);
-        if (iface_len > 0 && interface[iface_len - 1] == ':') {
-            iface_len--;
-        } else if ((colon = strchr(interface, ':')) != NULL) {
-            iface_len = (size_t)(colon - interface);
-        }
-        if (iface_len >= sizeof(device))
-            iface_len = sizeof(device) - 1;
-        memcpy(device, interface, iface_len);
-        device[iface_len] = '\0';
+        found = 1;
 
-        if (strcmp(device, iface_name) == 0) {
-            found = 1;
-
-            /* if only want to know if the device is up break out now */
-            if (!recv_bytes && !trans_bytes && !recv_packets && !trans_packets)
-                break;
-
-            /* if we have an semicolon at the end (common) */
-            if (interface[strlen(interface) - 1] == ':') {
-                int r = sscanf(line,
-                        "%32s %" PRIu64 " %" PRIu64
-                        " %u %u %u %u %u %u %" PRIu64 " %" PRIu64 " %u %u %u "
-                        "%u %u %u",
-                        interface, &recv.bytes, &recv.packets, &recv.errors,
-                        &recv.drop, &recv.fifo, &recv.frame, &recv.comp,
-                        &recv.multi, &trans.bytes, &trans.packets,
-                        &trans.errors, &trans.drop, &trans.fifo, &trans.frame,
-                        &trans.comp, &trans.multi);
-                if (r != 17)
-                    vrmr_debug(NONE,
-                            "r %d (17?), interface '%s' iface_name '%s' line "
-                            "'%s'",
-                            r, interface, iface_name, line);
-            }
-            /* else the recv bytes is very big and old format */
-            else {
-                char *bytes_start = strchr(interface, ':');
-                if (bytes_start != NULL) {
-                    bytes_start++; // skip past :
-                    char *end;
-                    recv.bytes = strtoul(bytes_start, &end, 10);
-                    if (end) {
-                        vrmr_debug(NONE, "recv.bytes %" PRIu64 " %s",
-                                recv.bytes, end);
-                    }
-                    char *line_part = line + strlen(interface);
-
-                    int y = sscanf(line_part,
-                            "%" PRIu64 " %u %u %u %u %u %u %" PRIu64 " %" PRIu64
-                            " %u %u %u %u %u "
-                            "%u",
-                            &recv.packets, &recv.errors, &recv.drop, &recv.fifo,
-                            &recv.frame, &recv.comp, &recv.multi, &trans.bytes,
-                            &trans.packets, &trans.errors, &trans.drop,
-                            &trans.fifo, &trans.frame, &trans.comp,
-                            &trans.multi);
-                    if (y != 15)
-                        vrmr_debug(NONE, "y %d (15?), line '%s'", y, line_part);
-                }
-            }
-
-            /* pass back to the calling function */
-            if (recv_bytes != NULL)
-                *recv_bytes = recv.bytes;
-            if (trans_bytes != NULL)
-                *trans_bytes = trans.bytes;
-            if (recv_packets != NULL)
-                *recv_packets = recv.packets;
-            if (trans_packets != NULL)
-                *trans_packets = trans.packets;
-
-            /* device names are unique in /proc/net/dev; stop at the exact
-             * match so a later line cannot overwrite the counters */
+        /* if only want to know if the device is up break out now */
+        if (!recv_bytes && !trans_bytes && !recv_packets && !trans_packets)
             break;
-        }
+
+        /* the public API is uint32_t; keep the historical truncation here
+         * while the traffic store uses the 64-bit parser directly */
+        if (recv_bytes != NULL)
+            *recv_bytes = (uint32_t)entry.recv_bytes;
+        if (trans_bytes != NULL)
+            *trans_bytes = (uint32_t)entry.trans_bytes;
+        if (recv_packets != NULL)
+            *recv_packets = (uint32_t)entry.recv_packets;
+        if (trans_packets != NULL)
+            *trans_packets = (uint32_t)entry.trans_packets;
+
+        /* device names are unique in /proc/net/dev; stop at the exact
+         * match so a later line cannot overwrite the counters */
+        break;
     }
 
     if (fclose(fp) < 0)

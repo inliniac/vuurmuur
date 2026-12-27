@@ -85,8 +85,8 @@ zone/network for delete dialogs) with sandbox log files copied from
 tests/tui/cases/common/log, a sandbox datadir (help/vuurmuur.hlp and an empty
 scripts dir) and an empty run dir. Test-only seams keep it deterministic:
 VUURMUUR_SYSCONFDIR, VUURMUUR_DATADIR, VUURMUUR_TRUSTED_UID=auto,
-VUURMUUR_RUNDIR, VUURMUUR_HOSTNAME, VUURMUUR_TEST_USERNAME and
-VUURMUUR_CONNTRACK_FIXTURE. The conntrack fixture is a line-oriented table
+VUURMUUR_RUNDIR, VUURMUUR_TRAFFIC_DIR, VUURMUUR_HOSTNAME,
+VUURMUUR_TEST_USERNAME and VUURMUUR_CONNTRACK_FIXTURE. The conntrack fixture is a line-oriented table
 (proto src_ip sport dst_ip dport state ts_pkts ts_bytes tc_pkts tc_bytes
 [helper], with state connecting/established/closing) so the connections panel
 renders deterministic rows instead of an empty panel; it is copied to

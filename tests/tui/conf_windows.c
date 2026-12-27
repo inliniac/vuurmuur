@@ -217,6 +217,8 @@ static void case_viewers(struct tui_session *s, const char *tests_dir,
             s, "VUURMUUR_DATADIR", "startup warns about datadir override");
     (void)tui_session_raw_contains(
             s, "VUURMUUR_RUNDIR", "startup warns about rundir override");
+    (void)tui_session_raw_contains(s, "VUURMUUR_TRAFFIC_DIR",
+            "startup warns about traffic dir override");
     (void)tui_session_raw_contains(
             s, "VUURMUUR_TRUSTED_UID=auto",
             "startup warns about trusted-uid override");

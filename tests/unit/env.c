@@ -162,6 +162,7 @@ int main(void)
     unsetenv("VUURMUUR_TRUSTED_UID");
     unsetenv("VUURMUUR_SYSCONFDIR");
     unsetenv("VUURMUUR_RUNDIR");
+    unsetenv("VUURMUUR_TRAFFIC_DIR");
     unsetenv("VUURMUUR_TEST_USERNAME");
     unsetenv("VUURMUUR_CONNTRACK_FIXTURE");
     unsetenv("VUURMUUR_ALLOW_NONROOT");
@@ -174,6 +175,8 @@ int main(void)
     (void)tap_int_eq("env: vrmr_init succeeds with no overrides", r, 0);
     (void)tap_int_eq("env: default datadir is the compiled-in one",
             strcmp(ctx.conf.datadir, xstr(DATADIR)) == 0, 1);
+    (void)tap_int_eq("env: default traffic dir is the compiled-in one",
+            strcmp(ctx.conf.traffic_dir, VRMR_DEFAULT_TRAFFIC_DIR) == 0, 1);
     (void)tap_int_eq("env: default trusted owner is root:root",
             vrmr_trusted_owner_ok(0, 0), 1);
     (void)tap_int_eq("env: defaults emit no override warnings",
@@ -227,6 +230,30 @@ int main(void)
             warn_has("VUURMUUR_DATADIR") && warn_has(override), 1);
     vrmr_deinit(&ctx);
     unsetenv("VUURMUUR_DATADIR");
+    rmdir(override);
+
+    /* VUURMUUR_TRAFFIC_DIR */
+    if (snprintf(override, sizeof(override),
+                "%s/vuurmuur-tui-traffic-XXXXXX", tmp) >=
+            (int)sizeof(override)) {
+        (void)fprintf(stdout, "Bail out! temp path too long\n");
+        return EXIT_FAILURE;
+    }
+    if (mkdtemp(override) == NULL) {
+        (void)fprintf(stdout, "Bail out! mkdtemp failed: %s\n",
+                strerror(errno));
+        return EXIT_FAILURE;
+    }
+    setenv("VUURMUUR_TRAFFIC_DIR", override, 1);
+    memset(&ctx, 0, sizeof(ctx));
+    r = init_ctx_quiet(&ctx);
+    (void)tap_int_eq("env: VUURMUUR_TRAFFIC_DIR init succeeds", r, 0);
+    (void)tap_str_eq("env: VUURMUUR_TRAFFIC_DIR overrides traffic_dir",
+            ctx.conf.traffic_dir, override);
+    (void)tap_int_eq("env: VUURMUUR_TRAFFIC_DIR warns about the override",
+            warn_has("VUURMUUR_TRAFFIC_DIR") && warn_has(override), 1);
+    vrmr_deinit(&ctx);
+    unsetenv("VUURMUUR_TRAFFIC_DIR");
     rmdir(override);
 
     /* VUURMUUR_TRUSTED_UID=auto */

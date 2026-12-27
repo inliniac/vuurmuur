@@ -13,11 +13,6 @@ Wiki сайт доступен по адресу http://vuurmuur.twc-net.com/tiki/.
 идет вместе с возможной конфигурацией. Руководство находится по адресу:
 http://sourceforge.net/project/showfiles.php?group_id=114382&package_id=150383
 
-Vuurmuur поддерживает использование IPTrafficVolume (http://iptrafficvolume.sourceforge.net/)
-для хранение истории по объему трафика на каждом интерфейсе. Для получения
-информации по его установке обращайтесь по адресу:
-http://sourceforge.net/docman/display_doc.php?docid=26869&group_id=114382
-
 Для использования Vuurmuur с Portscan Attack Detector (http://www.cipherdyne.org/),
 читайте инструкции по адресу:
 http://sourceforge.net/docman/display_doc.php?docid=25631&group_id=114382

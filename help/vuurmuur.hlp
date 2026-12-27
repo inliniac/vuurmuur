@@ -213,11 +213,8 @@ vuurmuur_log) are established, and several other checks.
 If you read this, the helpfile is loaded correctly, so no need to tell you how
 to enter it's path ;-).
 
-If you want to use bandwidth monitoring, you need to have the iptrafvol.pl
-script installed. It does not come with Vuurmuur. You can get IPTrafVol from
-here: http://iptrafficvolume.sourceforge.net/ and instructions to use it with
-Vuurmuur can be found here:
-http://sourceforge.net/docman/display_doc.php?docid=26869&group_id=114382
+The traffic volume history is collected automatically by the vuurmuur daemon.
+No extra software or settings are needed; see the Traffic Volume help section.
 
 
 :[END]:
@@ -228,13 +225,8 @@ Traffic Volume
 
 Shown here is the traffic volume used per interface today, yesterday, the last
 seven days, this month and last month. A '-' is shown if no data is
-available. If you see 'error' instead of a value check the following:
-
-1. make sure iptrafvol.pl is installed and the path is set in the Settings.
-2. make sure you can run iptrafvol -d from the commandline.
-
-See this URL for instructions about setting it all up:
-http://sourceforge.net/docman/display_doc.php?docid=25631&group_id=114382
+available. Traffic is collected by the vuurmuur daemon itself while it runs; if
+you see 'error' instead of a value, check the daemon log.
 
 :[END]:
 

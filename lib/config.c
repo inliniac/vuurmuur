@@ -1419,6 +1419,27 @@ static int vrmr_pre_init_config(struct vrmr_config *cnf)
         return (-1);
     }
 
+    /* traffic statistics store; enabled unconditionally, this override only
+     * lets the test harness keep its files out of /var/lib */
+    const char *traffic_dir_loc = getenv("VUURMUUR_TRAFFIC_DIR");
+
+    if (traffic_dir_loc != NULL && traffic_dir_loc[0] != '\0') {
+        vrmr_warning("Warning",
+                "traffic statistics directory taken from "
+                "VUURMUUR_TRAFFIC_DIR ('%s'), not from %s",
+                traffic_dir_loc, VRMR_DEFAULT_TRAFFIC_DIR);
+    }
+    if (strlcpy(cnf->traffic_dir,
+                traffic_dir_loc != NULL && traffic_dir_loc[0] != '\0'
+                        ? traffic_dir_loc
+                        : VRMR_DEFAULT_TRAFFIC_DIR,
+                sizeof(cnf->traffic_dir)) >= sizeof(cnf->traffic_dir)) {
+        vrmr_error(-1, "Error",
+                "buffer too small for traffic statistics directory");
+        return (-1);
+    }
+    vrmr_sanitize_path(cnf->traffic_dir, sizeof(cnf->traffic_dir));
+
     /* test-only: conntrack table content can be read from a fixture file */
     const char *connfix_loc = getenv("VUURMUUR_CONNTRACK_FIXTURE");
 

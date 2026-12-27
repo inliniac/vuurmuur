@@ -24,11 +24,12 @@ rules.c \
 services.c \
 shape.c \
 strlcatu.c \
+traffic.c \
 strlcpyu.c \
 util.c \
 zones.c
 
 AM_CFLAGS = -DLIBDIR=$(libdir) -DSYSCONFDIR=$(sysconfdir)
-noinst_HEADERS = conn_rate.h conntrack.h icmp.h vrmr_exec_priv.h
+noinst_HEADERS = conn_rate.h conntrack.h icmp.h netdev.h vrmr_exec_priv.h
 SUBDIRS=textdir
 

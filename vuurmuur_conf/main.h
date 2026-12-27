@@ -139,8 +139,6 @@ struct vrmr_gui_conf {
 
     char draw_status; /* draw the status stuff in the main_menu? */
 
-    char iptrafvol_location[128];
-
     /*
         colors
     */
@@ -204,7 +202,6 @@ extern struct vrmr_gui_conf vccnf;
 /* default print mainmenu_status */
 #define VRMR_DEFAULT_MAINMENU_STATUS 1
 
-#define VRMR_DEFAULT_IPTRAFVOL_LOCATION "/usr/bin/iptrafvol.pl"
 
 struct vrmr_status {
     struct vrmr_list StatusList;

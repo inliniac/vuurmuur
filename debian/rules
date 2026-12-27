@@ -101,6 +101,9 @@ binary-arch: build install
 	install -m 700 -o root -g root -d debian/vuurmuur/var/log/vuurmuur/
 	install -m 600 -o root -g root debian/.keep debian/vuurmuur/var/log/vuurmuur/.keep
 
+	install -m 700 -o root -g root -d debian/vuurmuur/var/lib/vuurmuur/traffic/
+	install -m 600 -o root -g root debian/.keep debian/vuurmuur/var/lib/vuurmuur/traffic/.keep
+
 	mkdir -p $(CURDIR)/debian/vuurmuur/etc/default
 	install -m 644 -p $(CURDIR)/debian/default/vuurmuur $(CURDIR)/debian/vuurmuur/etc/default/
 

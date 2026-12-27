@@ -31,6 +31,12 @@ unit_ifstats_LDADD = $(top_builddir)/vuurmuur/libvuurmuur_engine.la \
 
 check_PROGRAMS += unit/ifstats
 
+unit_traffic_SOURCES = unit/traffic.c lib/tap.c lib/tap.h lib/vrmr_test.c \
+	lib/vrmr_test.h
+unit_traffic_LDADD = $(LIBVUURMUUR_LDADD)
+
+check_PROGRAMS += unit/traffic
+
 unit_markers_SOURCES = unit/markers.c lib/tap.c lib/tap.h lib/vrmr_test.c \
 	lib/vrmr_test.h lib/sandbox.c lib/sandbox.h
 unit_markers_LDADD = $(top_builddir)/vuurmuur/libvuurmuur_engine.la \
@@ -315,7 +321,7 @@ AM_TESTS_ENVIRONMENT = abs_srcdir="$(abs_srcdir)"; export abs_srcdir; \
 
 TESTS = unit/rules-parse unit/rules-options unit/firewall-name unit/lineread \
 	unit/rule-errors \
-	unit/ifstats unit/markers unit/exec-status unit/configfile unit/env \
+	unit/ifstats unit/traffic unit/markers unit/exec-status unit/configfile unit/env \
 	unit/max-permission unit/port-range unit/devicename unit/ipaddr \
 	unit/range-strcpy unit/textdir-group-list unit/blocklist-read \
 	unit/textdir-tell unit/proc unit/nflog-bounds unit/nflog-recv unit/logrecord \

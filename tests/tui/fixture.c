@@ -271,6 +271,7 @@ int tui_fixture_create(struct tui_fixture *fx, const char *tests_dir)
     char scripts_dir[PATH_MAX];
     char log_dir[PATH_MAX];
     char run_dir[PATH_MAX];
+    char traffic_dir[PATH_MAX];
     char datadir[PATH_MAX];
 
     if (fx == NULL || tests_dir == NULL)
@@ -302,9 +303,11 @@ int tui_fixture_create(struct tui_fixture *fx, const char *tests_dir)
                     0 ||
             path_join(log_dir, sizeof(log_dir), fx->root, "log") < 0 ||
             path_join(run_dir, sizeof(run_dir), fx->root, "run") < 0 ||
+            path_join(traffic_dir, sizeof(traffic_dir), fx->root,
+                    "traffic") < 0 ||
             mkdir_p(help_dir, 0700) < 0 ||
             mkdir_p(scripts_dir, 0700) < 0 || mkdir_p(log_dir, 0700) < 0 ||
-            mkdir_p(run_dir, 0700) < 0)
+            mkdir_p(run_dir, 0700) < 0 || mkdir_p(traffic_dir, 0700) < 0)
         goto err;
 
     if (path_join(help_src, sizeof(help_src), tests_dir,
@@ -330,6 +333,7 @@ int tui_fixture_create(struct tui_fixture *fx, const char *tests_dir)
             setenv("VUURMUUR_DATADIR", datadir, 1) != 0 ||
             setenv("VUURMUUR_TRUSTED_UID", "auto", 1) != 0 ||
             setenv("VUURMUUR_RUNDIR", run_dir, 1) != 0 ||
+            setenv("VUURMUUR_TRAFFIC_DIR", traffic_dir, 1) != 0 ||
             setenv("VUURMUUR_HOSTNAME", "tui-host", 1) != 0 ||
             setenv("VUURMUUR_TEST_USERNAME", "tui-user", 1) != 0 ||
             setenv("LC_ALL", "C", 1) != 0 ||
@@ -355,6 +359,7 @@ void tui_fixture_destroy(struct tui_fixture *fx)
     unsetenv("VUURMUUR_DATADIR");
     unsetenv("VUURMUUR_TRUSTED_UID");
     unsetenv("VUURMUUR_RUNDIR");
+    unsetenv("VUURMUUR_TRAFFIC_DIR");
     unsetenv("VUURMUUR_HOSTNAME");
     unsetenv("VUURMUUR_TEST_USERNAME");
 

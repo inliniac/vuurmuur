@@ -82,6 +82,10 @@ int main(int argc, char *argv[])
 
     int retval = 0, optch, result = 0, debug_level = 0;
 
+    struct vrmr_traffic *traffic = NULL;
+    time_t last_traffic_flush = 0;
+    char traffic_warned = FALSE;
+
     unsigned int dynamic_wait_time =
             0;                  /* for checking the dynamic ipaddresses */
     unsigned int wait_time = 0; /* time in seconds we have waited for an
@@ -582,10 +586,47 @@ int main(int argc, char *argv[])
                 exit(EXIT_FAILURE);
             }
 
+            traffic = vrmr_traffic_new(&vctx.conf);
+            if (traffic == NULL)
+                vrmr_warning("Warning",
+                        "unable to initialize traffic statistics");
+
             vrmr_info("Info", "Entering the loop... (interval %d seconds)",
                     LOOP_INT);
 
             while (retval == 0 && sigint_count == 0 && sigterm_count == 0) {
+                if (traffic != NULL) {
+                    time_t now = time(NULL);
+                    int flush_due = FALSE;
+                    int traffic_ok = TRUE;
+
+                    if (now == (time_t)-1) {
+                        traffic_ok = FALSE;
+                    } else {
+                        if (vrmr_traffic_sample(traffic, now) < 0)
+                            traffic_ok = FALSE;
+                        if (last_traffic_flush == 0 ||
+                                now < last_traffic_flush ||
+                                now - last_traffic_flush >=
+                                        TRAFFIC_FLUSH_INTERVAL) {
+                            flush_due = TRUE;
+                            if (vrmr_traffic_flush(traffic) < 0)
+                                traffic_ok = FALSE;
+                            last_traffic_flush = now;
+                        }
+                    }
+
+                    if (!traffic_ok) {
+                        if (!traffic_warned)
+                            vrmr_warning("Warning",
+                                    "collecting or storing traffic statistics "
+                                    "failed");
+                        traffic_warned = TRUE;
+                    } else if (flush_due) {
+                        traffic_warned = FALSE;
+                    }
+                }
+
                 if (vrmr_lock(sem_id)) {
                     if (shm_table->configtool.connected == 1) {
                         vrmr_info("Info", "Configtool connected: %s.",
@@ -716,6 +757,14 @@ int main(int argc, char *argv[])
                 }
 
                 sleep(LOOP_INT);
+            }
+
+            if (traffic != NULL) {
+                if (vrmr_traffic_flush(traffic) < 0)
+                    vrmr_warning("Warning",
+                            "flushing traffic statistics failed");
+                vrmr_traffic_free(traffic);
+                traffic = NULL;
             }
 
             if (sigint_count || sigterm_count)

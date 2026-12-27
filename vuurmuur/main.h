@@ -52,6 +52,7 @@
 #define SVCNAME "vuurmuur"
 
 #define LOOP_INT 1
+#define TRAFFIC_FLUSH_INTERVAL 60
 
 #define YES 1
 #define NO 0

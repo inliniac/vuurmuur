@@ -70,6 +70,7 @@ tests/unit/rules-options
 tests/unit/firewall-name
 tests/unit/lineread
 tests/unit/ifstats
+tests/unit/traffic
 tests/unit/markers
 tests/unit/exec-status
 tests/unit/configfile
