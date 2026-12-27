@@ -23,9 +23,11 @@
 
 #include "config.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #include "../lib/tap.h"
 #include "session.h"
@@ -50,6 +52,128 @@ static void dismiss_dialog(struct tui_session *s, const char *key)
 {
     tui_session_send(s, key);
     tui_session_quiet(s);
+}
+
+
+static int write_test_file(const char *path, const char *data, int append)
+{
+    FILE *fp = fopen(path, append ? "a" : "w");
+
+    if (fp == NULL)
+        return -1;
+    if (fputs(data, fp) == EOF || fclose(fp) != 0)
+        return -1;
+    if (chmod(path, 0600) != 0)
+        return -1;
+    return 0;
+}
+
+static int make_test_dir(const char *path)
+{
+    char tmp[PATH_MAX] = "";
+
+    if (snprintf(tmp, sizeof(tmp), "%s", path) >= (int)sizeof(tmp))
+        return -1;
+    for (char *p = tmp + 1; *p != '\0'; p++) {
+        if (*p != '/')
+            continue;
+        *p = '\0';
+        if (mkdir(tmp, 0700) != 0 && errno != EEXIST)
+            return -1;
+        *p = '/';
+    }
+    if (mkdir(tmp, 0700) != 0 && errno != EEXIST)
+        return -1;
+    return 0;
+}
+
+static int setup_logview_malformed(const char *root)
+{
+    char path[PATH_MAX] = "";
+
+    if (snprintf(path, sizeof(path), "%s/log/traffic.log", root) >=
+            (int)sizeof(path))
+        return -1;
+    return write_test_file(path,
+            "\n"
+            "foo bar\n"
+            "ttl:63)\n"
+            "Oct  3 12:34:59: DROP service tcp/80 from lan to wan, "
+            "prefix: \"x\" (in: eth0 out: eth1 192.0.2.1:443 -> "
+            "192.0.2.2:80 TCP flags: *A**S* len:52 ttl:64)\n",
+            1);
+}
+
+static int setup_connections_long_name(const char *root)
+{
+    static const char zone_name[] = "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzz";
+    static const char net_name[] = "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnn";
+    static const char host_name[] = "hhhhhhhhhhhhhhhhhhhhhhhhhhhhhh";
+    char path[PATH_MAX] = "";
+    char file[PATH_MAX] = "";
+
+    if (snprintf(path, sizeof(path), "%s/state/zones/%s", root,
+                zone_name) >= (int)sizeof(path) ||
+            make_test_dir(path) != 0)
+        return -1;
+    if (snprintf(file, sizeof(file), "%s/zone.config", path) >=
+                    (int)sizeof(file) ||
+            write_test_file(file, "ACTIVE=\"Yes\"\nCOMMENT=\"long zone\"\n",
+                    0) != 0)
+        return -1;
+    if (snprintf(path, sizeof(path), "%s/state/zones/%s/networks/%s", root,
+                zone_name, net_name) >= (int)sizeof(path) ||
+            make_test_dir(path) != 0)
+        return -1;
+    if (snprintf(file, sizeof(file), "%s/network.config", path) >=
+                    (int)sizeof(file) ||
+            write_test_file(file,
+                    "ACTIVE=\"Yes\"\nNETWORK=\"10.3.0.0\"\n"
+                    "NETMASK=\"255.255.255.0\"\nINTERFACE=\"lan\"\n"
+                    "RULE=\"\"\nCOMMENT=\"long net\"\n",
+                    0) != 0)
+        return -1;
+    if (snprintf(path, sizeof(path), "%s/state/zones/%s/networks/%s/hosts",
+                root, zone_name, net_name) >= (int)sizeof(path) ||
+            make_test_dir(path) != 0)
+        return -1;
+    if (snprintf(file, sizeof(file), "%s/%s.host", path, host_name) >=
+                    (int)sizeof(file) ||
+            write_test_file(file,
+                    "ACTIVE=\"Yes\"\nIPADDRESS=\"10.3.0.1\"\n"
+                    "MACADDRESS=\"\"\nCOMMENT=\"long host\"\n",
+                    0) != 0)
+        return -1;
+    if (snprintf(file, sizeof(file), "%s/connections.fixture", root) >=
+            (int)sizeof(file))
+        return -1;
+    return write_test_file(file,
+            "tcp 10.3.0.1 40000 10.0.0.1 443 established 1 100 1 100\n", 1);
+}
+
+static void case_logview_malformed(struct tui_session *s,
+        const char *tests_dir, int update)
+{
+    (void)tests_dir;
+    (void)update;
+    tui_session_send(s, "l");
+    (void)tui_session_expect(s, "Logview", "malformed logview opens");
+    (void)tui_session_expect(s, "DROP", "valid line still renders");
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_expect(s, "Main Menu", "malformed logview closes");
+}
+
+static void case_connections_long_name(struct tui_session *s,
+        const char *tests_dir, int update)
+{
+    (void)tests_dir;
+    (void)update;
+    tui_session_send(s, "c");
+    (void)tui_session_expect(s, "Connections", "long-name connections opens");
+    (void)tui_session_expect(s, "m:manage", "long-name connections draws");
+    (void)tui_session_expect(s, "~", "long name is shortened safely");
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_expect(s, "Main Menu", "long-name connections closes");
 }
 
 static void case_viewers(struct tui_session *s, const char *tests_dir,
@@ -740,24 +864,29 @@ static void case_apply_error(struct tui_session *s, const char *tests_dir,
 struct tui_case {
     const char *name;
     void (*fn)(struct tui_session *, const char *, int);
+    tui_session_setup_fn setup;
 };
 
 int main(void)
 {
     static const struct tui_case cases[] = {
-            {"viewers", case_viewers},
-            {"logview", case_logview},
-            {"config", case_config},
-            {"zones", case_zones},
-            {"hosts-groups", case_hosts_groups},
-            {"blocklist", case_blocklist},
-            {"services", case_services},
-            {"interfaces", case_interfaces},
-            {"rules", case_rules},
-            {"status", case_status},
-            {"traffic-volume", case_traffic_volume},
-            {"connections", case_connections},
-            {"apply-error", case_apply_error},
+            {"viewers", case_viewers, NULL},
+            {"logview", case_logview, NULL},
+            {"logview-malformed", case_logview_malformed,
+                    setup_logview_malformed},
+            {"config", case_config, NULL},
+            {"zones", case_zones, NULL},
+            {"hosts-groups", case_hosts_groups, NULL},
+            {"blocklist", case_blocklist, NULL},
+            {"services", case_services, NULL},
+            {"interfaces", case_interfaces, NULL},
+            {"rules", case_rules, NULL},
+            {"status", case_status, NULL},
+            {"traffic-volume", case_traffic_volume, NULL},
+            {"connections", case_connections, NULL},
+            {"connections-long-name", case_connections_long_name,
+                    setup_connections_long_name},
+            {"apply-error", case_apply_error, NULL},
     };
     static const struct {
         int cols;
@@ -784,8 +913,8 @@ int main(void)
         for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
             struct tui_session s;
             char msg[160] = "";
-            if (tui_session_start(&s, tests_dir, bin, sizes[i].cols,
-                        sizes[i].rows, cases[c].name) != 0) {
+            if (tui_session_start_setup(&s, tests_dir, bin, sizes[i].cols,
+                        sizes[i].rows, cases[c].name, cases[c].setup) != 0) {
                 (void)snprintf(msg, sizeof(msg), "%s-%dx%d: startup failed",
                         cases[c].name, sizes[i].cols, sizes[i].rows);
                 (void)tap_ok(0, msg);

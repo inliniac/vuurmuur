@@ -72,8 +72,9 @@ static void raw_dump(const struct tui_session *s)
     (void)fprintf(stderr, "# raw-output-hex end\n");
 }
 
-int tui_session_start(struct tui_session *s, const char *tests_dir,
-        const char *bin, int cols, int rows, const char *prefix)
+int tui_session_start_setup(struct tui_session *s, const char *tests_dir,
+        const char *bin, int cols, int rows, const char *prefix,
+        tui_session_setup_fn setup)
 {
     char *argv[] = {(char *)bin, NULL};
 
@@ -86,6 +87,10 @@ int tui_session_start(struct tui_session *s, const char *tests_dir,
 
     if (tui_fixture_create(&s->fx, tests_dir) != 0)
         return -1;
+    if (setup != NULL && setup(s->fx.root) != 0) {
+        tui_fixture_destroy(&s->fx);
+        return -1;
+    }
     if (tui_screen_init(&s->scr, rows, cols) != 0) {
         tui_fixture_destroy(&s->fx);
         return -1;
@@ -103,6 +108,13 @@ int tui_session_start(struct tui_session *s, const char *tests_dir,
     (void)tui_session_wait(s, "Quit", 2000);
     tui_session_quiet(s);
     return 0;
+}
+
+int tui_session_start(struct tui_session *s, const char *tests_dir,
+        const char *bin, int cols, int rows, const char *prefix)
+{
+    return tui_session_start_setup(
+            s, tests_dir, bin, cols, rows, prefix, NULL);
 }
 
 int tui_session_resize(struct tui_session *s, int rows, int cols)

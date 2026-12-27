@@ -60,8 +60,12 @@ struct tui_session {
     size_t raw_cap;
 };
 
+typedef int (*tui_session_setup_fn)(const char *root);
 int tui_session_start(struct tui_session *s, const char *tests_dir,
         const char *bin, int cols, int rows, const char *prefix);
+int tui_session_start_setup(struct tui_session *s, const char *tests_dir,
+        const char *bin, int cols, int rows, const char *prefix,
+        tui_session_setup_fn setup);
 void tui_session_close(struct tui_session *s);
 int tui_session_resize(struct tui_session *s, int rows, int cols);
 
