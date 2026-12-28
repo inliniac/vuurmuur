@@ -393,6 +393,9 @@ int process_queued_rules(struct vrmr_config *conf,
         /*@null@*/ struct rule_set *ruleset, struct rule_scratch *rule);
 
 /* misc.c */
+void vrmr_signal_setup(void);
+int vrmr_shutdown_requested(void);
+int vrmr_sighup_take(void);
 void send_hup_to_vuurmuurlog(void);
 int startup_load_blocklist(struct vrmr_ctx *vctx);
 void cmdline_override_configfile(struct vrmr_config *conf);

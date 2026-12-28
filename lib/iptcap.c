@@ -117,6 +117,9 @@ static int iptcap_check_cap(struct vrmr_config *cnf, const char *procpath,
 {
     assert(procpath && request && modulename && cnf);
 
+    if (vrmr_stop_requested)
+        return 0;
+
     /* get the cap */
     int result = iptcap_get_one_cap_from_proc(procpath, request);
     if (result < 0) {
@@ -139,12 +142,15 @@ static int iptcap_check_cap(struct vrmr_config *cnf, const char *procpath,
     (void)iptcap_load_module(cnf, modulename);
 
     /* sleep for a short time if requested */
-    if (cnf->modules_wait_time > 0) {
+    if (cnf->modules_wait_time > 0 && !vrmr_stop_requested) {
         vrmr_debug(LOW, "after loading the module, usleep for %lu.",
                 (unsigned long)(cnf->modules_wait_time * 10000));
 
         usleep(cnf->modules_wait_time * 10000);
     }
+
+    if (vrmr_stop_requested)
+        return 0;
 
     /* try get the cap again */
     result = iptcap_get_one_cap_from_proc(procpath, request);
@@ -694,8 +700,13 @@ static bool iptcap_check_cap_modules(struct vrmr_config *cnf,
         const char *modules[])
 {
     while (*modules != NULL) {
-        bool result = (iptcap_check_cap(cnf, check_file, check_name, *modules,
-                               load_modules) == 1);
+        bool result;
+
+        if (vrmr_stop_requested)
+            return false;
+
+        result = (iptcap_check_cap(cnf, check_file, check_name, *modules,
+                           load_modules) == 1);
         vrmr_debug(LOW, "looking for %s in %s module %s (load? %s) result %s",
                 check_name, check_file, *modules,
                 load_modules ? "true" : "false", result ? "true" : "false");
@@ -831,8 +842,7 @@ int vrmr_load_iptcaps(
         iptcap->conntrack = true;
     } else {
         if (load_modules == true) {
-            (void)iptcap_load_module(cnf, "ip_conntrack");
-            (void)iptcap_load_module(cnf, "nf_conntrack_ipv4");
+            (void)iptcap_load_module(cnf, "nf_conntrack");
         }
         iptcap->conntrack = (vrmr_conn_check_api());
     }

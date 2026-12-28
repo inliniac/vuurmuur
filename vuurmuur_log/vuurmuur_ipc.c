@@ -191,8 +191,9 @@ int ipc_sync(int wait_time, int *result, struct vrmr_shm_table *shm_table,
 
     *result = 0;
     int waited = 0;
-    /* now wait max wait_time seconds for an ACK from the caller */
-    while (*result == 0 && waited < wait_time) {
+    /* now wait max wait_time seconds for an ACK from the caller; stop waiting
+     * when shutdown is requested */
+    while (*result == 0 && waited < wait_time && !vrmr_stop_requested) {
         if (vrmr_lock(sem_id)) {
             /* ah, we got one */
             if (shm_table->reload_result == VRMR_RR_RESULT_ACK) {
@@ -206,9 +207,10 @@ int ipc_sync(int wait_time, int *result, struct vrmr_shm_table *shm_table,
         }
 
         waited++;
-        sleep(1);
+        if (!vrmr_stop_requested)
+            sleep(1);
     }
-    if (*result == 0) {
+    if (*result == 0 && !vrmr_stop_requested) {
         vrmr_info("Info",
                 "We've waited for 30 seconds for an VRMR_RR_RESULT_ACK, but "
                 "got none. Setting to VRMR_RR_READY");

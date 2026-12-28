@@ -26,6 +26,77 @@ struct cmd_line cmdline;
 struct vrmr_shm_table *shm_table = NULL;
 int sem_id;
 
+static volatile sig_atomic_t sigint_count = 0;
+static volatile sig_atomic_t sighup_count = 0;
+static volatile sig_atomic_t sigterm_count = 0;
+
+static void handle_sigint(int sig ATTR_UNUSED)
+{
+    sigint_count = 1;
+    vrmr_stop_requested = 1;
+}
+
+static void handle_sigterm(int sig ATTR_UNUSED)
+{
+    sigterm_count = 1;
+    vrmr_stop_requested = 1;
+}
+
+static void handle_sighup(int sig ATTR_UNUSED)
+{
+    sighup_count = 1;
+}
+
+static void setup_signal_handler(int sig, void (*handler)(int))
+{
+    struct sigaction action;
+
+    memset(&action, 0, sizeof(action));
+    action.sa_handler = handler;
+    sigemptyset(&(action.sa_mask));
+    sigaddset(&(action.sa_mask), sig);
+    action.sa_flags = 0;
+    (void)sigaction(sig, &action, 0);
+}
+
+void vrmr_signal_setup(void)
+{
+    sigint_count = 0;
+    sighup_count = 0;
+    sigterm_count = 0;
+    vrmr_stop_requested = 0;
+
+    setup_signal_handler(SIGINT, handle_sigint);
+    setup_signal_handler(SIGTERM, handle_sigterm);
+    setup_signal_handler(SIGHUP, handle_sighup);
+}
+
+int vrmr_shutdown_requested(void)
+{
+    return (sigint_count || sigterm_count) ? 1 : 0;
+}
+
+/* Consume a pending SIGHUP without losing one delivered during the check. */
+int vrmr_sighup_take(void)
+{
+    sigset_t block, old;
+    int pending;
+
+    sigemptyset(&block);
+    sigaddset(&block, SIGHUP);
+    if (sigprocmask(SIG_BLOCK, &block, &old) != 0) {
+        pending = (sighup_count != 0);
+        sighup_count = 0;
+        return pending;
+    }
+
+    pending = (sighup_count != 0);
+    sighup_count = 0;
+    (void)sigprocmask(SIG_SETMASK, &old, NULL);
+
+    return pending;
+}
+
 void send_hup_to_vuurmuurlog(void)
 {
     int i = 0;

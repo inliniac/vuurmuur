@@ -24,6 +24,7 @@
 struct vrprint vrprint;
 struct vrmr_list vrmr_plugin_list;
 int vrmr_debug_level = 0;
+volatile sig_atomic_t vrmr_stop_requested = 0;
 
 /*  vrmr_rule_malloc
 

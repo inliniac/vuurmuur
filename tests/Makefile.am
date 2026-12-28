@@ -253,6 +253,23 @@ unit_shm_lock_LDADD = $(LIBVUURMUUR_LDADD)
 
 check_PROGRAMS += unit/shm-lock
 
+# vuurmuur_log's ACK wait has to stop when shutdown is requested
+unit_ipc_sync_SOURCES = unit/ipc_sync.c \
+	$(top_srcdir)/vuurmuur_log/vuurmuur_ipc.c \
+	lib/tap.c lib/tap.h lib/vrmr_test.c lib/vrmr_test.h
+unit_ipc_sync_LDADD = $(LIBVUURMUUR_LDADD)
+
+check_PROGRAMS += unit/ipc-sync
+
+# daemon signal helpers: SIGHUP is consumed before reload work so a later
+# SIGHUP stays pending; SIGTERM/SIGINT set the shared stop flag
+unit_signals_SOURCES = unit/signals.c lib/tap.c lib/tap.h lib/vrmr_test.c \
+	lib/vrmr_test.h
+unit_signals_LDADD = $(top_builddir)/vuurmuur/libvuurmuur_engine.la \
+	$(LIBVUURMUUR_LDADD) $(top_builddir)/lib/libvuurmuur.la
+
+check_PROGRAMS += unit/signals
+
 # tier 1 reload semantics over the sandbox corpus: deleted objects, validation
 # deactivation, protect rule changes, failed backend reload and empty rules
 unit_reload_SOURCES = unit/reload.c lib/tap.c lib/tap.h lib/vrmr_test.c \
@@ -328,7 +345,7 @@ TESTS = unit/rules-parse unit/rules-options unit/firewall-name unit/lineread \
 	unit/lognames unit/linkedlist unit/conntrack unit/conn-rates unit/ui-rect \
 	unit/mark2str unit/logfile-perms unit/textdir-ask unit/stats \
 	unit/rules-read-stopped unit/zones-membership unit/pidfile unit/shm-lock \
-	unit/reload unit/startup unit/rules-runtime \
+	unit/ipc-sync unit/signals unit/reload unit/startup unit/rules-runtime \
 	tui/conf-smoke tui/conf-windows tui/conf-modals tui/conf-resize \
 	tui/pty-resize script/script-cli gen/ruleset.sh gen/help-coverage.sh
 

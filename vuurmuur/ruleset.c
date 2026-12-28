@@ -1487,7 +1487,8 @@ static void ruleset_load_helper_modules(struct vrmr_ctx *vctx)
 
     if (vctx->conf.load_modules) {
         struct vrmr_list_node *n;
-        for (n = vctx->rules.helpers.top; n; n = n->next) {
+        for (n = vctx->rules.helpers.top; n && !vrmr_stop_requested;
+                n = n->next) {
             const char *helper = n->data;
             iptcap_load_helper_module(&vctx->conf, helper);
         }
@@ -1561,6 +1562,9 @@ static int load_ruleset_prepare(struct vrmr_ctx *vctx, int ipv,
 {
     const char *failed_path = NULL;
 
+    if (vrmr_stop_requested)
+        return (-1);
+
     memset(st, 0, sizeof(*st));
 
     vrmr_tmpfile(st->ruleset_path, sizeof(st->ruleset_path), "vuurmuur");
@@ -1582,12 +1586,16 @@ static int load_ruleset_prepare(struct vrmr_ctx *vctx, int ipv,
         vrmr_error(-1, "Error", "saving interface counters failed");
         goto fail;
     }
+    if (vrmr_stop_requested)
+        goto fail;
 
     /* create the ruleset */
     if (ruleset_create_ruleset(vctx, &st->ruleset) < 0) {
         vrmr_error(-1, "Error", "creating ruleset failed");
         goto fail;
     }
+    if (vrmr_stop_requested)
+        goto fail;
 
     /* clear the counters again */
     if (ruleset_clear_interface_counters(&vctx->interfaces) < 0) {
@@ -1631,6 +1639,8 @@ static int load_ruleset_prepare(struct vrmr_ctx *vctx, int ipv,
         goto fail;
     }
     vrmr_list_cleanup(&vctx->rules.custom_chain_list);
+    if (vrmr_stop_requested)
+        goto fail;
 
     /* accounting_chain_names is file-global and consumed while filling this
      * family's file; the sibling family's ruleset_setup() would otherwise
@@ -1722,10 +1732,17 @@ int load_ruleset(struct vrmr_ctx *vctx)
 #endif
     int r = 0;
 
+    if (vrmr_stop_requested)
+        return (-1);
+
     /* Stage both address families first: generation, tempfiles and the
      * shaping script are all prepared before any restore or tc command runs. */
     if (load_ruleset_prepare(vctx, VRMR_IPV4, &v4) != 0)
         return (-1);
+    if (vrmr_stop_requested) {
+        load_ruleset_stage_destroy(&v4);
+        return (-1);
+    }
 
 #ifdef IPV6_ENABLED
     vrmr_info("Info", "loading ipv6 ruleset");
@@ -1733,24 +1750,38 @@ int load_ruleset(struct vrmr_ctx *vctx)
         load_ruleset_stage_destroy(&v4);
         return (-1);
     }
+    if (vrmr_stop_requested) {
+        load_ruleset_stage_destroy(&v4);
+        load_ruleset_stage_destroy(&v6);
+        return (-1);
+    }
 #endif
 
     ruleset_load_helper_modules(vctx);
+    if (vrmr_stop_requested)
+        goto fail;
 
     /* Validate both restore files before changing any kernel state. A
      * malformed or unsupported family is rejected here with IPv4, IPv6 and tc
      * still untouched. */
     if (load_ruleset_stage_validate(vctx, &v4, VRMR_IPV4) != 0)
         goto fail;
+    if (vrmr_stop_requested)
+        goto fail;
 #ifdef IPV6_ENABLED
-    if (load_ruleset_stage_validate(vctx, &v6, VRMR_IPV6) != 0)
+    if (vrmr_stop_requested ||
+            load_ruleset_stage_validate(vctx, &v6, VRMR_IPV6) != 0)
         goto fail;
 #endif
+    if (vrmr_stop_requested)
+        goto fail;
 
     if (vrmr_debug_level >= HIGH) {
         vrmr_debug(HIGH, "sleeping so you can look into the tmpfile.");
         sleep(15);
     }
+    if (vrmr_stop_requested)
+        goto fail;
 
 #ifdef IPV6_ENABLED
     /* Apply IPv6 first: it is the family that can fail on older kernels or
@@ -1765,6 +1796,8 @@ int load_ruleset(struct vrmr_ctx *vctx)
     }
 #endif
 
+    if (vrmr_stop_requested)
+        goto fail;
     if (ruleset_load_ruleset(v4.ruleset_path, v4.result_path, &vctx->conf,
                 VRMR_IPV4) != 0) {
         vrmr_error(-1, "Error", "rulesetfile will be stored as '%s.failed'",
@@ -1775,6 +1808,8 @@ int load_ruleset(struct vrmr_ctx *vctx)
     }
 
     /* tc shaping only after both firewall families are in place */
+    if (vrmr_stop_requested)
+        goto fail;
     if (ruleset_load_shape_ruleset(
                 v4.shape_path, v4.result_path, &vctx->conf) != 0) {
         vrmr_error(-1, "Error",

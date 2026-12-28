@@ -7,7 +7,7 @@ Wants=vuurmuur_log.service
 [Service]
 Type=simple
 ExecCondition=/bin/sh -c 'test -r /etc/default/vuurmuur && grep -qx VUURMUUR_START=1 /etc/default/vuurmuur'
-ExecStartPre=-/sbin/modprobe -a ip_tables iptable_filter iptable_mangle iptable_nat nf_conntrack_ipv4 nf_conntrack_ftp nf_nat nf_nat_ftp
+ExecStartPre=-/sbin/modprobe -a ip_tables iptable_filter iptable_mangle iptable_nat nf_conntrack nf_conntrack_ftp nf_nat nf_nat_ftp
 ExecStart=/usr/bin/vuurmuur -D -n
 ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure

@@ -516,7 +516,7 @@ FILE *vrmr_rules_file_open(const struct vrmr_config *cnf, const char *path,
         /* we are locked! enter wait loop */
         vrmr_warning(
                 "Warning", "rulesfile is locked, will try for 60 seconds.");
-        for (size_t i = 0; i < 60; i++) {
+        for (size_t i = 0; i < 60 && !vrmr_stop_requested; i++) {
             /* close the lockfile */
             (void)fclose(lock_fp);
 
@@ -526,6 +526,12 @@ FILE *vrmr_rules_file_open(const struct vrmr_config *cnf, const char *path,
                 sleep(1);
             } else
                 break;
+        }
+        if (vrmr_stop_requested) {
+            if (lock_fp != NULL)
+                (void)fclose(lock_fp);
+            free(lock_path);
+            return (NULL);
         }
         if (lock_fp) {
             (void)fclose(lock_fp);
@@ -639,6 +645,9 @@ static int vrmr_real_pipe(
     vrmr_debug(MEDIUM, "strlen(command) = %d, max = %d", (int)strlen(command),
             VRMR_MAX_PIPE_COMMAND);
 
+    if (vrmr_stop_requested)
+        return (-1);
+
     if (strlen(command) > VRMR_MAX_PIPE_COMMAND) {
         vrmr_error(-1, "Internal Error",
                 "Command to pipe too "
@@ -713,6 +722,9 @@ static int vrmr_real_exec(struct vrmr_config *cnf ATTR_UNUSED, const char *path,
 
     vrmr_debug(MEDIUM, "starting, path %s", path);
 
+    if (vrmr_stop_requested)
+        return (-1);
+
     pid_t pid = fork();
     if (pid == 0) {
         vrmr_debug(MEDIUM, "(child) started");
@@ -772,9 +784,14 @@ static int vrmr_real_exec(struct vrmr_config *cnf ATTR_UNUSED, const char *path,
     pid_t rpid;
     do {
         rpid = waitpid(pid, &status, 0);
-    } while (rpid == -1 && errno == EINTR);
+    } while (rpid == -1 && errno == EINTR && !vrmr_stop_requested);
 
-    if (rpid == -1) {
+    if (rpid == -1 && errno == EINTR && vrmr_stop_requested) {
+        /* Stop waiting for the command when the daemon is shutting down.
+         * Signal the child so it does not linger after we exit. */
+        (void)kill(pid, SIGTERM);
+        retval = -1;
+    } else if (rpid == -1) {
         retval = -1;
     } else {
         retval = vrmr_status_decode(status);

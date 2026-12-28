@@ -36,6 +36,7 @@
 #include <time.h> /* for logging */
 #include <stdarg.h>
 #include <arpa/inet.h> /* included for check_ip function */
+#include <signal.h>    /* sig_atomic_t for signal flags */
 #include <sys/ipc.h>   /* inter process communication */
 #include <sys/sem.h>   /* semaphore */
 #include <sys/shm.h>   /* shared memory */
@@ -447,6 +448,11 @@ struct vrprint {
 
 extern struct vrprint vrprint;
 extern int vrmr_debug_level;
+
+/* Set by the daemons' SIGINT/SIGTERM handlers; blocking helpers and
+ * command waits stop early so a service stop is not held up by startup or
+ * reload work. */
+extern volatile sig_atomic_t vrmr_stop_requested;
 
 #define vrmr_debug(lvl, ...)                                                   \
     do {                                                                       \

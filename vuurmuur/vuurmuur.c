@@ -25,35 +25,10 @@
 
 static void print_help(void);
 
-/*
-    we put this here, because we only use it here in main.
-*/
-static int sigint_count = 0;
-static int sighup_count = 0;
-static int sigterm_count = 0;
-
-static void handle_sigint(/*@unused@*/ int sig ATTR_UNUSED)
+static void exit_if_shutdown_requested(void)
 {
-    sigint_count = 1;
-}
-static void handle_sigterm(/*@unused@*/ int sig ATTR_UNUSED)
-{
-    sigterm_count = 1;
-}
-static void handle_sighup(/*@unused@*/ int sig ATTR_UNUSED)
-{
-    sighup_count = 1;
-}
-
-static void setup_signal_handler(int sig, void (*handler)(int))
-{
-    struct sigaction action;
-
-    action.sa_handler = handler;
-    sigemptyset(&(action.sa_mask));
-    sigaddset(&(action.sa_mask), sig);
-    action.sa_flags = 0;
-    sigaction(sig, &action, 0);
+    if (vrmr_stop_requested)
+        exit(EXIT_SUCCESS);
 }
 
 /** \brief UP all interfaces in bash mode */
@@ -121,9 +96,7 @@ int main(int argc, char *argv[])
     vrmr_init(&vctx, "vuurmuur");
 
     /* registering signals we use */
-    setup_signal_handler(SIGINT, handle_sigint);
-    setup_signal_handler(SIGTERM, handle_sigterm);
-    setup_signal_handler(SIGHUP, handle_sighup);
+    vrmr_signal_setup();
 
     shm_table = NULL;
     sem_id = 0;
@@ -237,7 +210,6 @@ int main(int argc, char *argv[])
             case 'n':
 
                 /* dont daemonize */
-                fprintf(stdout, "no daemon\n");
                 cmdline.nodaemon = TRUE;
                 break;
 
@@ -277,6 +249,7 @@ int main(int argc, char *argv[])
     }
 
     // TODO: do an options sanity check (eg. bash and loop dont play together)
+    exit_if_shutdown_requested();
 
     /* check if were already running, but not if we want bash output */
     if (vctx.conf.bash_out == FALSE) {
@@ -392,6 +365,7 @@ int main(int argc, char *argv[])
          * splint) */
         memset(&vctx.iptcaps, 0, sizeof(struct vrmr_iptcaps));
     }
+    exit_if_shutdown_requested();
 
     /* load the backends */
     result = vrmr_backends_load(&vctx.conf, &vctx);
@@ -448,6 +422,8 @@ int main(int argc, char *argv[])
         exit(EXIT_FAILURE);
     }
 
+    exit_if_shutdown_requested();
+
     /* analyzing the rules */
     if (analyze_all_rules(&vctx, &vctx.rules) != 0) {
         vrmr_error(-1, "Error", "analizing the rules failed.");
@@ -474,10 +450,13 @@ int main(int argc, char *argv[])
         }
 
         if (load_ruleset(&vctx) < 0) {
+            if (vrmr_shutdown_requested())
+                exit(EXIT_SUCCESS);
             vrmr_error(-1, "Error", "creating rules failed.");
             exit(EXIT_FAILURE);
         }
     }
+    exit_if_shutdown_requested();
 
     // ** analyzing and creating rules done ** //
 
@@ -594,7 +573,7 @@ int main(int argc, char *argv[])
             vrmr_info("Info", "Entering the loop... (interval %d seconds)",
                     LOOP_INT);
 
-            while (retval == 0 && sigint_count == 0 && sigterm_count == 0) {
+            while (retval == 0 && !vrmr_shutdown_requested()) {
                 if (traffic != NULL) {
                     time_t now = time(NULL);
                     int flush_due = FALSE;
@@ -675,7 +654,7 @@ int main(int argc, char *argv[])
                    trough an IPC command, or we have an interface with a changed
                    ip.
                 */
-                if (sighup_count > 0 || reload_shm == TRUE ||
+                if (vrmr_sighup_take() || reload_shm == TRUE ||
                         reload_dyn == TRUE) {
                     /* apply changes */
                     result = apply_changes(&vctx, &vctx.reg);
@@ -706,8 +685,10 @@ int main(int argc, char *argv[])
                         result = 0;
                         wait_time = 0;
 
-                        /* now wait max 30 seconds for an ACK from the caller */
-                        while (result == 0 && wait_time < 30) {
+                        /* now wait max 30 seconds for an ACK from the caller;
+                         * stop waiting when shutdown is requested */
+                        while (result == 0 && wait_time < 30 &&
+                                !vrmr_shutdown_requested()) {
                             if (vrmr_lock(sem_id)) {
                                 /* ah, we got one */
                                 if (shm_table->reload_result ==
@@ -723,11 +704,12 @@ int main(int argc, char *argv[])
                             }
 
                             wait_time++;
-                            sleep(1);
+                            if (!vrmr_shutdown_requested())
+                                sleep(1);
                         }
 
                         /* damn, we didn't get one */
-                        if (result == 0) {
+                        if (result == 0 && !vrmr_shutdown_requested()) {
                             vrmr_info("Info",
                                     "We've waited for %u seconds for an "
                                     "VRMR_RR_RESULT_ACK, but got none. Setting "
@@ -745,18 +727,18 @@ int main(int argc, char *argv[])
                         }
                     }
 
-                    if (reload_dyn == TRUE) {
+                    if (reload_dyn == TRUE && !vrmr_shutdown_requested()) {
                         /* notify vuurmuur_log */
                         send_hup_to_vuurmuurlog();
                     }
 
                     /* reset */
-                    sighup_count = 0;
                     reload_shm = FALSE;
                     reload_dyn = FALSE;
                 }
 
-                sleep(LOOP_INT);
+                if (!vrmr_shutdown_requested())
+                    sleep(LOOP_INT);
             }
 
             if (traffic != NULL) {
@@ -767,7 +749,7 @@ int main(int argc, char *argv[])
                 traffic = NULL;
             }
 
-            if (sigint_count || sigterm_count)
+            if (vrmr_shutdown_requested())
                 vrmr_debug(NONE, "killed by INT or TERM");
 
             vrmr_info("Info", "Destroying shared memory...");

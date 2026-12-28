@@ -28,7 +28,7 @@
 VUURMUUR_LOCATION=/usr/bin
 
 # space separated list of modules to load on start, or 'none' if none ;-)
-MODULES_TO_LOAD="ip_tables iptable_filter iptable_mangle iptable_nat nf_conntrack_ipv4 nf_conntrack_ftp nf_nat nf_nat_ftp"
+MODULES_TO_LOAD="ip_tables iptable_filter iptable_mangle iptable_nat nf_conntrack nf_conntrack_ftp nf_nat nf_nat_ftp"
 
 # safe defaults, overridable from /etc/default/vuurmuur
 VUURMUUR_START=0

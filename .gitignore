@@ -133,6 +133,12 @@ tests/unit/pidfile.trs
 tests/unit/shm-lock
 tests/unit/shm-lock.log
 tests/unit/shm-lock.trs
+tests/unit/ipc-sync
+tests/unit/ipc-sync.log
+tests/unit/ipc-sync.trs
+tests/unit/signals
+tests/unit/signals.log
+tests/unit/signals.trs
 tests/unit/reload
 tests/unit/reload.log
 tests/unit/reload.trs

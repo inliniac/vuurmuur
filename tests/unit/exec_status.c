@@ -27,6 +27,7 @@
 
 #include <signal.h>
 #include <stdlib.h>
+#include <sys/time.h>
 #include <sys/wait.h>
 
 #include "../lib/tap.h"
@@ -60,6 +61,55 @@ static int read_status(const char *script)
     return vrmr_cmdout_close(&co);
 }
 
+static void stop_alarm(int sig ATTR_UNUSED)
+{
+    vrmr_stop_requested = 1;
+}
+
+static long elapsed_ms(const struct timeval *start, const struct timeval *end)
+{
+    return (long)(end->tv_sec - start->tv_sec) * 1000L +
+           (long)(end->tv_usec - start->tv_usec) / 1000L;
+}
+
+static void test_stop_interrupts_command_wait(void)
+{
+    struct sigaction sa, old_sa;
+    struct itimerval timer;
+    struct timeval start, end;
+    int rc;
+
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = stop_alarm;
+    sigemptyset(&sa.sa_mask);
+    if (sigaction(SIGALRM, &sa, &old_sa) != 0) {
+        tap_ok(0, "stop: install SIGALRM handler");
+        return;
+    }
+
+    vrmr_stop_requested = 0;
+    memset(&timer, 0, sizeof(timer));
+    timer.it_value.tv_usec = 150000;
+    (void)setitimer(ITIMER_REAL, &timer, NULL);
+    (void)gettimeofday(&start, NULL);
+
+    rc = run("exec sleep 30");
+
+    (void)gettimeofday(&end, NULL);
+    memset(&timer, 0, sizeof(timer));
+    (void)setitimer(ITIMER_REAL, &timer, NULL);
+    (void)sigaction(SIGALRM, &old_sa, NULL);
+
+    tap_int_eq("stop: interrupted command wait reports failure", rc, -1);
+    tap_ok(elapsed_ms(&start, &end) < 3000,
+            "stop: interrupted command wait returns promptly");
+    vrmr_stop_requested = 0;
+
+    vrmr_stop_requested = 1;
+    tap_int_eq("stop: pending stop skips a new command", run("exit 0"), -1);
+    vrmr_stop_requested = 0;
+}
+
 int main(void)
 {
     if (vrmr_test_setup() < 0) {
@@ -81,6 +131,8 @@ int main(void)
             read_status("exit 4"), 4);
     (void)tap_int_eq("cmdout: a killed reader is not a good answer",
             read_status("kill -TERM $$"), 128 + SIGTERM);
+
+    test_stop_interrupts_command_wait();
 
     /* the child execs a binary that cannot start: exit(127) from the child */
     const char *missing = "/nonexistent/vuurmuur-test-binary";

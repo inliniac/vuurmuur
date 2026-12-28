@@ -56,18 +56,20 @@ FILE *g_connections_log_fp = NULL;
 /*
     we put this here, because we only use it here in main.
 */
-static int sigint_count = 0;
-static int sighup_count = 0;
-static int sigterm_count = 0;
+static volatile sig_atomic_t sigint_count = 0;
+static volatile sig_atomic_t sighup_count = 0;
+static volatile sig_atomic_t sigterm_count = 0;
 
 static void handle_sigint(int sig ATTR_UNUSED)
 {
     sigint_count = 1;
+    vrmr_stop_requested = 1;
 }
 
 static void handle_sigterm(int sig ATTR_UNUSED)
 {
     sigterm_count = 1;
+    vrmr_stop_requested = 1;
 }
 
 static void handle_sighup(int sig ATTR_UNUSED)
@@ -79,11 +81,32 @@ static void setup_signal_handler(int sig, void (*handler)(int))
 {
     struct sigaction action;
 
+    memset(&action, 0, sizeof(action));
     action.sa_handler = handler;
     sigemptyset(&(action.sa_mask));
     sigaddset(&(action.sa_mask), sig);
     action.sa_flags = 0;
-    sigaction(sig, &action, 0);
+    (void)sigaction(sig, &action, 0);
+}
+
+static int take_sighup(void)
+{
+    sigset_t block, old;
+    int pending;
+
+    sigemptyset(&block);
+    sigaddset(&block, SIGHUP);
+    if (sigprocmask(SIG_BLOCK, &block, &old) != 0) {
+        pending = (sighup_count != 0);
+        sighup_count = 0;
+        return pending;
+    }
+
+    pending = (sighup_count != 0);
+    sighup_count = 0;
+    (void)sigprocmask(SIG_SETMASK, &old, NULL);
+
+    return pending;
 }
 
 static void print_help(void)
@@ -198,6 +221,7 @@ int main(int argc, char *argv[])
     vrmr_init(&vctx, "vuurmuur_log");
 
     /* init signals */
+    vrmr_stop_requested = 0;
     setup_signal_handler(SIGINT, handle_sigint);
     setup_signal_handler(SIGTERM, handle_sigterm);
     setup_signal_handler(SIGHUP, handle_sighup);
@@ -411,8 +435,8 @@ int main(int argc, char *argv[])
         /*
             hey! we received a sighup. We will reload the data.
         */
-        if (sighup_count || reload) {
-            sighup_count = 0;
+        int sighup = take_sighup();
+        if (sighup || reload) {
 
             /*
                 clean up data
