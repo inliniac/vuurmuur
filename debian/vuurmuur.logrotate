@@ -5,7 +5,11 @@
         compress
         delaycompress
         missingok
+        sharedscripts
 	postrotate
-	    /bin/kill -HUP `pidof vuurmuur_log`
+	    pid=$(pidof vuurmuur_log) || exit 0
+	    if [ -n "$pid" ]; then
+	        /bin/kill -HUP $pid
+	    fi
 	endscript
 }

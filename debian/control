@@ -1,14 +1,31 @@
 Source: vuurmuur
+Section: net
 Priority: optional
 Maintainer: Victor Julien <victor@vuurmuur.org>
-Section: contrib/net
-Standards-Version: 3.6.2.1
-Build-Depends: debhelper (>= 9), autoconf, automake, gettext, libtool, libmnl-dev, libnetfilter-log-dev, libnetfilter-conntrack-dev, libncurses-dev
+Homepage: https://www.vuurmuur.org/
+Standards-Version: 4.7.4.1
+Rules-Requires-Root: no
+Build-Depends: debhelper-compat (= 13),
+               autoconf,
+               automake,
+               gettext,
+               libtool,
+               libmnl-dev,
+               libnetfilter-conntrack-dev,
+               libnetfilter-log-dev,
+               libncurses-dev
 
 Package: vuurmuur
 Architecture: any
-Depends: libnetfilter-log1, libmnl0, libnetfilter-conntrack3, libncurses6
-Recommends: iptables, iproute
+Pre-Depends: init-system-helpers (>= 1.51)
+Depends: ${shlibs:Depends}, ${misc:Depends}
+Recommends: iptables, iproute2
 Conflicts: vuurmuur-log
-Description: Iptables manager.
 Replaces: libvuurmuur, vuurmuur-conf
+Description: firewall manager for netfilter/iptables
+ Vuurmuur is a middle-end and front-end for netfilter/iptables aimed at
+ system administrators who need a firewall without deep netfilter
+ knowledge. It turns human-readable zones, networks, hosts, interfaces,
+ services and rules into an iptables ruleset and provides a curses-based
+ interface for configuring and monitoring the firewall, including
+ real-time log and connection views.

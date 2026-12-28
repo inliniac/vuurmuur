@@ -1,20 +1,22 @@
-#!/bin/bash
+#!/bin/sh
 
 # This is an implementation of a start-script for Vuurmuur.
 #
 # (c) 2004 Victor Julien, released under GPL.
 
 ### BEGIN INIT INFO
-# Provides:        vuurmuur
-# Required-Start:  $syslog $network $local_fs
-# Required-Stop:   $syslog $network $local_fs
+# Provides:          vuurmuur
+# Required-Start:    $syslog $network $local_fs
+# Required-Stop:     $syslog $network $local_fs
 # Should-Start:
 # Should-Stop:
-# Default-Start:   1 2 3 4 5
-# Default-Stop:        0 6
-# Short-Description:   Starts the Vuurmuur Firewall.
-# Description:     Vuurmuur is a middle-end and frontend for netfilter.
+# Default-Start:     2 3 4 5
+# Default-Stop:      0 1 6
+# Short-Description: Start the Vuurmuur firewall
+# Description:       Vuurmuur is a middle-end and frontend for netfilter.
 ### END INIT INFO
+
+. /lib/lsb/init-functions
 
 # Make RedHat happy:
 #
@@ -22,105 +24,142 @@
 # Description: Vuurmuur is a firewall.
 #
 
-# check for a defaults file
-if [ -e /etc/default/vuurmuur ]; then
-  source /etc/default/vuurmuur
-else
-  echo "No defaults found in /etc/default! Not starting vuurmuur"
-  exit 1
-fi
-
-# check if VUURMUUR_START is set in defaults file and if it is set to start
-# vuurmuur by default
-if [ $VUURMUUR_START ]; then
-  if [ $VUURMUUR_START -ne 1 ]; then
-    echo "Starting vuurmuur disabled in /etc/default/vuurmuur! Not starting vuurmuur"
-    exit 0
-  fi
-fi
-
 # where do the executables reside? NOTE: no trailing slash
 VUURMUUR_LOCATION=/usr/bin
 
 # space separated list of modules to load on start, or 'none' if none ;-)
 MODULES_TO_LOAD="ip_tables iptable_filter iptable_mangle iptable_nat nf_conntrack_ipv4 nf_conntrack_ftp nf_nat nf_nat_ftp"
-#MODULES_TO_LOAD="none"
 
-PATH=/bin:/usr/bin:/sbin:/usr/sbin
+# safe defaults, overridable from /etc/default/vuurmuur
+VUURMUUR_START=0
+
+# shellcheck disable=SC1091
+[ -r /etc/default/vuurmuur ] && . /etc/default/vuurmuur
+
+PATH=/sbin:/usr/sbin:/bin:/usr/bin
+
+pidfile_alive() {
+    pidfile=$1
+    [ -r "$pidfile" ] || return 1
+    read -r pid rest < "$pidfile" || return 1
+    case "$pid" in
+        ''|*[!0-9]*) return 1 ;;
+    esac
+    [ "$pid" -gt 1 ] 2>/dev/null || return 1
+    kill -0 "$pid" 2>/dev/null
+}
+
+service_pids() {
+    service=$1
+    pidfile=$2
+    pids=$(pidof "$service" 2>/dev/null) || pids=
+    if [ -z "$pids" ] && pidfile_alive "$pidfile"; then
+        pids=$(cut -d' ' -f1 "$pidfile" 2>/dev/null)
+    fi
+    printf '%s' "$pids"
+}
+
+stop_one() {
+    service=$1
+    pidfile=$2
+
+    pids=$(service_pids "$service" "$pidfile")
+    if [ -z "$pids" ]; then
+        if [ -e "$pidfile" ] && ! pidfile_alive "$pidfile"; then
+            rm -f "$pidfile"
+        fi
+        echo "not running."
+        return 0
+    fi
+
+    if ! kill -s INT $pids 2>/dev/null; then
+        echo "FAILED to signal pid $pids."
+        return 1
+    fi
+
+    i=0
+    while [ "$i" -lt 150 ]; do
+        sleep 0.2
+        pids=$(pidof "$service" 2>/dev/null) || pids=
+        [ -z "$pids" ] && break
+        i=$((i + 1))
+    done
+
+    if [ -n "$pids" ]; then
+        echo "FAILED: still running at pid $pids."
+        return 1
+    fi
+
+    if [ -e "$pidfile" ] && ! pidfile_alive "$pidfile"; then
+        rm -f "$pidfile"
+    fi
+
+    echo "stopped."
+    return 0
+}
 
 case "$1" in
-	start)
-		echo "Starting firewall: Vuurmuur:"
-		
-		echo -n -e "\tLoading modules:\t"
-		if [ "$MODULES_TO_LOAD" == "none" ]; then
-			echo "disabled."
-		else
-			# load the modules
-			for MODULE in `echo $MODULES_TO_LOAD`; do
-				modprobe $MODULE
-				echo -n "$MODULE "
-			done
-			echo ""
-		fi
-	
-		echo -n -e "\tLoading Vuurmuur:\t"
-		# start vuurmuur
-		if [ ! -f /var/run/vuurmuur.pid ]; then
-			$VUURMUUR_LOCATION/vuurmuur -D
-			RESULT="$?"
-			if [ "$RESULT" = "0" ]; then
-			    echo "ok."
-			else
-			    echo "FAILED, please check /var/log/vuurmuur/error.log."
-			fi
-		else
-			PID=`cat /var/run/vuurmuur.pid | cut -d " " -f 1`
-			echo "FAILED: already running at pid $PID."
-		fi
-		
-		echo -n -e "\tLoading Vuurmuur_log:\t"
-		# start vuurmuur_log
-		if [ ! -f /var/run/vuurmuur_log.pid ]; then
-			$VUURMUUR_LOCATION/vuurmuur_log
-			RESULT="$?"
-			if [ "$RESULT" = "0" ]; then
-			    echo "ok."
-			else
-			    echo "FAILED."
-			fi
-		else
-			PID=`cat /var/run/vuurmuur_log.pid | cut -d " " -f 1`
-			echo "FAILED: already running at pid $PID."
-		fi
-	
-		echo "Starting firewall: Vuurmuur: done"
-		;;
-	stop)
-		echo "Stopping firewall Vuurmuur:"
-		echo -n -e "\tVuurmuur:\t"
-		if [ $(pidof vuurmuur) ]; then
-		  kill -s INT `pidof vuurmuur`
-		  echo "stopped."
-		else
-		  echo "not running."
-		fi
-		echo -n -e "\tVuurmuur_log:\t"
-		if [ $(pidof vuurmuur_log) ]; then
-		  kill -s INT `pidof vuurmuur_log`
-		  echo "stopped."
-		else
-		  echo "not running."
-		fi
-		echo "Stopping firewall Vuurmuur: done."
-		;;
-	force-reload|restart)
-		$0 stop
-		$0 start
-		;;
-	*)
-		echo "Usage: /etc/init.d/vuurmuur {start|stop|restart|force-reload}"
-		exit 1
+    start)
+        if [ "$VUURMUUR_START" != 1 ]; then
+            echo "Starting vuurmuur disabled in /etc/default/vuurmuur! Not starting vuurmuur"
+            exit 0
+        fi
+
+        rc=0
+        echo "Starting firewall: Vuurmuur:"
+
+        printf '\tLoading modules:\t'
+        if [ "$MODULES_TO_LOAD" = "none" ]; then
+            echo "disabled."
+        else
+            for module in $MODULES_TO_LOAD; do
+                modprobe "$module"
+                printf '%s ' "$module"
+            done
+            echo ""
+        fi
+
+        printf '\tLoading Vuurmuur:\t'
+        if [ -n "$(service_pids vuurmuur /var/run/vuurmuur.pid)" ]; then
+            echo "already running."
+        elif "$VUURMUUR_LOCATION/vuurmuur" -D; then
+            echo "ok."
+        else
+            echo "FAILED, please check /var/log/vuurmuur/error.log."
+            rc=1
+        fi
+
+        printf '\tLoading Vuurmuur_log:\t'
+        if [ -n "$(service_pids vuurmuur_log /var/run/vuurmuur_log.pid)" ]; then
+            echo "already running."
+        elif "$VUURMUUR_LOCATION/vuurmuur_log"; then
+            echo "ok."
+        else
+            echo "FAILED."
+            rc=1
+        fi
+
+        echo "Starting firewall: Vuurmuur: done"
+        exit "$rc"
+        ;;
+    stop)
+        rc=0
+        echo "Stopping firewall Vuurmuur:"
+        printf '\tVuurmuur:\t'
+        stop_one vuurmuur /var/run/vuurmuur.pid || rc=1
+        printf '\tVuurmuur_log:\t'
+        stop_one vuurmuur_log /var/run/vuurmuur_log.pid || rc=1
+        echo "Stopping firewall Vuurmuur: done."
+        exit "$rc"
+        ;;
+    force-reload|restart)
+        "$0" stop || exit $?
+        "$0" start
+        ;;
+    *)
+        echo "Usage: /etc/init.d/vuurmuur {start|stop|restart|force-reload}" >&2
+        exit 1
+        ;;
 esac
 
 exit 0

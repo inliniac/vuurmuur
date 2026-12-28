@@ -3,23 +3,24 @@ Instructions for creating Debian packages for Vuurmuur
 
 Dependencies declared in debian/control's Build-Depends:
 
-debhelper (>= 9)
+debhelper-compat (= 13)
 autoconf
 automake
 gettext
 libtool
 libmnl-dev
-libnetfilter-log-dev
 libnetfilter-conntrack-dev
+libnetfilter-log-dev
 libncurses-dev
 
-That list covers what the build runs: debian/rules starts with 'sh autogen.sh',
-which calls libtoolize, aclocal, autoheader, automake and autoconf (hence
-libtool, autoconf and automake), and po/ compiles the translations with msgfmt
-from gettext. gcc and make come from build-essential, which also brings
-dpkg-dev and the libc headers. 'bash autogen.sh' no longer runs gettextize, so
-gettext is needed for msgfmt rather than for regenerating the build system.
-debhelper (>= 9) matches debian/compat.
+That list covers what the build runs: debian/rules uses the dh sequencer
+and starts with 'sh autogen.sh', which calls libtoolize, aclocal,
+autoheader, automake and autoconf (hence libtool, autoconf and automake),
+and po/ compiles the translations with msgfmt from gettext. gcc and make
+come from build-essential, which also brings dpkg-dev and the libc
+headers. 'bash autogen.sh' no longer runs gettextize, so gettext is
+needed for msgfmt rather than for regenerating the build system.
+debhelper-compat (= 13) selects the debhelper compatibility level.
 
 First unpack the source:
 
@@ -40,9 +41,10 @@ Now install this deb using
 
 Done!
 
-The .deb configures with --prefix=/usr --sysconfdir=/etc --with-widec=no, so it
-installs the programs in /usr/bin and expects its configuration in
-/etc/vuurmuur. See INSTALL for what ends up where.
+The .deb configures with --prefix=/usr --sysconfdir=/etc --with-widec=yes,
+installs the programs in /usr/bin and the library in /usr/lib/<triplet>, and
+expects its configuration in /etc/vuurmuur. See INSTALL for what ends up
+where.
 
 Now try to run vuurmuur_conf first, as it will enable you to configure
 Vuurmuur.

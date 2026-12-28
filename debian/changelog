@@ -1,8 +1,16 @@
 vuurmuur (0.8.2-1) testing; urgency=low
 
   * update to 0.8.2
+  * modernize Debian packaging: use debhelper 13 compatibility and the
+    dh sequencer, systemd service units, machine-readable copyright,
+    generated shlib dependencies and wide-character ncurses
+  * keep configuration and log directories private, do not package
+    automake build files as service definitions, and drop the obsolete
+    0.6-era debhelper helpers
+  * fix the init script lifecycle handling and guard logrotate signals
+    when vuurmuur_log is not running
 
- -- Victor Julien <victor@vuurmuur.org>  Mon, 03 Feb 2025 20:49:20 +0100
+ -- Victor Julien <victor@vuurmuur.org>  Mon, 28 Dec 2026 12:30:00 +0000
 
 vuurmuur (0.8.1-1) testing; urgency=low
 

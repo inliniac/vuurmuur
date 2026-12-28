@@ -1,1 +1,3 @@
-EXTRA_DIST = changelog compat control copyright default preinst rules vuurmuur.init vuurmuur.logrotate .keep
+EXTRA_DIST = changelog control copyright preinst rules source/format \
+	vuurmuur.default vuurmuur.init vuurmuur.logrotate \
+	vuurmuur.service vuurmuur_log.service vuurmuur.lintian-overrides

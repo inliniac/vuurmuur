@@ -1,0 +1,11 @@
+# Vuurmuur requires its configuration and log files to stay root-only.
+vuurmuur: non-standard-dir-perm
+vuurmuur: non-standard-file-perm
+# This small package ships its runtime and development files together.
+vuurmuur: link-to-shared-library-in-wrong-package
+# The shared library is part of the application package.
+vuurmuur: package-name-doesnt-match-sonames
+# Upstream ships Russian and French help files in legacy encodings.
+vuurmuur: national-encoding
+# The log daemon belongs to the firewall service unit.
+vuurmuur: systemd-service-file-refers-to-unusual-wantedby-target

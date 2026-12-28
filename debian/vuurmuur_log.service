@@ -1,0 +1,19 @@
+[Unit]
+Description=Vuurmuur log daemon
+Documentation=man:vuurmuur_log(8)
+Requires=vuurmuur.service
+After=vuurmuur.service
+PartOf=vuurmuur.service
+
+[Service]
+Type=simple
+ExecCondition=/bin/sh -c 'test -r /etc/default/vuurmuur && grep -qx VUURMUUR_START=1 /etc/default/vuurmuur'
+ExecStartPre=/usr/bin/timeout 30 /bin/sh -c 'until [ -s /run/vuurmuur.pid ]; do sleep 0.1; done'
+ExecStart=/usr/bin/vuurmuur_log -n
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+TimeoutStopSec=45s
+ProtectHome=yes
+
+[Install]
+WantedBy=vuurmuur.service
