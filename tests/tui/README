@@ -75,9 +75,9 @@ snapshot plus TAP assertions for the action it exercises:
                 conntrack error popup, empty panel, and a long three-part host
                 name at both sizes
   topology      nested ncurses boxes and labeled firewall ports at both
-                sizes, IPv4/IPv6 addresses and prefixes, exact main-menu
-                restoration on close, scroll/resize, empty zones/unassigned
-                interfaces, and badge glyphs in C and UTF-8 locales
+                sizes, per-interface IPv4/IPv6 address lists and network
+                prefixes, exact main-menu restoration on close, scroll/resize,
+                empty zones/unassigned interfaces, and C/UTF-8 badge glyphs
   apply-error   apply changes daemon error dialog (assertions; error text
                 embeds the build-time source path, so it is not snapshotted)
 

@@ -941,6 +941,10 @@ static int setup_topology_addresses(const char *root)
             write_test_file(
                     path, "IPV6ADDRESS=\"2001:0db8:0:0:0:0:0:1\"\n", 1) != 0)
         return -1;
+    if (snprintf(path, sizeof(path), "%s/state/interfaces/lan.conf", root) >=
+                    (int)sizeof(path) ||
+            write_test_file(path, "IPV6ADDRESS=\"2001:db8::2\"\n", 1) != 0)
+        return -1;
     if (snprintf(path, sizeof(path),
                 "%s/state/zones/dmz/networks/emptynet/network.config",
                 root) >= (int)sizeof(path) ||
@@ -979,11 +983,12 @@ static void case_topology(
     (void)tui_session_expect(
             s, "-- dmznet ", "nested network with its own border");
     (void)tui_session_expect(s, "+ dmz", "left link ends at the DMZ port");
-    (void)tui_session_expect(s, "lan +", "right link ends at the LAN port");
+    (void)tui_session_expect(
+            s, "lan (tui0) +", "right link ends at the LAN port");
     (void)tui_session_expect(s, "10.1.0.0/24", "network shows its IPv4 prefix");
     (void)tui_session_expect(
-            s, "10.1.0.1", "DMZ port includes its IPv4 address");
-    (void)tui_session_expect_occurrences(s, "10.0.0.1", 2,
+            s, "4: 10.1.0.1", "DMZ port lists its IPv4 address");
+    (void)tui_session_expect_occurrences(s, "4: 10.0.0.1", 2,
             "both links to LAN identify its interface address");
     (void)tui_session_expect(s, "[H pc1]", "C locale uses ASCII host badges");
     (void)tui_session_expect(s, "[G grp1]", "C locale uses ASCII group badges");
@@ -1086,9 +1091,9 @@ static void case_topology_empty(
     (void)tui_session_expect(
             s, "Unassigned interfaces", "interfaces still shown without zones");
     (void)tui_session_expect(
-            s, "dmz 10.1.0.1", "unassigned DMZ address appears");
+            s, "4: 10.1.0.1", "unassigned DMZ address is listed");
     (void)tui_session_expect(
-            s, "lan 10.0.0.1", "unassigned LAN address appears");
+            s, "4: 10.0.0.1", "unassigned LAN address is listed");
     tui_session_send(s, TUI_ESC);
     (void)tui_session_expect(s, "Main Menu", "Escape closes topology");
 }
@@ -1096,15 +1101,22 @@ static void case_topology_empty(
 static void case_topology_addresses(
         struct tui_session *s, const char *tests_dir, int update)
 {
-    (void)tests_dir;
-    (void)update;
     tui_session_send(s, "t");
+    if (s->cols > 80) {
+        (void)tui_session_expect(
+                s, "2001:db8::/64", "network shows its IPv6 prefix");
+    } else {
+        (void)tui_session_expect(s, "/64", "wrapped IPv6 prefix keeps /64 intact");
+    }
     (void)tui_session_expect(
-            s, "2001:db8::/64", "network shows its IPv6 prefix");
-    (void)tui_session_expect(
-            s, "2001:db8::1", "interface shows its IPv6 address");
+            s, "4: 10.1.0.1", "DMZ port has an IPv4 list entry");
+    (void)tui_session_expect_occurrences(
+            s, "6: 2001:db8::1", 1, "DMZ port has its own IPv6 list entry");
+    (void)tui_session_expect_occurrences(s, "6: 2001:db8::2", 2,
+            "both LAN links list the distinct LAN address");
     (void)tui_session_expect(s, "0.0.0.0/0", "all-zero mask renders as /0");
     (void)tui_session_expect(s, "10.2.0.1/32", "all-ones mask renders as /32");
+    SNAP("topology-addresses");
     tui_session_send(s, TUI_F10);
     (void)tui_session_expect(s, "Main Menu", "address view closes");
 }

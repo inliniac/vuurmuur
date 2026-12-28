@@ -25,6 +25,7 @@
 #define LINK_GAP 2
 #define OUTER_GAP 2
 #define LABEL_SIZE 64
+#define ADDRESS_TAG_W 3
 
 struct topology_addresses {
     char v4[LABEL_SIZE], v6[LABEL_SIZE];
@@ -177,26 +178,56 @@ static void box_sides(WINDOW *win, int y, int x, int width, int height)
     mvwvline(win, y, x + width - 1, ACS_VLINE, height);
 }
 
-/* Wrap address text rather than replacing part of an address with '~'. */
+/* Prefer a separator to avoid splitting a hextet or a CIDR prefix length. */
+static int address_chunk(const char *text, int remaining, int width)
+{
+    if (remaining <= width)
+        return remaining;
+    for (int i = width; i > 0; i--) {
+        if (text[i] == '/' || text[i] == '.' ||
+                (text[i] == ':' && text[i - 1] != ':'))
+            return i;
+    }
+    return width;
+}
+
+/* Keep each family on its own line and wrap any continuation under the
+ * address rather than under its tag. Right-side ports align the whole list
+ * to the right, but the tags in a single list share a column. */
 static size_t address_lines(WINDOW *win, int y, int x, int room, bool right,
-        const struct topology_addresses *addr)
+        bool tagged, const struct topology_addresses *addr)
 {
     const char *lines[] = {addr->v4, addr->v6};
+    const char *tags[] = {"4: ", "6: "};
+    const chtype colors[] = {vccnf.color_bgd_green, vccnf.color_bgd_magenta};
+    int tag_width = tagged ? ADDRESS_TAG_W : 0;
+    int width = room - tag_width;
     size_t rows = 0;
-    if (room <= 0)
+    if (width <= 0)
         return 0;
+    int longest = (int)MAX(strlen(addr->v4), strlen(addr->v6));
+    int col = x + tag_width + (right ? width - MIN(width, longest) : 0);
     for (size_t i = 0; i < sizeof(lines) / sizeof(lines[0]); i++) {
         const char *text = lines[i];
         int left = (int)strlen(text);
+        if (left == 0)
+            continue;
+        chtype attr = colors[i] | A_BOLD;
+        if (win != NULL) {
+            wattron(win, attr);
+            if (tagged)
+                mvwaddstr(win, y + (int)rows, col - tag_width, tags[i]);
+        }
         while (left > 0) {
-            int take = MIN(left, room);
+            int take = address_chunk(text, left, width);
             if (win != NULL)
-                mvwaddnstr(win, y + (int)rows, right ? x + room - take : x,
-                        text, take);
+                mvwaddnstr(win, y + (int)rows, col, text, take);
             rows++;
             text += take;
             left -= take;
         }
+        if (win != NULL)
+            wattroff(win, attr);
     }
     return rows;
 }
@@ -205,31 +236,19 @@ static size_t interface_lines(WINDOW *win, int y, int x, int room, bool right,
         const struct vrmr_interface *iface)
 {
     struct topology_addresses addr = {0};
-    char label[LABEL_SIZE];
     interface_addresses(iface, &addr);
-    if (addr.v4[0] == '\0' && addr.v6[0] == '\0') {
-        interface_label(label, iface, room);
-    } else {
-        object_label(label, iface->name, iface->active);
-        /* When they fit, put the name and first address on one line. */
-        char *first = addr.v4[0] != '\0' ? addr.v4 : addr.v6;
-        size_t len = strlen(label);
-        if (len + 1 + strlen(first) <= (size_t)room &&
-                len + 1 + strlen(first) < sizeof(label)) {
-            (void)strlcat(label, " ", sizeof(label));
-            (void)strlcat(label, first, sizeof(label));
-            first[0] = '\0';
-        } else {
-            /* The address already needs a separate row; use any spare
-             * space on the name row to identify the system device. */
-            interface_label(label, iface, room);
-        }
-    }
     if (win != NULL) {
+        char label[LABEL_SIZE];
+        interface_label(label, iface, room);
         int len = MIN((int)strlen(label), room);
+        chtype attr = (iface->active ? vccnf.color_bgd_cyan
+                                     : vccnf.color_bgd_yellow) |
+                      A_BOLD;
+        wattron(win, attr);
         label_at(win, y, right ? x + room - len : x, len, label);
+        wattroff(win, attr);
     }
-    return 1 + address_lines(win, y + 1, x, room, right, &addr);
+    return 1 + address_lines(win, y + 1, x, room, right, true, &addr);
 }
 
 static void horizontal_link(WINDOW *win, int row, int x1, int x2)
@@ -267,11 +286,10 @@ static void draw_link(WINDOW *win, const struct topology_firewall *fw,
     mvwaddch(win, from, link->zone_x, from_left ? ACS_LTEE : ACS_RTEE);
     mvwaddch(win, from, link->network_x, from_left ? ACS_LTEE : ACS_RTEE);
 
+    wattroff(win, color);
     int room = (fw->width - 5) / 2;
-    wattron(win, A_BOLD);
     interface_lines(win, to, from_left ? fw_port + 2 : fw_port - 1 - room, room,
             !from_left, link->iface);
-    wattroff(win, color | A_BOLD);
 }
 
 /* Zone objects are stored in hierarchy order: zone, network, hosts/groups,
@@ -352,8 +370,10 @@ static size_t zone_box(const struct topology_zone *card, bool show_hosts,
         }
         struct topology_addresses addr = {0};
         network_addresses(net, &addr);
-        size_t addresses = address_lines(
-                win, win != NULL ? (int)row : 0, nx + 2, nw - 4, false, &addr);
+        size_t longest = MAX(strlen(addr.v4), strlen(addr.v6));
+        int inset = longest > (size_t)(nw - 4) ? 1 : 2;
+        size_t addresses = address_lines(win, win != NULL ? (int)row : 0,
+                nx + inset, nw - 2 * inset, false, false, &addr);
         size_t ports = 0;
         for (const struct vrmr_list_node *node_if = net->InterfaceList.top;
                 node_if != NULL; node_if = node_if->next) {
@@ -581,11 +601,7 @@ static void draw_diagram(struct topology_view *ctx,
             const struct vrmr_interface *iface = node->data;
             if (iface->refcnt_network != 0)
                 continue;
-            chtype color = iface->active ? vccnf.color_bgd_cyan
-                                         : vccnf.color_bgd_yellow;
-            wattron(win, color | A_BOLD);
             row += (int)interface_lines(win, row, x + 2, w - 4, false, iface);
-            wattroff(win, color | A_BOLD);
         }
     }
     for (size_t i = 0; i < count; i++)
@@ -652,8 +668,10 @@ static void topology_layout(
             interface_label(label, iface, LABEL_SIZE - 1);
         else
             object_label(label, iface->name, iface->active);
-        int len =
-                (int)MAX(strlen(label), MAX(strlen(addr.v4), strlen(addr.v6)));
+        int addr_width = (int)MAX(strlen(addr.v4), strlen(addr.v6));
+        if (addr_width != 0)
+            addr_width += ADDRESS_TAG_W;
+        int len = MAX((int)strlen(label), addr_width);
         if (iface->refcnt_network == 0) {
             preferred_width = MAX(preferred_width, len + 4);
             has_unassigned = true;
@@ -741,10 +759,11 @@ static void topology_draw(struct ui_view *view, struct ui_app *app)
 
     if (ctx->hosts_hidden) {
         ui_shell_set_status(app, "%s",
-                gettext("Hosts/groups hidden; enlarge terminal to show them."));
+                gettext("4: IPv4   6: IPv6   Hosts/groups hidden; enlarge "
+                        "terminal to show them."));
     } else {
         ui_shell_set_status(app,
-                gettext("Links: interfaces   %s: host   %s: group   !: "
+                gettext("4: IPv4   6: IPv6   %s: host   %s: group   !: "
                         "inactive"),
                 ctx->host_marker, ctx->group_marker);
     }
