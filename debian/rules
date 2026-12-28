@@ -13,7 +13,9 @@ include /usr/share/dpkg/buildflags.mk
 	dh $@ --without autoreconf
 
 override_dh_auto_configure:
-	sh autogen.sh
+	# The release tarball ships configure without autogen.sh; a git
+	# checkout uses autogen.sh to generate it.
+	if [ -f autogen.sh ]; then sh autogen.sh; fi
 	dh_auto_configure -- --sysconfdir=/etc --with-widec=yes
 
 override_dh_auto_install:
