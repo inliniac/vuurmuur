@@ -84,8 +84,8 @@ The list above is the unit check_PROGRAMs; TESTS also runs the five TUI programs
 (tui/conf-smoke, tui/conf-windows, tui/conf-modals, tui/conf-resize,
 tui/pty-resize), the script CLI program (script/script-cli) and the two gen
 shell drivers (gen/ruleset.sh over the gen/ruleset check_PROGRAM, and
-gen/help-coverage.sh). With 37 unit programs, five TUI programs, one script CLI
-program and two drivers, `# TOTAL: 45` is not program-count evidence in either
+gen/help-coverage.sh). With 38 unit programs, five TUI programs, one script CLI
+program and two drivers, `# TOTAL: 46` is not program-count evidence in either
 direction.
 
 Each is a check_PROGRAM and runs under `make check` with no root, no
