@@ -39,21 +39,38 @@ VUURMUUR_START=0
 PATH=/sbin:/usr/sbin:/bin:/usr/bin
 
 pidfile_alive() {
-    pidfile=$1
+    service=$1
+    pidfile=$2
     [ -r "$pidfile" ] || return 1
     read -r pid rest < "$pidfile" || return 1
     case "$pid" in
         ''|*[!0-9]*) return 1 ;;
     esac
     [ "$pid" -gt 1 ] 2>/dev/null || return 1
-    kill -0 "$pid" 2>/dev/null
+    kill -0 "$pid" 2>/dev/null || return 1
+    [ -r "/proc/$pid/comm" ] || return 1
+    read -r proc_comm < "/proc/$pid/comm" || return 1
+    [ "$proc_comm" = "$service" ] || return 1
+    proc_exe=$(readlink "/proc/$pid/exe" 2>/dev/null) || return 1
+    case "$proc_exe" in
+        *" (deleted)") proc_exe=${proc_exe% (deleted)} ;;
+    esac
+    [ "${proc_exe##*/}" = "$service" ]
+}
+
+clean_stale_pidfile() {
+    service=$1
+    pidfile=$2
+    if [ -e "$pidfile" ] && ! pidfile_alive "$service" "$pidfile"; then
+        rm -f "$pidfile"
+    fi
 }
 
 service_pids() {
     service=$1
     pidfile=$2
     pids=$(pidof "$service" 2>/dev/null) || pids=
-    if [ -z "$pids" ] && pidfile_alive "$pidfile"; then
+    if [ -z "$pids" ] && pidfile_alive "$service" "$pidfile"; then
         pids=$(cut -d' ' -f1 "$pidfile" 2>/dev/null)
     fi
     printf '%s' "$pids"
@@ -65,9 +82,7 @@ stop_one() {
 
     pids=$(service_pids "$service" "$pidfile")
     if [ -z "$pids" ]; then
-        if [ -e "$pidfile" ] && ! pidfile_alive "$pidfile"; then
-            rm -f "$pidfile"
-        fi
+        clean_stale_pidfile "$service" "$pidfile"
         echo "not running."
         return 0
     fi
@@ -80,7 +95,7 @@ stop_one() {
     i=0
     while [ "$i" -lt 150 ]; do
         sleep 0.2
-        pids=$(pidof "$service" 2>/dev/null) || pids=
+        pids=$(service_pids "$service" "$pidfile")
         [ -z "$pids" ] && break
         i=$((i + 1))
     done
@@ -90,9 +105,7 @@ stop_one() {
         return 1
     fi
 
-    if [ -e "$pidfile" ] && ! pidfile_alive "$pidfile"; then
-        rm -f "$pidfile"
-    fi
+    clean_stale_pidfile "$service" "$pidfile"
 
     echo "stopped."
     return 0
@@ -122,21 +135,27 @@ case "$1" in
         printf '\tLoading Vuurmuur:\t'
         if [ -n "$(service_pids vuurmuur /var/run/vuurmuur.pid)" ]; then
             echo "already running."
-        elif "$VUURMUUR_LOCATION/vuurmuur" -D; then
-            echo "ok."
         else
-            echo "FAILED, please check /var/log/vuurmuur/error.log."
-            rc=1
+            clean_stale_pidfile vuurmuur /var/run/vuurmuur.pid
+            if "$VUURMUUR_LOCATION/vuurmuur" -D; then
+                echo "ok."
+            else
+                echo "FAILED, please check /var/log/vuurmuur/error.log."
+                rc=1
+            fi
         fi
 
         printf '\tLoading Vuurmuur_log:\t'
         if [ -n "$(service_pids vuurmuur_log /var/run/vuurmuur_log.pid)" ]; then
             echo "already running."
-        elif "$VUURMUUR_LOCATION/vuurmuur_log"; then
-            echo "ok."
         else
-            echo "FAILED."
-            rc=1
+            clean_stale_pidfile vuurmuur_log /var/run/vuurmuur_log.pid
+            if "$VUURMUUR_LOCATION/vuurmuur_log"; then
+                echo "ok."
+            else
+                echo "FAILED."
+                rc=1
+            fi
         fi
 
         echo "Starting firewall: Vuurmuur: done"
