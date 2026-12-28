@@ -74,6 +74,9 @@ snapshot plus TAP assertions for the action it exercises:
                 columns with r override, changed fields in bold, optional
                 conntrack error popup, empty panel, and a long three-part host
                 name at both sizes
+  topology      nested ASCII boxes and interface links at both sizes, exact
+                main-menu restoration on close, scroll/resize with an
+                oversized diagram, and empty zones/unassigned interfaces
   apply-error   apply changes daemon error dialog (assertions; error text
                 embeds the build-time source path, so it is not snapshotted)
 

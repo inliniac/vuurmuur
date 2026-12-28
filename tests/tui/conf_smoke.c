@@ -532,6 +532,9 @@ int main(void)
                     "%dx%d: Apply Changes item visible", sizes[i].cols,
                     sizes[i].rows);
             (void)tap_ok(tui_screen_contains(&scr, "Apply Changes"), msg);
+            (void)snprintf(msg, sizeof(msg), "%dx%d: Quit item visible",
+                    sizes[i].cols, sizes[i].rows);
+            (void)tap_ok(tui_screen_contains(&scr, "Quit"), msg);
             (void)expect_snapshot(&scr, "main-menu", sizes[i].cols,
                     sizes[i].rows, tests_dir, update);
         } else {

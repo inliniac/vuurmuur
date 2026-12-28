@@ -7,7 +7,7 @@
  *   the Free Software Foundation; either version 2 of the License, or     *
  *   (at your option) any later version.                                   *
  *                                                                         *
- *   This program is distributed in the hope that it will be useful,       *
+ *   This program is distributed in the hope that it will be useful,        *
  *   but WITHOUT ANY WARRANTY; without even the implied warranty of        *
  *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the         *
  *   GNU General Public License for more details.                          *
@@ -20,572 +20,546 @@
 
 #include "main.h"
 
-#include <limits.h>
+#define FIREWALL_W 15
+#define FIREWALL_H 3
+#define LINK_GAP 4
+#define ZONE_GAP 1
+#define LABEL_SIZE 64
 
-#define TOPO_FIREWALL_WIDTH 15
-#define TOPO_FIREWALL_HEIGHT 5
-#define TOPO_MIN_CANVAS_HEIGHT 11
+struct topology_zone {
+    const struct vrmr_list_node *first, *end;
+    int width;
+    size_t height;
+    int side;
+};
 
-static size_t topology_count_zones(const struct vrmr_zones *zones)
+struct topology_side {
+    size_t height;
+    int y, rail, first_link, last_link;
+};
+
+struct topology_view {
+    const struct vrmr_zones *zones;
+    const struct vrmr_interfaces *interfaces;
+    WINDOW *window, *diagram;
+    PANEL *panel;
+    int width, height, visible, scroll;
+    bool hosts_hidden;
+    struct ui_topbar topbar;
+    const char *keys[3], *cmds[3];
+};
+
+static bool is_endpoint(const struct vrmr_zone *object)
 {
-    const struct vrmr_list_node *node = NULL;
-    size_t count = 0;
-
-    if (zones == NULL)
-        return 0;
-    for (node = zones->list.top; node != NULL; node = node->next) {
-        const struct vrmr_zone *zone = node->data;
-        if (zone != NULL && zone->type == VRMR_TYPE_ZONE)
-            count++;
-    }
-    return count;
+    return object->type == VRMR_TYPE_HOST || object->type == VRMR_TYPE_GROUP;
 }
 
-static size_t topology_count_interfaces(const struct vrmr_interfaces *interfaces)
+static void interface_label(
+        char label[LABEL_SIZE], const struct vrmr_interface *iface)
 {
-    const struct vrmr_list_node *node = NULL;
-    size_t count = 0;
-
-    if (interfaces == NULL)
-        return 0;
-    for (node = interfaces->list.top; node != NULL; node = node->next) {
-        if (node->data != NULL)
-            count++;
-    }
-    return count;
+    if (iface->device[0] != '\0')
+        snprintf(label, LABEL_SIZE, "%s (%s)", iface->name, iface->device);
+    else
+        snprintf(label, LABEL_SIZE, "%s", iface->name);
 }
 
-static size_t topology_count_children(const struct vrmr_zones *zones,
-        const struct vrmr_zone *network)
+static void zone_label(char label[LABEL_SIZE], const char *name, bool active)
 {
-    const struct vrmr_list_node *node = NULL;
-    size_t count = 0;
+    snprintf(label, LABEL_SIZE, "%s%s", active ? "" : "!", name);
+}
 
-    if (zones == NULL || network == NULL)
-        return 0;
-    for (node = zones->list.top; node != NULL; node = node->next) {
+/* Configured names are ASCII. Counting bytes also bounds the cells taken by a
+ * translated label in a UTF-8 terminal. Leave a marker on truncated labels. */
+static void label_at(WINDOW *win, int y, int x, int width, const char *label)
+{
+    if (width <= 0)
+        return;
+    size_t len = strlen(label);
+    if (len <= (size_t)width) {
+        mvwaddstr(win, y, x, label);
+    } else {
+        int bytes = width - 1;
+        while (bytes > 0 && ((unsigned char)label[bytes] & 0xc0) == 0x80)
+            bytes--;
+        if (bytes > 0)
+            mvwaddnstr(win, y, x, label, bytes);
+        mvwaddch(win, y, x + width - 1, '~');
+    }
+}
+
+static void box_edge(WINDOW *win, int y, int x, int width, const char *title)
+{
+    mvwhline(win, y, x + 1, '-', width - 2);
+    mvwaddch(win, y, x, '+');
+    mvwaddch(win, y, x + width - 1, '+');
+    if (title != NULL) {
+        int len = MIN((int)strlen(title), width - 7);
+        mvwaddch(win, y, x + 3, ' ');
+        wattron(win, A_BOLD);
+        label_at(win, y, x + 4, len, title);
+        wattroff(win, A_BOLD);
+        mvwaddch(win, y, x + 4 + len, ' ');
+    }
+}
+
+static void box_sides(WINDOW *win, int y, int x, int width, int height)
+{
+    mvwvline(win, y, x, '|', height);
+    mvwvline(win, y, x + width - 1, '|', height);
+}
+
+static void draw_link(WINDOW *win, struct topology_side *side, int row,
+        int network_port, int zone_port)
+{
+    int left = MIN(network_port, side->rail);
+    int right = MAX(network_port, side->rail);
+    mvwhline(win, row, left, '-', right - left + 1);
+    mvwaddch(win, row, side->rail, '+');
+    mvwaddch(win, row, zone_port, '+');
+    mvwaddch(win, row, network_port, '+');
+    if (side->first_link < 0)
+        side->first_link = row;
+    side->last_link = row;
+}
+
+static void draw_rail(
+        WINDOW *win, const struct topology_side *side, int fw_port, int fw_y)
+{
+    if (side->first_link < 0)
+        return;
+
+    /* Leave the junction for each individual network interface intact. */
+    for (int y = MIN(side->first_link, fw_y); y <= MAX(side->last_link, fw_y);
+            y++) {
+        if ((mvwinch(win, y, side->rail) & A_CHARTEXT) == ' ')
+            mvwaddch(win, y, side->rail, '|');
+    }
+    int left = MIN(fw_port, side->rail), right = MAX(fw_port, side->rail);
+    mvwhline(win, fw_y, left, '-', right - left + 1);
+    mvwaddch(win, fw_y, side->rail, '+');
+    mvwaddch(win, fw_y, fw_port, '+');
+}
+
+/* Zone objects are stored in hierarchy order: zone, network, hosts/groups,
+ * next network, etc. Enumerate each object's span instead of scanning the
+ * entire configuration for each card. */
+static int zone_width(
+        const struct topology_zone *card, bool show_hosts, bool *has_hosts)
+{
+    const struct vrmr_zone *zone = card->first->data;
+    char label[LABEL_SIZE];
+    zone_label(label, zone->zone_name, zone->active);
+    int width = MAX(16, (int)strlen(label) + 7);
+    int previous_badge = 0;
+
+    for (const struct vrmr_list_node *node = card->first->next;
+            node != card->end; node = node->next) {
         const struct vrmr_zone *object = node->data;
-        if (object != NULL && object->network_parent == network &&
-                (object->type == VRMR_TYPE_HOST ||
-                        object->type == VRMR_TYPE_GROUP))
-            count++;
-    }
-    return count;
-}
-
-static size_t topology_count_network_interfaces(
-        const struct vrmr_zone *network)
-{
-    const struct vrmr_list_node *node = NULL;
-    size_t count = 0;
-
-    if (network == NULL)
-        return 0;
-    for (node = network->InterfaceList.top; node != NULL; node = node->next) {
-        if (node->data != NULL)
-            count++;
-    }
-    return count;
-}
-
-static size_t topology_zone_height(const struct vrmr_zones *zones,
-        const struct vrmr_zone *zone, int show_children)
-{
-    const struct vrmr_list_node *node = NULL;
-    size_t height = 2;
-    size_t networks = 0;
-
-    if (zones == NULL || zone == NULL)
-        return height;
-    for (node = zones->list.top; node != NULL; node = node->next) {
-        const struct vrmr_zone *network = node->data;
-        size_t children = 0;
-        if (network == NULL || network->type != VRMR_TYPE_NETWORK ||
-                network->zone_parent != zone)
-            continue;
-        networks++;
-        height++; /* network name */
-        height += MAX(topology_count_network_interfaces(network), (size_t)1);
-        children = topology_count_children(zones, network);
-        if (show_children)
-            height += children;
-        else if (children > 0)
-            height++;
-    }
-    if (networks == 0)
-        height++;
-    return height;
-}
-
-static size_t topology_measure_height(const struct vrmr_zones *zones,
-        struct vrmr_zone **zone_array, size_t zone_count, int show_children,
-        size_t unassigned_interfaces)
-{
-    size_t left = 2, right = 2;
-    size_t i = 0;
-    size_t height = 0;
-
-    for (i = 0; i < zone_count; i++) {
-        size_t card_height = topology_zone_height(
-                zones, zone_array[i], show_children);
-        if ((i % 2) == 0)
-            left += card_height + 1;
-        else
-            right += card_height + 1;
-    }
-    height = MAX(left, right);
-    if (height < TOPO_MIN_CANVAS_HEIGHT)
-        height = TOPO_MIN_CANVAS_HEIGHT;
-    if (unassigned_interfaces > 0)
-        height += unassigned_interfaces + 1;
-    return height;
-}
-
-static int topology_interface_assigned(const struct vrmr_zones *zones,
-        const struct vrmr_interface *iface)
-{
-    const struct vrmr_list_node *node = NULL;
-
-    if (zones == NULL || iface == NULL)
-        return 0;
-    for (node = zones->list.top; node != NULL; node = node->next) {
-        const struct vrmr_zone *network = node->data;
-        const struct vrmr_list_node *iface_node = NULL;
-        if (network == NULL || network->type != VRMR_TYPE_NETWORK)
-            continue;
-        for (iface_node = network->InterfaceList.top; iface_node != NULL;
-                iface_node = iface_node->next) {
-            if (iface_node->data == iface)
-                return 1;
+        if (object->type == VRMR_TYPE_NETWORK) {
+            zone_label(label, object->network_name, object->active);
+            width = MAX(width, (int)strlen(label) + 11);
+            if (object->InterfaceList.top == NULL)
+                width = MAX(width, (int)strlen(gettext("No interface")) + 8);
+            for (const struct vrmr_list_node *iface = object->InterfaceList.top;
+                    iface != NULL; iface = iface->next) {
+                interface_label(label, iface->data);
+                width = MAX(width, (int)strlen(label) + 8);
+            }
+            previous_badge = 0;
+        } else if (is_endpoint(object)) {
+            *has_hosts = true;
+            if (show_hosts) {
+                int badge = (int)strlen(object->host_name) + 4;
+                /* Give pairs room to share a row, not a full terminal column.
+                 */
+                width = MAX(width, badge + previous_badge + 9);
+                previous_badge = badge;
+            }
         }
+    }
+    return width;
+}
+
+/* Measurement uses the same rows as painting, including badge wrapping. */
+static size_t zone_box(const struct topology_zone *card, bool show_hosts,
+        WINDOW *win, struct topology_side *side, int x)
+{
+    const struct vrmr_zone *zone = card->first->data;
+    int w = card->width, nx = x + 2, nw = w - 4;
+    size_t row = win != NULL ? (size_t)side->y : 0;
+    size_t start = row++;
+    char label[LABEL_SIZE];
+
+    if (win != NULL) {
+        zone_label(label, zone->zone_name, zone->active);
+        box_edge(win, (int)start, x, w, label);
+        box_sides(win, (int)row, x, w, (int)card->height - 2);
+    }
+
+    const struct vrmr_list_node *node = card->first->next;
+    while (node != card->end) {
+        const struct vrmr_zone *net = node->data;
+        node = node->next;
+        if (net->type != VRMR_TYPE_NETWORK || net->zone_parent != zone)
+            continue;
+        size_t net_top = row++;
+        if (win != NULL) {
+            zone_label(label, net->network_name, net->active);
+            box_edge(win, (int)net_top, nx, nw, label);
+        }
+        if (net->InterfaceList.top == NULL) {
+            if (win != NULL)
+                label_at(
+                        win, (int)row, nx + 2, nw - 4, gettext("No interface"));
+            row++;
+        }
+        for (const struct vrmr_list_node *iface = net->InterfaceList.top;
+                iface != NULL; iface = iface->next, row++) {
+            if (win != NULL) {
+                interface_label(label, iface->data);
+                int len = MIN((int)strlen(label), nw - 4);
+                int col = card->side == 0 ? nx + nw - 2 - len : nx + 2;
+                label_at(win, (int)row, col, len, label);
+            }
+        }
+
+        int used = 0;
+        while (node != card->end) {
+            const struct vrmr_zone *host = node->data;
+            if (host->type == VRMR_TYPE_NETWORK)
+                break;
+            node = node->next;
+            if (!show_hosts || !is_endpoint(host) ||
+                    host->network_parent != net)
+                continue;
+            int room = nw - 4;
+            int len = MIN((int)strlen(host->host_name) + 4, room);
+            if (used != 0 && used + 1 + len > room) {
+                row++;
+                used = 0;
+            }
+            if (used != 0)
+                used++;
+            if (win != NULL) {
+                int col = nx + 2 + used;
+                mvwaddstr(win, (int)row, col,
+                        host->type == VRMR_TYPE_GROUP ? "[G " : "[H ");
+                label_at(win, (int)row, col + 3, len - 4, host->host_name);
+                mvwaddch(win, (int)row, col + len - 1, ']');
+            }
+            used += len;
+        }
+        if (used != 0)
+            row++;
+        if (win != NULL) {
+            box_sides(win, (int)net_top + 1, nx, nw, (int)(row - net_top - 1));
+            /* Each interface has its own port through both boxes to the
+             * shared rail. A network without interfaces has no link. */
+            int network_port = card->side == 0 ? nx + nw - 1 : nx;
+            int zone_port = card->side == 0 ? x + w - 1 : x;
+            for (size_t i = 0; i < net->InterfaceList.len; i++)
+                draw_link(win, side, (int)(net_top + 1 + i), network_port,
+                        zone_port);
+            box_edge(win, (int)row, nx, nw, NULL);
+        }
+        row++;
+    }
+    if (row == start + 1) {
+        if (win != NULL)
+            label_at(win, (int)row, x + 2, w - 4, gettext("No networks"));
+        row++;
+    }
+    if (win != NULL)
+        box_edge(win, (int)row, x, w, NULL);
+    return row - start + 1;
+}
+
+static size_t plan_zones(struct topology_zone *cards, size_t count,
+        struct topology_side sides[2], int max_width, bool show_hosts,
+        bool *has_hosts)
+{
+    sides[0].height = sides[1].height = 0;
+    for (size_t i = 0; i < count; i++) {
+        struct topology_zone *card = &cards[i];
+        int width = zone_width(card, show_hosts, has_hosts);
+        card->width = MIN(width, max_width);
+        card->height = zone_box(card, show_hosts, NULL, NULL, 0);
+        card->side = sides[0].height <= sides[1].height ? 0 : 1;
+        struct topology_side *side = &sides[card->side];
+        if (side->height != 0)
+            side->height += ZONE_GAP;
+        side->height += card->height;
+    }
+    return MAX((size_t)FIREWALL_H, MAX(sides[0].height, sides[1].height));
+}
+
+static void draw_diagram(struct topology_view *ctx,
+        const struct topology_zone *cards, size_t count,
+        struct topology_side sides[2], int graph_height, int unassigned_width)
+{
+    WINDOW *win = ctx->diagram;
+    int fw_x = (ctx->width - FIREWALL_W) / 2;
+    int fw_y = graph_height / 2;
+
+    /* Center each bank around the firewall. The shorter bank is staggered
+     * vertically against the taller one, leaving an open center for links. */
+    sides[0].rail = fw_x - 2;
+    sides[1].rail = fw_x + FIREWALL_W + 1;
+    for (int i = 0; i < 2; i++) {
+        sides[i].y = (graph_height - (int)sides[i].height) / 2;
+        sides[i].first_link = -1;
+    }
+    for (size_t i = 0; i < count; i++) {
+        const struct topology_zone *card = &cards[i];
+        struct topology_side *side = &sides[card->side];
+        int x = card->side == 0 ? fw_x - LINK_GAP - card->width
+                                : fw_x + FIREWALL_W + LINK_GAP;
+        zone_box(card, !ctx->hosts_hidden, win, side, x);
+        side->y += (int)card->height + ZONE_GAP;
+    }
+
+    box_edge(win, fw_y - 1, fw_x, FIREWALL_W, NULL);
+    box_sides(win, fw_y, fw_x, FIREWALL_W, 1);
+    wattron(win, A_BOLD);
+    const char *firewall = gettext("FIREWALL");
+    int fw_label_width = MIN((int)strlen(firewall), FIREWALL_W - 4);
+    label_at(win, fw_y, fw_x + (FIREWALL_W - fw_label_width) / 2,
+            fw_label_width, firewall);
+    wattroff(win, A_BOLD);
+    box_edge(win, fw_y + 1, fw_x, FIREWALL_W, NULL);
+    draw_rail(win, &sides[0], fw_x, fw_y);
+    draw_rail(win, &sides[1], fw_x + FIREWALL_W - 1, fw_y);
+
+    int row = graph_height;
+    if (count == 0) {
+        const char *msg = gettext("No zones configured");
+        int len = MIN((int)strlen(msg), ctx->width);
+        label_at(win, row++, (ctx->width - len) / 2, len, msg);
+    }
+    if (unassigned_width != 0) {
+        char label[LABEL_SIZE];
+        int width = MIN(ctx->width - 2, unassigned_width);
+        int x = (ctx->width - width) / 2;
+        int top = ++row;
+        box_edge(win, row++, x, width, gettext("Unassigned interfaces"));
+        for (const struct vrmr_list_node *node = ctx->interfaces->list.top;
+                node != NULL; node = node->next) {
+            const struct vrmr_interface *iface = node->data;
+            if (iface->refcnt_network != 0)
+                continue;
+            interface_label(label, iface);
+            label_at(win, row++, x + 2, width - 4, label);
+        }
+        box_sides(win, top + 1, x, width, row - top - 1);
+        box_edge(win, row, x, width, NULL);
+    }
+}
+
+static void topology_clear(struct topology_view *ctx)
+{
+    if (ctx->diagram != NULL) {
+        ui_delwin(ctx->diagram);
+        ctx->diagram = NULL;
+    }
+    if (ctx->panel != NULL) {
+        del_panel(ctx->panel);
+        ctx->panel = NULL;
+    }
+    if (ctx->window != NULL) {
+        ui_delwin(ctx->window);
+        ctx->window = NULL;
+    }
+}
+
+static void topology_layout(
+        struct ui_view *view, struct ui_app *app, struct ui_rect area)
+{
+    struct topology_view *ctx = view->ctx;
+    struct topology_side sides[2] = {0};
+    size_t count = 0, unassigned = 0;
+    int unassigned_width = 0;
+    bool has_hosts = false;
+
+    (void)area;
+    topology_clear(ctx);
+    area = app->shell.main_r;
+    ctx->window = create_newwin(
+            area.h, area.w, area.y, area.x, NULL, vccnf.color_win);
+    if (ctx->window == NULL)
+        return;
+    ctx->panel = new_panel(ctx->window);
+    if (ctx->panel == NULL) {
+        topology_clear(ctx);
+        return;
+    }
+    keypad(ctx->window, TRUE);
+    ctx->width = area.w - 2;
+    ctx->visible = area.h - 2;
+
+    for (const struct vrmr_list_node *node = ctx->interfaces->list.top;
+            node != NULL; node = node->next) {
+        const struct vrmr_interface *iface = node->data;
+        if (iface->refcnt_network == 0) {
+            char label[LABEL_SIZE];
+            interface_label(label, iface);
+            unassigned_width = MAX(unassigned_width, (int)strlen(label) + 4);
+            unassigned++;
+        }
+    }
+    if (unassigned != 0)
+        unassigned_width = MAX(unassigned_width,
+                (int)strlen(gettext("Unassigned interfaces")) + 7);
+    for (const struct vrmr_list_node *node = ctx->zones->list.top; node != NULL;
+            node = node->next) {
+        const struct vrmr_zone *object = node->data;
+        if (object->type == VRMR_TYPE_ZONE)
+            count++;
+    }
+    struct topology_zone *cards = calloc(MAX((size_t)1, count), sizeof(*cards));
+    vrmr_fatal_alloc("calloc", cards);
+    size_t i = 0;
+    for (const struct vrmr_list_node *node = ctx->zones->list.top; node != NULL;
+            node = node->next) {
+        const struct vrmr_zone *object = node->data;
+        if (object->type != VRMR_TYPE_ZONE)
+            continue;
+        if (i > 0)
+            cards[i - 1].end = node;
+        cards[i++].first = node;
+    }
+
+    size_t extra = (count == 0 ? 1 : 0) + (unassigned > 0 ? unassigned + 3 : 0);
+    int max_width = (ctx->width - FIREWALL_W) / 2 - LINK_GAP;
+    size_t graph_height =
+            plan_zones(cards, count, sides, max_width, true, &has_hosts);
+    ctx->hosts_hidden =
+            has_hosts && graph_height + extra > (size_t)ctx->visible;
+    if (ctx->hosts_hidden)
+        graph_height =
+                plan_zones(cards, count, sides, max_width, false, &has_hosts);
+    if (graph_height + extra < (size_t)INT_MAX) {
+        ctx->height = (int)(graph_height + extra);
+        ctx->diagram = newpad(ctx->height, ctx->width);
+        if (ctx->diagram != NULL) {
+            wbkgd(ctx->diagram, vccnf.color_win);
+            draw_diagram(ctx, cards, count, sides, (int)graph_height,
+                    unassigned_width);
+            if (ctx->scroll < 0)
+                ctx->scroll = MAX(0, (int)graph_height / 2 - ctx->visible / 2);
+            ctx->scroll = MIN(ctx->scroll, MAX(0, ctx->height - ctx->visible));
+        }
+    }
+    free(cards);
+}
+
+static void topology_draw(struct ui_view *view, struct ui_app *app)
+{
+    struct topology_view *ctx = view->ctx;
+    if (ctx->diagram == NULL) {
+        ui_shell_set_status(app, "%s", gettext("Unable to draw topology."));
+        return;
+    }
+    int rows = MIN(ctx->height, ctx->visible);
+    int y = 1 + (ctx->visible - rows) / 2;
+    copywin(ctx->diagram, ctx->window, ctx->scroll, 0, y, 1, y + rows - 1,
+            ctx->width, 0);
+
+    const char *legend = ctx->hosts_hidden
+                                 ? gettext("Hosts/groups hidden; enlarge "
+                                           "terminal to show them.")
+                                 : gettext("Links: interfaces   H: host   G: "
+                                           "group   !: inactive zone/network");
+    ui_shell_set_status(app, "%s", legend);
+}
+
+static int topology_key(struct ui_view *view, struct ui_app *app, int ch)
+{
+    struct topology_view *ctx = view->ctx;
+    int limit = ctx->diagram != NULL
+                        ? ctx->height - MIN(ctx->height, ctx->visible)
+                        : 0;
+    ctx->scroll = MAX(0, MIN(limit, ctx->scroll));
+    switch (ch) {
+        case KEY_UP:
+            ctx->scroll = MAX(0, ctx->scroll - 1);
+            break;
+        case KEY_DOWN:
+            if (ctx->scroll < limit)
+                ctx->scroll++;
+            break;
+        case KEY_PPAGE:
+            ctx->scroll = MAX(0, ctx->scroll - ctx->visible);
+            break;
+        case KEY_NPAGE:
+            ctx->scroll += MIN(limit - ctx->scroll, ctx->visible);
+            break;
+        case KEY_HOME:
+            ctx->scroll = 0;
+            break;
+        case KEY_END:
+            ctx->scroll = limit;
+            break;
+        case 'q':
+        case 'Q':
+        case 27:
+        case KEY_F(10):
+            ui_app_pop(app);
+            break;
     }
     return 0;
 }
 
-static size_t topology_count_unassigned(const struct vrmr_zones *zones,
+static const struct ui_topbar *topology_topbar(struct ui_view *view)
+{
+    struct topology_view *ctx = view->ctx;
+    if (ctx->diagram != NULL && ctx->height > ctx->visible)
+        ctx->topbar.n = 3;
+    else
+        ctx->topbar.n = 1;
+    return &ctx->topbar;
+}
+
+static WINDOW *topology_focus(struct ui_view *view)
+{
+    struct topology_view *ctx = view->ctx;
+    return ctx->window;
+}
+
+static void topology_destroy(struct ui_view *view)
+{
+    struct topology_view *ctx = view->ctx;
+    topology_clear(ctx);
+    free(ctx);
+}
+
+static const struct ui_view_ops topology_ops = {
+        .name = "topology",
+        .layout = topology_layout,
+        .draw = topology_draw,
+        .key = topology_key,
+        .topbar = topology_topbar,
+        .focus_win = topology_focus,
+        .destroy = topology_destroy,
+};
+
+struct ui_view *topology_view_new(const struct vrmr_zones *zones,
         const struct vrmr_interfaces *interfaces)
 {
-    const struct vrmr_list_node *node = NULL;
-    size_t count = 0;
-
-    if (interfaces == NULL)
-        return 0;
-    for (node = interfaces->list.top; node != NULL; node = node->next) {
-        const struct vrmr_interface *iface = node->data;
-        if (iface != NULL && !topology_interface_assigned(zones, iface))
-            count++;
-    }
-    return count;
-}
-
-static void topology_draw_border(WINDOW *pad, int y, int x, int width)
-{
-    int i = 0;
-
-    if (pad == NULL || width < 2)
-        return;
-    (void)mvwaddch(pad, y, x, '+');
-    for (i = 1; i < width - 1; i++)
-        (void)mvwaddch(pad, y, x + i, '-');
-    (void)mvwaddch(pad, y, x + width - 1, '+');
-}
-
-static void topology_draw_card_line(WINDOW *pad, int y, int x, int width,
-        const char *text)
-{
-    int inner = 0;
-    int length = 0;
-
-    if (pad == NULL || text == NULL || width < 3)
-        return;
-    inner = width - 2;
-    length = (int)strlen(text);
-    (void)mvwaddch(pad, y, x, '|');
-    (void)mvwaddch(pad, y, x + 1, ' ');
-    if (length > inner - 1 && inner >= 4) {
-        (void)mvwaddnstr(pad, y, x + 2, text, inner - 4);
-        (void)mvwaddstr(pad, y, x + width - 4, "...");
-    } else if (length > 0) {
-        (void)mvwaddnstr(pad, y, x + 2, text, inner - 1);
-    }
-    (void)mvwaddch(pad, y, x + width - 1, '|');
-}
-
-static void topology_draw_zone(WINDOW *pad, const struct vrmr_zones *zones,
-        const struct vrmr_zone *zone, int x, int y, int width,
-        int show_children)
-{
-    const struct vrmr_list_node *node = NULL;
-    char line[512];
-    size_t networks = 0;
-    int row = y;
-
-    (void)snprintf(line, sizeof(line), "zone: %s%s", zone->name,
-            zone->active ? "" : " (inactive)");
-    topology_draw_border(pad, row++, x, width);
-    topology_draw_card_line(pad, row++, x, width, line);
-
-    for (node = zones->list.top; node != NULL; node = node->next) {
-        const struct vrmr_zone *network = node->data;
-        const struct vrmr_list_node *iface_node = NULL;
-        const struct vrmr_list_node *child_node = NULL;
-        size_t children = 0;
-        int iface_rows = 0;
-
-        if (network == NULL || network->type != VRMR_TYPE_NETWORK ||
-                network->zone_parent != zone)
-            continue;
-        networks++;
-        (void)snprintf(line, sizeof(line), "network: %s%s", network->name,
-                network->active ? "" : " (inactive)");
-        topology_draw_card_line(pad, row++, x, width, line);
-
-        iface_rows = 0;
-        for (iface_node = network->InterfaceList.top; iface_node != NULL;
-                iface_node = iface_node->next) {
-            const struct vrmr_interface *iface = iface_node->data;
-            if (iface == NULL)
-                continue;
-            if (iface->device[0] != '\0')
-                (void)snprintf(line, sizeof(line), "interface: %s (%s)",
-                        iface->name, iface->device);
-            else
-                (void)snprintf(line, sizeof(line), "interface: %s", iface->name);
-            topology_draw_card_line(pad, row++, x, width, line);
-            iface_rows++;
-        }
-        if (iface_rows == 0) {
-            topology_draw_card_line(
-                    pad, row++, x, width, "interface: (none)");
-        }
-
-        children = topology_count_children(zones, network);
-        if (show_children) {
-            for (child_node = zones->list.top; child_node != NULL;
-                    child_node = child_node->next) {
-                const struct vrmr_zone *child = child_node->data;
-                if (child == NULL || child->network_parent != network ||
-                        (child->type != VRMR_TYPE_HOST &&
-                                child->type != VRMR_TYPE_GROUP))
-                    continue;
-                if (child->type == VRMR_TYPE_GROUP)
-                    (void)snprintf(line, sizeof(line), "group: %s (%u member%s)",
-                            child->host_name, child->group_member_count,
-                            child->group_member_count == 1 ? "" : "s");
-                else
-                    (void)snprintf(line, sizeof(line), "host: %s",
-                            child->host_name);
-                topology_draw_card_line(pad, row++, x, width, line);
-            }
-        } else if (children > 0) {
-            (void)snprintf(line, sizeof(line),
-                    "hosts/groups: %zu (names hidden)", children);
-            topology_draw_card_line(pad, row++, x, width, line);
-        }
-    }
-    if (networks == 0)
-        topology_draw_card_line(pad, row++, x, width, "no networks");
-    topology_draw_border(pad, row, x, width);
-}
-
-static void topology_draw_firewall(WINDOW *pad, int x, int y,
-        size_t zones, size_t interfaces)
-{
-    char line[64];
-
-    topology_draw_border(pad, y, x, TOPO_FIREWALL_WIDTH);
-    topology_draw_card_line(
-            pad, y + 1, x, TOPO_FIREWALL_WIDTH, "FIREWALL");
-    (void)snprintf(line, sizeof(line), "zones: %zu", zones);
-    topology_draw_card_line(pad, y + 2, x, TOPO_FIREWALL_WIDTH, line);
-    (void)snprintf(line, sizeof(line), "ifaces: %zu", interfaces);
-    topology_draw_card_line(pad, y + 3, x, TOPO_FIREWALL_WIDTH, line);
-    topology_draw_border(pad, y + 4, x, TOPO_FIREWALL_WIDTH);
-}
-
-static void topology_draw_connector(WINDOW *pad, int y, int left_x,
-        int left_width, int right_x, int firewall_x)
-{
-    int start = 0;
-    int end = 0;
-
-    start = left_x + left_width;
-    end = firewall_x;
-    if (end > start) {
-        (void)mvwhline(pad, y, start, '-', end - start);
-        (void)mvwaddch(pad, y, end - 1, '>');
-    }
-    start = firewall_x + TOPO_FIREWALL_WIDTH;
-    end = right_x;
-    if (end > start) {
-        (void)mvwhline(pad, y, start, '-', end - start);
-        (void)mvwaddch(pad, y, start, '<');
-    }
-}
-
-static void topology_render(WINDOW *pad, const struct vrmr_zones *zones,
-        const struct vrmr_interfaces *interfaces,
-        struct vrmr_zone **zone_array, size_t zone_count, int show_children,
-        int canvas_height, int columns, size_t unassigned_count)
-{
-    const struct vrmr_list_node *iface_node = NULL;
-    int left_y = 2, right_y = 2;
-    int left_start = 2, right_start = 2;
-    size_t left_extent = 0, right_extent = 0;
-    int center_x = columns / 2;
-    int firewall_x = center_x - TOPO_FIREWALL_WIDTH / 2;
-    int firewall_y = canvas_height / 2 - TOPO_FIREWALL_HEIGHT / 2;
-    int left_x = 1;
-    int left_width = firewall_x - 4;
-    int right_x = firewall_x + TOPO_FIREWALL_WIDTH + 3;
-    int right_width = columns - right_x - 1;
-    int *zone_y = NULL;
-    int *zone_side = NULL;
-    int i = 0;
-
-    if (left_width < 8)
-        left_width = 8;
-    if (right_width < 8)
-        right_width = 8;
-    for (i = 0; (size_t)i < zone_count; i++) {
-        size_t card_height = topology_zone_height(
-                zones, zone_array[i], show_children);
-        if ((i % 2) == 0)
-            left_extent += card_height + 1;
-        else
-            right_extent += card_height + 1;
-    }
-    if (left_extent > 0)
-        left_extent--;
-    if (right_extent > 0)
-        right_extent--;
-    if (left_extent > 0) {
-        left_start = canvas_height / 2 - (int)(left_extent / 2);
-        if (left_start < 2)
-            left_start = 2;
-        if (left_start + (int)left_extent > canvas_height - 2)
-            left_start = MAX(2, canvas_height - 2 - (int)left_extent);
-    }
-    if (right_extent > 0) {
-        right_start = canvas_height / 2 - (int)(right_extent / 2);
-        if (right_start < 2)
-            right_start = 2;
-        if (right_start + (int)right_extent > canvas_height - 2)
-            right_start = MAX(2, canvas_height - 2 - (int)right_extent);
-    }
-    left_y = left_start;
-    right_y = right_start;
-    if (zone_count > 0) {
-        zone_y = calloc(zone_count, sizeof(*zone_y));
-        zone_side = calloc(zone_count, sizeof(*zone_side));
-        vrmr_fatal_alloc("calloc", zone_y);
-        vrmr_fatal_alloc("calloc", zone_side);
-    }
-
-    (void)werase(pad);
-    (void)wbkgd(pad, vccnf.color_win);
-    for (i = 0; (size_t)i < zone_count; i++) {
-        size_t card_height = topology_zone_height(
-                zones, zone_array[i], show_children);
-        if ((i % 2) == 0) {
-            zone_side[i] = 0;
-            zone_y[i] = left_y;
-            left_y += (int)card_height + 1;
-        } else {
-            zone_side[i] = 1;
-            zone_y[i] = right_y;
-            right_y += (int)card_height + 1;
-        }
-        topology_draw_connector(pad,
-                zone_y[i] + (int)(card_height / 2), left_x, left_width,
-                right_x, firewall_x);
-    }
-
-    for (i = 0; (size_t)i < zone_count; i++) {
-        if (zone_side[i] == 0)
-            topology_draw_zone(pad, zones, zone_array[i], left_x, zone_y[i],
-                    left_width, show_children);
-        else
-            topology_draw_zone(pad, zones, zone_array[i], right_x, zone_y[i],
-                    right_width, show_children);
-    }
-    topology_draw_firewall(pad, firewall_x, firewall_y, zone_count,
-            topology_count_interfaces(interfaces));
-
-    if (unassigned_count > 0) {
-        int row = MAX(left_y, right_y) + 1;
-        for (iface_node = interfaces->list.top; iface_node != NULL;
-                iface_node = iface_node->next) {
-            const struct vrmr_interface *iface = iface_node->data;
-            char line[256];
-            if (iface == NULL || topology_interface_assigned(zones, iface))
-                continue;
-            if (iface->device[0] != '\0')
-                (void)snprintf(line, sizeof(line),
-                        "unassigned interface: %s (%s)", iface->name,
-                        iface->device);
-            else
-                (void)snprintf(line, sizeof(line),
-                        "unassigned interface: %s", iface->name);
-            (void)mvwaddnstr(pad, row++, 2, line, columns - 4);
-        }
-    }
-    if (zone_count == 0)
-        (void)mvwaddstr(pad, 1, 2, "No zones are configured.");
-    free(zone_y);
-    free(zone_side);
-}
-
-int topology_section(struct vrmr_zones *zones,
-        struct vrmr_interfaces *interfaces)
-{
-    struct vrmr_zone **zone_array = NULL;
-    const struct vrmr_list_node *node = NULL;
-    size_t zone_count = topology_count_zones(zones);
-    size_t unassigned_count = topology_count_unassigned(zones, interfaces);
-    size_t i = 0;
-    size_t base_height = 0;
-    size_t full_height = 0;
-    int show_children = 0;
-    int scroll = -1;
-    int done = 0;
-    int result = 0;
-
-    if (zone_count > 0) {
-        zone_array = calloc(zone_count, sizeof(*zone_array));
-        vrmr_fatal_alloc("calloc", zone_array);
-        for (node = zones->list.top; node != NULL; node = node->next) {
-            const struct vrmr_zone *zone = node->data;
-            if (zone != NULL && zone->type == VRMR_TYPE_ZONE)
-                zone_array[i++] = (struct vrmr_zone *)zone;
-        }
-    }
-    base_height = topology_measure_height(
-            zones, zone_array, zone_count, 0, unassigned_count);
-    full_height = topology_measure_height(
-            zones, zone_array, zone_count, 1, unassigned_count);
-
-    while (!done) {
-        WINDOW *win = NULL;
-        WINDOW *pad = NULL;
-        int rows = 0, columns = 0, visible = 0;
-        int canvas_height = 0;
-        size_t measured_height = 0;
-        int firewall_y = 0;
-        int ch = 0;
-
-        getmaxyx(stdscr, rows, columns);
-        if (rows < 1 || columns < 1)
-            break;
-        win = newwin(rows, columns, 0, 0);
-        if (win == NULL) {
-            result = -1;
-            break;
-        }
-        (void)keypad(win, TRUE);
-        (void)wbkgd(win, vccnf.color_win);
-        (void)werase(win);
-        if (rows >= 3 && columns >= 3)
-            (void)box(win, 0, 0);
-        if (columns > 6)
-            (void)mvwprintw(win, 0, 2, " %s ", gettext("Network Topology"));
-
-        visible = rows - 3;
-        if (visible < 1)
-            visible = 1;
-        if (columns < 60 || rows < 14) {
-            const char *small = gettext("Need at least 60 columns and 14 rows");
-            if (rows > 2 && columns > 4)
-                (void)mvwaddnstr(win, rows / 2, 2, small, columns - 4);
-            if (rows >= 3)
-                (void)mvwaddnstr(win, rows - 2, 2,
-                        gettext("Press q or F10 to close"), columns - 4);
-            (void)wnoutrefresh(win);
-            doupdate();
-            ch = wgetch(win);
-            if (ch == KEY_RESIZE)
-                scroll = -1;
-            else if (ch == 'q' || ch == 'Q' || ch == 27 || ch == KEY_F(10))
-                done = 1;
-            (void)delwin(win);
-            continue;
-        }
-
-        show_children = full_height <= (size_t)visible;
-        measured_height = show_children ? full_height : base_height;
-        if (measured_height > (size_t)(INT_MAX / 2)) {
-            (void)mvwaddstr(win, rows / 2, 2,
-                    gettext("Topology is too large to display."));
-            (void)wnoutrefresh(win);
-            doupdate();
-            (void)delwin(win);
-            break;
-        }
-        canvas_height = (int)measured_height;
-        if (canvas_height < visible)
-            canvas_height = visible;
-        if (canvas_height < TOPO_MIN_CANVAS_HEIGHT)
-            canvas_height = TOPO_MIN_CANVAS_HEIGHT;
-        pad = newpad(canvas_height, columns - 2);
-        if (pad == NULL) {
-            (void)delwin(win);
-            result = -1;
-            break;
-        }
-        topology_render(pad, zones, interfaces, zone_array, zone_count,
-                show_children, canvas_height, columns - 2, unassigned_count);
-
-        firewall_y = canvas_height / 2 - TOPO_FIREWALL_HEIGHT / 2;
-        if (scroll < 0) {
-            scroll = firewall_y + TOPO_FIREWALL_HEIGHT / 2 - visible / 2;
-            if (scroll < 0)
-                scroll = 0;
-        }
-        if (canvas_height > visible && scroll > canvas_height - visible)
-            scroll = canvas_height - visible;
-        if (canvas_height <= visible)
-            scroll = 0;
-
-        if (rows >= 3 && columns > 4) {
-            char footer[256];
-            (void)snprintf(footer, sizeof(footer),
-                    "q/F10 close  Up/Down scroll  PgUp/PgDn page%s",
-                    show_children ? "" : "  hosts/groups shown when space allows");
-            (void)mvwaddnstr(win, rows - 2, 2, footer, columns - 4);
-        }
-        (void)wnoutrefresh(win);
-        (void)pnoutrefresh(pad, scroll, 0, 1, 1, rows - 3, columns - 2);
-        doupdate();
-
-        ch = wgetch(win);
-        if (ch == KEY_RESIZE) {
-            scroll = -1;
-        } else if (ch == KEY_UP) {
-            if (scroll > 0)
-                scroll--;
-        } else if (ch == KEY_DOWN) {
-            if (canvas_height > visible && scroll < canvas_height - visible)
-                scroll++;
-        } else if (ch == KEY_PPAGE) {
-            scroll -= visible;
-            if (scroll < 0)
-                scroll = 0;
-        } else if (ch == KEY_NPAGE) {
-            scroll += visible;
-            if (canvas_height > visible && scroll > canvas_height - visible)
-                scroll = canvas_height - visible;
-        } else if (ch == KEY_HOME) {
-            scroll = 0;
-        } else if (ch == KEY_END) {
-            if (canvas_height > visible)
-                scroll = canvas_height - visible;
-        } else if (ch == 'q' || ch == 'Q' || ch == 27 || ch == KEY_F(10)) {
-            done = 1;
-        }
-        (void)delwin(pad);
-        (void)delwin(win);
-    }
-
-    free(zone_array);
-    return result;
+    struct topology_view *ctx = calloc(1, sizeof(*ctx));
+    vrmr_fatal_alloc("calloc", ctx);
+    ctx->zones = zones;
+    ctx->interfaces = interfaces;
+    ctx->scroll = -1;
+    ctx->keys[0] = "F10";
+    ctx->cmds[0] = gettext("back");
+    ctx->keys[1] = "Up/Down";
+    ctx->cmds[1] = gettext("scroll");
+    ctx->keys[2] = "PgUp/PgDn";
+    ctx->cmds[2] = gettext("page");
+    ctx->topbar = (struct ui_topbar){
+            .title = gettext("Network Topology"),
+            .keys = ctx->keys,
+            .cmds = ctx->cmds,
+    };
+    return ui_view_new(&topology_ops, ctx, UI_LAYER_CONTENT);
 }

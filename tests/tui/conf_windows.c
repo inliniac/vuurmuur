@@ -867,24 +867,155 @@ static void case_traffic_volume(struct tui_session *s, const char *tests_dir,
     SNAP("traffic-volume");
 }
 
-static void case_topology(struct tui_session *s, const char *tests_dir,
-        int update)
+static int setup_topology_overflow(const char *root)
+{
+    char path[PATH_MAX], file[PATH_MAX];
+
+    if (snprintf(file, sizeof(file), "%s/state/interfaces/spare.conf", root) >=
+                    (int)sizeof(file) ||
+            write_test_file(file, "ACTIVE=\"No\"\nDEVICE=\"tui2\"\n", 0) != 0)
+        return -1;
+    if (snprintf(file, sizeof(file),
+                "%s/state/zones/dmz/networks/dmznet/network.config",
+                root) >= (int)sizeof(file) ||
+            write_test_file(file, "INTERFACE=\"lan\"\n", 1) != 0)
+        return -1;
+    for (int i = 0; i < 13; i++) {
+        if (snprintf(path, sizeof(path),
+                    "%s/state/zones/dmz/networks/overflow-%02d", root,
+                    i) >= (int)sizeof(path) ||
+                make_test_dir(path) != 0 ||
+                snprintf(file, sizeof(file), "%s/network.config", path) >=
+                        (int)sizeof(file) ||
+                write_test_file(file,
+                        "ACTIVE=\"No\"\nNETWORK=\"10.3.0.0\"\n"
+                        "NETMASK=\"255.255.255.0\"\nINTERFACE=\"\"\n",
+                        0) != 0)
+            return -1;
+    }
+    return 0;
+}
+
+static int setup_topology_empty(const char *root)
+{
+    char path[PATH_MAX], dest[PATH_MAX];
+    if (snprintf(path, sizeof(path), "%s/state/zones", root) >=
+                    (int)sizeof(path) ||
+            snprintf(dest, sizeof(dest), "%s/unused-zones", root) >=
+                    (int)sizeof(dest) ||
+            rename(path, dest) != 0 || mkdir(path, 0700) != 0)
+        return -1;
+    if (snprintf(path, sizeof(path), "%s/state/rules/rules.conf", root) >=
+            (int)sizeof(path))
+        return -1;
+    return write_test_file(path, "", 0);
+}
+
+static void case_topology(
+        struct tui_session *s, const char *tests_dir, int update)
+{
+    (void)tui_session_expect(s, "Quit", "all main menu items fit");
+    /* Open the actual item at the minimum size, and use the shortcut on the
+     * wider terminal. Both the shell and the menu selection must come back. */
+    if (s->rows == 24) {
+        tui_session_send(s, TUI_END TUI_UP);
+        (void)tui_session_expect(
+                s, "-Topology", "Topology item can be selected");
+    }
+    tui_session_quiet(s);
+    char *before = tui_screen_snapshot(&s->scr);
+    tui_session_send(s, s->rows == 24 ? TUI_ENTER : "t");
+    (void)tui_session_expect(s, "Network Topology", "topology view opens");
+    (void)tui_session_expect(s, "FIREWALL", "firewall is visible");
+    (void)tui_session_expect(s, "-- dmz ", "zone name in box border");
+    (void)tui_session_expect(
+            s, "-- dmznet ", "nested network with its own border");
+    (void)tui_session_expect(
+            s, "dmz (tui1)", "interface name and device appear");
+    (void)tui_session_expect(
+            s, "[H pc1] [G grp1]", "host and group badges appear");
+    SNAP("topology");
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_expect(s, "Main Menu", "F10 closes topology");
+    tui_session_quiet(s);
+    char *after = tui_screen_snapshot(&s->scr);
+    tap_str_eq("closing topology restores the entire main menu and shell",
+            after, before);
+    free(after);
+    free(before);
+}
+
+static void case_topology_overflow(
+        struct tui_session *s, const char *tests_dir, int update)
 {
     (void)update;
     (void)tests_dir;
     tui_session_send(s, "t");
-    (void)tui_session_expect(s, "Network Topology", "topology view opens");
-    (void)tui_session_expect(s, "FIREWALL", "firewall is centered in diagram");
-    (void)tui_session_expect(s, "zone: dmz", "configured zone is displayed");
-    (void)tui_session_expect(s, "network:", "zone network is displayed");
-    (void)tui_session_expect(s, "interface:", "network interface is displayed");
-    (void)tui_session_expect(s, "host: pc1",
-            "host appears when the diagram has space");
-    (void)tui_session_expect(s, "group: grp1",
-            "group appears when the diagram has space");
-    SNAP("topology");
-    tui_session_send(s, TUI_F10);
-    (void)tui_session_wait(s, "Main Menu", 2000);
+    (void)tui_session_expect(
+            s, "Hosts/groups hidden", "large topology hides badges");
+    (void)tui_session_expect(
+            s, "PgUp/PgDn", "large topology advertises scrolling");
+    tui_session_send(s, TUI_HOME);
+    (void)tui_session_expect(s, "-- dmz ", "Home shows the first zone");
+    (void)tui_session_expect(s, "dmz (tui1) +-+--+",
+            "first dmznet interface has a port from the network to the rail");
+    (void)tui_session_expect(s, "lan (tui0) +-+--+",
+            "second dmznet interface has its own port to the rail");
+    (void)tui_session_expect(
+            s, "No interface", "unattached networks have no port");
+    (void)tui_session_absolutely_not_contains(
+            s, "[H pc1]", "host badge is hidden");
+    tui_session_send(s, TUI_DOWN);
+    (void)tui_session_expect_absent(
+            s, "-- dmz ", 2000, "Down scrolls by one row");
+    tui_session_send(s, TUI_UP);
+    (void)tui_session_expect(s, "-- dmz ", "Up restores the first row");
+    tui_session_send(s, TUI_PGDN);
+    (void)tui_session_expect_absent(
+            s, "-- dmz ", 2000, "Page Down scrolls past the first zone header");
+    tui_session_send(s, TUI_PGUP);
+    (void)tui_session_expect(s, "-- dmz ", "Page Up restores the first page");
+    tui_session_send(s, TUI_END);
+    (void)tui_session_expect(
+            s, "spare (tui2)", "End reaches unassigned interfaces");
+    tui_session_send(s, TUI_HOME);
+    (void)tui_session_expect(s, "-- dmz ", "Home returns to the start");
+
+    tap_int_eq("shrink topology below shell minimum",
+            tui_session_resize(s, 20, 70), 0);
+    (void)tui_session_expect(
+            s, "Terminal too small", "standard shell resize overlay");
+    tap_int_eq("grow topology to fit", tui_session_resize(s, 65, 135), 0);
+    (void)tui_session_expect(s, "Network Topology", "topology survives resize");
+    (void)tui_session_expect(
+            s, "[H pc1]", "host badges reappear when they fit");
+    (void)tui_session_expect(
+            s, "spare (tui2)", "unassigned interface also fits");
+    (void)tui_session_expect_absent(
+            s, "PgUp/PgDn", 2000, "scroll keys are hidden when diagram fits");
+    tui_session_send(s, "q");
+    (void)tui_session_expect(s, "Main Menu", "q returns to resized main menu");
+    (void)tui_session_expect(
+            s, "user: tui-user", "shell status frame restored after resize");
+}
+
+static void case_topology_empty(
+        struct tui_session *s, const char *tests_dir, int update)
+{
+    (void)update;
+    (void)tests_dir;
+    tui_session_send(s, "t");
+    (void)tui_session_expect(s, "FIREWALL", "firewall appears without zones");
+    (void)tui_session_expect(
+            s, "No zones configured", "empty topology is explained");
+    (void)tui_session_expect(
+            s, "Unassigned interfaces", "interfaces still shown without zones");
+    (void)tui_session_expect(
+            s, "dmz (tui1)", "first unassigned interface appears");
+    (void)tui_session_expect(
+            s, "lan (tui0)", "second unassigned interface appears");
+    tui_session_send(s, TUI_ESC);
+    (void)tui_session_expect(s, "Main Menu", "Escape closes topology");
 }
 
 static void case_connections(struct tui_session *s, const char *tests_dir,
@@ -994,6 +1125,8 @@ int main(void)
             {"status", case_status, NULL},
             {"traffic-volume", case_traffic_volume, NULL},
             {"topology", case_topology, NULL},
+            {"topology-overflow", case_topology_overflow, setup_topology_overflow},
+            {"topology-empty", case_topology_empty, setup_topology_empty},
             {"connections", case_connections, NULL},
             {"connections-256", case_connections_256,
                     setup_connections_256},

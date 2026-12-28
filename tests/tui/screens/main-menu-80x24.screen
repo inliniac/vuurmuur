@@ -2,22 +2,22 @@
 | F12:help                                                                     |
 +------------------------------------------------------------------------------+
 +--+------------------------------- Main Menu ------------------------------+--+
-|  |                                                                        |  |
 |  |                  Welcome to Vuurmuur_conf X.Y.Z                        |  |
-|  |    -Rules                  (F9)          +-----------------------+     |  |
-|  |     BlockList              (b)           | Overall       [ Fail ]|     |  |
-|  |     Zones                  (F7)          |                       |     |  |
+|  |    -Rules                  (F9)                                        |  |
+|  |     BlockList              (b)           +-----------------------+     |  |
+|  |     Zones                  (F7)          | Overall       [ Fail ]|     |  |
 |  |     Interfaces                           |                       |     |  |
-|  |     Services               (F8)          | Backend       [  OK  ]|     |  |
-|  |     Vuurmuur Config        (F6)          | Config        [  OK  ]|     |  |
-|  |     Logview                              | Settings      [  OK  ]|     |  |
-|  |     Status                 (s)           |                       |     |  |
-|  |     Connections            (c)           | Daemons       [ Fail ]|     |  |
-|  |     Traffic Volume         (a)           |                       |     |  |
-|  |     Vuurmuur_conf Settings               | System        [  OK  ]|     |  |
-|  |     Apply Changes          (F11)         +-----------------------+     |  |
-|  |     About                                  Press F5 for details.       |  |
-|  |     Topology               (t)                                         |  |
+|  |     Services               (F8)          |                       |     |  |
+|  |     Vuurmuur Config        (F6)          | Backend       [  OK  ]|     |  |
+|  |     Logview                              | Config        [  OK  ]|     |  |
+|  |     Status                 (s)           | Settings      [  OK  ]|     |  |
+|  |     Connections            (c)           |                       |     |  |
+|  |     Traffic Volume         (a)           | Daemons       [ Fail ]|     |  |
+|  |     Vuurmuur_conf Settings               |                       |     |  |
+|  |     Apply Changes          (F11)         | System        [  OK  ]|     |  |
+|  |     About                                +-----------------------+     |  |
+|  |     Topology               (t)             Press F5 for details.       |  |
+|  |     Quit                   (F10)                                       |  |
 +--+------------------------------------------------------------------------+--+
 +- Status ---------------------------------------------------------------------+
 | Ready.                                                                       |

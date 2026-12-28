@@ -1458,7 +1458,6 @@ static void mm_view_layout(struct ui_view *view, struct ui_app *app,
         struct ui_rect area)
 {
     struct mm_view_ctx *ctx = view->ctx;
-    size_t n_choices = 15, i = 0;
     char draw_status = vccnf.draw_status;
     int x = 0, y = 0, startx = 0, starty = 0, maxx = 0, maxy = 0;
     int cols = 0;
@@ -1475,6 +1474,7 @@ static void mm_view_layout(struct ui_view *view, struct ui_app *app,
             "     ",
             "(F11)", "     ", "(t)  ",
             "(F10)", NULL};
+    const size_t n_choices = sizeof(choices) / sizeof(choices[0]) - 1;
 
     (void)app;
     (void)area;
@@ -1530,7 +1530,8 @@ static void mm_view_layout(struct ui_view *view, struct ui_app *app,
         startx = 0;
     if (starty < 0)
         starty = 0;
-    int sub_y = (y < 20) ? 3 : 5;
+    /* At 80x24 there are 18 rows: border, welcome, 15 items, border. */
+    int sub_y = MAX(2, MIN(5, y - (int)n_choices - 1));
     int sub_h = y - sub_y - 1;
     if (sub_h < 1)
         sub_h = 1;
@@ -1547,7 +1548,7 @@ static void mm_view_layout(struct ui_view *view, struct ui_app *app,
     ctx->n_choices = n_choices;
     ctx->menu_items = (ITEM **)calloc(n_choices + 1, sizeof(ITEM *));
     vrmr_fatal_alloc("calloc", ctx->menu_items);
-    for (i = 0; i < n_choices; i++)
+    for (size_t i = 0; i < n_choices; i++)
         ctx->menu_items[i] = new_item(choices[i], descriptions[i]);
     ctx->menu_items[n_choices] = (ITEM *)NULL;
     ctx->main_menu = new_menu((ITEM **)ctx->menu_items);
@@ -1562,7 +1563,7 @@ static void mm_view_layout(struct ui_view *view, struct ui_app *app,
             ctx->mainmenu_win, sub_h, sub_w, sub_y, sub_x);
     vrmr_fatal_if_null(ctx->menu_sub);
     set_menu_sub(ctx->main_menu, ctx->menu_sub);
-    set_menu_format(ctx->main_menu, (y < 20) ? sub_h : y - 4, 1);
+    set_menu_format(ctx->main_menu, sub_h, 1);
     set_menu_back(ctx->main_menu, vccnf.color_win);
     set_menu_fore(ctx->main_menu, vccnf.color_win_rev);
     post_menu(ctx->main_menu);
@@ -1618,7 +1619,7 @@ static void mm_view_layout(struct ui_view *view, struct ui_app *app,
         vrmr_fatal_if_null(ctx->form_sub);
         set_form_sub(ctx->status.form, ctx->form_sub);
 
-        mvwprintw(ctx->mainmenu_win, 2, 19,
+        mvwprintw(ctx->mainmenu_win, MIN(2, sub_y - 1), 19,
                 gettext("Welcome to Vuurmuur_conf %s"),
                 VUURMUURCONF_VERSION);
 
@@ -1655,7 +1656,7 @@ static void mm_view_layout(struct ui_view *view, struct ui_app *app,
         mvwaddch(ctx->mainmenu_win, 16 + sy_off, 43, ACS_LLCORNER);
         mvwaddch(ctx->mainmenu_win, 16 + sy_off, 67, ACS_LRCORNER);
     } else {
-        mvwprintw(ctx->mainmenu_win, 2, 4,
+        mvwprintw(ctx->mainmenu_win, MIN(2, sub_y - 1), 4,
                 gettext("Welcome to Vuurmuur_conf %s"),
                 VUURMUURCONF_VERSION);
     }
@@ -1665,7 +1666,11 @@ static void mm_view_draw(struct ui_view *view, struct ui_app *app)
 {
     struct mm_view_ctx *ctx = view->ctx;
 
-    (void)view;
+    if (ui_app_top(app) != view) {
+        if (ctx->mm_panel != NULL)
+            (void)hide_panel(ctx->mm_panel);
+        return;
+    }
     if (ctx->mm_panel != NULL)
         (void)show_panel(ctx->mm_panel);
     ui_shell_set_status(app, "%s", gettext("Ready."));
@@ -1830,7 +1835,10 @@ static int mm_view_key(struct ui_view *view, struct ui_app *app, int ch)
         } else if (strcmp(choice_ptr, MM_ITEM_TRAFVOL) == 0) {
             trafvol_section(&ctx->vctx->conf, ctx->interfaces);
         } else if (strcmp(choice_ptr, MM_ITEM_TOPOLOGY) == 0) {
-            (void)topology_section(ctx->zones, ctx->interfaces);
+            struct ui_view *topology =
+                    topology_view_new(ctx->zones, ctx->interfaces);
+            if (ui_app_push(app, topology) != 0)
+                ui_view_free(topology);
         } else if (strcmp(choice_ptr, MM_ITEM_SETTINGS) == 0) {
             edit_vcconfig();
             mm_check_status_settings(NULL);

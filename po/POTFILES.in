@@ -17,6 +17,7 @@ vuurmuur_conf/stat_sec.c
 vuurmuur_conf/sys_sec.c
 vuurmuur_conf/templates.c
 vuurmuur_conf/topmenu.c
+vuurmuur_conf/topology.c
 vuurmuur_conf/vuurmuur_conf.c
 vuurmuur_conf/zones_section.c
 vuurmuur_conf/common_strings.h
