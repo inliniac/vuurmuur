@@ -165,6 +165,8 @@ int main(void)
     unsetenv("VUURMUUR_TEST_USERNAME");
     unsetenv("VUURMUUR_CONNTRACK_FIXTURE");
     unsetenv("VUURMUUR_ALLOW_NONROOT");
+    unsetenv("SUDO_USER");
+    unsetenv("SUDO_UID");
 
     /* default: compiled-in datadir, root-owned files only */
     memset(&ctx, 0, sizeof(ctx));
@@ -461,6 +463,89 @@ int main(void)
         (void)tap_int_eq("env: empty VUURMUUR_TEST_USERNAME still warns",
                 warn_has("VUURMUUR_TEST_USERNAME"), 1);
         unsetenv("VUURMUUR_TEST_USERNAME");
+    }
+
+    /* SUDO_USER/SUDO_UID identify the original user when sudo allocated a
+     * root-owned pty; both must agree with the password database. */
+    {
+        struct vrmr_user u;
+        struct passwd *self = getpwuid(getuid());
+        struct passwd *entry = NULL;
+        char self_name[64] = "";
+        char other_name[64] = "";
+        char uid_buf[32] = "";
+        uid_t self_uid = getuid();
+        uid_t other_uid = self_uid;
+        int other_found = 0;
+
+        if (self != NULL)
+            (void)strlcpy(self_name, self->pw_name, sizeof(self_name));
+
+        setpwent();
+        while ((entry = getpwent()) != NULL) {
+            if (entry->pw_name == NULL || entry->pw_name[0] == '\0' ||
+                    entry->pw_uid == self_uid || entry->pw_uid == 0)
+                continue;
+            other_uid = entry->pw_uid;
+            (void)strlcpy(other_name, entry->pw_name,
+                    sizeof(other_name));
+            other_found = 1;
+            break;
+        }
+        endpwent();
+
+        if (other_found) {
+            (void)snprintf(uid_buf, sizeof(uid_buf), "%lu",
+                    (unsigned long)other_uid);
+            setenv("SUDO_USER", other_name, 1);
+            setenv("SUDO_UID", uid_buf, 1);
+            memset(&u, 0, sizeof(u));
+            (void)tap_int_eq("env: SUDO_USER/SUDO_UID returns success",
+                    user_info_quiet(&u), 0);
+            (void)tap_str_eq("env: SUDO_USER sets realusername",
+                    u.realusername, other_name);
+            (void)tap_int_eq("env: SUDO_UID sets realuser",
+                    (unsigned long)u.realuser,
+                    (unsigned long)other_uid);
+            if (self_name[0] != '\0') {
+                (void)tap_str_eq("env: SUDO_USER keeps effective username",
+                        u.username, self_name);
+            }
+
+            /* malformed SUDO_UID is ignored */
+            setenv("SUDO_UID", "not-a-uid", 1);
+            memset(&u, 0, sizeof(u));
+            (void)user_info_quiet(&u);
+            (void)tap_int_eq("env: malformed SUDO_UID is ignored",
+                    !(u.realuser == other_uid &&
+                            strcmp(u.realusername, other_name) == 0),
+                    1);
+
+            /* mismatched SUDO_USER/SUDO_UID is ignored */
+            (void)snprintf(uid_buf, sizeof(uid_buf), "%lu",
+                    (unsigned long)other_uid + 1);
+            setenv("SUDO_UID", uid_buf, 1);
+            memset(&u, 0, sizeof(u));
+            (void)user_info_quiet(&u);
+            (void)tap_int_eq("env: mismatched SUDO_UID is ignored",
+                    !(u.realuser == other_uid &&
+                            strcmp(u.realusername, other_name) == 0),
+                    1);
+
+            /* non-existent SUDO_USER is ignored */
+            (void)snprintf(uid_buf, sizeof(uid_buf), "%lu",
+                    (unsigned long)other_uid);
+            setenv("SUDO_UID", uid_buf, 1);
+            setenv("SUDO_USER", "vuurmuur-no-such-sudo-user", 1);
+            memset(&u, 0, sizeof(u));
+            (void)user_info_quiet(&u);
+            (void)tap_int_eq("env: unknown SUDO_USER is ignored",
+                    !(u.realuser == other_uid &&
+                            strcmp(u.realusername, other_name) == 0),
+                    1);
+        }
+        unsetenv("SUDO_USER");
+        unsetenv("SUDO_UID");
     }
 
     /* VUURMUUR_CONNTRACK_FIXTURE feeds connection data and warnings */

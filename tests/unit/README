@@ -29,7 +29,8 @@ conn-rates       connection rate sampling, pruning/reset and B/s / p/s
                  formatting
 exec-status      vrmr_cmdout_open/nextline/close: a command's output and its exit
 configfile       vrmr_ask_configfile: one value out of one config file
-env              test-only startup, rundir and username environment seams
+env              test-only startup, rundir and username environment seams,
+                 plus SUDO_USER/SUDO_UID real-user attribution
 max-permission   vrmr_init_config: MAX_PERMISSION accepts only 0..0777 octal
 port-range       vrmr_process_portrange: ports and ranges as rules write them
                  (the source is portrange.c, the binary is port-range)

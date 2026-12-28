@@ -1250,6 +1250,38 @@ char *vrmr_get_network_for_ipv4(
     return (result_ptr);
 }
 
+/* Prefer sudo's SUDO_USER/SUDO_UID pair: newer sudo versions may allocate
+ * their own root-owned pty (use_pty), which defeats the tty-owner heuristic
+ * below. Validate the name and numeric id against the password database
+ * before using them for display/audit attribution. */
+static int user_real_from_sudo(struct vrmr_user *user)
+{
+    const char *sudo_user = getenv("SUDO_USER");
+    const char *sudo_uid = getenv("SUDO_UID");
+    struct passwd *pwd = NULL;
+    char *end = NULL;
+    unsigned long uid = 0;
+
+    if (sudo_user == NULL || sudo_user[0] == '\0' || sudo_uid == NULL ||
+            !isdigit((unsigned char)sudo_uid[0]))
+        return (-1);
+
+    errno = 0;
+    uid = strtoul(sudo_uid, &end, 10);
+    if (errno != 0 || end == sudo_uid || *end != '\0' ||
+            (unsigned long)(uid_t)uid != uid)
+        return (-1);
+
+    pwd = getpwnam(sudo_user);
+    if (pwd == NULL || pwd->pw_uid != (uid_t)uid)
+        return (-1);
+
+    user->realuser = pwd->pw_uid;
+    (void)strlcpy(user->realusername, pwd->pw_name,
+            sizeof(user->realusername));
+    return (0);
+}
+
 /**
  *
  * @param user - pointer to user data
@@ -1296,6 +1328,9 @@ int vrmr_user_get_info(struct vrmr_user *user)
     pwd = getpwuid(user->user);
     if (pwd != NULL) {
         (void)strlcpy(user->username, pwd->pw_name, sizeof(user->username));
+
+        if (user_real_from_sudo(user) == 0)
+            return (0);
 
         /* see where the procfile links to */
         n = readlink(proc_self_fd_0, term_path, sizeof(term_path) - 1);
