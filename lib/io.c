@@ -23,6 +23,7 @@
 
 #include <ctype.h>
 #include <limits.h>
+#include <poll.h>
 
 #include "vrmr_exec_priv.h"
 
@@ -937,10 +938,47 @@ int vrmr_cmdout_open(
     assert(co && command);
 
     memset(co, 0, sizeof(*co));
+    co->fd = -1;
+    co->pid = -1;
 
     if (exec_ops == &real_ops) {
-        co->fp = popen(command, "r");
-        return co->fp == NULL ? -1 : 0;
+        int pfd[2];
+        pid_t pid;
+
+        if (vrmr_stop_requested)
+            return -1;
+        if (pipe(pfd) != 0) {
+            vrmr_error(-1, "Error", "opening pipe to '%s' failed: %s",
+                    command, strerror(errno));
+            return -1;
+        }
+
+        pid = fork();
+        if (pid == 0) {
+            (void)setpgid(0, 0);
+            vrmr_reset_child_signals();
+            (void)close(pfd[0]);
+            if (pfd[1] != STDOUT_FILENO) {
+                if (dup2(pfd[1], STDOUT_FILENO) == -1)
+                    _exit(127);
+                (void)close(pfd[1]);
+            }
+            execl("/bin/sh", "sh", "-c", command, (char *)NULL);
+            _exit(127);
+        }
+
+        (void)close(pfd[1]);
+        if (pid == -1) {
+            (void)close(pfd[0]);
+            vrmr_error(-1, "Error", "opening pipe to '%s' failed: %s",
+                    command, strerror(errno));
+            return -1;
+        }
+        (void)setpgid(pid, pid);
+
+        co->fd = pfd[0];
+        co->pid = pid;
+        return 0;
     }
 
     /* capture mode: the answer comes from the case fixtures */
@@ -968,8 +1006,55 @@ char *vrmr_cmdout_nextline(struct vrmr_cmdout *co, char *line, size_t size)
 
     assert(co && line && size > 0);
 
-    if (co->fp != NULL)
-        return fgets(line, (int)size, co->fp);
+    if (co->fd >= 0) {
+        if (vrmr_stop_requested)
+            return NULL;
+
+        while (n + 1 < size) {
+            char c;
+
+            if (co->rpos < co->rlen) {
+                c = co->rbuf[co->rpos++];
+                line[n++] = c;
+                if (c == '\n')
+                    break;
+                continue;
+            }
+
+            struct pollfd pfd = {.fd = co->fd, .events = POLLIN};
+            int pr;
+            do {
+                pr = poll(&pfd, 1, 100);
+            } while (pr == -1 && errno == EINTR && !vrmr_stop_requested);
+
+            if (vrmr_stop_requested)
+                return NULL;
+            if (pr < 0) {
+                if (errno == EINTR)
+                    continue;
+                return NULL;
+            }
+            if (pr == 0)
+                continue;
+
+            ssize_t r = read(co->fd, co->rbuf, sizeof(co->rbuf));
+            if (r < 0) {
+                if (errno == EINTR)
+                    continue;
+                return NULL;
+            }
+            if (r == 0) {
+                if (n == 0)
+                    return NULL;
+                break;
+            }
+            co->rlen = (size_t)r;
+            co->rpos = 0;
+        }
+
+        line[n] = '\0';
+        return n > 0 ? line : NULL;
+    }
 
     if (co->buf == NULL || co->pos >= co->len)
         return NULL;
@@ -1007,9 +1092,17 @@ int vrmr_cmdout_close(struct vrmr_cmdout *co)
     if (co == NULL)
         return (-1);
 
-    if (co->fp != NULL)
-        status = vrmr_status_decode(pclose(co->fp));
-    co->fp = NULL;
+    if (co->fd >= 0) {
+        int raw_status = 0;
+
+        (void)close(co->fd);
+        co->fd = -1;
+        if (vrmr_wait_child(co->pid, &raw_status) < 0)
+            status = -1;
+        else
+            status = vrmr_status_decode(raw_status);
+        co->pid = -1;
+    }
 
     free(co->buf);
     co->buf = NULL;

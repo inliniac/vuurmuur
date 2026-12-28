@@ -168,6 +168,51 @@ static void test_stop_interrupts_pipe_command(void)
     vrmr_stop_requested = 0;
 }
 
+static void test_stop_interrupts_cmdout(void)
+{
+    struct sigaction sa, old_sa;
+    struct itimerval timer;
+    struct timeval start, end;
+    struct vrmr_cmdout co;
+    char line[128] = "";
+    int close_rc = 0;
+
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = stop_alarm;
+    sigemptyset(&sa.sa_mask);
+    if (sigaction(SIGALRM, &sa, &old_sa) != 0) {
+        tap_ok(0, "stop: install SIGALRM handler for cmdout");
+        return;
+    }
+
+    vrmr_stop_requested = 0;
+    if (vrmr_cmdout_open(&co, &vrmr_test_ctx.conf, "sleep 3") != 0) {
+        tap_ok(0, "stop: cmdout open");
+        (void)sigaction(SIGALRM, &old_sa, NULL);
+        return;
+    }
+
+    memset(&timer, 0, sizeof(timer));
+    timer.it_value.tv_usec = 150000;
+    (void)setitimer(ITIMER_REAL, &timer, NULL);
+    (void)gettimeofday(&start, NULL);
+
+    tap_ok(vrmr_cmdout_nextline(&co, line, sizeof(line)) == NULL,
+            "stop: interrupted cmdout read ends");
+    close_rc = vrmr_cmdout_close(&co);
+
+    (void)gettimeofday(&end, NULL);
+    memset(&timer, 0, sizeof(timer));
+    (void)setitimer(ITIMER_REAL, &timer, NULL);
+    (void)sigaction(SIGALRM, &old_sa, NULL);
+
+    tap_int_eq("stop: interrupted cmdout close reports failure", close_rc,
+            -1);
+    tap_ok(elapsed_ms(&start, &end) < 2000,
+            "stop: interrupted cmdout returns promptly");
+    vrmr_stop_requested = 0;
+}
+
 static void test_stop_precheck_waitpid_race(void)
 {
     struct timeval start, end;
@@ -217,6 +262,7 @@ int main(void)
 
     test_stop_interrupts_command_wait();
     test_stop_interrupts_pipe_command();
+    test_stop_interrupts_cmdout();
     test_stop_precheck_waitpid_race();
 
     /* the child execs a binary that cannot start: exit(127) from the child */

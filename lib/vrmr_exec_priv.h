@@ -76,11 +76,15 @@ void vrmr_set_dynamic_address(const char *device, const char *addr);
 /*@observer@*/ const char *vrmr_dynamic_address(const char *device);
 int vrmr_iface_probe_use_config(void);
 
-/* Line at a time command output: popen/fgets normally, the captured buffer of
- * the read op when the harness is in charge. Use this instead of popen so the
- * tree has a single, auditable execution path. */
+/* Line at a time command output: a pipe from a cancellable child normally, the
+ * captured buffer of the read op when the harness is in charge. Use this
+ * instead of popen so the tree has a single, auditable execution path. */
 struct vrmr_cmdout {
-    FILE *fp;
+    int fd;
+    pid_t pid;
+    char rbuf[4096];
+    size_t rlen;
+    size_t rpos;
     char *buf;
     size_t len;
     size_t pos;
