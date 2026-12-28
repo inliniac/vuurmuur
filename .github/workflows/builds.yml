@@ -32,6 +32,7 @@ jobs:
                 build-essential \
                 autoconf \
                 automake \
+                gettext \
                 libtool \
                 make \
                 pkg-config \
