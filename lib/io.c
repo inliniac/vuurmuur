@@ -34,6 +34,7 @@ static int vrmr_real_exec(struct vrmr_config *cnf, const char *path,
         const char *argv[], char *output[]);
 static int vrmr_real_read(
         struct vrmr_config *cnf, const char *command, char *buf, size_t size);
+static int vrmr_status_decode(int raw);
 
 static const struct vrmr_exec_ops real_ops = {
         .pipe = vrmr_real_pipe,
@@ -620,6 +621,79 @@ int vrmr_rules_file_close(FILE *file, const char *path)
     return (retval);
 }
 
+static void vrmr_reset_child_signals(void)
+{
+    struct sigaction action;
+
+    memset(&action, 0, sizeof(action));
+    action.sa_handler = SIG_DFL;
+    sigemptyset(&action.sa_mask);
+
+    (void)sigaction(SIGINT, &action, NULL);
+    (void)sigaction(SIGTERM, &action, NULL);
+    (void)sigaction(SIGHUP, &action, NULL);
+    (void)sigaction(SIGPIPE, &action, NULL);
+}
+
+static void vrmr_stop_child(pid_t pid, int *status)
+{
+    int i;
+
+    (void)kill(-pid, SIGTERM);
+    (void)kill(pid, SIGTERM);
+    for (i = 0; i < 10; i++) {
+        pid_t r = waitpid(pid, status, WNOHANG);
+        if (r == pid || r == -1)
+            return;
+        (void)usleep(5000);
+    }
+
+    (void)kill(-pid, SIGKILL);
+    (void)kill(pid, SIGKILL);
+    for (i = 0; i < 10; i++) {
+        pid_t r = waitpid(pid, status, WNOHANG);
+        if (r == pid || r == -1)
+            return;
+        (void)usleep(5000);
+    }
+}
+
+/* Wait for a child while remaining responsive to a stop request. WNOHANG
+ * polling avoids the race where a signal arrives between the stop precheck
+ * and a blocking waitpid(): such a signal is already delivered and would not
+ * interrupt the wait. */
+static int vrmr_wait_child(pid_t pid, int *status)
+{
+    unsigned int delay_us = 100;
+
+    for (;;) {
+        pid_t r;
+
+        if (vrmr_stop_requested) {
+            vrmr_stop_child(pid, status);
+            return (-1);
+        }
+
+        r = waitpid(pid, status, WNOHANG);
+        if (r == pid) {
+            if (vrmr_stop_requested)
+                return (-1);
+            return (0);
+        }
+        if (r == -1) {
+            if (errno == EINTR)
+                continue;
+            return (-1);
+        }
+
+        if (vrmr_stop_requested)
+            continue;
+        (void)usleep(delay_us);
+        if (delay_us < 10000)
+            delay_us *= 2;
+    }
+}
+
 /*  vrmr_pipe_command
 
     This function takes the 'command' and pipes it to the shell.
@@ -639,7 +713,9 @@ static int vrmr_real_pipe(
         struct vrmr_config *cnf, const char *command, char ignore_error)
 {
     int retval = 0;
-    FILE *p;
+    int pfd[2];
+    pid_t pid;
+    int status = 0;
 
     vrmr_debug(MEDIUM, "command: %s", command);
     vrmr_debug(MEDIUM, "strlen(command) = %d, max = %d", (int)strlen(command),
@@ -662,20 +738,49 @@ static int vrmr_real_pipe(
         return (0);
     }
 
-    if (!(p = popen(command, "r"))) {
-        vrmr_error(-1, "Error", "opening pipe to '%s' failed.", command);
+    if (pipe(pfd) != 0) {
+        vrmr_error(-1, "Error", "opening pipe to '%s' failed: %s", command,
+                strerror(errno));
         return (-1);
     }
+
+    pid = fork();
+    if (pid == 0) {
+        (void)setpgid(0, 0);
+        vrmr_reset_child_signals();
+        (void)close(pfd[0]);
+        if (pfd[1] != STDOUT_FILENO) {
+            if (dup2(pfd[1], STDOUT_FILENO) == -1)
+                _exit(127);
+            (void)close(pfd[1]);
+        }
+        execl("/bin/sh", "sh", "-c", command, (char *)NULL);
+        _exit(127);
+    }
+
+    (void)close(pfd[1]);
+    (void)close(pfd[0]);
+    if (pid == -1) {
+        vrmr_error(-1, "Error", "opening pipe to '%s' failed: %s", command,
+                strerror(errno));
+        return (-1);
+    }
+    (void)setpgid(pid, pid);
     vrmr_debug(MEDIUM, "pipe opened succesfully.");
 
-    int r = pclose(p);
-    if (r != 0) {
-        if (!ignore_error) {
-            vrmr_error(-1, "Error", "command '%s' failed.", command);
-        }
+    int r = vrmr_wait_child(pid, &status);
+    if (r < 0) {
         retval = -1;
     } else {
-        vrmr_debug(MEDIUM, "pipe closed!");
+        int decoded = vrmr_status_decode(status);
+        if (decoded != 0) {
+            if (!ignore_error && !vrmr_stop_requested) {
+                vrmr_error(-1, "Error", "command '%s' failed.", command);
+            }
+            retval = -1;
+        } else {
+            vrmr_debug(MEDIUM, "pipe closed!");
+        }
     }
 
     return (retval);
@@ -727,6 +832,8 @@ static int vrmr_real_exec(struct vrmr_config *cnf ATTR_UNUSED, const char *path,
 
     pid_t pid = fork();
     if (pid == 0) {
+        (void)setpgid(0, 0);
+        vrmr_reset_child_signals();
         vrmr_debug(MEDIUM, "(child) started");
 
         /* close stdout so we don't see the output of the
@@ -779,19 +886,10 @@ static int vrmr_real_exec(struct vrmr_config *cnf ATTR_UNUSED, const char *path,
         vrmr_error(-1, "Error", "fork failed: %s", strerror(errno));
         return -1;
     }
+    (void)setpgid(pid, pid);
 
     int status = 0;
-    pid_t rpid;
-    do {
-        rpid = waitpid(pid, &status, 0);
-    } while (rpid == -1 && errno == EINTR && !vrmr_stop_requested);
-
-    if (rpid == -1 && errno == EINTR && vrmr_stop_requested) {
-        /* Stop waiting for the command when the daemon is shutting down.
-         * Signal the child so it does not linger after we exit. */
-        (void)kill(pid, SIGTERM);
-        retval = -1;
-    } else if (rpid == -1) {
+    if (vrmr_wait_child(pid, &status) < 0) {
         retval = -1;
     } else {
         retval = vrmr_status_decode(status);

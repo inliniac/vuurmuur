@@ -27,12 +27,28 @@
 
 #include <signal.h>
 #include <stdlib.h>
+#include <sys/syscall.h>
 #include <sys/time.h>
 #include <sys/wait.h>
 
 #include "../lib/tap.h"
 #include "../lib/vrmr_test.h"
 #include "../lib/vrmr_exec_priv.h"
+
+/* Interpose waitpid() so the stop-flag race between the precheck and the
+ * wait can be forced deterministically: arm the flag, then set the shared
+ * stop request on the first waitpid() call from libvuurmuur. */
+static int waitpid_race_arm = 0;
+static int waitpid_race_hit = 0;
+
+pid_t waitpid(pid_t pid, int *status, int options)
+{
+    if (waitpid_race_arm && !waitpid_race_hit) {
+        waitpid_race_hit = 1;
+        vrmr_stop_requested = 1;
+    }
+    return (pid_t)syscall(SYS_wait4, pid, status, options, NULL);
+}
 
 static int run(const char *script)
 {
@@ -110,6 +126,70 @@ static void test_stop_interrupts_command_wait(void)
     vrmr_stop_requested = 0;
 }
 
+static int run_pipe(const char *script)
+{
+    char command[256];
+
+    (void)snprintf(command, sizeof(command), "%s", script);
+    return vrmr_pipe_command(&vrmr_test_ctx.conf, command, VRMR_PIPE_QUIET);
+}
+
+static void test_stop_interrupts_pipe_command(void)
+{
+    struct sigaction sa, old_sa;
+    struct itimerval timer;
+    struct timeval start, end;
+    int rc;
+
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = stop_alarm;
+    sigemptyset(&sa.sa_mask);
+    if (sigaction(SIGALRM, &sa, &old_sa) != 0) {
+        tap_ok(0, "stop: install SIGALRM handler for pipe command");
+        return;
+    }
+
+    vrmr_stop_requested = 0;
+    memset(&timer, 0, sizeof(timer));
+    timer.it_value.tv_usec = 150000;
+    (void)setitimer(ITIMER_REAL, &timer, NULL);
+    (void)gettimeofday(&start, NULL);
+
+    rc = run_pipe("sleep 3");
+
+    (void)gettimeofday(&end, NULL);
+    memset(&timer, 0, sizeof(timer));
+    (void)setitimer(ITIMER_REAL, &timer, NULL);
+    (void)sigaction(SIGALRM, &old_sa, NULL);
+
+    tap_int_eq("stop: interrupted pipe command reports failure", rc, -1);
+    tap_ok(elapsed_ms(&start, &end) < 2000,
+            "stop: interrupted pipe command returns promptly");
+    vrmr_stop_requested = 0;
+}
+
+static void test_stop_precheck_waitpid_race(void)
+{
+    struct timeval start, end;
+    int rc;
+
+    vrmr_stop_requested = 0;
+    waitpid_race_hit = 0;
+    waitpid_race_arm = 1;
+    (void)gettimeofday(&start, NULL);
+
+    rc = run("exec sleep 3");
+
+    (void)gettimeofday(&end, NULL);
+    waitpid_race_arm = 0;
+
+    tap_ok(waitpid_race_hit == 1, "stop: waitpid race hook fired");
+    tap_int_eq("stop: stop request before waitpid fails", rc, -1);
+    tap_ok(elapsed_ms(&start, &end) < 2000,
+            "stop: stop request before waitpid returns promptly");
+    vrmr_stop_requested = 0;
+}
+
 int main(void)
 {
     if (vrmr_test_setup() < 0) {
@@ -132,7 +212,12 @@ int main(void)
     (void)tap_int_eq("cmdout: a killed reader is not a good answer",
             read_status("kill -TERM $$"), 128 + SIGTERM);
 
+    (void)tap_int_eq("pipe: exit 0 reads as success", run_pipe("exit 0"), 0);
+    (void)tap_int_eq("pipe: nonzero exit is failure", run_pipe("exit 3"), -1);
+
     test_stop_interrupts_command_wait();
+    test_stop_interrupts_pipe_command();
+    test_stop_precheck_waitpid_race();
 
     /* the child execs a binary that cannot start: exit(127) from the child */
     const char *missing = "/nonexistent/vuurmuur-test-binary";
