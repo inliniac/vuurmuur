@@ -1591,6 +1591,8 @@ void *vrmr_search_service_in_hash(const int src, const int dst,
         const int protocol, const struct vrmr_hash_table *serhash);
 void *vrmr_search_zone_in_hash_with_ipv4(
         const char *ipaddress, const struct vrmr_hash_table *zonehash);
+void *vrmr_search_zone_in_hash_with_ipv6(
+        const char *ipaddress, const struct vrmr_hash_table *zonehash);
 
 /*
     query.c

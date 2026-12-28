@@ -579,7 +579,8 @@ int vrmr_init_zonedata_hashtable(unsigned int n_rows,
         /* we only insert hosts and firewalls, which are actually interfaces */
         if (zone_ptr->type == VRMR_TYPE_HOST ||
                 zone_ptr->type == VRMR_TYPE_FIREWALL) {
-            if (strcmp(zone_ptr->ipv4.ipaddress, "") != 0) {
+            if (strcmp(zone_ptr->ipv4.ipaddress, "") != 0 ||
+                    zone_ptr->ipv6.ip6[0] != '\0') {
                 if (vrmr_hash_insert(hash_table, zone_ptr) != 0) {
                     vrmr_error(-1, "Internal Error",
                             "inserting hashtable failed for %s",
@@ -679,6 +680,41 @@ void *vrmr_search_service_in_hash(const int src, const int dst,
                 protocol, return_ptr->name);
 
     return (return_ptr);
+}
+
+static int vrmr_ipv6_address_eq(const char *addr1, const char *addr2)
+{
+    struct in6_addr in6_1, in6_2;
+
+    if (addr1[0] == '\0' || addr2[0] == '\0')
+        return 0;
+    if (inet_pton(AF_INET6, addr1, &in6_1) != 1 ||
+            inet_pton(AF_INET6, addr2, &in6_2) != 1)
+        return 0;
+    return memcmp(&in6_1, &in6_2, sizeof(in6_1)) == 0;
+}
+
+void *vrmr_search_zone_in_hash_with_ipv6(
+        const char *ipaddress, const struct vrmr_hash_table *zonehash)
+{
+    assert(ipaddress && zonehash);
+
+    /* The zone table is keyed on IPv4 addresses, so an IPv6 lookup walks the
+     * stored zones and compares the parsed addresses. */
+    for (unsigned int row = 0; row < zonehash->rows; row++) {
+        struct vrmr_list_node *d_node = NULL;
+
+        for (d_node = zonehash->table[row].top; d_node;
+                d_node = d_node->next) {
+            struct vrmr_zone *zone_ptr = d_node->data;
+
+            if (zone_ptr == NULL)
+                continue;
+            if (vrmr_ipv6_address_eq(zone_ptr->ipv6.ip6, ipaddress))
+                return zone_ptr;
+        }
+    }
+    return (NULL);
 }
 
 void *vrmr_search_zone_in_hash_with_ipv4(

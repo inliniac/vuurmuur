@@ -63,6 +63,89 @@ static char *mac2str(char *mac, char *strmac, size_t len)
     return strmac;
 }
 
+#ifdef IPV6_ENABLED
+/* Walk the IPv6 extension header chain starting at payload. Returns the
+ * upper-layer protocol and stores the offset of its header in *l4off. Sets
+ * *skip_l4 when a non-first fragment or a malformed/truncated header chain
+ * leaves no transport header to decode. */
+static uint8_t ipv6_next_header(const uint8_t *payload, size_t payload_len,
+        uint8_t first_next, size_t *l4off, int *skip_l4)
+{
+    size_t off = 0;
+    uint8_t next = first_next;
+
+    *l4off = 0;
+    *skip_l4 = 0;
+
+    for (;;) {
+        size_t hdr_len;
+
+        switch (next) {
+            case IPPROTO_HOPOPTS:
+            case IPPROTO_ROUTING:
+            case IPPROTO_DSTOPTS:
+                if (payload_len - off < 2) {
+                    *l4off = off;
+                    *skip_l4 = 1;
+                    return next;
+                }
+                hdr_len = ((size_t)payload[off + 1] + 1) * 8;
+                if (hdr_len > payload_len - off) {
+                    *l4off = off;
+                    *skip_l4 = 1;
+                    return next;
+                }
+                next = payload[off];
+                off += hdr_len;
+                break;
+            case IPPROTO_FRAGMENT: {
+                uint16_t frag_off;
+
+                if (payload_len - off < 8) {
+                    *l4off = off;
+                    *skip_l4 = 1;
+                    return next;
+                }
+                next = payload[off];
+                frag_off = ((uint16_t)payload[off + 2] << 8) |
+                           (uint16_t)payload[off + 3];
+                off += 8;
+                if ((frag_off & 0xfff8) != 0) {
+                    *l4off = off;
+                    *skip_l4 = 1;
+                    return next;
+                }
+                break;
+            }
+            case IPPROTO_AH:
+                if (payload_len - off < 2) {
+                    *l4off = off;
+                    *skip_l4 = 1;
+                    return next;
+                }
+                hdr_len = ((size_t)payload[off + 1] + 2) * 4;
+                if (hdr_len > payload_len - off) {
+                    *l4off = off;
+                    *skip_l4 = 1;
+                    return next;
+                }
+                next = payload[off];
+                off += hdr_len;
+                break;
+            default:
+                *l4off = off;
+                return next;
+        }
+
+        if (off >= payload_len) {
+            *l4off = off;
+            *skip_l4 = 1;
+            return next;
+        }
+    }
+}
+#endif /* IPV6_ENABLED */
+
 /**
  * \brief createlogrule_callback (struct nflog_g_handle *gh, struct nfgenmsg
  * *nfmsg, struct nflog_data *nfa, void *data)
@@ -278,6 +361,11 @@ static int createlogrule_callback(struct nflog_g_handle *gh ATTR_UNUSED,
                     break;
 
                 struct ip6_hdr *ip6h = (struct ip6_hdr *)payload;
+                uint16_t plen = ntohs(ip6h->ip6_plen);
+                size_t avail;
+                size_t l4off = 0;
+                int skip_l4 = 0;
+
                 payload += sizeof(struct ip6_hdr);
                 payload_len -= sizeof(struct ip6_hdr);
 
@@ -287,49 +375,53 @@ static int createlogrule_callback(struct nflog_g_handle *gh ATTR_UNUSED,
                         log_record->dst_ip, sizeof(log_record->dst_ip));
 
                 log_record->ttl = ip6h->ip6_hlim;
-                log_record->packet_len = 40 + ntohs(ip6h->ip6_plen);
+                log_record->packet_len = 40 + plen;
 
-                /* just the next header, might not be the protocol we care about
-                 */
-                log_record->protocol = ip6h->ip6_nxt;
-                switch (log_record->protocol) {
-                    case IPPROTO_ICMPV6:
-                        if (payload_len >= (int)sizeof(struct icmp6_hdr) &&
-                                ntohs(ip6h->ip6_plen) >=
-                                        sizeof(struct icmp6_hdr)) {
-                            struct icmp6_hdr *icmp6h =
-                                    (struct icmp6_hdr *)payload;
-                            log_record->icmp_type = icmp6h->icmp6_type;
-                            log_record->icmp_code = icmp6h->icmp6_code;
-                            vrmr_debug(NONE, "ICMPv6: type %d code %d",
-                                    log_record->icmp_type,
-                                    log_record->icmp_code);
-                        }
-                        break;
-                    case IPPROTO_TCP:
-                        if (payload_len >= (int)sizeof(struct tcphdr) &&
-                                ntohs(ip6h->ip6_plen) >=
-                                        sizeof(struct tcphdr)) {
-                            tcph = (struct tcphdr *)payload;
-                            log_record->src_port = ntohs(tcph->source);
-                            log_record->dst_port = ntohs(tcph->dest);
-                            log_record->syn = tcph->syn;
-                            log_record->fin = tcph->fin;
-                            log_record->rst = tcph->rst;
-                            log_record->ack = tcph->ack;
-                            log_record->psh = tcph->psh;
-                            log_record->urg = tcph->urg;
-                        }
-                        break;
-                    case IPPROTO_UDP:
-                        if (payload_len >= (int)sizeof(struct udphdr) &&
-                                ntohs(ip6h->ip6_plen) >=
-                                        sizeof(struct udphdr)) {
-                            udph = (struct udphdr *)payload;
-                            log_record->src_port = ntohs(udph->source);
-                            log_record->dst_port = ntohs(udph->dest);
-                        }
-                        break;
+                avail = (size_t)payload_len;
+                if ((size_t)plen < avail)
+                    avail = (size_t)plen;
+
+                log_record->protocol = ipv6_next_header(
+                        (const uint8_t *)payload, avail, ip6h->ip6_nxt,
+                        &l4off, &skip_l4);
+
+                if (!skip_l4) {
+                    const void *l4hdr = (const uint8_t *)payload + l4off;
+                    size_t l4len = avail - l4off;
+
+                    switch (log_record->protocol) {
+                        case IPPROTO_ICMPV6:
+                            if (l4len >= sizeof(struct icmp6_hdr)) {
+                                struct icmp6_hdr *icmp6h =
+                                        (struct icmp6_hdr *)l4hdr;
+                                log_record->icmp_type = icmp6h->icmp6_type;
+                                log_record->icmp_code = icmp6h->icmp6_code;
+                                vrmr_debug(NONE, "ICMPv6: type %d code %d",
+                                        log_record->icmp_type,
+                                        log_record->icmp_code);
+                            }
+                            break;
+                        case IPPROTO_TCP:
+                            if (l4len >= sizeof(struct tcphdr)) {
+                                tcph = (struct tcphdr *)l4hdr;
+                                log_record->src_port = ntohs(tcph->source);
+                                log_record->dst_port = ntohs(tcph->dest);
+                                log_record->syn = tcph->syn;
+                                log_record->fin = tcph->fin;
+                                log_record->rst = tcph->rst;
+                                log_record->ack = tcph->ack;
+                                log_record->psh = tcph->psh;
+                                log_record->urg = tcph->urg;
+                            }
+                            break;
+                        case IPPROTO_UDP:
+                            if (l4len >= sizeof(struct udphdr)) {
+                                udph = (struct udphdr *)l4hdr;
+                                log_record->src_port = ntohs(udph->source);
+                                log_record->dst_port = ntohs(udph->dest);
+                            }
+                            break;
+                    }
                 }
 
                 log_record->ipv6 = 1;

@@ -341,9 +341,10 @@ static int conn_data_to_entry(const struct vrmr_conntrack_api_entry *cae,
 
     /* for hashing and display */
 
-    /* if the dst port and alt_dst_port don't match, it is
-        a portfw rule with the remoteport option set. */
-    if (cae->dp == cae->alt_sp)
+    /* If the reply source port is known and does not match the destination
+       port, it is a portfw rule with the remoteport option set. A missing or
+       zero reply tuple leaves alt_sp at 0, which is not a valid port. */
+    if (cae->alt_sp == 0 || cae->dp == cae->alt_sp)
         ce->dst_port = cae->dp;
     else
         ce->dst_port = cae->alt_sp;
@@ -360,7 +361,9 @@ static int conn_data_to_entry(const struct vrmr_conntrack_api_entry *cae,
     }
 
     /* then the from name */
-    if (!(ce->ipv6))
+    if (ce->ipv6)
+        ce->from = vrmr_search_zone_in_hash_with_ipv6(ce->src_ip, zonehash);
+    else
         ce->from = vrmr_search_zone_in_hash_with_ipv4(ce->src_ip, zonehash);
     if (ce->from == NULL) {
         vrmr_debug(HIGH, "unknown ip: '%s'.", ce->src_ip);
@@ -401,7 +404,9 @@ static int conn_data_to_entry(const struct vrmr_conntrack_api_entry *cae,
     /* dst ip */
     strlcpy(ce->orig_dst_ip, cae->orig_dst_ip, sizeof(ce->orig_dst_ip));
     /* then the to name */
-    if (!(ce->ipv6))
+    if (ce->ipv6)
+        ce->to = vrmr_search_zone_in_hash_with_ipv6(ce->dst_ip, zonehash);
+    else
         ce->to = vrmr_search_zone_in_hash_with_ipv4(ce->dst_ip, zonehash);
     if (ce->to == NULL) {
         if (req->unknown_ip_as_net == FALSE) {
@@ -496,6 +501,13 @@ static void get_ipv6_attr(struct nf_conntrack *ct,
         memcpy(out, data, sizeof(*out));
 }
 
+static bool ipv6_addr_is_zero(const struct in6_addr *addr)
+{
+    static const struct in6_addr zero = IN6ADDR_ANY_INIT;
+
+    return memcmp(addr, &zero, sizeof(*addr)) == 0;
+}
+
 /**
  * \retval 1 ok
  * \retval 0 skipped
@@ -514,15 +526,20 @@ int vrmr_conntrack_ct2ae(uint32_t type ATTR_UNUSED, struct nf_conntrack *ct,
 
     lr->age_s = ts_delta_sec;
 
-    struct nfct_attr_grp_ctrs ctrs = {0, 0};
+    struct nfct_attr_grp_ctrs orig_ctrs = {0, 0};
+    struct nfct_attr_grp_ctrs repl_ctrs = {0, 0};
 
-    nfct_get_attr_grp(ct, ATTR_GRP_ORIG_COUNTERS, &ctrs);
-    lr->toserver_packets = ctrs.packets;
-    lr->toserver_bytes = ctrs.bytes;
+    if (nfct_get_attr_grp(ct, ATTR_GRP_ORIG_COUNTERS, &orig_ctrs) < 0)
+        memset(&orig_ctrs, 0, sizeof(orig_ctrs));
+    lr->toserver_packets = orig_ctrs.packets;
+    lr->toserver_bytes = orig_ctrs.bytes;
 
-    nfct_get_attr_grp(ct, ATTR_GRP_REPL_COUNTERS, &ctrs);
-    lr->toclient_packets = ctrs.packets;
-    lr->toclient_bytes = ctrs.bytes;
+    if (nfct_get_attr_grp(ct, ATTR_GRP_REPL_COUNTERS, &repl_ctrs) < 0)
+        memset(&repl_ctrs, 0, sizeof(repl_ctrs));
+    lr->toclient_packets = repl_ctrs.packets;
+    lr->toclient_bytes = repl_ctrs.bytes;
+
+    bool have_reply = false;
 
     uint8_t ipv = nfct_get_attr_u8(ct, ATTR_L3PROTO);
     switch (ipv) {
@@ -532,10 +549,14 @@ int vrmr_conntrack_ct2ae(uint32_t type ATTR_UNUSED, struct nf_conntrack *ct,
             uint32_t repl_src_ip = nfct_get_attr_u32(ct, ATTR_REPL_IPV4_SRC);
             uint32_t repl_dst_ip = nfct_get_attr_u32(ct, ATTR_REPL_IPV4_DST);
 
+            have_reply = (repl_src_ip != 0 && repl_dst_ip != 0);
+
             inet_ntop(AF_INET, &src_ip, lr->src_ip, sizeof(lr->src_ip));
             inet_ntop(AF_INET, &dst_ip, lr->dst_ip, sizeof(lr->dst_ip));
 
-            if (src_ip == repl_dst_ip && dst_ip == repl_src_ip) {
+            if (!have_reply) {
+                /* no usable reply tuple; keep the original destination */
+            } else if (src_ip == repl_dst_ip && dst_ip == repl_src_ip) {
                 /* normal line */
             } else if (src_ip == repl_dst_ip) {
                 inet_ntop(
@@ -557,23 +578,40 @@ int vrmr_conntrack_ct2ae(uint32_t type ATTR_UNUSED, struct nf_conntrack *ct,
         case AF_INET6: {
             struct in6_addr src_addr, dst_addr;
             struct in6_addr repl_src_addr, repl_dst_addr;
+            struct in6_addr attr_addr;
             const void *attr;
+            bool have_repl_src = false;
+            bool have_repl_dst = false;
 
             get_ipv6_attr(ct, ATTR_IPV6_SRC, &src_addr);
             get_ipv6_attr(ct, ATTR_IPV6_DST, &dst_addr);
             repl_src_addr = dst_addr;
             repl_dst_addr = src_addr;
             attr = nfct_get_attr(ct, ATTR_REPL_IPV6_SRC);
-            if (attr != NULL)
-                memcpy(&repl_src_addr, attr, sizeof(repl_src_addr));
+            if (attr != NULL) {
+                memcpy(&attr_addr, attr, sizeof(attr_addr));
+                if (!ipv6_addr_is_zero(&attr_addr)) {
+                    repl_src_addr = attr_addr;
+                    have_repl_src = true;
+                }
+            }
             attr = nfct_get_attr(ct, ATTR_REPL_IPV6_DST);
-            if (attr != NULL)
-                memcpy(&repl_dst_addr, attr, sizeof(repl_dst_addr));
+            if (attr != NULL) {
+                memcpy(&attr_addr, attr, sizeof(attr_addr));
+                if (!ipv6_addr_is_zero(&attr_addr)) {
+                    repl_dst_addr = attr_addr;
+                    have_repl_dst = true;
+                }
+            }
+            have_reply = have_repl_src && have_repl_dst;
 
             inet_ntop(AF_INET6, &src_addr, lr->src_ip, sizeof(lr->src_ip));
             inet_ntop(AF_INET6, &dst_addr, lr->dst_ip, sizeof(lr->dst_ip));
 
-            if (memcmp(&src_addr, &repl_dst_addr, sizeof(src_addr)) == 0 &&
+            if (!have_reply) {
+                /* no usable reply tuple; keep the original destination */
+            } else if (memcmp(&src_addr, &repl_dst_addr, sizeof(src_addr)) ==
+                               0 &&
                     memcmp(&dst_addr, &repl_src_addr, sizeof(dst_addr)) == 0) {
                 /* normal line */
             } else if (memcmp(&src_addr, &repl_dst_addr,
@@ -603,8 +641,10 @@ int vrmr_conntrack_ct2ae(uint32_t type ATTR_UNUSED, struct nf_conntrack *ct,
         case IPPROTO_UDP:
             lr->sp = ntohs(nfct_get_attr_u16(ct, ATTR_PORT_SRC));
             lr->dp = ntohs(nfct_get_attr_u16(ct, ATTR_PORT_DST));
-            lr->alt_sp = ntohs(nfct_get_attr_u16(ct, ATTR_REPL_PORT_SRC));
-            lr->alt_dp = ntohs(nfct_get_attr_u16(ct, ATTR_REPL_PORT_DST));
+            if (have_reply) {
+                lr->alt_sp = ntohs(nfct_get_attr_u16(ct, ATTR_REPL_PORT_SRC));
+                lr->alt_dp = ntohs(nfct_get_attr_u16(ct, ATTR_REPL_PORT_DST));
+            }
             break;
         case IPPROTO_ICMP:
         case IPPROTO_ICMPV6:
@@ -661,15 +701,18 @@ int vrmr_conntrack_ct2lr(
 
             lr->conn_rec.age_s = ts_delta_sec;
 
-            struct nfct_attr_grp_ctrs ctrs = {0, 0};
+            struct nfct_attr_grp_ctrs orig_ctrs = {0, 0};
+            struct nfct_attr_grp_ctrs repl_ctrs = {0, 0};
 
-            nfct_get_attr_grp(ct, ATTR_GRP_ORIG_COUNTERS, &ctrs);
-            lr->conn_rec.toserver_packets = ctrs.packets;
-            lr->conn_rec.toserver_bytes = ctrs.bytes;
+            if (nfct_get_attr_grp(ct, ATTR_GRP_ORIG_COUNTERS, &orig_ctrs) < 0)
+                memset(&orig_ctrs, 0, sizeof(orig_ctrs));
+            lr->conn_rec.toserver_packets = orig_ctrs.packets;
+            lr->conn_rec.toserver_bytes = orig_ctrs.bytes;
 
-            nfct_get_attr_grp(ct, ATTR_GRP_REPL_COUNTERS, &ctrs);
-            lr->conn_rec.toclient_packets = ctrs.packets;
-            lr->conn_rec.toclient_bytes = ctrs.bytes;
+            if (nfct_get_attr_grp(ct, ATTR_GRP_REPL_COUNTERS, &repl_ctrs) < 0)
+                memset(&repl_ctrs, 0, sizeof(repl_ctrs));
+            lr->conn_rec.toclient_packets = repl_ctrs.packets;
+            lr->conn_rec.toclient_bytes = repl_ctrs.bytes;
             break;
         }
     }
@@ -680,9 +723,11 @@ int vrmr_conntrack_ct2lr(
             uint32_t src_ip = nfct_get_attr_u32(ct, ATTR_IPV4_SRC);
             uint32_t dst_ip = nfct_get_attr_u32(ct, ATTR_IPV4_DST);
             uint32_t repl_src_ip = nfct_get_attr_u32(ct, ATTR_REPL_IPV4_SRC);
+            bool have_reply = (repl_src_ip != 0);
             inet_ntop(AF_INET, &src_ip, lr->src_ip, sizeof(lr->src_ip));
-            /* DNAT has the ip we care about as repl_src_ip */
-            if (repl_src_ip != dst_ip)
+            /* DNAT has the ip we care about as repl_src_ip; a missing or
+               zeroed reply source means there is no translation to apply. */
+            if (have_reply && repl_src_ip != dst_ip)
                 dst_ip = repl_src_ip;
             inet_ntop(AF_INET, &dst_ip, lr->dst_ip, sizeof(lr->dst_ip));
 
@@ -693,18 +738,27 @@ int vrmr_conntrack_ct2lr(
         case AF_INET6: {
             struct in6_addr src_addr, dst_addr, repl_src_addr;
             const void *attr;
+            bool have_reply = false;
 
             lr->ipv6 = TRUE;
             get_ipv6_attr(ct, ATTR_IPV6_SRC, &src_addr);
             get_ipv6_attr(ct, ATTR_IPV6_DST, &dst_addr);
             repl_src_addr = dst_addr;
             attr = nfct_get_attr(ct, ATTR_REPL_IPV6_SRC);
-            if (attr != NULL)
-                memcpy(&repl_src_addr, attr, sizeof(repl_src_addr));
+            if (attr != NULL) {
+                struct in6_addr attr_addr;
+
+                memcpy(&attr_addr, attr, sizeof(attr_addr));
+                if (!ipv6_addr_is_zero(&attr_addr)) {
+                    repl_src_addr = attr_addr;
+                    have_reply = true;
+                }
+            }
 
             inet_ntop(AF_INET6, &src_addr, lr->src_ip, sizeof(lr->src_ip));
             /* DNAT has the ip we care about as repl_src_addr */
-            if (memcmp(&repl_src_addr, &dst_addr, sizeof(dst_addr)) != 0)
+            if (have_reply &&
+                    memcmp(&repl_src_addr, &dst_addr, sizeof(dst_addr)) != 0)
                 dst_addr = repl_src_addr;
             inet_ntop(AF_INET6, &dst_addr, lr->dst_ip, sizeof(lr->dst_ip));
             break;

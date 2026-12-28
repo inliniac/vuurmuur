@@ -11,9 +11,11 @@ traffic          daemon traffic accounting: 64-bit hourly buckets, resets,
 markers          the sandbox's own guards: fixture problems, refused path joins
 logrecord        the nflog prefix decoder and the traffic-log line builder
 nflog-bounds     the NFLOG packet decoder: truncated IPv4 headers, IPv6 UDP
-                 datagrams shorter than 20 bytes and short hardware headers
-                 stay in bounds, and non-first IPv4 fragments are not decoded
-                 as transport headers
+                 datagrams shorter than 20 bytes, short hardware headers and
+                 malformed IPv6 extension header chains stay in bounds, IPv6
+                 extension headers are walked to the transport header, and
+                 non-first IPv4/IPv6 fragments are not decoded as transport
+                 headers
 nflog-recv       the NFLOG receive path: the receive buffer covers the 0xffff
                  snaplen, oversized records are reported, and ENOBUFS/EINTR
                  are recoverable while real socket errors still fail
@@ -22,9 +24,11 @@ lognames         what get_names() writes as the service name, and what the
 conntrack        vrmr_conn_hash_name: the connection grouping hash adds
                  every character of a name, including the first; ct2lr/ct2ae
                  skip missing or unknown L3PROTO and missing STOP timestamps,
-                 keep ICMP/ICMPv6 type and code and IPv6 DNAT destinations, the
-                 IPv6 kill query sets both addresses, and record_cb drops
-                 skipped or unparseable records
+                 keep ICMP/ICMPv6 type and code and IPv6 DNAT destinations,
+                 leave missing REPLY counters and reply tuples empty, the IPv6
+                 kill query sets both addresses, IPv6 connections resolve
+                 interface/host zones for direction and stats, and record_cb
+                 drops skipped or unparseable records
 mark2str         vrmr_mark2str: connmark action labels, including the
                  NFQUEUE 65533..65535 and NFLOG 0 boundaries
 conn-rates       connection rate sampling, pruning/reset and B/s / p/s

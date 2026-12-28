@@ -949,9 +949,10 @@ int vrmr_ins_iface_into_zonelist(
             continue;
 
         /*
-            we dont care about an interface without an ipaddress
+            we dont care about an interface without an IPv4 or IPv6 address
         */
-        if (strcmp(iface_ptr->ipv4.ipaddress, "") != 0) {
+        if (iface_ptr->ipv4.ipaddress[0] != '\0' ||
+                iface_ptr->ipv6.ip6[0] != '\0') {
             /*
                 pretty name
             */
@@ -974,6 +975,11 @@ int vrmr_ins_iface_into_zonelist(
             /* copy the ipaddress */
             (void)strlcpy(zone_ptr->ipv4.ipaddress, iface_ptr->ipv4.ipaddress,
                     sizeof(zone_ptr->ipv4.ipaddress));
+            if (iface_ptr->ipv6.ip6[0] != '\0') {
+                (void)strlcpy(zone_ptr->ipv6.ip6, iface_ptr->ipv6.ip6,
+                        sizeof(zone_ptr->ipv6.ip6));
+                zone_ptr->ipv6.cidr6 = 128;
+            }
 
             /*
                 set the type to firewall, so we can recognize the interface in

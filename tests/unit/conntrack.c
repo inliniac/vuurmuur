@@ -29,10 +29,12 @@
  * must not underflow the age. record_cb() has to skip those records and the
  * loopback skip without handing an empty record to the formatter.
  *
- * ICMP/ICMPv6 type and code, IPv6 DNAT reply translation, and the IPv6 kill
- * query's address attributes are pinned with crafted conntrack objects and
- * netlink messages. The kill test interposes nfct_query() in the executable,
- * which libvuurmuur's shared object resolves through the PLT. */
+ * ICMP/ICMPv6 type and code, IPv6 DNAT reply translation, missing reply
+ * tuples, per-direction counters, and the IPv6 kill query's address attributes
+ * are pinned with crafted conntrack objects and netlink messages. The kill and
+ * connection-dump tests interpose nfct_query() (and the dump open/register
+ * calls) in the executable, which libvuurmuur's shared object resolves through
+ * the PLT. */
 
 #include "config.h"
 #include "vuurmuur.h"
@@ -62,10 +64,17 @@ struct test_conntrack_msg {
     uint16_t flags;
     int with_tuple;
     int with_reply;
+    int zero_reply;
     int with_start;
     uint64_t ts_start;
     int with_stop;
     uint64_t ts_stop;
+    int with_orig_ctrs;
+    uint64_t orig_packets;
+    uint64_t orig_bytes;
+    int with_repl_ctrs;
+    uint64_t repl_packets;
+    uint64_t repl_bytes;
     uint32_t src;
     uint32_t dst;
     uint16_t sp;
@@ -120,9 +129,15 @@ static struct nlmsghdr *build_conntrack_msg(char *buf, size_t size,
 
         put_ipv4_tuple(nlh, CTA_TUPLE_ORIG, msg->src, msg->dst, msg->sp,
                 msg->dp, l4proto, msg->icmp_type, msg->icmp_code);
-        if (msg->with_reply)
-            put_ipv4_tuple(nlh, CTA_TUPLE_REPLY, msg->dst, msg->src, msg->dp,
-                    msg->sp, l4proto, msg->icmp_type, msg->icmp_code);
+        if (msg->with_reply) {
+            if (msg->zero_reply)
+                put_ipv4_tuple(nlh, CTA_TUPLE_REPLY, 0, 0, 0, 0, l4proto,
+                        msg->icmp_type, msg->icmp_code);
+            else
+                put_ipv4_tuple(nlh, CTA_TUPLE_REPLY, msg->dst, msg->src,
+                        msg->dp, msg->sp, l4proto, msg->icmp_type,
+                        msg->icmp_code);
+        }
     }
 
     if (msg->with_start || msg->with_stop) {
@@ -133,6 +148,21 @@ static struct nlmsghdr *build_conntrack_msg(char *buf, size_t size,
         if (msg->with_stop)
             mnl_attr_put_u64(nlh, CTA_TIMESTAMP_STOP, htobe64(msg->ts_stop));
         mnl_attr_nest_end(nlh, ts);
+    }
+
+    if (msg->with_orig_ctrs) {
+        struct nlattr *ctrs = mnl_attr_nest_start(nlh, CTA_COUNTERS_ORIG);
+        mnl_attr_put_u64(
+                nlh, CTA_COUNTERS_PACKETS, htobe64(msg->orig_packets));
+        mnl_attr_put_u64(nlh, CTA_COUNTERS_BYTES, htobe64(msg->orig_bytes));
+        mnl_attr_nest_end(nlh, ctrs);
+    }
+    if (msg->with_repl_ctrs) {
+        struct nlattr *ctrs = mnl_attr_nest_start(nlh, CTA_COUNTERS_REPLY);
+        mnl_attr_put_u64(
+                nlh, CTA_COUNTERS_PACKETS, htobe64(msg->repl_packets));
+        mnl_attr_put_u64(nlh, CTA_COUNTERS_BYTES, htobe64(msg->repl_bytes));
+        mnl_attr_nest_end(nlh, ctrs);
     }
 
     return nlh;
@@ -286,8 +316,51 @@ struct test_kill_query {
 
 static struct test_kill_query kill_query;
 
-/* Defining nfct_query() here interposes the symbol for libvuurmuur.so, so the
- * destroy tuple reaches this function instead of the kernel netlink socket. */
+/* synthetic conntrack dump entries fed to the registered callback */
+#define TEST_DUMP_MAX 8
+static struct nf_conntrack *dump_entries[TEST_DUMP_MAX];
+static size_t dump_entry_count;
+static int (*dump_cb_fn)(enum nf_conntrack_msg_type, struct nf_conntrack *,
+        void *);
+static void *dump_cb_data;
+static int dump_handle_storage;
+
+static void reset_dump_entries(void)
+{
+    dump_entry_count = 0;
+    dump_cb_fn = NULL;
+    dump_cb_data = NULL;
+}
+
+/* Defining these here interposes the symbols for libvuurmuur.so, so the
+ * connection dump and destroy tuple stay in this executable instead of using
+ * the kernel netlink socket. */
+struct nfct_handle *nfct_open(uint8_t subsys, unsigned int flags)
+{
+    (void)subsys;
+    (void)flags;
+    return (struct nfct_handle *)&dump_handle_storage;
+}
+
+int nfct_close(struct nfct_handle *h)
+{
+    (void)h;
+    return 0;
+}
+
+int nfct_callback_register(struct nfct_handle *h,
+        enum nf_conntrack_msg_type type,
+        int (*cb)(enum nf_conntrack_msg_type type, struct nf_conntrack *ct,
+                void *data),
+        void *data)
+{
+    (void)h;
+    (void)type;
+    dump_cb_fn = cb;
+    dump_cb_data = data;
+    return 0;
+}
+
 int nfct_query(struct nfct_handle *h, const enum nf_conntrack_query type,
         const void *data)
 {
@@ -296,6 +369,15 @@ int nfct_query(struct nfct_handle *h, const enum nf_conntrack_query type,
     const void *v6dst;
 
     (void)h;
+    if (type == NFCT_Q_DUMP) {
+        if (dump_cb_fn != NULL) {
+            for (size_t i = 0; i < dump_entry_count; i++)
+                (void)dump_cb_fn(
+                        NFCT_T_NEW, dump_entries[i], dump_cb_data);
+        }
+        return 0;
+    }
+
     kill_query.calls++;
     kill_query.type = type;
     kill_query.l3proto = nfct_get_attr_u8(ct, ATTR_L3PROTO);
@@ -761,6 +843,392 @@ static void test_ipv6_dnat_conversions(void)
     nfct_destroy(ct);
 }
 
+static void test_ct_counters(void)
+{
+    struct vrmr_log_record lr;
+    struct vrmr_conntrack_api_entry ae;
+    char buf[TEST_CONNTRACK_MSG_MAX];
+    struct nf_conntrack *ct;
+
+    struct test_conntrack_msg msg = {
+        .cmd = IPCTNL_MSG_CT_DELETE,
+        .with_tuple = 1,
+        .with_reply = 1,
+        .with_orig_ctrs = 1,
+        .orig_packets = 7,
+        .orig_bytes = 700,
+        .src = 0x0a000001,
+        .dst = 0x08080808,
+        .sp = 12345,
+        .dp = 80,
+    };
+
+    ct = parse_conntrack_msg(
+            buf, sizeof(buf), &msg, "counters: ORIG-only message parses");
+    if (ct != NULL) {
+        memset(&lr, 0, sizeof(lr));
+        (void)tap_int_eq("counters: ct2lr keeps ORIG-only DESTROY",
+                vrmr_conntrack_ct2lr(NFCT_T_DESTROY, ct, &lr), 1);
+        (void)tap_int_eq("counters: ct2lr origin packets",
+                (long)lr.conn_rec.toserver_packets, 7);
+        (void)tap_int_eq("counters: ct2lr origin bytes",
+                (long)lr.conn_rec.toserver_bytes, 700);
+        (void)tap_int_eq(
+                "counters: ct2lr missing REPLY does not duplicate packets",
+                (long)lr.conn_rec.toclient_packets, 0);
+        (void)tap_int_eq(
+                "counters: ct2lr missing REPLY does not duplicate bytes",
+                (long)lr.conn_rec.toclient_bytes, 0);
+
+        memset(&ae, 0, sizeof(ae));
+        (void)tap_int_eq("counters: ct2ae keeps ORIG-only event",
+                vrmr_conntrack_ct2ae(NFCT_T_NEW, ct, &ae), 1);
+        (void)tap_int_eq(
+                "counters: ct2ae origin packets", (long)ae.toserver_packets, 7);
+        (void)tap_int_eq(
+                "counters: ct2ae origin bytes", (long)ae.toserver_bytes, 700);
+        (void)tap_int_eq(
+                "counters: ct2ae missing REPLY yields zero packets",
+                (long)ae.toclient_packets, 0);
+        (void)tap_int_eq("counters: ct2ae missing REPLY yields zero bytes",
+                (long)ae.toclient_bytes, 0);
+        nfct_destroy(ct);
+    }
+
+    msg.with_repl_ctrs = 1;
+    msg.repl_packets = 3;
+    msg.repl_bytes = 333;
+    ct = parse_conntrack_msg(buf, sizeof(buf), &msg,
+            "counters: ORIG and REPLY message parses");
+    if (ct != NULL) {
+        memset(&lr, 0, sizeof(lr));
+        (void)tap_int_eq("counters: ct2lr keeps complete DESTROY",
+                vrmr_conntrack_ct2lr(NFCT_T_DESTROY, ct, &lr), 1);
+        (void)tap_int_eq("counters: ct2lr reply packets",
+                (long)lr.conn_rec.toclient_packets, 3);
+        (void)tap_int_eq("counters: ct2lr reply bytes",
+                (long)lr.conn_rec.toclient_bytes, 333);
+
+        memset(&ae, 0, sizeof(ae));
+        (void)tap_int_eq("counters: ct2ae keeps complete event",
+                vrmr_conntrack_ct2ae(NFCT_T_NEW, ct, &ae), 1);
+        (void)tap_int_eq(
+                "counters: ct2ae reply packets", (long)ae.toclient_packets, 3);
+        (void)tap_int_eq(
+                "counters: ct2ae reply bytes", (long)ae.toclient_bytes, 333);
+        nfct_destroy(ct);
+    }
+}
+
+static void test_missing_reply_tuple(void)
+{
+    struct vrmr_log_record lr;
+    struct vrmr_conntrack_api_entry ae;
+    char buf[TEST_CONNTRACK_MSG_MAX];
+    struct nf_conntrack *ct;
+
+    struct test_conntrack_msg msg = {
+        .cmd = IPCTNL_MSG_CT_NEW,
+        .flags = NLM_F_CREATE | NLM_F_EXCL,
+        .with_tuple = 1,
+        .with_reply = 0,
+        .src = 0x0a000001,
+        .dst = 0x0a000002,
+        .sp = 40000,
+        .dp = 80,
+    };
+
+    ct = parse_conntrack_msg(
+            buf, sizeof(buf), &msg, "reply: message without tuples parses");
+    if (ct != NULL) {
+        memset(&lr, 0, sizeof(lr));
+        (void)tap_int_eq("reply: absent tuple ct2lr is kept",
+                vrmr_conntrack_ct2lr(NFCT_T_NEW, ct, &lr), 1);
+        (void)tap_str_eq("reply: absent tuple ct2lr keeps destination",
+                lr.dst_ip, "10.0.0.2");
+
+        memset(&ae, 0, sizeof(ae));
+        (void)tap_int_eq("reply: absent tuple ct2ae is kept",
+                vrmr_conntrack_ct2ae(NFCT_T_NEW, ct, &ae), 1);
+        (void)tap_str_eq("reply: absent tuple keeps destination", ae.dst_ip,
+                "10.0.0.2");
+        (void)tap_str_eq("reply: absent tuple leaves orig_dst empty",
+                ae.orig_dst_ip, "");
+        (void)tap_int_eq("reply: absent tuple reports unknown reply src port",
+                ae.alt_sp, 0);
+        (void)tap_int_eq("reply: absent tuple reports unknown reply dst port",
+                ae.alt_dp, 0);
+        nfct_destroy(ct);
+    }
+
+    msg.with_reply = 1;
+    msg.zero_reply = 1;
+    ct = parse_conntrack_msg(
+            buf, sizeof(buf), &msg, "reply: zeroed reply tuple parses");
+    if (ct != NULL) {
+        memset(&lr, 0, sizeof(lr));
+        (void)tap_int_eq("reply: zeroed tuple ct2lr is kept",
+                vrmr_conntrack_ct2lr(NFCT_T_NEW, ct, &lr), 1);
+        (void)tap_str_eq("reply: zeroed tuple ct2lr keeps destination",
+                lr.dst_ip, "10.0.0.2");
+
+        memset(&ae, 0, sizeof(ae));
+        (void)tap_int_eq("reply: zeroed tuple ct2ae is kept",
+                vrmr_conntrack_ct2ae(NFCT_T_NEW, ct, &ae), 1);
+        (void)tap_str_eq("reply: zeroed tuple keeps destination", ae.dst_ip,
+                "10.0.0.2");
+        (void)tap_str_eq("reply: zeroed tuple leaves orig_dst empty",
+                ae.orig_dst_ip, "");
+        (void)tap_int_eq("reply: zeroed tuple reports unknown reply src port",
+                ae.alt_sp, 0);
+        nfct_destroy(ct);
+    }
+
+    msg.with_reply = 1;
+    msg.zero_reply = 0;
+    ct = parse_conntrack_msg(
+            buf, sizeof(buf), &msg, "reply: complete reply tuple parses");
+    if (ct != NULL) {
+        memset(&ae, 0, sizeof(ae));
+        (void)tap_int_eq("reply: complete tuple ct2ae is kept",
+                vrmr_conntrack_ct2ae(NFCT_T_NEW, ct, &ae), 1);
+        (void)tap_str_eq("reply: complete tuple keeps destination", ae.dst_ip,
+                "10.0.0.2");
+        (void)tap_str_eq("reply: complete tuple leaves orig_dst empty",
+                ae.orig_dst_ip, "");
+        (void)tap_int_eq("reply: complete tuple reports reply src port",
+                ae.alt_sp, 80);
+        (void)tap_int_eq("reply: complete tuple reports reply dst port",
+                ae.alt_dp, 40000);
+        nfct_destroy(ct);
+    }
+}
+
+static void test_missing_reply_view(void)
+{
+    struct vrmr_config cnf;
+    struct vrmr_list conn_list, empty_zones;
+    struct vrmr_hash_table empty_zone_hash;
+    struct vrmr_conntrack_request req;
+    struct vrmr_conntrack_stats stats;
+    char buf[TEST_CONNTRACK_MSG_MAX];
+    struct test_conntrack_msg msg = {
+        .cmd = IPCTNL_MSG_CT_NEW,
+        .flags = NLM_F_CREATE | NLM_F_EXCL,
+        .with_tuple = 1,
+        .with_reply = 0,
+        .src = 0x0a000001,
+        .dst = 0x0a000002,
+        .sp = 12345,
+        .dp = 80,
+    };
+    struct nf_conntrack *ct;
+    int ret = -1;
+
+    reset_dump_entries();
+    (void)unsetenv("VUURMUUR_CONNTRACK_FIXTURE");
+    vrmr_list_setup(&empty_zones, NULL);
+    if (vrmr_init_zonedata_hashtable(10, &empty_zones, vrmr_hash_ipaddress,
+                vrmr_compare_ipaddress, &empty_zone_hash) != 0) {
+        tap_ok(0, "reply view: empty zone hash setup");
+        vrmr_list_cleanup(&empty_zones);
+        return;
+    }
+
+    ct = parse_conntrack_msg(
+            buf, sizeof(buf), &msg, "reply view: message without reply parses");
+    if (ct == NULL) {
+        vrmr_hash_cleanup(&empty_zone_hash);
+        vrmr_list_cleanup(&empty_zones);
+        return;
+    }
+    dump_entries[0] = ct;
+    dump_entry_count = 1;
+
+    memset(&cnf, 0, sizeof(cnf));
+    memset(&req, 0, sizeof(req));
+    memset(&stats, 0, sizeof(stats));
+    vrmr_list_setup(&conn_list, NULL);
+    ret = vrmr_conn_get_connections(&cnf, 0, &service_htbl, &empty_zone_hash,
+            &conn_list, NULL, &req, &stats);
+
+    (void)tap_int_eq("reply view: connections load", ret, 0);
+    (void)tap_int_eq("reply view: one connection", (long)conn_list.len, 1);
+    if (conn_list.len == 1) {
+        struct vrmr_conntrack_entry *ce = conn_list.top->data;
+
+        (void)tap_str_eq(
+                "reply view: destination stays the original address", ce->dst_ip,
+                "10.0.0.2");
+        (void)tap_str_eq("reply view: orig destination stays empty",
+                ce->orig_dst_ip, "");
+        (void)tap_int_eq("reply view: destination port stays the original port",
+                ce->dst_port, 80);
+    }
+    vrmr_conn_list_cleanup(&conn_list);
+    vrmr_hash_cleanup(&empty_zone_hash);
+    vrmr_list_cleanup(&empty_zones);
+    reset_dump_entries();
+    nfct_destroy(ct);
+}
+
+static void test_connection_view_ipv6_direction(void)
+{
+    struct vrmr_config cnf;
+    struct vrmr_interface wan0;
+    struct vrmr_list iface_list, zone_list, network_list, conn_list;
+    struct vrmr_hash_table zones_hash;
+    struct vrmr_zone *host6 = NULL;
+    struct vrmr_zone *fw_zone = NULL;
+    struct vrmr_zone *found = NULL;
+    struct vrmr_conntrack_request req;
+    struct vrmr_conntrack_stats stats;
+    struct nf_conntrack *ct_in = NULL;
+    struct nf_conntrack *ct_out = NULL;
+    struct nf_conntrack *ct_fw = NULL;
+    int ret = -1;
+
+    memset(&wan0, 0, sizeof(wan0));
+    (void)snprintf(wan0.name, sizeof(wan0.name), "wan0");
+    (void)snprintf(wan0.ipv4.ipaddress, sizeof(wan0.ipv4.ipaddress),
+            "192.0.2.10");
+    (void)snprintf(wan0.ipv6.ip6, sizeof(wan0.ipv6.ip6), "2001:db8::10");
+
+    vrmr_list_setup(&iface_list, NULL);
+    vrmr_list_setup(&zone_list, NULL);
+    vrmr_list_setup(&network_list, NULL);
+    (void)vrmr_list_append(&iface_list, &wan0);
+
+    host6 = vrmr_zone_malloc();
+    if (host6 == NULL) {
+        tap_ok(0, "view6: allocate host zone");
+        goto cleanup;
+    }
+    (void)snprintf(host6->name, sizeof(host6->name), "lan6");
+    (void)snprintf(host6->ipv6.ip6, sizeof(host6->ipv6.ip6), "2001:db8:1::1");
+    host6->type = VRMR_TYPE_HOST;
+    (void)vrmr_list_append(&zone_list, host6);
+
+    (void)tap_int_eq("view6: interface zone inserted",
+            vrmr_ins_iface_into_zonelist(&iface_list, &zone_list), 0);
+    (void)tap_int_eq("view6: zone list has host and firewall", (long)zone_list.len,
+            2);
+    if (zone_list.top != NULL && zone_list.top->next != NULL)
+        fw_zone = zone_list.top->next->data;
+    if (fw_zone != NULL) {
+        (void)tap_str_eq("view6: firewall zone name", fw_zone->name,
+                "firewall(wan0)");
+        (void)tap_str_eq("view6: firewall zone keeps IPv4 address",
+                fw_zone->ipv4.ipaddress, "192.0.2.10");
+        (void)tap_str_eq("view6: firewall zone keeps IPv6 address",
+                fw_zone->ipv6.ip6, "2001:db8::10");
+    } else {
+        tap_ok(0, "view6: firewall zone present");
+    }
+
+    if (vrmr_init_zonedata_hashtable(zone_list.len * 3, &zone_list,
+                vrmr_hash_ipaddress, vrmr_compare_ipaddress,
+                &zones_hash) != 0) {
+        tap_ok(0, "view6: zone hash setup");
+        goto cleanup;
+    }
+
+    found = vrmr_search_zone_in_hash_with_ipv6("2001:db8::10", &zones_hash);
+    (void)tap_ok(found == fw_zone, "view6: IPv6 lookup finds firewall zone");
+    found = vrmr_search_zone_in_hash_with_ipv6("2001:db8:1::1", &zones_hash);
+    (void)tap_ok(found == host6, "view6: IPv6 lookup finds host zone");
+    found = vrmr_search_zone_in_hash_with_ipv6(
+            "2001:0db8:0000:0000:0000:0000:0000:0010", &zones_hash);
+    (void)tap_ok(found == fw_zone,
+            "view6: IPv6 lookup compares parsed addresses");
+    found = vrmr_search_zone_in_hash_with_ipv6("2001:db8:ffff::1", &zones_hash);
+    (void)tap_ok(found == NULL, "view6: IPv6 lookup rejects unknown address");
+
+    reset_dump_entries();
+    (void)unsetenv("VUURMUUR_CONNTRACK_FIXTURE");
+    ct_in = new_ipv6_ct("2001:db8:1::1", "2001:db8::10", "2001:db8::10",
+            "2001:db8:1::1");
+    ct_out = new_ipv6_ct("2001:db8::10", "2001:db8:1::1", "2001:db8:1::1",
+            "2001:db8::10");
+    ct_fw = new_ipv6_ct("2001:db8:2::1", "2001:db8:2::2", "2001:db8:2::2",
+            "2001:db8:2::1");
+    if (ct_in == NULL || ct_out == NULL || ct_fw == NULL) {
+        tap_ok(0, "view6: allocate dump entries");
+        goto cleanup_hash;
+    }
+    dump_entries[0] = ct_in;
+    dump_entries[1] = ct_out;
+    dump_entries[2] = ct_fw;
+    dump_entry_count = 3;
+
+    memset(&cnf, 0, sizeof(cnf));
+    memset(&req, 0, sizeof(req));
+    memset(&stats, 0, sizeof(stats));
+    req.unknown_ip_as_net = TRUE;
+    vrmr_list_setup(&conn_list, NULL);
+    ret = vrmr_conn_get_connections(&cnf, 0, &service_htbl, &zones_hash,
+            &conn_list, &network_list, &req, &stats);
+
+    (void)tap_int_eq("view6: connections load", ret, 0);
+    (void)tap_int_eq("view6: three connections", (long)conn_list.len, 3);
+    (void)tap_int_eq("view6: total counted", (long)stats.conn_total, 3);
+    (void)tap_int_eq("view6: incoming counted", (long)stats.conn_in, 1);
+    (void)tap_int_eq("view6: outgoing counted", (long)stats.conn_out, 1);
+    (void)tap_int_eq("view6: forwarding counted", (long)stats.conn_fw, 1);
+    if (conn_list.len == 3) {
+        struct vrmr_list_node *n1 = conn_list.top;
+        struct vrmr_list_node *n2 = n1->next;
+        struct vrmr_list_node *n3 = n2->next;
+        struct vrmr_conntrack_entry *ce_in = n1->data;
+        struct vrmr_conntrack_entry *ce_out = n2->data;
+        struct vrmr_conntrack_entry *ce_fw = n3->data;
+
+        (void)tap_int_eq("view6: host->firewall is IN",
+                ce_in->direction_status, VRMR_CONN_IN);
+        (void)tap_str_eq("view6: host->firewall source name",
+                ce_in->fromname, "lan6");
+        (void)tap_str_eq("view6: host->firewall dest name", ce_in->toname,
+                "firewall(wan0)");
+        (void)tap_ok(ce_in->from == host6 && ce_in->to == fw_zone,
+                "view6: host->firewall resolves both zones");
+
+        (void)tap_int_eq("view6: firewall->host is OUT",
+                ce_out->direction_status, VRMR_CONN_OUT);
+        (void)tap_str_eq("view6: firewall->host source name",
+                ce_out->fromname, "firewall(wan0)");
+        (void)tap_str_eq("view6: firewall->host dest name", ce_out->toname,
+                "lan6");
+
+        (void)tap_int_eq("view6: unknown pair stays forwarding",
+                ce_fw->direction_status, VRMR_CONN_FW);
+        (void)tap_str_eq("view6: unknown source keeps address",
+                ce_fw->fromname, "2001:db8:2::1");
+        (void)tap_str_eq("view6: unknown dest keeps address", ce_fw->toname,
+                "2001:db8:2::2");
+    }
+    vrmr_conn_list_cleanup(&conn_list);
+
+cleanup_hash:
+    vrmr_hash_cleanup(&zones_hash);
+cleanup:
+    if (ct_in != NULL)
+        nfct_destroy(ct_in);
+    if (ct_out != NULL)
+        nfct_destroy(ct_out);
+    if (ct_fw != NULL)
+        nfct_destroy(ct_fw);
+    reset_dump_entries();
+    if (zone_list.top != NULL) {
+        struct vrmr_list_node *d_node = NULL;
+
+        for (d_node = zone_list.top; d_node; d_node = d_node->next)
+            vrmr_zone_free(d_node->data);
+    }
+    vrmr_list_cleanup(&zone_list);
+    vrmr_list_cleanup(&iface_list);
+    vrmr_list_cleanup(&network_list);
+}
+
 static void test_conntrack_probe(void)
 {
     int expected = (access("/proc/sys/net/netfilter/nf_conntrack_count", F_OK) ==
@@ -1167,6 +1635,10 @@ int main(void)
     test_icmp_conversions();
     test_connection_view_icmp();
     test_ipv6_dnat_conversions();
+    test_ct_counters();
+    test_missing_reply_tuple();
+    test_missing_reply_view();
+    test_connection_view_ipv6_direction();
     test_conntrack_probe();
     test_kill_connection_api();
     test_record_cb_skips();

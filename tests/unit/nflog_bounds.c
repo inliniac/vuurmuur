@@ -228,6 +228,23 @@ static void fill_ipv6(unsigned char *pkt, size_t len, uint16_t plen,
     ip6h->ip6_nxt = next_header;
     ip6h->ip6_hlim = 64;
 }
+
+/* Hop-by-Hop, Routing and Destination Options share the 8-octet-unit length */
+static void fill_ipv6_ext(unsigned char *hdr, uint8_t next, uint8_t len)
+{
+    memset(hdr, 0, ((size_t)len + 1) * 8);
+    hdr[0] = next;
+    hdr[1] = len;
+}
+
+static void fill_ipv6_fragment(
+        unsigned char *hdr, uint8_t next, uint16_t frag_off)
+{
+    memset(hdr, 0, 8);
+    hdr[0] = next;
+    hdr[2] = (uint8_t)(frag_off >> 8);
+    hdr[3] = (uint8_t)(frag_off & 0xff);
+}
 #endif
 
 /* non-first IPv4 fragments carry payload, not a transport header */
@@ -625,6 +642,180 @@ static void test_ipv6_udp_bounds(void)
     tap_int_eq("IPv6 valid TCP: dest port", captured.dst_port, 443);
     tap_int_eq("IPv6 valid TCP: SYN flag", captured.syn, 1);
 }
+/* IPv6 extension headers are walked to reach the upper-layer protocol */
+static void test_ipv6_extension_headers(void)
+{
+    unsigned char pkt[128];
+    struct nflog_data nd;
+
+    /* Hop-by-Hop before TCP */
+    fill_ipv6(pkt, sizeof(pkt), 8 + sizeof(struct tcphdr),
+            IPPROTO_HOPOPTS);
+    fill_ipv6_ext(pkt + 40, IPPROTO_TCP, 0);
+    fill_tcp(pkt + 48, 443, 51000, 1);
+    nd_init(&nd);
+    nd.payload = (char *)pkt;
+    nd.payload_len = 40 + 8 + (int)sizeof(struct tcphdr);
+    run_callback(&nd);
+    tap_int_eq("IPv6 Hop-by-Hop TCP: protocol", captured.protocol,
+            IPPROTO_TCP);
+    tap_int_eq("IPv6 Hop-by-Hop TCP: source port", captured.src_port, 443);
+    tap_int_eq("IPv6 Hop-by-Hop TCP: dest port", captured.dst_port, 51000);
+    tap_int_eq("IPv6 Hop-by-Hop TCP: SYN flag", captured.syn, 1);
+    tap_int_eq("IPv6 Hop-by-Hop TCP: packet length", captured.packet_len,
+            40 + 8 + sizeof(struct tcphdr));
+
+    /* Destination Options with one extra 8-octet unit */
+    fill_ipv6(pkt, sizeof(pkt), 16 + sizeof(struct tcphdr),
+            IPPROTO_DSTOPTS);
+    fill_ipv6_ext(pkt + 40, IPPROTO_TCP, 1);
+    fill_tcp(pkt + 56, 443, 51000, 1);
+    nd_init(&nd);
+    nd.payload = (char *)pkt;
+    nd.payload_len = 40 + 16 + (int)sizeof(struct tcphdr);
+    run_callback(&nd);
+    tap_int_eq("IPv6 Destination Options TCP: protocol", captured.protocol,
+            IPPROTO_TCP);
+    tap_int_eq("IPv6 Destination Options TCP: source port", captured.src_port,
+            443);
+    tap_int_eq("IPv6 Destination Options TCP: dest port", captured.dst_port,
+            51000);
+
+    /* Routing header before TCP */
+    fill_ipv6(pkt, sizeof(pkt), 8 + sizeof(struct tcphdr), IPPROTO_ROUTING);
+    fill_ipv6_ext(pkt + 40, IPPROTO_TCP, 0);
+    fill_tcp(pkt + 48, 8443, 50000, 1);
+    nd_init(&nd);
+    nd.payload = (char *)pkt;
+    nd.payload_len = 40 + 8 + (int)sizeof(struct tcphdr);
+    run_callback(&nd);
+    tap_int_eq("IPv6 Routing TCP: protocol", captured.protocol, IPPROTO_TCP);
+    tap_int_eq("IPv6 Routing TCP: source port", captured.src_port, 8443);
+    tap_int_eq("IPv6 Routing TCP: dest port", captured.dst_port, 50000);
+
+    /* AH header length is (len + 2) * 4 */
+    fill_ipv6(pkt, sizeof(pkt), 12 + sizeof(struct tcphdr), IPPROTO_AH);
+    fill_ipv6_ext(pkt + 40, IPPROTO_TCP, 1);
+    fill_tcp(pkt + 52, 443, 51000, 1);
+    nd_init(&nd);
+    nd.payload = (char *)pkt;
+    nd.payload_len = 40 + 12 + (int)sizeof(struct tcphdr);
+    run_callback(&nd);
+    tap_int_eq("IPv6 AH TCP: protocol", captured.protocol, IPPROTO_TCP);
+    tap_int_eq("IPv6 AH TCP: source port", captured.src_port, 443);
+    tap_int_eq("IPv6 AH TCP: dest port", captured.dst_port, 51000);
+
+    /* chained Hop-by-Hop then Destination Options */
+    fill_ipv6(pkt, sizeof(pkt), 16 + sizeof(struct tcphdr),
+            IPPROTO_HOPOPTS);
+    fill_ipv6_ext(pkt + 40, IPPROTO_DSTOPTS, 0);
+    fill_ipv6_ext(pkt + 48, IPPROTO_TCP, 0);
+    fill_tcp(pkt + 56, 443, 51000, 1);
+    nd_init(&nd);
+    nd.payload = (char *)pkt;
+    nd.payload_len = 40 + 16 + (int)sizeof(struct tcphdr);
+    run_callback(&nd);
+    tap_int_eq("IPv6 chained extension headers: protocol", captured.protocol,
+            IPPROTO_TCP);
+    tap_int_eq("IPv6 chained extension headers: source port", captured.src_port,
+            443);
+    tap_int_eq("IPv6 chained extension headers: dest port", captured.dst_port,
+            51000);
+
+    /* first fragment still carries the transport header */
+    fill_ipv6(pkt, sizeof(pkt), 8 + sizeof(struct tcphdr),
+            IPPROTO_FRAGMENT);
+    fill_ipv6_fragment(pkt + 40, IPPROTO_TCP, 1);
+    fill_tcp(pkt + 48, 443, 51000, 1);
+    nd_init(&nd);
+    nd.payload = (char *)pkt;
+    nd.payload_len = 40 + 8 + (int)sizeof(struct tcphdr);
+    run_callback(&nd);
+    tap_int_eq("IPv6 first fragment: protocol", captured.protocol, IPPROTO_TCP);
+    tap_int_eq(
+            "IPv6 first fragment: source port", captured.src_port, 443);
+    tap_int_eq("IPv6 first fragment: dest port", captured.dst_port, 51000);
+
+    /* non-first fragment (offset 1 = 8 bytes) has no transport header */
+    fill_ipv6(pkt, sizeof(pkt), 8 + sizeof(struct tcphdr),
+            IPPROTO_FRAGMENT);
+    fill_ipv6_fragment(pkt + 40, IPPROTO_TCP, (1 << 3));
+    fill_tcp(pkt + 48, 443, 51000, 1);
+    nd_init(&nd);
+    nd.payload = (char *)pkt;
+    nd.payload_len = 40 + 8 + (int)sizeof(struct tcphdr);
+    run_callback(&nd);
+    tap_int_eq("IPv6 non-first fragment: protocol", captured.protocol,
+            IPPROTO_TCP);
+    tap_int_eq("IPv6 non-first fragment: source port stays zero",
+            captured.src_port, 0);
+    tap_int_eq("IPv6 non-first fragment: dest port stays zero",
+            captured.dst_port, 0);
+    tap_int_eq("IPv6 non-first fragment: SYN stays clear", captured.syn, 0);
+
+    /* UDP after Destination Options */
+    fill_ipv6(pkt, sizeof(pkt), 8 + sizeof(struct udphdr),
+            IPPROTO_DSTOPTS);
+    fill_ipv6_ext(pkt + 40, IPPROTO_UDP, 0);
+    fill_udp(pkt + 48, 1234, 5353, 8);
+    nd_init(&nd);
+    nd.payload = (char *)pkt;
+    nd.payload_len = 40 + 8 + (int)sizeof(struct udphdr);
+    run_callback(&nd);
+    tap_int_eq("IPv6 Destination Options UDP: protocol", captured.protocol,
+            IPPROTO_UDP);
+    tap_int_eq("IPv6 Destination Options UDP: source port", captured.src_port,
+            1234);
+    tap_int_eq("IPv6 Destination Options UDP: dest port", captured.dst_port,
+            5353);
+
+    /* ICMPv6 after Destination Options */
+    fill_ipv6(pkt, sizeof(pkt), 8 + 8, IPPROTO_DSTOPTS);
+    fill_ipv6_ext(pkt + 40, IPPROTO_ICMPV6, 0);
+    pkt[48] = 128;
+    pkt[49] = 1;
+    nd_init(&nd);
+    nd.payload = (char *)pkt;
+    nd.payload_len = 40 + 8 + 8;
+    run_callback(&nd);
+    tap_int_eq("IPv6 Destination Options ICMPv6: protocol", captured.protocol,
+            IPPROTO_ICMPV6);
+    tap_int_eq("IPv6 Destination Options ICMPv6: type", captured.icmp_type,
+            128);
+    tap_int_eq("IPv6 Destination Options ICMPv6: code", captured.icmp_code, 1);
+
+    /* a truncated extension header chain leaves the transport fields zero */
+    fill_ipv6(pkt, sizeof(pkt), 4, IPPROTO_HOPOPTS);
+    pkt[40] = IPPROTO_TCP;
+    pkt[41] = 0;
+    nd_init(&nd);
+    nd.payload = (char *)pkt;
+    nd.payload_len = 40 + 4;
+    run_callback(&nd);
+    tap_int_eq("IPv6 truncated extension header: protocol stays next",
+            captured.protocol, IPPROTO_HOPOPTS);
+    tap_int_eq("IPv6 truncated extension header: source port stays zero",
+            captured.src_port, 0);
+    tap_int_eq("IPv6 truncated extension header: dest port stays zero",
+            captured.dst_port, 0);
+    tap_int_eq("IPv6 truncated extension header: SYN stays clear",
+            captured.syn, 0);
+
+    /* extension header claims a larger length than the declared payload */
+    fill_ipv6(pkt, sizeof(pkt), 8, IPPROTO_HOPOPTS);
+    fill_ipv6_ext(pkt + 40, IPPROTO_TCP, 1);
+    fill_tcp(pkt + 48, 443, 51000, 1);
+    nd_init(&nd);
+    nd.payload = (char *)pkt;
+    nd.payload_len = 40 + 8 + (int)sizeof(struct tcphdr);
+    run_callback(&nd);
+    tap_int_eq("IPv6 overlong extension header: protocol stays next",
+            captured.protocol, IPPROTO_HOPOPTS);
+    tap_int_eq("IPv6 overlong extension header: source port stays zero",
+            captured.src_port, 0);
+    tap_int_eq("IPv6 overlong extension header: dest port stays zero",
+            captured.dst_port, 0);
+}
 #endif
 
 /* short hardware headers must not be turned into MAC strings */
@@ -702,6 +893,7 @@ int main(void)
     test_ipv4_valid_packets();
 #ifdef IPV6_ENABLED
     test_ipv6_udp_bounds();
+    test_ipv6_extension_headers();
 #endif
     test_hw_header_bounds();
 
