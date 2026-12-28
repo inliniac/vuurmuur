@@ -29,6 +29,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #include <wchar.h>
 
 #include "../lib/tap.h"
@@ -1089,6 +1090,143 @@ static void case_topology_dense(
     (void)tui_session_expect(s, "Main Menu", "dense topology closes");
 }
 
+static int setup_topology_live(const char *root)
+{
+    char path[PATH_MAX];
+    if (snprintf(path, sizeof(path), "%s/log/traffic.log", root) >=
+            (int)sizeof(path))
+        return -1;
+    return write_test_file(path,
+            "Oct  3 12:34:57: DROP service https from pc1.dmznet.dmz to "
+            "firewall(dmz), prefix: \"older\" (in: tui1 10.1.0.9:80 -> "
+            "10.1.0.1:443 TCP flags: ****S* len:52 ttl:64)\n",
+            0);
+}
+
+static void case_topology_live(
+        struct tui_session *s, const char *tests_dir, int update)
+{
+    char path[PATH_MAX];
+    if (snprintf(path, sizeof(path), "%s/log/traffic.log", s->fx.root) >=
+            (int)sizeof(path)) {
+        tap_ok(0, "traffic log path fits");
+        return;
+    }
+    tui_session_send(s, "t");
+    (void)tui_session_expect(s, "FIREWALL", "live topology opens");
+    tap_ok(!tui_session_wait(s, "DROP:", 350), "does not replay the old drop");
+    char *before = tui_screen_snapshot(&s->scr);
+
+    tap_int_eq("append accept and part of a drop",
+            write_test_file(path,
+                    "Oct  3 12:34:58: ACCEPT service https from 10.1.0.30 to "
+                    "firewall(dmz), prefix: \"x\" (in: tui1 10.1.0.30:3030 -> "
+                    "10.1.0.1:443 TCP flags: ****S* len:52 ttl:64)\n"
+                    "Oct  3 12:34:59: DROP service https from pc1.dmznet.dmz "
+                    "to "
+                    "firewall(dmz), prefix: \"x\" (in: tui1 10.1.0.9:3000 -> ",
+                    1),
+            0);
+    tap_ok(!tui_session_wait(s, "DROP:", 350),
+            "wait for a complete drop record");
+    (void)tui_session_absolutely_not_contains(s, "ACCEPT:", "no accept flash");
+    tap_int_eq("complete the drop record",
+            write_test_file(
+                    path, "10.1.0.1:443 TCP flags: ****S* len:52 ttl:64)\n", 1),
+            0);
+    (void)tui_session_expect(s, "DROP: pc1.dmznet.dmz -> firewall(dmz)",
+            "new host drop is shown");
+    (void)tui_session_expect(s, "X dmz", "inbound drop marks the DMZ port");
+    (void)tui_session_raw_contains(s, "\x1b[31m\x1b[44mX", "drop X is red");
+    (void)tui_session_expect_absent(s, "DROP:", 4000, "first drop expires");
+    tui_session_quiet(s);
+    char *after = tui_screen_snapshot(&s->scr);
+    tap_str_eq("expiry restores the unmarked topology", after, before);
+    free(after);
+    free(before);
+
+    /* Check this flash's terminal output, not colors from the earlier drop. */
+    s->raw_len = 0;
+    tap_int_eq("append a forwarding drop",
+            write_test_file(path,
+                    "Oct  3 12:35:00: DROP service https from 10.1.0.30 to "
+                    "10.0.0.40, "
+                    "prefix: \"fw policy\" (in: tui1 out: tui0 10.1.0.30:3030 "
+                    "-> "
+                    "10.0.0.40:443 TCP flags: ****S* len:52 ttl:64)\n",
+                    1),
+            0);
+    (void)tui_session_expect(
+            s, "DROP: 10.1.0.30 -> 10.0.0.40", "forwarding drop is shown");
+    SNAP("topology-live-forward");
+    /* xterm ACS t is the left network tee; x is the right rail's riser. */
+    (void)tui_session_raw_contains(s, "\x1b[31m\x1b[44mt", "source rail is red");
+    (void)tui_session_raw_contains(s, "\x1b[31m\x1b[44mx", "destination rail is red");
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_expect(s, "Main Menu", "can exit during a flash");
+}
+
+static void case_topology_live_follow(
+        struct tui_session *s, const char *tests_dir, int update)
+{
+    (void)tests_dir;
+    (void)update;
+    char path[PATH_MAX], old[PATH_MAX];
+    if (snprintf(path, sizeof(path), "%s/log/traffic.log", s->fx.root) >=
+                    (int)sizeof(path) ||
+            snprintf(old, sizeof(old), "%s/log/traffic.log.1", s->fx.root) >=
+                    (int)sizeof(old)) {
+        tap_ok(0, "traffic log paths fit");
+        return;
+    }
+    tap_int_eq("remove traffic log after startup", unlink(path), 0);
+    tui_session_send(s, "t");
+    (void)tui_session_expect(
+            s, "Traffic log unavailable", "missing log is nonfatal");
+    (void)tui_session_expect(s, "FIREWALL", "diagram is still available");
+    tap_int_eq("create traffic log while viewing topology",
+            write_test_file(path,
+                    "Oct  3 12:35:01: REJECT service https from 2001:db8::1 to "
+                    "2001:db8::99, prefix: \"x\" (2001:db8::1:3030 -> "
+                    "2001:db8::99:443 TCP flags: ****S* len:52 ttl:64)\n",
+                    0),
+            0);
+    (void)tui_session_expect(s, "REJECT: 2001:db8::1 -> 2001:db8::99",
+            "IPv6 firewall address and peer are read");
+    (void)tui_session_expect(
+            s, "X dmz", "IPv6 destination maps to the DMZ link");
+
+    /* The replacement line is shorter than the saved read offset. */
+    tap_int_eq("truncate the traffic log",
+            write_test_file(path,
+                    "Oct  3 12:35:02: DROP service ICMP from 10.2.0.1 to "
+                    "firewall(lan), "
+                    "prefix: \"x\" (in: tui0 10.2.0.1 -> 10.0.0.1 ICMP len:64 "
+                    "ttl:64)\n",
+                    0),
+            0);
+    (void)tui_session_expect(s, "DROP: 10.2.0.1 -> firewall(lan)",
+            "reads new entries after same-inode truncation");
+    (void)tui_session_expect(
+            s, "X lan", "select /32 over /0 on the shared device");
+
+    tap_int_eq("rotate the traffic log", rename(path, old), 0);
+    tap_int_eq("write a new log after rotation",
+            write_test_file(path,
+                    "Oct  3 12:35:03: DROP service ICMP from firewall(lan) to "
+                    "10.0.0.40, "
+                    "prefix: \"x\" (out: tui0 10.0.0.1 -> 10.0.0.40 ICMP "
+                    "len:64 ttl:64)\n",
+                    0),
+            0);
+    (void)tui_session_expect(s, "DROP: firewall(lan) -> 10.0.0.40",
+            "follows the replacement traffic log");
+    (void)tui_session_expect(
+            s, "lan (tui0) X", "outbound drop marks the right LAN port");
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_expect(s, "Main Menu", "can exit after rotation");
+}
+
 static void case_topology_zones_pane(
         struct tui_session *s, const char *tests_dir, int update)
 {
@@ -1391,6 +1529,8 @@ int main(void)
             {"topology", case_topology, NULL},
             {"topology-overflow", case_topology_overflow, setup_topology_overflow},
             {"topology-dense", case_topology_dense, setup_topology_dense},
+            {"topology-live", case_topology_live, setup_topology_live},
+            {"topology-live-follow", case_topology_live_follow, setup_topology_addresses},
             {"topology-zones-pane", case_topology_zones_pane, setup_topology_overflow},
             {"topology-interfaces-pane", case_topology_interfaces_pane, NULL},
             {"topology-empty", case_topology_empty, setup_topology_empty},

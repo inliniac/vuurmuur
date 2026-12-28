@@ -19,6 +19,7 @@ sys_sec.c \
 templates.c \
 topmenu.c \
 topology.c \
+topology_log.c topology_log.h \
 ui.c \
 ui.h \
 ui_rect.h \

@@ -78,6 +78,9 @@ snapshot plus TAP assertions for the action it exercises:
                 sizes, per-interface IPv4/IPv6 address lists and network
                 prefixes, exact main-menu restoration on close, scroll/resize,
                 empty zones/unassigned interfaces, and C/UTF-8 badge glyphs
+  topology-live append real-format traffic records through the fixture log;
+                observe drop/reject, red rendering, forwarding and expiry,
+                partial writes, missing log recovery, truncation and rotation
   topology-sidebar  visible by default in wide Zones and Interfaces lists,
                 toggle, independent scrolling, resizing, and child dialogs
   apply-error   apply changes daemon error dialog (assertions; error text

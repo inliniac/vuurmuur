@@ -924,9 +924,14 @@ F12: help.
 The read-only Topology view (press t in the main menu) shows which interfaces
 connect each network to the firewall. Network boxes show IPv4 and IPv6
 prefixes. Each firewall port lists its addresses below the interface name:
-4 marks IPv4 (green), and 6 marks IPv6 (magenta). Links show configuration,
-not traffic or policy. Badges mark hosts and groups when there is room; see the
-status bar for the legend. Use the arrow keys, Page Up or Page Down to scroll.
+4 marks IPv4 (green), and 6 marks IPv6 (magenta). Badges mark hosts and groups
+when there is room. Use the arrow keys, Page Up or Page Down to scroll.
+
+The main Topology view follows new traffic log entries. For the latest logged
+DROP or REJECT it briefly colors mapped links red and marks the firewall with
+an X. For forwarded traffic it connects the source and destination links when
+both can be identified. A host uses its network's link. Unlogged traffic is
+not shown. The side panes in Zones and Interfaces show configuration only.
 
 :[END]:
 

@@ -477,6 +477,7 @@ struct log_record {
 
     char details[256];
 };
+bool vc_parse_traffic_log(const char *, struct log_record *);
 
 struct conntrack {
     /* hashes for the vuurmuur names */

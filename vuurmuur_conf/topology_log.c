@@ -1,0 +1,138 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#include "main.h"
+#include "topology_log.h"
+
+#define LOG_CHUNK (16 * 1024)
+
+void topology_log_close(struct topology_log *log)
+{
+    if (log->fd >= 0)
+        (void)close(log->fd);
+    log->fd = -1;
+}
+
+static bool seek_log(struct topology_log *log, off_t offset, bool skip_line)
+{
+    if (lseek(log->fd, offset, SEEK_SET) == (off_t)-1) {
+        topology_log_close(log);
+        return false;
+    }
+    log->offset = offset;
+    log->used = 0;
+    log->skip_line = skip_line;
+    return true;
+}
+
+static void open_log(struct topology_log *log, bool at_end)
+{
+    topology_log_close(log);
+    /* A missing, rotated, or non-regular file must not block the UI. */
+    int fd = open(log->path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0)
+        return;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+        (void)close(fd);
+        return;
+    }
+
+    log->fd = fd;
+    log->dev = st.st_dev;
+    log->ino = st.st_ino;
+    off_t offset = at_end ? st.st_size : 0;
+    char last;
+    bool partial = offset > 0 &&
+                   (pread(fd, &last, 1, offset - 1) != 1 || last != '\n');
+    (void)seek_log(log, offset, partial);
+}
+
+void topology_log_start(struct topology_log *log, const char *path)
+{
+    *log = (struct topology_log){.path = path, .fd = -1};
+    open_log(log, true);
+}
+
+static const char *read_device(const char *text, const char *key,
+        char device[VRMR_MAX_INTERFACE_DEVICE])
+{
+    size_t key_len = strlen(key);
+    if (strncmp(text, key, key_len) != 0)
+        return text;
+    const char *value = text + key_len;
+    size_t len = strcspn(value, " ");
+    if (len >= VRMR_MAX_INTERFACE_DEVICE || value[len] != ' ')
+        return text;
+    memcpy(device, value, len);
+    device[len] = '\0';
+    return value + len + 1;
+}
+
+static bool parse_drop(const char *line, struct topology_drop *drop)
+{
+    struct log_record record;
+    if (!vc_parse_traffic_log(line, &record) || record.details[0] != '(' ||
+            record.from[0] == '\0' || record.to[0] == '\0' ||
+            (strcmp(record.action, "DROP") != 0 &&
+                    strcmp(record.action, "REJECT") != 0 &&
+                    strcmp(record.action, "SREJECT") != 0))
+        return false;
+
+    *drop = (struct topology_drop){0};
+    strlcpy(drop->action, record.action, sizeof(drop->action));
+    strlcpy(drop->from, record.from, sizeof(drop->from));
+    strlcpy(drop->to, record.to, sizeof(drop->to));
+    const char *details = read_device(record.details + 1, "in: ", drop->in);
+    (void)read_device(details, "out: ", drop->out);
+    return true;
+}
+
+bool topology_log_poll(struct topology_log *log, struct topology_drop *drop)
+{
+    if (log->fd < 0)
+        open_log(log, false);
+    if (log->fd < 0)
+        return false;
+
+    struct stat st;
+    if (stat(log->path, &st) == 0) {
+        if (st.st_dev != log->dev || st.st_ino != log->ino) {
+            open_log(log, false);
+            if (log->fd < 0 || fstat(log->fd, &st) != 0)
+                return false;
+        }
+        if (st.st_size < log->offset && !seek_log(log, 0, false))
+            return false;
+        /* This is a live display, not a replay. Under load keep only the
+         * most recent chunk and discard the potentially split first line. */
+        if (st.st_size - log->offset > LOG_CHUNK &&
+                !seek_log(log, st.st_size - LOG_CHUNK, true))
+            return false;
+    }
+
+    char bytes[LOG_CHUNK];
+    ssize_t count = read(log->fd, bytes, sizeof(bytes));
+    if (count < 0) {
+        if (errno != EINTR && errno != EAGAIN)
+            topology_log_close(log);
+        return false;
+    }
+    log->offset += count;
+    bool seen_drop = false;
+    for (ssize_t i = 0; i < count; i++) {
+        if (bytes[i] == '\n') {
+            if (!log->skip_line) {
+                log->line[log->used] = '\0';
+                if (parse_drop(log->line, drop))
+                    seen_drop = true;
+            }
+            log->used = 0;
+            log->skip_line = false;
+        } else if (!log->skip_line) {
+            if (log->used == sizeof(log->line) - 1 || bytes[i] == '\0')
+                log->skip_line = true;
+            else
+                log->line[log->used++] = bytes[i];
+        }
+    }
+    return seen_drop;
+}

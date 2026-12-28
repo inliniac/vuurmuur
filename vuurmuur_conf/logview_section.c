@@ -27,12 +27,8 @@ struct plain_log_record {
     char line[512];
 };
 
-/*  logline2logrule
-
-    Load a string 'logline' into the 'logrule' struct. We do this for
-    pretty printing.
-*/
-static void logline2logrule(const char *logline, struct log_record *logrule)
+/* Parse the traffic log's header and optional packet details. */
+bool vc_parse_traffic_log(const char *logline, struct log_record *logrule)
 {
     const char *details_start = NULL;
     const char *prefix_start = NULL;
@@ -49,7 +45,7 @@ static void logline2logrule(const char *logline, struct log_record *logrule)
                 logrule->month, logrule->date, logrule->time,
                 logrule->action, logrule->service, logrule->from,
                 logrule->to) != 7)
-        return;
+        return false;
 
     /* remove the colon from time */
     len = StrMemLen(logrule->time);
@@ -82,13 +78,13 @@ static void logline2logrule(const char *logline, struct log_record *logrule)
     } else {
         details_start = strrchr(logline, '(');
     }
-    if (details_start == NULL)
-        return;
-
-    strlcpy(logrule->details, details_start, sizeof(logrule->details));
-    len = StrMemLen(logrule->details);
-    if (len > 0 && logrule->details[len - 1] == '\n')
-        logrule->details[len - 1] = '\0';
+    if (details_start != NULL) {
+        strlcpy(logrule->details, details_start, sizeof(logrule->details));
+        len = StrMemLen(logrule->details);
+        if (len > 0 && logrule->details[len - 1] == '\n')
+            logrule->details[len - 1] = '\0';
+    }
+    return true;
 }
 
 static void logline2plainlogrule(
@@ -601,7 +597,7 @@ static int read_log_line(FILE *fp, const bool traffic_log,
         vrmr_fatal_alloc("calloc", log_record);
 
         /* convert the raw line to our data structure */
-        logline2logrule(line, log_record);
+        (void)vc_parse_traffic_log(line, log_record);
 
         /* if we have a filter check it now */
         if (ctl->use_filter) {
@@ -826,7 +822,7 @@ static void logview_load_initial(struct logview_ctx *ctx)
             struct log_record *log_record = calloc(1, sizeof(*log_record));
             vrmr_fatal_alloc("calloc", log_record);
 
-            logline2logrule(line, log_record);
+            (void)vc_parse_traffic_log(line, log_record);
 
             vrmr_fatal_if(
                     vrmr_list_append(ctx->buffer_ptr, log_record) == NULL);

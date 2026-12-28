@@ -19,6 +19,10 @@
  ***************************************************************************/
 
 #include "main.h"
+#include "topology_log.h"
+
+#define LOG_POLL_MS 100
+#define DROP_FLASH_MS 1500
 
 #define FIREWALL_MIN_W 15
 #define ZONE_MIN_W 16
@@ -32,6 +36,7 @@ struct topology_addresses {
 };
 
 struct topology_link {
+    const struct vrmr_zone *network;
     const struct vrmr_interface *iface;
     size_t from, to;
     int network_x, zone_x, bend_x, side;
@@ -59,6 +64,8 @@ struct topology_pane {
     const struct vrmr_interfaces *interfaces;
     WINDOW *window, *diagram;
     PANEL *panel;
+    struct topology_firewall firewall;
+    struct topology_routes routes;
     int width, height, visible, scroll;
     bool hosts_hidden;
     const char *host_marker, *group_marker;
@@ -66,6 +73,9 @@ struct topology_pane {
 
 struct topology_fullscreen {
     struct topology_pane pane;
+    struct topology_log log;
+    struct topology_drop drop;
+    uint64_t next_poll, flash_until;
     struct ui_topbar topbar;
     const char *keys[3], *cmds[3];
 };
@@ -260,12 +270,18 @@ static void horizontal_link(WINDOW *win, int row, int x1, int x2)
     mvwhline(win, row, MIN(x1, x2), ACS_HLINE, MAX(x1, x2) - MIN(x1, x2) + 1);
 }
 
+static int firewall_port(
+        const struct topology_firewall *fw, const struct topology_link *link)
+{
+    return link->side == 0 ? fw->x : fw->x + fw->width - 1;
+}
+
 static void draw_link(WINDOW *win, const struct topology_firewall *fw,
         const struct topology_link *link)
 {
     bool from_left = link->side == 0;
     int from = (int)link->from, to = (int)link->to;
-    int fw_port = from_left ? fw->x : fw->x + fw->width - 1;
+    int fw_port = firewall_port(fw, link);
     chtype color =
             link->iface->active ? vccnf.color_bgd_cyan : vccnf.color_bgd_yellow;
     wattron(win, color);
@@ -384,6 +400,7 @@ static size_t zone_box(const struct topology_zone *card, bool show_hosts,
             const struct vrmr_interface *iface = node_if->data;
             if (routes != NULL)
                 routes->links[routes->used++] = (struct topology_link){
+                        .network = net,
                         .iface = iface,
                         .from = row + ports,
                 };
@@ -623,6 +640,8 @@ static void draw_diagram(struct topology_pane *ctx,
 
 static void topology_clear(struct topology_pane *ctx)
 {
+    free(ctx->routes.links);
+    ctx->routes = (struct topology_routes){0};
     if (ctx->diagram != NULL) {
         ui_delwin(ctx->diagram);
         ctx->diagram = NULL;
@@ -742,6 +761,9 @@ static void topology_layout_pane(struct topology_pane *ctx, struct ui_rect area)
         if (ctx->diagram != NULL) {
             wbkgd(ctx->diagram, vccnf.color_bgd);
             draw_diagram(ctx, cards, count, &fw, &routes);
+            ctx->firewall = fw;
+            ctx->routes = routes;
+            routes.links = NULL;
             if (ctx->scroll < 0) {
                 int height = (int)(fw.bottom - fw.top + 1);
                 ctx->scroll =
@@ -764,6 +786,220 @@ static void topology_paint(const struct topology_pane *ctx)
             ctx->width, 0);
 }
 
+struct topology_ip {
+    struct in_addr v4;
+    struct in6_addr v6;
+    int family;
+};
+
+static struct topology_ip topology_ip(const char *text)
+{
+    struct topology_ip addr = {0};
+    if (inet_pton(AF_INET, text, &addr.v4) == 1)
+        addr.family = AF_INET;
+    else if (inet_pton(AF_INET6, text, &addr.v6) == 1)
+        addr.family = AF_INET6;
+    return addr;
+}
+
+static bool is_firewall_peer(const struct topology_pane *pane, const char *name)
+{
+    if (strcmp(name, "firewall") == 0 || (strncmp(name, "firewall(", 9) == 0 &&
+                                                 name[strlen(name) - 1] == ')'))
+        return true;
+
+    /* The logger writes IPv6 peers as literals, including local addresses. */
+    struct topology_ip addr = topology_ip(name);
+    if (addr.family == 0)
+        return false;
+    for (const struct vrmr_list_node *node = pane->interfaces->list.top;
+            node != NULL; node = node->next) {
+        const struct vrmr_interface *iface = node->data;
+        struct in_addr v4;
+        struct in6_addr v6;
+        if ((addr.family == AF_INET &&
+                    inet_pton(AF_INET, iface->ipv4.ipaddress, &v4) == 1 &&
+                    addr.v4.s_addr == v4.s_addr) ||
+                (addr.family == AF_INET6 &&
+                        inet_pton(AF_INET6, iface->ipv6.ip6, &v6) == 1 &&
+                        memcmp(&addr.v6, &v6, sizeof(v6)) == 0))
+            return true;
+    }
+    return false;
+}
+
+/* A matching prefix ranks above a device-only match, including /0. */
+static int prefix_rank(
+        const struct vrmr_zone *net, const struct topology_ip *ip)
+{
+    if (ip->family == AF_INET) {
+        struct in_addr v4, mask;
+        if (inet_pton(AF_INET, net->ipv4.network, &v4) != 1 ||
+                inet_pton(AF_INET, net->ipv4.netmask, &mask) != 1 ||
+                ((v4.s_addr ^ ip->v4.s_addr) & mask.s_addr) != 0)
+            return -1;
+        int rank = 1;
+        for (uint32_t bits = mask.s_addr; bits != 0; bits &= bits - 1)
+            rank++;
+        return rank;
+    }
+    if (ip->family == AF_INET6) {
+        struct in6_addr v6;
+        int bits = net->ipv6.cidr6;
+        if (bits < 0 || bits > 128 ||
+                inet_pton(AF_INET6, net->ipv6.net6, &v6) != 1)
+            return -1;
+        int bytes = bits / 8, tail = bits % 8;
+        if (memcmp(&v6, &ip->v6, (size_t)bytes) != 0 ||
+                (tail != 0 && ((v6.s6_addr[bytes] ^ ip->v6.s6_addr[bytes]) >>
+                                      (8 - tail)) != 0))
+            return -1;
+        return bits + 1;
+    }
+    return -1;
+}
+
+static const struct topology_link *drop_link(
+        const struct topology_pane *pane, const char *peer, const char *device)
+{
+    struct topology_ip ip = topology_ip(peer);
+    const struct vrmr_zone *named =
+            ip.family == 0 ? vrmr_search_zonedata(pane->zones, peer) : NULL;
+    if (named != NULL && named->type == VRMR_TYPE_HOST)
+        named = named->network_parent;
+
+    const struct topology_link *best = NULL;
+    int best_rank = -1;
+    for (size_t i = 0; i < pane->routes.used; i++) {
+        const struct topology_link *link = &pane->routes.links[i];
+        if (*device != '\0' && strcmp(device, link->iface->device) != 0)
+            continue;
+        int rank =
+                link->network == named ? 130 : prefix_rank(link->network, &ip);
+        if (rank < 0 && *device != '\0')
+            rank = 0;
+        if (rank > best_rank) {
+            best_rank = rank;
+            best = link;
+        } else if (rank == best_rank) {
+            /* An ambiguous match must not light up an arbitrary network. */
+            best = NULL;
+        }
+    }
+    return best;
+}
+
+static void drop_cell(
+        const struct topology_pane *pane, int row, int x, chtype glyph)
+{
+    int rows = MIN(pane->height, pane->visible);
+    int visible_row = row - pane->scroll;
+    if (visible_row < 0 || visible_row >= rows)
+        return;
+    int y = 1 + (pane->visible - rows) / 2 + visible_row;
+    if (glyph == 0)
+        glyph = mvwinch(pane->diagram, row, x);
+    mvwaddch(pane->window, y, x + 1,
+            (glyph & ~A_COLOR) | vccnf.color_bgd_red | A_BOLD);
+}
+
+static void drop_rail(
+        const struct topology_pane *pane, const struct topology_link *link)
+{
+    int from = (int)link->from, to = (int)link->to;
+    int port = firewall_port(&pane->firewall, link);
+    int bend = from == to ? port : link->bend_x;
+    for (int x = MIN(link->network_x, bend); x <= MAX(link->network_x, bend);
+            x++)
+        drop_cell(pane, from, x, 0);
+    for (int y = MIN(from, to) + 1; y < MAX(from, to); y++)
+        drop_cell(pane, y, bend, 0);
+    for (int x = MIN(bend, port); x <= MAX(bend, port); x++)
+        drop_cell(pane, to, x, 0);
+}
+
+/* Join the two ports through the center gap, preserving the port labels. */
+static void drop_forward(const struct topology_pane *pane,
+        const struct topology_link *from, const struct topology_link *to)
+{
+    const struct topology_link *ends[] = {from, to};
+    int mid = pane->firewall.x + pane->firewall.width / 2;
+    int first = (int)MIN(from->to, to->to), last = (int)MAX(from->to, to->to);
+    for (size_t i = 0; i < 2; i++) {
+        int row = (int)ends[i]->to;
+        bool left = ends[i]->side == 0;
+        int step = left ? 1 : -1;
+        int port = firewall_port(&pane->firewall, ends[i]);
+        for (int x = port + step; x != mid; x += step) {
+            chtype ch = mvwinch(pane->diagram, row, x);
+            drop_cell(pane, row, x, (ch & A_CHARTEXT) == ' ' ? ACS_HLINE : ch);
+        }
+        if (first != last)
+            drop_cell(pane, row, mid,
+                    row == first ? (left ? ACS_URCORNER : ACS_ULCORNER)
+                                 : (left ? ACS_LRCORNER : ACS_LLCORNER));
+    }
+    for (int row = first + 1; row < last; row++)
+        drop_cell(pane, row, mid, ACS_VLINE);
+    drop_cell(pane, first + (last - first) / 2, mid, 'X');
+}
+
+static void topology_paint_drop(const struct topology_fullscreen *ctx)
+{
+    const struct topology_pane *pane = &ctx->pane;
+    const struct topology_drop *drop = &ctx->drop;
+    bool in = drop->in[0] != '\0', out = drop->out[0] != '\0';
+    /* Both logged devices indicate forwarding. With only one, draw only
+     * that leg (even if the other address is also in a configured network). */
+    const struct topology_link *from = NULL, *to = NULL;
+    if (in || (!out && !is_firewall_peer(pane, drop->from)))
+        from = drop_link(pane, drop->from, drop->in);
+    if (out || (!in && !is_firewall_peer(pane, drop->to)))
+        to = drop_link(pane, drop->to, drop->out);
+    if (from != NULL && to != NULL && from != to) {
+        drop_rail(pane, from);
+        drop_rail(pane, to);
+        drop_forward(pane, from, to);
+    } else if (from != NULL || to != NULL) {
+        const struct topology_link *link = from != NULL ? from : to;
+        drop_rail(pane, link);
+        drop_cell(
+                pane, (int)link->to, firewall_port(&pane->firewall, link), 'X');
+    }
+}
+
+static int topology_enter(struct ui_view *view, struct ui_app *app)
+{
+    struct topology_fullscreen *ctx = view->ctx;
+    topology_log_start(&ctx->log, app->vctx->conf.trafficlog_location);
+    return 0;
+}
+
+static int topology_tick(struct ui_view *view, struct ui_app *app)
+{
+    struct topology_fullscreen *ctx = view->ctx;
+    struct timespec time;
+    if (clock_gettime(CLOCK_MONOTONIC, &time) != 0)
+        return 0;
+    uint64_t now =
+            (uint64_t)time.tv_sec * 1000 + (uint64_t)time.tv_nsec / 1000000;
+    if (ctx->flash_until != 0 && now >= ctx->flash_until) {
+        ctx->flash_until = 0;
+        ui_app_mark_dirty(app);
+    }
+    if (now >= ctx->next_poll) {
+        ctx->next_poll = now + LOG_POLL_MS;
+        bool available = ctx->log.fd >= 0;
+        if (topology_log_poll(&ctx->log, &ctx->drop)) {
+            ctx->flash_until = now + DROP_FLASH_MS;
+            ui_app_mark_dirty(app);
+        } else if (available != (ctx->log.fd >= 0)) {
+            ui_app_mark_dirty(app);
+        }
+    }
+    return 0;
+}
+
 static void topology_layout(struct ui_view *view, struct ui_app *app,
         struct ui_rect area ATTR_UNUSED)
 {
@@ -781,7 +1017,14 @@ static void topology_draw(struct ui_view *view, struct ui_app *app)
     }
     topology_paint(ctx);
 
-    if (ctx->hosts_hidden) {
+    if (full->flash_until != 0) {
+        topology_paint_drop(full);
+        ui_shell_set_status(app, "%s: %s -> %s", full->drop.action,
+                full->drop.from, full->drop.to);
+    } else if (full->log.fd < 0) {
+        ui_shell_set_status(app, "%s",
+                gettext("4: IPv4   6: IPv6   Traffic log unavailable."));
+    } else if (ctx->hosts_hidden) {
         ui_shell_set_status(app, "%s",
                 gettext("4: IPv4   6: IPv6   Hosts/groups hidden; enlarge "
                         "terminal to show them."));
@@ -829,9 +1072,11 @@ static int topology_key(struct ui_view *view, struct ui_app *app, int ch)
 {
     struct topology_fullscreen *ctx = view->ctx;
     if (!topology_scroll(&ctx->pane, ch) &&
-            (ch == 'q' || ch == 'Q' || ch == 27 || ch == KEY_F(10)))
+            (ch == 'q' || ch == 'Q' || ch == 27 || ch == KEY_F(10))) {
         ui_app_pop(app);
-    return 0;
+        return 0;
+    }
+    return topology_tick(view, app);
 }
 
 static const struct ui_topbar *topology_topbar(struct ui_view *view)
@@ -852,15 +1097,18 @@ static WINDOW *topology_focus(struct ui_view *view)
 static void topology_destroy(struct ui_view *view)
 {
     struct topology_fullscreen *ctx = view->ctx;
+    topology_log_close(&ctx->log);
     topology_clear(&ctx->pane);
     free(ctx);
 }
 
 static const struct ui_view_ops topology_ops = {
         .name = "topology",
+        .enter = topology_enter,
         .layout = topology_layout,
         .draw = topology_draw,
         .key = topology_key,
+        .tick = topology_tick,
         .topbar = topology_topbar,
         .focus_win = topology_focus,
         .destroy = topology_destroy,
@@ -890,6 +1138,7 @@ struct ui_view *topology_view_new(const struct vrmr_zones *zones,
     struct topology_fullscreen *ctx = calloc(1, sizeof(*ctx));
     vrmr_fatal_alloc("calloc", ctx);
     topology_init_pane(&ctx->pane, zones, interfaces);
+    ctx->log.fd = -1;
     ctx->keys[0] = "F10";
     ctx->cmds[0] = gettext("back");
     ctx->keys[1] = "Up/Down";
