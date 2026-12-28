@@ -404,14 +404,15 @@ struct ui_view *topology_view_new(const struct vrmr_zones *,
 struct topology_pane;
 struct topology_sidebar {
     struct topology_pane *pane;
-    bool enabled, focused;
+    bool hidden, focused;
 };
 bool topology_sidebar_fits(const struct ui_app *, int list_right);
 void topology_sidebar_layout(struct topology_sidebar *, struct ui_app *,
         int list_right, const struct vrmr_zones *,
         const struct vrmr_interfaces *);
 void topology_sidebar_draw(struct topology_sidebar *, bool active);
-bool topology_sidebar_key(struct topology_sidebar *, struct ui_app *, int);
+bool topology_sidebar_key(struct topology_sidebar *, struct ui_app *,
+        int min_list_right, int ch);
 WINDOW *topology_sidebar_focus(const struct topology_sidebar *, WINDOW *list);
 void topology_sidebar_destroy(struct topology_sidebar *);
 

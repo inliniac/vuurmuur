@@ -928,7 +928,7 @@ void topology_sidebar_layout(struct topology_sidebar *side, struct ui_app *app,
         int list_right, const struct vrmr_zones *zones,
         const struct vrmr_interfaces *interfaces)
 {
-    if (!side->enabled) {
+    if (side->hidden) {
         topology_sidebar_destroy(side);
         return;
     }
@@ -936,11 +936,8 @@ void topology_sidebar_layout(struct topology_sidebar *side, struct ui_app *app,
         if (side->pane != NULL)
             topology_clear(side->pane);
         side->focused = false;
-        ui_shell_set_status(app, "%s",
-                gettext("Widen the terminal to show the topology pane."));
         return;
     }
-    bool was_visible = topology_sidebar_visible(side);
     if (side->pane == NULL) {
         side->pane = calloc(1, sizeof(*side->pane));
         vrmr_fatal_alloc("calloc", side->pane);
@@ -950,8 +947,6 @@ void topology_sidebar_layout(struct topology_sidebar *side, struct ui_app *app,
     if (!topology_sidebar_visible(side)) {
         side->focused = false;
         ui_shell_set_status(app, "%s", gettext("Unable to draw topology."));
-    } else if (!was_visible) {
-        ui_shell_set_status(app, "%s", gettext("Ready."));
     }
 }
 
@@ -985,11 +980,13 @@ void topology_sidebar_draw(struct topology_sidebar *side, bool active)
                 pane->window, 1, 2, w - 4, gettext("Unable to draw topology."));
 }
 
-bool topology_sidebar_key(
-        struct topology_sidebar *side, struct ui_app *app, int ch)
+bool topology_sidebar_key(struct topology_sidebar *side, struct ui_app *app,
+        int min_list_right, int ch)
 {
     if (ch == 't' || ch == 'T') {
-        side->enabled = !side->enabled;
+        if (!topology_sidebar_fits(app, min_list_right))
+            return true;
+        side->hidden = !side->hidden;
         side->focused = false;
         ui_shell_set_status(app, "%s", gettext("Ready."));
         ui_app_request_layout(app);

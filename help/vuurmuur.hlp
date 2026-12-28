@@ -258,6 +258,8 @@ example, if you have multiple vpn-connections to your firewall, create a zone
 TIP: keep the names of your zones short to increase the usability of the
 logviewer and the connectionsviewer on small screens.
 
+The topology pane appears beside the list when the terminal is wide enough.
+
 Keys:
 
 RET/B: enter the networks of this zone.
@@ -502,6 +504,9 @@ An interface defines the device Vuurmuur will use when creating
 rules. Interfaces are attached to networks. This way Vuurmuur knows which device
 to use when creating rules for a network.
 
+The topology pane appears beside the list when the terminal is wide enough.
+When space is limited, the list shows names and the pane shows addresses.
+
 Keys:
 
 INS/I: add new interface.
@@ -512,7 +517,6 @@ F10/Q: back.
 
 t: toggle the topology pane beside the list on a wide terminal.
 Tab: switch between the list and the pane to scroll the diagram.
-When space is limited, the list shows names and the pane shows addresses.
 
 :[END]:
 

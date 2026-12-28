@@ -6906,7 +6906,7 @@ static int zones_list_key(struct ui_view *view, struct ui_app *app, int ch)
     char *vrmr_new_zone_ptr = NULL, save_zone_name[VRMR_MAX_ZONE] = "";
     ITEM *cur = NULL;
 
-    if (topology_sidebar_key(&ctx->topology, app, ch))
+    if (topology_sidebar_key(&ctx->topology, app, state->z_xre, ch))
         return 0;
 
     switch (ch) {

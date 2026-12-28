@@ -2532,7 +2532,7 @@ static void list_layout(struct ui_view *view, struct ui_app *app,
         ctx->need_reload = false;
     }
     bool fits = topology_sidebar_fits(app, 1 + IFACE_LIST_COMPACT_WIDTH);
-    bool compact = ctx->topology.enabled && fits &&
+    bool compact = !ctx->topology.hidden && fits &&
                    !topology_sidebar_fits(app, 1 + IFACE_LIST_WIDTH);
     list_widgets_build(ctx, area.h, compact);
     ctx->topbar.n = fits ? 7 : 6;
@@ -2588,7 +2588,8 @@ static int list_key(struct ui_view *view, struct ui_app *app, int ch)
     ITEM *cur = NULL;
     char name_buf[VRMR_MAX_INTERFACE] = "";
 
-    if (ctx->menu == NULL || topology_sidebar_key(&ctx->topology, app, ch))
+    if (ctx->menu == NULL || topology_sidebar_key(&ctx->topology, app,
+                                     1 + IFACE_LIST_COMPACT_WIDTH, ch))
         return 0;
 
     switch (ch) {

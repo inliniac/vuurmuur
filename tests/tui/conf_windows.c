@@ -388,6 +388,11 @@ static void case_zones(struct tui_session *s, const char *tests_dir, int update)
     tui_session_send(s, TUI_F7);
     (void)tui_session_expect(
             s, "to enter the networks", "zones list opens");
+    if (s->cols == 135) {
+        tui_session_send(s, "t");
+        (void)tui_session_expect_absent(s, "Network Topology", 2000,
+                "hide the pane for list-only snapshots");
+    }
     SNAP("zones-list");
 
     tui_session_send(s, TUI_INS);
@@ -705,6 +710,11 @@ static void case_interfaces(struct tui_session *s, const char *tests_dir,
 {
     tui_session_main_item(s, 3);
     (void)tui_session_expect(s, "10.1.0.1", "interfaces list opens");
+    if (s->cols == 135) {
+        tui_session_send(s, "t");
+        (void)tui_session_expect_absent(s, "Network Topology", 2000,
+                "hide the pane for list-only snapshots");
+    }
     SNAP("interfaces-list");
     tui_session_send(s, TUI_ENTER);
     (void)tui_session_expect(s, "Edit Interface", "interface edit opens");
@@ -1084,16 +1094,14 @@ static void case_topology_zones_pane(
 {
     tui_session_send(s, TUI_F7);
     (void)tui_session_expect(s, "to enter the networks", "zone list opens");
-    tui_session_send(s, "t");
     if (s->cols == 80) {
-        (void)tui_session_expect(
-                s, "Widen the terminal", "small screen keeps the list");
+        tui_session_quiet(s);
         (void)tui_session_absolutely_not_contains(
-                s, "Network Topology", "no narrow pane");
+                s, "Network Topology", "no pane at narrow size");
         tap_int_eq("widen the zone list", tui_session_resize(s, 40, 135), 0);
     }
-    (void)tui_session_expect(
-            s, "Network Topology", "enabled pane opens beside the zone list");
+    (void)tui_session_expect(s, "Network Topology",
+            "pane opens beside the zone list by default");
     (void)tui_session_expect(s, "FIREWALL", "pane opens at the firewall");
     (void)tui_session_expect(
             s, "-dmz", "zone remains selected with the pane open");
@@ -1107,7 +1115,8 @@ static void case_topology_zones_pane(
             s, "-dmz", "scrolling the pane preserves the zone selection");
     tui_session_send(s, TUI_ENTER);
     tui_session_quiet(s);
-    (void)tui_session_expect(s, "Tab: list", "focused pane does not open the zone");
+    (void)tui_session_expect(
+            s, "Tab: list", "focused pane does not open the zone");
     tui_session_send(s, "\t");
     (void)tui_session_expect(s, "Tab: focus", "Tab returns to the zone list");
     tui_session_send(s, TUI_ENTER);
@@ -1137,24 +1146,31 @@ static void case_topology_zones_pane(
 static void case_topology_interfaces_pane(
         struct tui_session *s, const char *tests_dir, int update)
 {
-    if (s->cols == 80) {
-        tap_int_eq("widen for the interfaces pane",
-                tui_session_resize(s, 40, 135), 0);
-        tui_session_quiet(s);
-    }
     tui_session_main_item(s, 3);
+    if (s->cols == 80) {
+        (void)tui_session_expect(s, "interface IP is dynamic",
+                "narrow screen keeps the full interface list");
+        tui_session_quiet(s);
+        (void)tui_session_absolutely_not_contains(
+                s, "Network Topology", "no pane at narrow size");
+        tap_int_eq(
+                "widen the interfaces list", tui_session_resize(s, 40, 135), 0);
+    }
     (void)tui_session_expect(
-            s, "interface IP is dynamic", "full interface list opens");
-    tui_session_quiet(s);
-    char *before = tui_screen_snapshot(&s->scr);
-    tui_session_send(s, "t");
-    (void)tui_session_expect(
-            s, "Network Topology", "interface list opens the pane");
+            s, "Network Topology", "interface list opens the pane by default");
     (void)tui_session_expect(
             s, "FIREWALL", "interface pane contains the diagram");
     (void)tui_session_expect_absent(s, "interface IP is dynamic", 2000,
             "list gives up descriptions to fit the pane");
     SNAP("topology-interfaces-pane");
+
+    tui_session_send(s, "t");
+    (void)tui_session_expect_absent(
+            s, "Network Topology", 2000, "t hides the pane");
+    tui_session_quiet(s);
+    char *before = tui_screen_snapshot(&s->scr);
+    tui_session_send(s, "t");
+    (void)tui_session_expect(s, "Network Topology", "t shows the pane again");
 
     tap_int_eq("widen to fit descriptions beside the pane",
             tui_session_resize(s, 40, 170), 0);
