@@ -39,23 +39,41 @@ bool vc_parse_traffic_log(const char *logline, struct log_record *logrule)
 
     memset(logrule, 0, sizeof(*logrule));
 
-    /* scan the line. Note: 'time' has a ':' as last char, and 'to' has a comma
-     * as last char. */
-    if (sscanf(logline, "%3s %2s %9s %15s service %31s from %95s to %95s",
-                logrule->month, logrule->date, logrule->time,
-                logrule->action, logrule->service, logrule->from,
-                logrule->to) != 7)
+    int from_offset = -1;
+    if (sscanf(logline, "%3s %2s %9s %15s service %31s from %n", logrule->month,
+                logrule->date, logrule->time, logrule->action, logrule->service,
+                &from_offset) != 5 ||
+            from_offset < 0)
         return false;
+
+    /* A full host.network.zone name may fill the endpoint buffer. Count
+     * the destination's trailing comma separately so it doesn't cost a byte. */
+    const char *ws = " \t\r\n\v\f";
+    const char *from = logline + from_offset;
+    size_t from_len = strcspn(from, ws);
+    if (from_len == 0 || from_len >= sizeof(logrule->from))
+        return false;
+    const char *to = from + from_len;
+    to += strspn(to, ws);
+    if (strncmp(to, "to", 2) != 0)
+        return false;
+    to += 2;
+    size_t space = strspn(to, ws);
+    if (space == 0)
+        return false;
+    to += space;
+    size_t to_len = strcspn(to, ws);
+    if (to_len > 0 && to[to_len - 1] == ',')
+        to_len--;
+    if (to_len == 0 || to_len >= sizeof(logrule->to))
+        return false;
+    memcpy(logrule->from, from, from_len);
+    memcpy(logrule->to, to, to_len);
 
     /* remove the colon from time */
     len = StrMemLen(logrule->time);
     if (len > 0 && logrule->time[len - 1] == ':')
         logrule->time[len - 1] = '\0';
-
-    /* remove the comma from 'to' */
-    len = StrMemLen(logrule->to);
-    if (len > 0 && logrule->to[len - 1] == ',')
-        logrule->to[len - 1] = '\0';
 
     prefix_start = strstr(logline, "prefix: \"");
     if (prefix_start != NULL) {

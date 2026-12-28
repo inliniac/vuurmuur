@@ -1334,6 +1334,50 @@ static void case_topology_live_actions(
     (void)tui_session_expect(s, "Main Menu", "quit returns to main menu");
 }
 
+static void case_topology_live_names(
+        struct tui_session *s, const char *tests_dir, int update)
+{
+    (void)tests_dir;
+    (void)update;
+    static const char peer[] = "hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh."
+                               "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn."
+                               "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz";
+    _Static_assert(sizeof(peer) == 99, "maximum host.network.zone name");
+    char path[PATH_MAX], record[256], status[160];
+    if (snprintf(path, sizeof(path), "%s/log/traffic.log", s->fx.root) >=
+            (int)sizeof(path)) {
+        tap_ok(0, "traffic log path fits");
+        return;
+    }
+    tui_session_send(s, "t");
+    (void)tui_session_expect(s, "FIREWALL", "topology opens");
+    (void)snprintf(record, sizeof(record),
+            "Oct  3 12:35:00: DROP service ICMP from %s to firewall(dmz), "
+            "prefix: \"x\" (in: tui1 10.1.0.40 -> 10.1.0.1 ICMP len:64 "
+            "ttl:64)\n",
+            peer);
+    tap_int_eq(
+            "append full-length source", write_test_file(path, record, 1), 0);
+    (void)snprintf(status, sizeof(status), "DROP: %s -> firewall(dmz)", peer);
+    (void)tui_session_expect(s, s->cols == 80 ? "DROP: hhhh" : status,
+            "reads a full-length source name");
+    (void)tui_session_expect(s, "X dmz", "record maps to the DMZ port");
+
+    (void)snprintf(record, sizeof(record),
+            "Oct  3 12:35:01: REJECT service ICMP from firewall(dmz) to %s, "
+            "prefix: \"x\" (out: tui1 10.1.0.1 -> 10.1.0.40 ICMP len:64 "
+            "ttl:64)\n",
+            peer);
+    tap_int_eq("append full-length destination",
+            write_test_file(path, record, 1), 0);
+    (void)snprintf(status, sizeof(status), "REJECT: firewall(dmz) -> %s", peer);
+    (void)tui_session_expect(s,
+            s->cols == 80 ? "REJECT: firewall(dmz) -> hhhh" : status,
+            "reads a full-length destination before the log comma");
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_expect(s, "Main Menu", "quit returns to main menu");
+}
+
 static void case_topology_zones_pane(
         struct tui_session *s, const char *tests_dir, int update)
 {
@@ -1639,6 +1683,7 @@ int main(void)
             {"topology-live", case_topology_live, setup_topology_live},
             {"topology-live-follow", case_topology_live_follow, setup_topology_addresses},
             {"topology-live-actions", case_topology_live_actions, setup_topology_live},
+            {"topology-live-names", case_topology_live_names, setup_topology_live},
             {"topology-zones-pane", case_topology_zones_pane, setup_topology_overflow},
             {"topology-interfaces-pane", case_topology_interfaces_pane, NULL},
             {"topology-empty", case_topology_empty, setup_topology_empty},
