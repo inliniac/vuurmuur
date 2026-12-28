@@ -81,6 +81,8 @@ snapshot plus TAP assertions for the action it exercises:
   topology-live append real-format traffic records through the fixture log;
                 observe drop/reject, red rendering, forwarding and expiry,
                 partial writes, missing log recovery, truncation and rotation
+  topology-live-actions  filter cycling, yellow Q without an onward leg,
+                green directed forwarding, and priority of overlapping drops
   topology-sidebar  visible by default in wide Zones and Interfaces lists,
                 toggle, independent scrolling, resizing, and child dialogs
   apply-error   apply changes daemon error dialog (assertions; error text

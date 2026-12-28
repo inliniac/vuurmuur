@@ -67,46 +67,57 @@ static const char *read_device(const char *text, const char *key,
     return value + len + 1;
 }
 
-static bool parse_drop(const char *line, struct topology_drop *drop)
+static bool parse_event(const char *line, struct topology_event *event)
 {
     struct log_record record;
     if (!vc_parse_traffic_log(line, &record) || record.details[0] != '(' ||
-            record.from[0] == '\0' || record.to[0] == '\0' ||
-            (strcmp(record.action, "DROP") != 0 &&
-                    strcmp(record.action, "REJECT") != 0 &&
-                    strcmp(record.action, "SREJECT") != 0))
+            record.from[0] == '\0' || record.to[0] == '\0')
         return false;
 
-    *drop = (struct topology_drop){0};
-    strlcpy(drop->action, record.action, sizeof(drop->action));
-    strlcpy(drop->from, record.from, sizeof(drop->from));
-    strlcpy(drop->to, record.to, sizeof(drop->to));
-    const char *details = read_device(record.details + 1, "in: ", drop->in);
-    (void)read_device(details, "out: ", drop->out);
+    enum topology_action kind;
+    if (strcmp(record.action, "DROP") == 0 ||
+            strcmp(record.action, "REJECT") == 0 ||
+            strcmp(record.action, "SREJECT") == 0)
+        kind = TOPOLOGY_DROP;
+    else if (strcmp(record.action, "NFQUEUE") == 0 ||
+             strcmp(record.action, "QUEUE") == 0)
+        kind = TOPOLOGY_QUEUE;
+    else if (strcmp(record.action, "ACCEPT") == 0)
+        kind = TOPOLOGY_ACCEPT;
+    else
+        return false;
+
+    *event = (struct topology_event){.kind = kind};
+    strlcpy(event->action, record.action, sizeof(event->action));
+    strlcpy(event->from, record.from, sizeof(event->from));
+    strlcpy(event->to, record.to, sizeof(event->to));
+    const char *details = read_device(record.details + 1, "in: ", event->in);
+    (void)read_device(details, "out: ", event->out);
     return true;
 }
 
-bool topology_log_poll(struct topology_log *log, struct topology_drop *drop)
+void topology_log_poll(struct topology_log *log,
+        void (*on_event)(const struct topology_event *, void *), void *data)
 {
     if (log->fd < 0)
         open_log(log, false);
     if (log->fd < 0)
-        return false;
+        return;
 
     struct stat st;
     if (stat(log->path, &st) == 0) {
         if (st.st_dev != log->dev || st.st_ino != log->ino) {
             open_log(log, false);
             if (log->fd < 0 || fstat(log->fd, &st) != 0)
-                return false;
+                return;
         }
         if (st.st_size < log->offset && !seek_log(log, 0, false))
-            return false;
+            return;
         /* This is a live display, not a replay. Under load keep only the
          * most recent chunk and discard the potentially split first line. */
         if (st.st_size - log->offset > LOG_CHUNK &&
                 !seek_log(log, st.st_size - LOG_CHUNK, true))
-            return false;
+            return;
     }
 
     char bytes[LOG_CHUNK];
@@ -114,16 +125,16 @@ bool topology_log_poll(struct topology_log *log, struct topology_drop *drop)
     if (count < 0) {
         if (errno != EINTR && errno != EAGAIN)
             topology_log_close(log);
-        return false;
+        return;
     }
     log->offset += count;
-    bool seen_drop = false;
     for (ssize_t i = 0; i < count; i++) {
         if (bytes[i] == '\n') {
             if (!log->skip_line) {
                 log->line[log->used] = '\0';
-                if (parse_drop(log->line, drop))
-                    seen_drop = true;
+                struct topology_event event;
+                if (parse_event(log->line, &event))
+                    on_event(&event, data);
             }
             log->used = 0;
             log->skip_line = false;
@@ -134,5 +145,4 @@ bool topology_log_poll(struct topology_log *log, struct topology_drop *drop)
                 log->line[log->used++] = bytes[i];
         }
     }
-    return seen_drop;
 }

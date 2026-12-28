@@ -22,7 +22,8 @@
 #include "topology_log.h"
 
 #define LOG_POLL_MS 100
-#define DROP_FLASH_MS 1500
+#define FLASH_MS 1500
+#define MAX_FLASHES 16
 
 #define FIREWALL_MIN_W 15
 #define ZONE_MIN_W 16
@@ -71,13 +72,34 @@ struct topology_pane {
     const char *host_marker, *group_marker;
 };
 
+enum topology_mode
+{
+    TOPOLOGY_MODE_DROPS,
+    TOPOLOGY_MODE_QUEUES,
+    TOPOLOGY_MODE_ALL,
+};
+
+/* The configured association survives a resize, unlike its drawn coordinates.
+ */
+struct topology_link_id {
+    const struct vrmr_zone *network;
+    const struct vrmr_interface *iface;
+};
+
+struct topology_flash {
+    struct topology_event event;
+    struct topology_link_id from, to;
+    uint64_t until, order;
+};
+
 struct topology_fullscreen {
     struct topology_pane pane;
     struct topology_log log;
-    struct topology_drop drop;
-    uint64_t next_poll, flash_until;
+    struct topology_flash flashes[MAX_FLASHES];
+    uint64_t next_poll, order;
+    enum topology_mode mode;
     struct ui_topbar topbar;
-    const char *keys[3], *cmds[3];
+    const char *keys[4], *cmds[4];
 };
 
 static bool is_endpoint(const struct vrmr_zone *object)
@@ -859,7 +881,7 @@ static int prefix_rank(
     return -1;
 }
 
-static const struct topology_link *drop_link(
+static const struct topology_link *match_log_peer(
         const struct topology_pane *pane, const char *peer, const char *device)
 {
     struct topology_ip ip = topology_ip(peer);
@@ -889,9 +911,15 @@ static const struct topology_link *drop_link(
     return best;
 }
 
-static void drop_cell(
-        const struct topology_pane *pane, int row, int x, chtype glyph)
+struct topology_ink {
+    const struct topology_pane *pane;
+    chtype color;
+};
+
+static void flash_cell(
+        const struct topology_ink *ink, int row, int x, chtype glyph)
 {
+    const struct topology_pane *pane = ink->pane;
     int rows = MIN(pane->height, pane->visible);
     int visible_row = row - pane->scroll;
     if (visible_row < 0 || visible_row >= rows)
@@ -899,29 +927,30 @@ static void drop_cell(
     int y = 1 + (pane->visible - rows) / 2 + visible_row;
     if (glyph == 0)
         glyph = mvwinch(pane->diagram, row, x);
-    mvwaddch(pane->window, y, x + 1,
-            (glyph & ~A_COLOR) | vccnf.color_bgd_red | A_BOLD);
+    mvwaddch(pane->window, y, x + 1, (glyph & ~A_COLOR) | ink->color | A_BOLD);
 }
 
-static void drop_rail(
-        const struct topology_pane *pane, const struct topology_link *link)
+static void flash_rail(
+        const struct topology_ink *ink, const struct topology_link *link)
 {
     int from = (int)link->from, to = (int)link->to;
-    int port = firewall_port(&pane->firewall, link);
+    int port = firewall_port(&ink->pane->firewall, link);
     int bend = from == to ? port : link->bend_x;
     for (int x = MIN(link->network_x, bend); x <= MAX(link->network_x, bend);
             x++)
-        drop_cell(pane, from, x, 0);
+        flash_cell(ink, from, x, 0);
     for (int y = MIN(from, to) + 1; y < MAX(from, to); y++)
-        drop_cell(pane, y, bend, 0);
+        flash_cell(ink, y, bend, 0);
     for (int x = MIN(bend, port); x <= MAX(bend, port); x++)
-        drop_cell(pane, to, x, 0);
+        flash_cell(ink, to, x, 0);
 }
 
 /* Join the two ports through the center gap, preserving the port labels. */
-static void drop_forward(const struct topology_pane *pane,
-        const struct topology_link *from, const struct topology_link *to)
+static void flash_forward(const struct topology_ink *ink,
+        const struct topology_link *from, const struct topology_link *to,
+        bool accepted)
 {
+    const struct topology_pane *pane = ink->pane;
     const struct topology_link *ends[] = {from, to};
     int mid = pane->firewall.x + pane->firewall.width / 2;
     int first = (int)MIN(from->to, to->to), last = (int)MAX(from->to, to->to);
@@ -932,40 +961,204 @@ static void drop_forward(const struct topology_pane *pane,
         int port = firewall_port(&pane->firewall, ends[i]);
         for (int x = port + step; x != mid; x += step) {
             chtype ch = mvwinch(pane->diagram, row, x);
-            drop_cell(pane, row, x, (ch & A_CHARTEXT) == ' ' ? ACS_HLINE : ch);
+            flash_cell(ink, row, x, (ch & A_CHARTEXT) == ' ' ? ACS_HLINE : ch);
         }
         if (first != last)
-            drop_cell(pane, row, mid,
+            flash_cell(ink, row, mid,
                     row == first ? (left ? ACS_URCORNER : ACS_ULCORNER)
                                  : (left ? ACS_LRCORNER : ACS_LLCORNER));
     }
     for (int row = first + 1; row < last; row++)
-        drop_cell(pane, row, mid, ACS_VLINE);
-    drop_cell(pane, first + (last - first) / 2, mid, 'X');
+        flash_cell(ink, row, mid, ACS_VLINE);
+    if (!accepted)
+        flash_cell(ink, first + (last - first) / 2, mid, 'X');
+    else if (first == last)
+        flash_cell(ink, first, mid, ACS_HLINE);
 }
 
-static void topology_paint_drop(const struct topology_fullscreen *ctx)
+static struct topology_link_id link_id(const struct topology_link *link)
+{
+    if (link == NULL)
+        return (struct topology_link_id){0};
+    return (struct topology_link_id){link->network, link->iface};
+}
+
+static bool same_id(struct topology_link_id a, struct topology_link_id b)
+{
+    return a.network == b.network && a.iface == b.iface;
+}
+
+static const struct topology_link *resolve_link(
+        const struct topology_pane *pane, struct topology_link_id id)
+{
+    if (id.network != NULL) {
+        for (size_t i = 0; i < pane->routes.used; i++) {
+            const struct topology_link *link = &pane->routes.links[i];
+            if (same_id(link_id(link), id))
+                return link;
+        }
+    }
+    return NULL;
+}
+
+static bool mode_shows(enum topology_mode mode, enum topology_action kind)
+{
+    return kind == TOPOLOGY_DROP || mode == TOPOLOGY_MODE_ALL ||
+           (kind == TOPOLOGY_QUEUE && mode == TOPOLOGY_MODE_QUEUES);
+}
+
+static bool flash_precedes(
+        const struct topology_flash *a, const struct topology_flash *b)
+{
+    return a->event.kind > b->event.kind ||
+           (a->event.kind == b->event.kind && a->order > b->order);
+}
+
+struct topology_poll {
+    struct topology_fullscreen *view;
+    uint64_t now;
+    bool changed;
+};
+
+static void on_traffic(const struct topology_event *event, void *data)
+{
+    struct topology_poll *poll = data;
+    struct topology_fullscreen *ctx = poll->view;
+    const struct topology_pane *pane = &ctx->pane;
+    if (!mode_shows(ctx->mode, event->kind))
+        return;
+
+    bool in = event->in[0] != '\0', out = event->out[0] != '\0';
+    /* With device information for only one leg, don't infer the other. */
+    bool inbound = in || (!out && !is_firewall_peer(pane, event->from));
+    bool outbound = out || (!in && !is_firewall_peer(pane, event->to));
+    struct topology_link_id from = {0}, to = {0};
+    if (inbound)
+        from = link_id(match_log_peer(pane, event->from, event->in));
+    /* A queued packet can have an out device, but has no verdict yet. */
+    if (outbound && (event->kind != TOPOLOGY_QUEUE || !inbound))
+        to = link_id(match_log_peer(pane, event->to, event->out));
+
+    struct topology_flash *slot = NULL, *empty = NULL, *weakest = NULL;
+    for (size_t i = 0; i < MAX_FLASHES; i++) {
+        struct topology_flash *flash = &ctx->flashes[i];
+        if (flash->until == 0) {
+            if (empty == NULL)
+                empty = flash;
+        } else if (flash->event.kind == event->kind &&
+                   same_id(flash->from, from) && same_id(flash->to, to)) {
+            slot = flash;
+            break;
+        } else if (weakest == NULL || flash_precedes(weakest, flash)) {
+            weakest = flash;
+        }
+    }
+    if (slot == NULL)
+        slot = empty;
+    if (slot == NULL) {
+        /* A busy lower-priority path cannot evict a drop. */
+        if (weakest == NULL || weakest->event.kind > event->kind)
+            return;
+        slot = weakest;
+    }
+    *slot = (struct topology_flash){.event = *event,
+            .from = from,
+            .to = to,
+            .until = poll->now + FLASH_MS,
+            .order = ++ctx->order};
+    poll->changed = true;
+}
+
+struct topology_path {
+    const struct topology_flash *flash;
+    const struct topology_link *from, *to;
+    bool painted;
+};
+
+static int compare_paths(const void *p, const void *q)
+{
+    const struct topology_path *a = p, *b = q;
+    if (flash_precedes(a->flash, b->flash))
+        return -1;
+    return flash_precedes(b->flash, a->flash) ? 1 : 0;
+}
+
+static bool forwarded(const struct topology_path *path)
+{
+    return path->from != NULL && path->to != NULL && path->from != path->to;
+}
+
+static bool paths_overlap(
+        const struct topology_path *a, const struct topology_path *b)
+{
+    if ((a->from != NULL && (a->from == b->from || a->from == b->to)) ||
+            (a->to != NULL && (a->to == b->from || a->to == b->to)))
+        return true;
+    /* Forwarded paths can also collide inside the firewall's center gap. */
+    return forwarded(a) && forwarded(b) &&
+           MIN(a->from->to, a->to->to) <= MAX(b->from->to, b->to->to) &&
+           MIN(b->from->to, b->to->to) <= MAX(a->from->to, a->to->to);
+}
+
+static void paint_path(
+        const struct topology_pane *pane, const struct topology_path *path)
+{
+    bool accepted = path->flash->event.kind == TOPOLOGY_ACCEPT;
+    bool queued = path->flash->event.kind == TOPOLOGY_QUEUE;
+    struct topology_ink ink = {.pane = pane,
+            .color = accepted ? vccnf.color_bgd_green
+                              : (queued ? vccnf.color_bgd_yellow
+                                        : vccnf.color_bgd_red)};
+    if (path->from != NULL)
+        flash_rail(&ink, path->from);
+    if (!queued && path->to != NULL && path->to != path->from)
+        flash_rail(&ink, path->to);
+    if (forwarded(path)) {
+        flash_forward(&ink, path->from, path->to, accepted);
+        if (!accepted)
+            return;
+    }
+    const struct topology_link *port = path->to != NULL ? path->to : path->from;
+    if (port != NULL) {
+        bool right = (port->side == 1) == (path->to != NULL);
+        chtype marker = accepted ? (right ? '>' : '<') : (queued ? 'Q' : 'X');
+        flash_cell(&ink, (int)port->to, firewall_port(&pane->firewall, port),
+                marker);
+    }
+}
+
+static const struct topology_event *topology_paint_flashes(
+        const struct topology_fullscreen *ctx)
 {
     const struct topology_pane *pane = &ctx->pane;
-    const struct topology_drop *drop = &ctx->drop;
-    bool in = drop->in[0] != '\0', out = drop->out[0] != '\0';
-    /* Both logged devices indicate forwarding. With only one, draw only
-     * that leg (even if the other address is also in a configured network). */
-    const struct topology_link *from = NULL, *to = NULL;
-    if (in || (!out && !is_firewall_peer(pane, drop->from)))
-        from = drop_link(pane, drop->from, drop->in);
-    if (out || (!in && !is_firewall_peer(pane, drop->to)))
-        to = drop_link(pane, drop->to, drop->out);
-    if (from != NULL && to != NULL && from != to) {
-        drop_rail(pane, from);
-        drop_rail(pane, to);
-        drop_forward(pane, from, to);
-    } else if (from != NULL || to != NULL) {
-        const struct topology_link *link = from != NULL ? from : to;
-        drop_rail(pane, link);
-        drop_cell(
-                pane, (int)link->to, firewall_port(&pane->firewall, link), 'X');
+    struct topology_path paths[MAX_FLASHES];
+    size_t count = 0;
+    for (size_t i = 0; i < MAX_FLASHES; i++) {
+        const struct topology_flash *flash = &ctx->flashes[i];
+        if (flash->until != 0)
+            paths[count++] = (struct topology_path){.flash = flash,
+                    .from = resolve_link(pane, flash->from),
+                    .to = resolve_link(pane, flash->to)};
     }
+    if (count == 0)
+        return NULL;
+    qsort(paths, count, sizeof(paths[0]), compare_paths);
+    for (size_t i = 0; i < count; i++) {
+        bool blocked = false;
+        for (size_t j = 0; j < i; j++) {
+            if (paths[j].painted && paths_overlap(&paths[j], &paths[i])) {
+                blocked = true;
+                break;
+            }
+        }
+        /* Don't paint just half a lower-priority path: that could suggest
+         * the packet left through a link highlighted by a different event. */
+        if (!blocked) {
+            paint_path(pane, &paths[i]);
+            paths[i].painted = true;
+        }
+    }
+    return &paths[0].flash->event;
 }
 
 static int topology_enter(struct ui_view *view, struct ui_app *app)
@@ -983,19 +1176,19 @@ static int topology_tick(struct ui_view *view, struct ui_app *app)
         return 0;
     uint64_t now =
             (uint64_t)time.tv_sec * 1000 + (uint64_t)time.tv_nsec / 1000000;
-    if (ctx->flash_until != 0 && now >= ctx->flash_until) {
-        ctx->flash_until = 0;
-        ui_app_mark_dirty(app);
+    for (size_t i = 0; i < MAX_FLASHES; i++) {
+        if (ctx->flashes[i].until != 0 && now >= ctx->flashes[i].until) {
+            ctx->flashes[i].until = 0;
+            ui_app_mark_dirty(app);
+        }
     }
     if (now >= ctx->next_poll) {
         ctx->next_poll = now + LOG_POLL_MS;
         bool available = ctx->log.fd >= 0;
-        if (topology_log_poll(&ctx->log, &ctx->drop)) {
-            ctx->flash_until = now + DROP_FLASH_MS;
+        struct topology_poll poll = {.view = ctx, .now = now};
+        topology_log_poll(&ctx->log, on_traffic, &poll);
+        if (poll.changed || available != (ctx->log.fd >= 0))
             ui_app_mark_dirty(app);
-        } else if (available != (ctx->log.fd >= 0)) {
-            ui_app_mark_dirty(app);
-        }
     }
     return 0;
 }
@@ -1017,10 +1210,10 @@ static void topology_draw(struct ui_view *view, struct ui_app *app)
     }
     topology_paint(ctx);
 
-    if (full->flash_until != 0) {
-        topology_paint_drop(full);
-        ui_shell_set_status(app, "%s: %s -> %s", full->drop.action,
-                full->drop.from, full->drop.to);
+    const struct topology_event *event = topology_paint_flashes(full);
+    if (event != NULL) {
+        ui_shell_set_status(
+                app, "%s: %s -> %s", event->action, event->from, event->to);
     } else if (full->log.fd < 0) {
         ui_shell_set_status(app, "%s",
                 gettext("4: IPv4   6: IPv6   Traffic log unavailable."));
@@ -1071,8 +1264,15 @@ static bool topology_scroll(struct topology_pane *ctx, int ch)
 static int topology_key(struct ui_view *view, struct ui_app *app, int ch)
 {
     struct topology_fullscreen *ctx = view->ctx;
-    if (!topology_scroll(&ctx->pane, ch) &&
-            (ch == 'q' || ch == 'Q' || ch == 27 || ch == KEY_F(10))) {
+    if (ch == 'a' || ch == 'A') {
+        ctx->mode = ctx->mode == TOPOLOGY_MODE_ALL ? TOPOLOGY_MODE_DROPS
+                                                   : ctx->mode + 1;
+        for (size_t i = 0; i < MAX_FLASHES; i++) {
+            if (!mode_shows(ctx->mode, ctx->flashes[i].event.kind))
+                ctx->flashes[i].until = 0;
+        }
+    } else if (!topology_scroll(&ctx->pane, ch) &&
+               (ch == 'q' || ch == 'Q' || ch == 27 || ch == KEY_F(10))) {
         ui_app_pop(app);
         return 0;
     }
@@ -1083,8 +1283,19 @@ static const struct ui_topbar *topology_topbar(struct ui_view *view)
 {
     struct topology_fullscreen *ctx = view->ctx;
     const struct topology_pane *pane = &ctx->pane;
+    switch (ctx->mode) {
+        case TOPOLOGY_MODE_DROPS:
+            ctx->cmds[1] = gettext("drops only");
+            break;
+        case TOPOLOGY_MODE_QUEUES:
+            ctx->cmds[1] = gettext("drops + queues");
+            break;
+        case TOPOLOGY_MODE_ALL:
+            ctx->cmds[1] = gettext("all actions");
+            break;
+    }
     ctx->topbar.n =
-            pane->diagram != NULL && pane->height > pane->visible ? 3 : 1;
+            pane->diagram != NULL && pane->height > pane->visible ? 4 : 2;
     return &ctx->topbar;
 }
 
@@ -1141,10 +1352,11 @@ struct ui_view *topology_view_new(const struct vrmr_zones *zones,
     ctx->log.fd = -1;
     ctx->keys[0] = "F10";
     ctx->cmds[0] = gettext("back");
-    ctx->keys[1] = "Up/Down";
-    ctx->cmds[1] = gettext("scroll");
-    ctx->keys[2] = "PgUp/PgDn";
-    ctx->cmds[2] = gettext("page");
+    ctx->keys[1] = "a";
+    ctx->keys[2] = "Up/Down";
+    ctx->cmds[2] = gettext("scroll");
+    ctx->keys[3] = "PgUp/PgDn";
+    ctx->cmds[3] = gettext("page");
     ctx->topbar = (struct ui_topbar){
             .title = gettext("Network Topology"),
             .keys = ctx->keys,

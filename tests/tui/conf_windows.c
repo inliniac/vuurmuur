@@ -1227,6 +1227,113 @@ static void case_topology_live_follow(
     (void)tui_session_expect(s, "Main Menu", "can exit after rotation");
 }
 
+static void case_topology_live_actions(
+        struct tui_session *s, const char *tests_dir, int update)
+{
+    (void)tests_dir;
+    (void)update;
+    static const char queue[] =
+            "Oct  3 12:35:00: NFQUEUE service https from 10.1.0.30 to "
+            "10.0.0.40, "
+            "prefix: \"x\" (in: tui1 out: tui0 10.1.0.30:3030 -> "
+            "10.0.0.40:443 TCP flags: ****S* len:52 ttl:64)\n";
+    static const char accept[] =
+            "Oct  3 12:35:00: ACCEPT service https from 10.1.0.30 to "
+            "10.0.0.40, "
+            "prefix: \"x\" (in: tui1 out: tui0 10.1.0.30:3030 -> "
+            "10.0.0.40:443 TCP flags: ****S* len:52 ttl:64)\n";
+    char path[PATH_MAX];
+    if (snprintf(path, sizeof(path), "%s/log/traffic.log", s->fx.root) >=
+            (int)sizeof(path)) {
+        tap_ok(0, "traffic log path fits");
+        return;
+    }
+    tui_session_send(s, "t");
+    (void)tui_session_expect(s, "a:drops only", "defaults to drops only");
+    tap_int_eq("append queue in drops-only mode",
+            write_test_file(path, queue, 1), 0);
+    tap_ok(!tui_session_wait(s, "NFQUEUE:", 350),
+            "default hides queued traffic");
+
+    tui_session_send(s, "a");
+    (void)tui_session_expect(
+            s, "a:drops + queues", "a includes queued traffic");
+    tui_session_quiet(s);
+    s->raw_len = 0;
+    tap_int_eq("append a forwarded NFQUEUE record",
+            write_test_file(path, queue, 1), 0);
+    (void)tui_session_expect(
+            s, "NFQUEUE: 10.1.0.30 -> 10.0.0.40", "shows queued decision");
+    (void)tui_session_expect(s, "Q dmz", "Q marks the ingress port");
+    (void)tui_session_raw_contains(s, "\x1b[33m\x1b[44mQ", "Q is yellow");
+    (void)tui_session_raw_contains(
+            s, "\x1b[33m\x1b[44mt", "queue ingress rail is yellow");
+    /* The egress rail has a vertical riser (x in xterm's ACS). */
+    static const char yellow_riser[] = "\x1b[33m\x1b[44mx";
+    tap_ok(memmem(s->raw, s->raw_len, yellow_riser, sizeof(yellow_riser) - 1) ==
+                    NULL,
+            "no yellow onward leg for a queued packet");
+    (void)tui_session_expect_absent(s, "NFQUEUE:", 4000, "queue flash expires");
+    tap_int_eq("append accept in drops plus queues mode",
+            write_test_file(path, accept, 1), 0);
+    tap_ok(!tui_session_wait(s, "ACCEPT:", 350),
+            "queue mode does not show accepts");
+
+    tui_session_send(s, "a");
+    (void)tui_session_expect(s, "a:all actions", "a includes accepts");
+    tui_session_quiet(s);
+    s->raw_len = 0;
+    tap_int_eq(
+            "append a forwarding accept", write_test_file(path, accept, 1), 0);
+    (void)tui_session_expect(
+            s, "ACCEPT: 10.1.0.30 -> 10.0.0.40", "accept is shown");
+    (void)tui_session_expect(
+            s, "(tui0)->", "accept arrow points out of the LAN port");
+    (void)tui_session_raw_contains(
+            s, "\x1b[32m\x1b[44m>", "accept arrow is green");
+    (void)tui_session_raw_contains(
+            s, "\x1b[32m\x1b[44mt", "accept ingress rail is green");
+    (void)tui_session_raw_contains(
+            s, "\x1b[32m\x1b[44mx", "accept egress rail is green");
+    tap_int_eq("append an accept in the opposite direction",
+            write_test_file(path,
+                    "Oct  3 12:35:00: ACCEPT service https from 10.0.0.40 to "
+                    "10.1.0.30, prefix: \"x\" (in: tui0 out: tui1 "
+                    "10.0.0.40:3030 -> "
+                    "10.1.0.30:443 TCP flags: ****S* len:52 ttl:64)\n",
+                    1),
+            0);
+    (void)tui_session_expect(s, "<-dmz", "reverse accept arrow points left");
+
+    tap_int_eq("append a local drop and another queue",
+            write_test_file(path,
+                    "Oct  3 12:35:00: DROP service https from 10.1.0.30 to "
+                    "firewall(dmz), prefix: \"x\" (in: tui1 10.1.0.30:3030 -> "
+                    "10.1.0.1:443 TCP flags: ****S* len:52 ttl:64)\n"
+                    "Oct  3 12:35:00: NFQUEUE service https from 10.2.0.50 to "
+                    "firewall(lan), prefix: \"x\" (in: tui0 10.2.0.50:3030 -> "
+                    "10.0.0.1:443 TCP flags: ****S* len:52 ttl:64)\n",
+                    1),
+            0);
+    tap_int_eq("refresh the overlapping accept",
+            write_test_file(path, accept, 1), 0);
+    (void)tui_session_expect(s, "DROP: 10.1.0.30 -> firewall(dmz)",
+            "a newer accept does not replace the drop");
+    (void)tui_session_expect(s, "X dmz", "drop wins their shared link");
+    (void)tui_session_expect_absent(
+            s, "(tui0)->", 1000, "suppresses the entire conflicting accept");
+    (void)tui_session_expect(s, "Q lan", "non-overlapping queue still shows");
+
+    tui_session_send(s, "a");
+    (void)tui_session_expect(s, "a:drops only", "a cycles back to drops only");
+    (void)tui_session_expect_absent(
+            s, "Q lan", 1000, "drops-only mode clears the queue flash");
+    (void)tui_session_expect(
+            s, "X dmz", "mode change preserves the drop flash");
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_expect(s, "Main Menu", "quit returns to main menu");
+}
+
 static void case_topology_zones_pane(
         struct tui_session *s, const char *tests_dir, int update)
 {
@@ -1531,6 +1638,7 @@ int main(void)
             {"topology-dense", case_topology_dense, setup_topology_dense},
             {"topology-live", case_topology_live, setup_topology_live},
             {"topology-live-follow", case_topology_live_follow, setup_topology_addresses},
+            {"topology-live-actions", case_topology_live_actions, setup_topology_live},
             {"topology-zones-pane", case_topology_zones_pane, setup_topology_overflow},
             {"topology-interfaces-pane", case_topology_interfaces_pane, NULL},
             {"topology-empty", case_topology_empty, setup_topology_empty},
