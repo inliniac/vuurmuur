@@ -761,6 +761,19 @@ static void test_ipv6_dnat_conversions(void)
     nfct_destroy(ct);
 }
 
+static void test_conntrack_probe(void)
+{
+    int expected = (access("/proc/sys/net/netfilter/nf_conntrack_count", F_OK) ==
+                            0 ||
+                    access("/proc/net/nf_conntrack", F_OK) == 0);
+
+    memset(&kill_query, 0, sizeof(kill_query));
+    tap_int_eq("probe: matches kernel conntrack proc/sysctl presence",
+            vrmr_conn_check_api() ? 1 : 0, expected);
+    tap_int_eq("probe: does not issue a conntrack netlink query",
+            kill_query.calls, 0);
+}
+
 static void test_kill_connection_api(void)
 {
     struct in6_addr want_src, want_dst;
@@ -1154,6 +1167,7 @@ int main(void)
     test_icmp_conversions();
     test_connection_view_icmp();
     test_ipv6_dnat_conversions();
+    test_conntrack_probe();
     test_kill_connection_api();
     test_record_cb_skips();
     test_record_cb_logs_valid();

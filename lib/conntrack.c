@@ -1140,39 +1140,24 @@ int vrmr_conn_kill_connection_api(const int family, const char *src_ip,
     return retval;
 }
 
-static int stub_cb(enum nf_conntrack_msg_type type ATTR_UNUSED,
-        struct nf_conntrack *ct ATTR_UNUSED, void *data ATTR_UNUSED)
-{
-    return NFCT_CB_CONTINUE;
-}
-
+/* The conntrack API is available when the kernel exposes its conntrack
+ * sysctl or proc entry. This probe is only a boolean check: do not use an
+ * NFCT_Q_DUMP query here, because that walks the whole conntrack table and
+ * startup time then grows with the number of tracked connections. */
 bool vrmr_conn_check_api(void)
 {
-    bool retval = true;
+    static const char *paths[] = {
+            "/proc/sys/net/netfilter/nf_conntrack_count",
+            "/proc/net/nf_conntrack",
+            NULL,
+    };
 
-    struct nf_conntrack *ct = nfct_new();
-    if (ct == NULL) {
-        vrmr_error(-1, "Error", "nfct_new failed");
-        return false;
+    for (size_t i = 0; paths[i] != NULL; i++) {
+        if (access(paths[i], F_OK) == 0)
+            return true;
     }
 
-    struct nfct_handle *h = nfct_open(CONNTRACK, 0);
-    if (h == NULL) {
-        vrmr_error(-1, "Error", "nfct_open failed");
-        nfct_destroy(ct);
-        return false;
-    }
-
-    nfct_callback_register(h, NFCT_T_ALL, stub_cb, NULL);
-    int ret = nfct_query(h, NFCT_Q_DUMP, ct);
-    if (ret != 0) {
-        vrmr_error(-1, "Error", "nfct_query failed: %d", ret);
-        retval = false;
-    }
-
-    nfct_close(h);
-    nfct_destroy(ct);
-    return retval;
+    return false;
 }
 
 struct count_cb_ctx {
