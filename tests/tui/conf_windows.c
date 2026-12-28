@@ -24,10 +24,12 @@
 #include "config.h"
 
 #include <errno.h>
+#include <locale.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <wchar.h>
 
 #include "../lib/tap.h"
 #include "session.h"
@@ -882,7 +884,7 @@ static int setup_topology_overflow(const char *root)
         return -1;
     for (int i = 0; i < 13; i++) {
         if (snprintf(path, sizeof(path),
-                    "%s/state/zones/dmz/networks/overflow-%02d", root,
+                    "%s/state/zones/dmz/networks/extra-%02d", root,
                     i) >= (int)sizeof(path) ||
                 make_test_dir(path) != 0 ||
                 snprintf(file, sizeof(file), "%s/network.config", path) >=
@@ -930,10 +932,12 @@ static void case_topology(
     (void)tui_session_expect(s, "-- dmz ", "zone name in box border");
     (void)tui_session_expect(
             s, "-- dmznet ", "nested network with its own border");
-    (void)tui_session_expect(
-            s, "dmz (tui1)", "interface name and device appear");
-    (void)tui_session_expect(
-            s, "[H pc1] [G grp1]", "host and group badges appear");
+    (void)tui_session_expect(s, "+-+--+ dmz (tui1)",
+            "left link joins the interface label inside the firewall");
+    (void)tui_session_expect(s, "lan (tui0) +--+-+",
+            "right link joins the interface label inside the firewall");
+    (void)tui_session_expect(s, "[H pc1]", "C locale uses ASCII host badges");
+    (void)tui_session_expect(s, "[G grp1]", "C locale uses ASCII group badges");
     SNAP("topology");
     tui_session_send(s, TUI_F10);
     (void)tui_session_expect(s, "Main Menu", "F10 closes topology");
@@ -957,10 +961,10 @@ static void case_topology_overflow(
             s, "PgUp/PgDn", "large topology advertises scrolling");
     tui_session_send(s, TUI_HOME);
     (void)tui_session_expect(s, "-- dmz ", "Home shows the first zone");
-    (void)tui_session_expect(s, "dmz (tui1) +-+--+",
-            "first dmznet interface has a port from the network to the rail");
-    (void)tui_session_expect(s, "lan (tui0) +-+--+",
-            "second dmznet interface has its own port to the rail");
+    (void)tui_session_expect(s, "+-+--+ dmz (tui1)",
+            "first dmznet interface connects to the firewall");
+    (void)tui_session_expect(s, "+-+--+ lan (tui0)",
+            "second dmznet interface has its own firewall port");
     (void)tui_session_expect(
             s, "No interface", "unattached networks have no port");
     (void)tui_session_absolutely_not_contains(
@@ -976,8 +980,7 @@ static void case_topology_overflow(
     tui_session_send(s, TUI_PGUP);
     (void)tui_session_expect(s, "-- dmz ", "Page Up restores the first page");
     tui_session_send(s, TUI_END);
-    (void)tui_session_expect(
-            s, "spare (tui2)", "End reaches unassigned interfaces");
+    (void)tui_session_expect(s, "!extra-12", "End reaches the last network");
     tui_session_send(s, TUI_HOME);
     (void)tui_session_expect(s, "-- dmz ", "Home returns to the start");
 
@@ -989,6 +992,8 @@ static void case_topology_overflow(
     (void)tui_session_expect(s, "Network Topology", "topology survives resize");
     (void)tui_session_expect(
             s, "[H pc1]", "host badges reappear when they fit");
+    (void)tui_session_expect(
+            s, "Unassigned interfaces", "firewall labels unassigned ports");
     (void)tui_session_expect(
             s, "spare (tui2)", "unassigned interface also fits");
     (void)tui_session_expect_absent(
@@ -1017,6 +1022,42 @@ static void case_topology_empty(
     tui_session_send(s, TUI_ESC);
     (void)tui_session_expect(s, "Main Menu", "Escape closes topology");
 }
+
+#if defined(USE_WIDEC) && defined(ENABLE_NLS)
+static int setup_topology_utf8(const char *root)
+{
+    (void)root;
+    locale_t locale = newlocale(LC_CTYPE_MASK, "C.UTF-8", (locale_t)0);
+    if (locale == (locale_t)0)
+        return 0;
+    locale_t previous = uselocale(locale);
+    int usable = wcwidth(L'\u2022') == 1 && wcwidth(L'\u25c6') == 1;
+    (void)uselocale(previous);
+    freelocale(locale);
+    return usable ? setenv("LC_ALL", "C.UTF-8", 1) : 0;
+}
+
+static void case_topology_utf8(
+        struct tui_session *s, const char *tests_dir, int update)
+{
+    (void)tests_dir;
+    (void)update;
+    if (strcmp(getenv("LC_ALL"), "C.UTF-8") != 0) {
+        (void)tap_ok(1, "UTF-8 badge test skipped: suitable C.UTF-8 locale "
+                        "unavailable");
+        return;
+    }
+    tui_session_send(s, "t");
+    (void)tui_session_expect(s, "Network Topology", "UTF-8 topology opens");
+    tui_session_quiet(s);
+    /* The screen model is byte-oriented. Check the original PTY bytes for
+     * the two badges, rather than snapshotting the miscounted columns. */
+    (void)tui_session_raw_contains(s, "[\u2022", "UTF-8 host badge");
+    (void)tui_session_raw_contains(s, "[\u25c6", "UTF-8 group badge");
+    tui_session_send(s, "q");
+    (void)tui_session_expect(s, "Main Menu", "UTF-8 topology closes");
+}
+#endif
 
 static void case_connections(struct tui_session *s, const char *tests_dir,
         int update)
@@ -1127,6 +1168,9 @@ int main(void)
             {"topology", case_topology, NULL},
             {"topology-overflow", case_topology_overflow, setup_topology_overflow},
             {"topology-empty", case_topology_empty, setup_topology_empty},
+#if defined(USE_WIDEC) && defined(ENABLE_NLS)
+            {"topology-utf8", case_topology_utf8, setup_topology_utf8},
+#endif
             {"connections", case_connections, NULL},
             {"connections-256", case_connections_256,
                     setup_connections_256},

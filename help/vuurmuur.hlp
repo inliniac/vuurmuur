@@ -920,10 +920,11 @@ F10: quit.
 F11: apply changes.
 F12: help.
 
-The read-only Topology view (press t in the main menu) shows which network
-interfaces connect each zone to the firewall. Links depict configuration,
-not traffic or firewall policy. H and G mark hosts and groups when there is
-room. Use the arrow keys or Page Up and Page Down to scroll a large diagram.
+The read-only Topology view (press t in the main menu) shows which interfaces
+connect each network to the firewall. The interface names appear at the ports
+inside the firewall box. Lines show configuration, not traffic or policy.
+Badges mark hosts and groups when there is room; see the status bar for the
+legend. Use the arrow keys or Page Up and Page Down to scroll a large diagram.
 
 :[END]:
 
