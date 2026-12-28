@@ -1284,12 +1284,17 @@ static int opt_buf_reserve(struct opt_buf *buf, size_t need)
     size_t cap = 0;
     char *data = NULL;
 
-    if (need <= buf->cap)
+    if (buf->data != NULL && need <= buf->cap)
         return (0);
 
     cap = buf->cap != 0 ? buf->cap : 128;
-    while (cap < need)
+    while (cap < need) {
+        if (cap > SIZE_MAX / 2) {
+            vrmr_error(-1, "Error", "buffer size overflow");
+            return (-1);
+        }
         cap *= 2;
+    }
 
     data = realloc(buf->data, cap);
     if (data == NULL) {
@@ -1306,7 +1311,12 @@ static int opt_buf_append(struct opt_buf *buf, const char *str)
 {
     size_t len = strlen(str);
 
+    if (buf->len == SIZE_MAX || len > SIZE_MAX - buf->len - 1)
+        return (-1);
+
     if (opt_buf_reserve(buf, buf->len + len + 1) < 0)
+        return (-1);
+    if (buf->data == NULL)
         return (-1);
 
     memcpy(buf->data + buf->len, str, len + 1);
@@ -1320,7 +1330,9 @@ static int opt_buf_appendf(struct opt_buf *buf, const char *fmt, ...)
 {
     va_list ap, ap_copy;
     int len = 0;
+    size_t ulen = 0;
 
+    // coverity[uninit:FALSE] false positive: va_start initializes ap
     va_start(ap, fmt);
     va_copy(ap_copy, ap);
     len = vsnprintf(NULL, 0, fmt, ap);
@@ -1330,14 +1342,24 @@ static int opt_buf_appendf(struct opt_buf *buf, const char *fmt, ...)
         return (-1);
     }
 
-    if (opt_buf_reserve(buf, buf->len + (size_t)len + 1) < 0) {
+    ulen = (size_t)len;
+    if (buf->len == SIZE_MAX || ulen > SIZE_MAX - buf->len - 1) {
+        va_end(ap_copy);
+        return (-1);
+    }
+
+    if (opt_buf_reserve(buf, buf->len + ulen + 1) < 0) {
+        va_end(ap_copy);
+        return (-1);
+    }
+    if (buf->data == NULL) {
         va_end(ap_copy);
         return (-1);
     }
 
     (void)vsnprintf(buf->data + buf->len, buf->cap - buf->len, fmt, ap_copy);
     va_end(ap_copy);
-    buf->len += (size_t)len;
+    buf->len += ulen;
     return (0);
 }
 
@@ -1813,6 +1835,9 @@ static int assemble_options_string(struct vrmr_rule_options *opt,
         if (opt_buf_appendf(&buf, "comment=\"%s\",", opt->comment) < 0)
             goto fail;
     }
+
+    if (buf.data == NULL)
+        goto fail;
 
     /* terminate the string */
     if (buf.len > 0)
