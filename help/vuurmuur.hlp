@@ -921,10 +921,11 @@ F11: apply changes.
 F12: help.
 
 The read-only Topology view (press t in the main menu) shows which interfaces
-connect each network to the firewall. The interface names appear at the ports
-inside the firewall box. Lines show configuration, not traffic or policy.
-Badges mark hosts and groups when there is room; see the status bar for the
-legend. Use the arrow keys or Page Up and Page Down to scroll a large diagram.
+connect each network to the firewall. Network boxes show IPv4 and IPv6
+prefixes, and firewall ports show interface names and addresses. Lines show
+configuration, not traffic or policy. Badges mark hosts and groups when there
+is room; see the status bar for the legend. Use the arrow keys, Page Up or
+Page Down to scroll a large diagram.
 
 :[END]:
 

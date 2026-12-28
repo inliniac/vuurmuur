@@ -869,7 +869,7 @@ static void case_traffic_volume(struct tui_session *s, const char *tests_dir,
     SNAP("traffic-volume");
 }
 
-static int setup_topology_overflow(const char *root)
+static int setup_topology_overflow_mode(const char *root, int dense)
 {
     char path[PATH_MAX], file[PATH_MAX];
 
@@ -883,19 +883,32 @@ static int setup_topology_overflow(const char *root)
             write_test_file(file, "INTERFACE=\"lan\"\n", 1) != 0)
         return -1;
     for (int i = 0; i < 13; i++) {
-        if (snprintf(path, sizeof(path),
-                    "%s/state/zones/dmz/networks/extra-%02d", root,
+        if (snprintf(path, sizeof(path), "%s/state/zones/dmz/networks/%s-%02d",
+                    root, dense ? "dense-port" : "extra",
                     i) >= (int)sizeof(path) ||
                 make_test_dir(path) != 0 ||
                 snprintf(file, sizeof(file), "%s/network.config", path) >=
                         (int)sizeof(file) ||
                 write_test_file(file,
                         "ACTIVE=\"No\"\nNETWORK=\"10.3.0.0\"\n"
-                        "NETMASK=\"255.255.255.0\"\nINTERFACE=\"\"\n",
-                        0) != 0)
+                        "NETMASK=\"255.255.255.0\"\n",
+                        0) != 0 ||
+                write_test_file(file,
+                        dense ? "INTERFACE=\"lan\"\n" : "INTERFACE=\"\"\n",
+                        1) != 0)
             return -1;
     }
     return 0;
+}
+
+static int setup_topology_overflow(const char *root)
+{
+    return setup_topology_overflow_mode(root, 0);
+}
+
+static int setup_topology_dense(const char *root)
+{
+    return setup_topology_overflow_mode(root, 1);
 }
 
 static int setup_topology_empty(const char *root)
@@ -911,6 +924,39 @@ static int setup_topology_empty(const char *root)
             (int)sizeof(path))
         return -1;
     return write_test_file(path, "", 0);
+}
+
+static int setup_topology_addresses(const char *root)
+{
+    char path[PATH_MAX];
+    if (snprintf(path, sizeof(path),
+                "%s/state/zones/dmz/networks/dmznet/network.config",
+                root) >= (int)sizeof(path) ||
+            write_test_file(path,
+                    "IPV6NETWORK=\"2001:0db8:0:0:0:0:0:0\"\nIPV6CIDR=\"64\"\n",
+                    1) != 0)
+        return -1;
+    if (snprintf(path, sizeof(path), "%s/state/interfaces/dmz.conf", root) >=
+                    (int)sizeof(path) ||
+            write_test_file(
+                    path, "IPV6ADDRESS=\"2001:0db8:0:0:0:0:0:1\"\n", 1) != 0)
+        return -1;
+    if (snprintf(path, sizeof(path),
+                "%s/state/zones/dmz/networks/emptynet/network.config",
+                root) >= (int)sizeof(path) ||
+            write_test_file(path,
+                    "ACTIVE=\"Yes\"\nNETWORK=\"10.2.0.1\"\n"
+                    "NETMASK=\"255.255.255.255\"\nINTERFACE=\"lan\"\n",
+                    0) != 0)
+        return -1;
+    if (snprintf(path, sizeof(path),
+                "%s/state/zones/lan/networks/home/network.config",
+                root) >= (int)sizeof(path))
+        return -1;
+    return write_test_file(path,
+            "ACTIVE=\"Yes\"\nNETWORK=\"0.0.0.0\"\n"
+            "NETMASK=\"0.0.0.0\"\nINTERFACE=\"lan\"\n",
+            0);
 }
 
 static void case_topology(
@@ -932,10 +978,13 @@ static void case_topology(
     (void)tui_session_expect(s, "-- dmz ", "zone name in box border");
     (void)tui_session_expect(
             s, "-- dmznet ", "nested network with its own border");
-    (void)tui_session_expect(s, "+-+--+ dmz (tui1)",
-            "left link joins the interface label inside the firewall");
-    (void)tui_session_expect(s, "lan (tui0) +--+-+",
-            "right link joins the interface label inside the firewall");
+    (void)tui_session_expect(s, "+ dmz", "left link ends at the DMZ port");
+    (void)tui_session_expect(s, "lan +", "right link ends at the LAN port");
+    (void)tui_session_expect(s, "10.1.0.0/24", "network shows its IPv4 prefix");
+    (void)tui_session_expect(
+            s, "10.1.0.1", "DMZ port includes its IPv4 address");
+    (void)tui_session_expect_occurrences(s, "10.0.0.1", 2,
+            "both links to LAN identify its interface address");
     (void)tui_session_expect(s, "[H pc1]", "C locale uses ASCII host badges");
     (void)tui_session_expect(s, "[G grp1]", "C locale uses ASCII group badges");
     SNAP("topology");
@@ -959,12 +1008,13 @@ static void case_topology_overflow(
             s, "Hosts/groups hidden", "large topology hides badges");
     (void)tui_session_expect(
             s, "PgUp/PgDn", "large topology advertises scrolling");
+    (void)tui_session_expect(s, "FIREWALL", "opening starts at the firewall");
+    (void)tui_session_expect(
+            s, "10.1.0.1", "first dmznet interface has an address");
+    (void)tui_session_expect_occurrences(
+            s, "10.0.0.1", 3, "all links to LAN have their own labeled port");
     tui_session_send(s, TUI_HOME);
     (void)tui_session_expect(s, "-- dmz ", "Home shows the first zone");
-    (void)tui_session_expect(s, "+-+--+ dmz (tui1)",
-            "first dmznet interface connects to the firewall");
-    (void)tui_session_expect(s, "+-+--+ lan (tui0)",
-            "second dmznet interface has its own firewall port");
     (void)tui_session_expect(
             s, "No interface", "unattached networks have no port");
     (void)tui_session_absolutely_not_contains(
@@ -988,7 +1038,7 @@ static void case_topology_overflow(
             tui_session_resize(s, 20, 70), 0);
     (void)tui_session_expect(
             s, "Terminal too small", "standard shell resize overlay");
-    tap_int_eq("grow topology to fit", tui_session_resize(s, 65, 135), 0);
+    tap_int_eq("grow topology to fit", tui_session_resize(s, 75, 135), 0);
     (void)tui_session_expect(s, "Network Topology", "topology survives resize");
     (void)tui_session_expect(
             s, "[H pc1]", "host badges reappear when they fit");
@@ -1004,6 +1054,26 @@ static void case_topology_overflow(
             s, "user: tui-user", "shell status frame restored after resize");
 }
 
+static void case_topology_dense(
+        struct tui_session *s, const char *tests_dir, int update)
+{
+    (void)tests_dir;
+    (void)update;
+    tui_session_send(s, "t");
+    (void)tui_session_expect(
+            s, "FIREWALL", "dense topology shows its firewall");
+    (void)tui_session_expect(s, "PgUp/PgDn", "dense topology can scroll");
+    if (s->cols == 80) {
+        tui_session_send(s, TUI_END);
+        (void)tui_session_expect(
+                s, "10.3.0.0/24", "last networks still show CIDR");
+        (void)tui_session_expect(s, "+-+--+ lan",
+                "straight wires preserve ports when bends do not fit");
+    }
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_expect(s, "Main Menu", "dense topology closes");
+}
+
 static void case_topology_empty(
         struct tui_session *s, const char *tests_dir, int update)
 {
@@ -1016,11 +1086,27 @@ static void case_topology_empty(
     (void)tui_session_expect(
             s, "Unassigned interfaces", "interfaces still shown without zones");
     (void)tui_session_expect(
-            s, "dmz (tui1)", "first unassigned interface appears");
+            s, "dmz 10.1.0.1", "unassigned DMZ address appears");
     (void)tui_session_expect(
-            s, "lan (tui0)", "second unassigned interface appears");
+            s, "lan 10.0.0.1", "unassigned LAN address appears");
     tui_session_send(s, TUI_ESC);
     (void)tui_session_expect(s, "Main Menu", "Escape closes topology");
+}
+
+static void case_topology_addresses(
+        struct tui_session *s, const char *tests_dir, int update)
+{
+    (void)tests_dir;
+    (void)update;
+    tui_session_send(s, "t");
+    (void)tui_session_expect(
+            s, "2001:db8::/64", "network shows its IPv6 prefix");
+    (void)tui_session_expect(
+            s, "2001:db8::1", "interface shows its IPv6 address");
+    (void)tui_session_expect(s, "0.0.0.0/0", "all-zero mask renders as /0");
+    (void)tui_session_expect(s, "10.2.0.1/32", "all-ones mask renders as /32");
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_expect(s, "Main Menu", "address view closes");
 }
 
 #if defined(USE_WIDEC) && defined(ENABLE_NLS)
@@ -1167,7 +1253,9 @@ int main(void)
             {"traffic-volume", case_traffic_volume, NULL},
             {"topology", case_topology, NULL},
             {"topology-overflow", case_topology_overflow, setup_topology_overflow},
+            {"topology-dense", case_topology_dense, setup_topology_dense},
             {"topology-empty", case_topology_empty, setup_topology_empty},
+            {"topology-addresses", case_topology_addresses, setup_topology_addresses},
 #if defined(USE_WIDEC) && defined(ENABLE_NLS)
             {"topology-utf8", case_topology_utf8, setup_topology_utf8},
 #endif

@@ -21,16 +21,31 @@
 #include "main.h"
 
 #define FIREWALL_MIN_W 15
-#define FIREWALL_MIN_H 3
 #define ZONE_MIN_W 16
 #define LINK_GAP 2
-#define ZONE_GAP 1
+#define OUTER_GAP 2
 #define LABEL_SIZE 64
+
+struct topology_addresses {
+    char v4[LABEL_SIZE], v6[LABEL_SIZE];
+};
+
+struct topology_link {
+    const struct vrmr_interface *iface;
+    size_t from, to;
+    int network_x, zone_x, bend_x, side;
+};
+
+struct topology_routes {
+    struct topology_link *links;
+    size_t used;
+    bool compact;
+};
 
 struct topology_zone {
     const struct vrmr_list_node *first, *end;
-    size_t y, height, first_link, last_link;
-    int width, side;
+    size_t y, height, first_link, end_link;
+    int x, width, side;
 };
 
 struct topology_firewall {
@@ -72,6 +87,49 @@ static void interface_label(
                 iface->device);
     else
         object_label(label, iface->name, iface->active);
+}
+
+static void network_addresses(
+        const struct vrmr_zone *net, struct topology_addresses *addr)
+{
+    struct in_addr v4, mask;
+    struct in6_addr v6;
+    char ip[INET6_ADDRSTRLEN];
+    if (inet_pton(AF_INET, net->ipv4.network, &v4) == 1) {
+        strlcpy(addr->v4, net->ipv4.network, sizeof(addr->v4));
+        if (inet_pton(AF_INET, net->ipv4.netmask, &mask) == 1) {
+            uint32_t bits = ntohl(mask.s_addr);
+            unsigned int prefix = 0;
+            while ((bits & UINT32_C(0x80000000)) != 0) {
+                bits <<= 1;
+                prefix++;
+            }
+            /* Noncontiguous masks have no CIDR equivalent. Show the mask
+             * as configured instead of reporting a shorter prefix. */
+            if (bits == 0)
+                snprintf(addr->v4, sizeof(addr->v4), "%s/%u", net->ipv4.network,
+                        prefix);
+            else
+                snprintf(addr->v4, sizeof(addr->v4), "%s/%s", net->ipv4.network,
+                        net->ipv4.netmask);
+        }
+    }
+    if (net->ipv6.cidr6 >= 0 && net->ipv6.cidr6 <= 128 &&
+            inet_pton(AF_INET6, net->ipv6.net6, &v6) == 1 &&
+            inet_ntop(AF_INET6, &v6, ip, sizeof(ip)) != NULL) {
+        snprintf(addr->v6, sizeof(addr->v6), "%s/%d", ip, net->ipv6.cidr6);
+    }
+}
+
+static void interface_addresses(
+        const struct vrmr_interface *iface, struct topology_addresses *addr)
+{
+    struct in6_addr v6;
+    strlcpy(addr->v4, iface->ipv4.ipaddress, sizeof(addr->v4));
+    if (inet_pton(AF_INET6, iface->ipv6.ip6, &v6) == 1)
+        (void)inet_ntop(AF_INET6, &v6, addr->v6, sizeof(addr->v6));
+    else
+        strlcpy(addr->v6, iface->ipv6.ip6, sizeof(addr->v6));
 }
 
 /* Configured names are ASCII. Counting bytes also bounds the cells taken by a
@@ -119,32 +177,100 @@ static void box_sides(WINDOW *win, int y, int x, int width, int height)
     mvwvline(win, y, x + width - 1, ACS_VLINE, height);
 }
 
-static void draw_link(WINDOW *win, const struct topology_firewall *fw,
-        const struct vrmr_interface *iface, int row, int network_port,
-        int zone_port, bool from_left)
+/* Wrap address text rather than replacing part of an address with '~'. */
+static size_t address_lines(WINDOW *win, int y, int x, int room, bool right,
+        const struct topology_addresses *addr)
 {
-    int fw_port = from_left ? fw->x : fw->x + fw->width - 1;
-    int left = MIN(network_port, fw_port);
-    int right = MAX(network_port, fw_port);
-    chtype color =
-            iface->active ? vccnf.color_bgd_cyan : vccnf.color_bgd_yellow;
+    const char *lines[] = {addr->v4, addr->v6};
+    size_t rows = 0;
+    if (room <= 0)
+        return 0;
+    for (size_t i = 0; i < sizeof(lines) / sizeof(lines[0]); i++) {
+        const char *text = lines[i];
+        int left = (int)strlen(text);
+        while (left > 0) {
+            int take = MIN(left, room);
+            if (win != NULL)
+                mvwaddnstr(win, y + (int)rows, right ? x + room - take : x,
+                        text, take);
+            rows++;
+            text += take;
+            left -= take;
+        }
+    }
+    return rows;
+}
 
-    /* Each port owns a row on its side of the firewall. The other side
-     * can use the same row without its label or link crossing this one. */
-    wattron(win, color);
-    mvwhline(win, row, left, ACS_HLINE, right - left + 1);
-    mvwaddch(win, row, fw_port, from_left ? ACS_RTEE : ACS_LTEE);
-    mvwaddch(win, row, zone_port, from_left ? ACS_LTEE : ACS_RTEE);
-    mvwaddch(win, row, network_port, from_left ? ACS_LTEE : ACS_RTEE);
-    wattroff(win, color);
-
+static size_t interface_lines(WINDOW *win, int y, int x, int room, bool right,
+        const struct vrmr_interface *iface)
+{
+    struct topology_addresses addr = {0};
     char label[LABEL_SIZE];
+    interface_addresses(iface, &addr);
+    if (addr.v4[0] == '\0' && addr.v6[0] == '\0') {
+        interface_label(label, iface, room);
+    } else {
+        object_label(label, iface->name, iface->active);
+        /* When they fit, put the name and first address on one line. */
+        char *first = addr.v4[0] != '\0' ? addr.v4 : addr.v6;
+        size_t len = strlen(label);
+        if (len + 1 + strlen(first) <= (size_t)room &&
+                len + 1 + strlen(first) < sizeof(label)) {
+            (void)strlcat(label, " ", sizeof(label));
+            (void)strlcat(label, first, sizeof(label));
+            first[0] = '\0';
+        } else {
+            /* The address already needs a separate row; use any spare
+             * space on the name row to identify the system device. */
+            interface_label(label, iface, room);
+        }
+    }
+    if (win != NULL) {
+        int len = MIN((int)strlen(label), room);
+        label_at(win, y, right ? x + room - len : x, len, label);
+    }
+    return 1 + address_lines(win, y + 1, x, room, right, &addr);
+}
+
+static void horizontal_link(WINDOW *win, int row, int x1, int x2)
+{
+    mvwhline(win, row, MIN(x1, x2), ACS_HLINE, MAX(x1, x2) - MIN(x1, x2) + 1);
+}
+
+static void draw_link(WINDOW *win, const struct topology_firewall *fw,
+        const struct topology_link *link)
+{
+    bool from_left = link->side == 0;
+    int from = (int)link->from, to = (int)link->to;
+    int fw_port = from_left ? fw->x : fw->x + fw->width - 1;
+    chtype color =
+            link->iface->active ? vccnf.color_bgd_cyan : vccnf.color_bgd_yellow;
+    wattron(win, color);
+    if (from != to) {
+        int bend = link->bend_x;
+        bool up = to < from;
+        horizontal_link(win, from, link->network_x, bend);
+        horizontal_link(win, to, bend, fw_port);
+        if (abs(from - to) > 1)
+            mvwvline(win, MIN(from, to) + 1, bend, ACS_VLINE,
+                    abs(from - to) - 1);
+        mvwaddch(win, from, bend,
+                from_left ? (up ? ACS_LRCORNER : ACS_URCORNER)
+                          : (up ? ACS_LLCORNER : ACS_ULCORNER));
+        mvwaddch(win, to, bend,
+                from_left ? (up ? ACS_ULCORNER : ACS_LLCORNER)
+                          : (up ? ACS_URCORNER : ACS_LRCORNER));
+    } else {
+        horizontal_link(win, from, link->network_x, fw_port);
+    }
+    mvwaddch(win, to, fw_port, from_left ? ACS_RTEE : ACS_LTEE);
+    mvwaddch(win, from, link->zone_x, from_left ? ACS_LTEE : ACS_RTEE);
+    mvwaddch(win, from, link->network_x, from_left ? ACS_LTEE : ACS_RTEE);
+
     int room = (fw->width - 5) / 2;
-    interface_label(label, iface, room);
-    int len = MIN((int)strlen(label), room);
-    int col = from_left ? fw_port + 2 : fw_port - 1 - len;
-    wattron(win, color | A_BOLD);
-    label_at(win, row, col, len, label);
+    wattron(win, A_BOLD);
+    interface_lines(win, to, from_left ? fw_port + 2 : fw_port - 1 - room, room,
+            !from_left, link->iface);
     wattroff(win, color | A_BOLD);
 }
 
@@ -166,6 +292,9 @@ static int zone_width(
         if (object->type == VRMR_TYPE_NETWORK) {
             object_label(label, object->network_name, object->active);
             width = MAX(width, (int)strlen(label) + 11);
+            struct topology_addresses addr = {0};
+            network_addresses(object, &addr);
+            width = MAX(width, (int)MAX(strlen(addr.v4), strlen(addr.v6)) + 8);
             if (object->InterfaceList.len == 0)
                 width = MAX(width, (int)strlen(gettext("No interface")) + 8);
             previous_badge = 0;
@@ -184,30 +313,25 @@ static int zone_width(
 }
 
 /* Measurement uses the same rows as painting, including badge wrapping. */
-static size_t zone_box(struct topology_zone *card, bool show_hosts,
-        const struct topology_view *ctx, const struct topology_firewall *fw)
+static size_t zone_box(const struct topology_zone *card, bool show_hosts,
+        const struct topology_view *ctx, int port_room, bool compact,
+        struct topology_routes *routes)
 {
     const struct vrmr_zone *zone = card->first->data;
-    WINDOW *win = ctx->diagram;
-    bool from_left = card->side == 0;
-    int w = card->width;
-    int x = 0;
-    if (fw != NULL)
-        x = from_left ? fw->x - LINK_GAP - w : fw->x + fw->width + LINK_GAP;
+    WINDOW *win = routes == NULL ? ctx->diagram : NULL;
+    int w = card->width, x = routes == NULL ? card->x : 0;
     int nx = x + 2, nw = w - 4;
-    size_t row = fw != NULL ? card->y : 0;
+    size_t row = routes == NULL ? card->y : 0;
     size_t start = row++;
     char label[LABEL_SIZE];
 
-    if (fw != NULL) {
+    if (win != NULL) {
         object_label(label, zone->zone_name, zone->active);
         horizontal_edge(win, (int)start, x, w, ACS_ULCORNER, ACS_URCORNER);
         edge_title(win, (int)start, x, w, label,
                 zone->active ? vccnf.color_bgd_cyan : vccnf.color_bgd_yellow,
                 false);
         box_sides(win, (int)row, x, w, (int)card->height - 2);
-    } else {
-        card->first_link = card->last_link = 0;
     }
 
     const struct vrmr_list_node *node = card->first->next;
@@ -217,7 +341,7 @@ static size_t zone_box(struct topology_zone *card, bool show_hosts,
         if (net->type != VRMR_TYPE_NETWORK || net->zone_parent != zone)
             continue;
         size_t net_top = row++;
-        if (fw != NULL) {
+        if (win != NULL) {
             object_label(label, net->network_name, net->active);
             horizontal_edge(
                     win, (int)net_top, nx, nw, ACS_ULCORNER, ACS_URCORNER);
@@ -226,17 +350,29 @@ static size_t zone_box(struct topology_zone *card, bool show_hosts,
                                 : vccnf.color_bgd_yellow,
                     false);
         }
-        if (net->InterfaceList.len == 0) {
-            if (fw != NULL)
+        struct topology_addresses addr = {0};
+        network_addresses(net, &addr);
+        size_t addresses = address_lines(
+                win, win != NULL ? (int)row : 0, nx + 2, nw - 4, false, &addr);
+        size_t ports = 0;
+        for (const struct vrmr_list_node *node_if = net->InterfaceList.top;
+                node_if != NULL; node_if = node_if->next) {
+            const struct vrmr_interface *iface = node_if->data;
+            if (routes != NULL)
+                routes->links[routes->used++] = (struct topology_link){
+                        .iface = iface,
+                        .from = row + ports,
+                };
+            ports += compact ? 1
+                             : interface_lines(
+                                       NULL, 0, 0, port_room, false, iface);
+        }
+        row += MAX(addresses, ports);
+        if (ports == 0) {
+            if (win != NULL)
                 label_at(
                         win, (int)row, nx + 2, nw - 4, gettext("No interface"));
             row++;
-        } else {
-            if (fw == NULL && card->first_link == 0)
-                card->first_link = row;
-            row += net->InterfaceList.len;
-            if (fw == NULL)
-                card->last_link = row - 1;
         }
 
         int used = 0;
@@ -256,7 +392,7 @@ static size_t zone_box(struct topology_zone *card, bool show_hosts,
             }
             if (used != 0)
                 used++;
-            if (fw != NULL) {
+            if (win != NULL) {
                 int col = nx + 2 + used;
                 bool group = host->type == VRMR_TYPE_GROUP;
                 chtype color =
@@ -274,77 +410,159 @@ static size_t zone_box(struct topology_zone *card, bool show_hosts,
         }
         if (used != 0)
             row++;
-        if (fw != NULL) {
+        if (win != NULL) {
             box_sides(win, (int)net_top + 1, nx, nw, (int)(row - net_top - 1));
-            int network_port = from_left ? nx + nw - 1 : nx;
-            int zone_port = from_left ? x + w - 1 : x;
-            int link_row = (int)net_top + 1;
-            for (const struct vrmr_list_node *iface = net->InterfaceList.top;
-                    iface != NULL; iface = iface->next, link_row++) {
-                draw_link(win, fw, iface->data, link_row, network_port,
-                        zone_port, from_left);
-            }
             horizontal_edge(win, (int)row, nx, nw, ACS_LLCORNER, ACS_LRCORNER);
         }
         row++;
     }
     if (row == start + 1) {
-        if (fw != NULL)
+        if (win != NULL)
             label_at(win, (int)row, x + 2, w - 4, gettext("No networks"));
         row++;
     }
-    if (fw != NULL)
+    if (win != NULL)
         horizontal_edge(win, (int)row, x, w, ACS_LLCORNER, ACS_LRCORNER);
     return row - start + 1;
 }
 
-static size_t plan_diagram(struct topology_zone *cards, size_t count,
-        const struct topology_view *ctx, struct topology_firewall *fw,
-        size_t unassigned, bool show_hosts, bool *has_hosts)
+static bool route_bends(struct topology_routes *routes,
+        const struct topology_firewall *fw, int width, const int widest[2])
 {
-    size_t height[2] = {0, 0};
-    int max_width = (ctx->width - fw->width) / 2 - LINK_GAP - 1;
+    int outer[] = {OUTER_GAP + widest[0], width - OUTER_GAP - widest[1] - 1};
+    int space[] = {fw->x - outer[0], outer[1] - (fw->x + fw->width) + 1};
+    size_t up[2] = {0}, down[2] = {0};
+    for (size_t i = 0; i < routes->used; i++) {
+        const struct topology_link *link = &routes->links[i];
+        if (link->to < link->from)
+            up[link->side]++;
+        else if (link->to > link->from)
+            down[link->side]++;
+    }
+    for (int side = 0; side < 2; side++) {
+        size_t used = MAX(up[side], down[side]);
+        if (space[side] < 0 || used > (size_t)space[side])
+            return false;
+        int offset = (space[side] - (int)used) / 2;
+        outer[side] += side == 0 ? offset : -offset;
+        up[side] = 0;
+    }
+
+    /* Both ends are ordered top-to-bottom. Move successive upward bends
+     * toward the firewall and downward bends away from it. Opposite shifts
+     * have disjoint row ranges, so they can reuse the same columns. */
+    for (size_t i = 0; i < routes->used; i++) {
+        struct topology_link *link = &routes->links[i];
+        if (link->from == link->to)
+            continue;
+        int side = link->side;
+        size_t track = link->to < link->from ? up[side]++ : --down[side];
+        link->bend_x = outer[side] + (side == 0 ? (int)track : -(int)track);
+    }
+    return true;
+}
+
+static size_t place_diagram(struct topology_zone *cards, size_t count,
+        const struct topology_view *ctx, struct topology_firewall *fw,
+        size_t unassigned, bool show_hosts, bool *has_hosts,
+        struct topology_routes *routes)
+{
+    size_t height[2] = {0}, packed[2] = {0};
+    int widest[2] = {0};
+    int max_width = (ctx->width - fw->width) / 2 - LINK_GAP - OUTER_GAP;
+    int room = (fw->width - 5) / 2;
+    size_t zone_gap = ctx->width >= 100 && ctx->visible >= 24 ? 2 : 1;
+    routes->used = 0;
     for (size_t i = 0; i < count; i++) {
         struct topology_zone *card = &cards[i];
         int width = zone_width(card, show_hosts, has_hosts);
         card->width = MIN(width, max_width);
-        card->height = zone_box(card, show_hosts, ctx, NULL);
-        card->side = height[0] <= height[1] ? 0 : 1;
-        size_t *bank = &height[card->side];
-        if (*bank != 0)
-            *bank += ZONE_GAP;
-        card->y = *bank;
-        *bank += card->height;
+        card->first_link = routes->used;
+        card->height =
+                zone_box(card, show_hosts, ctx, room, routes->compact, routes);
+        card->end_link = routes->used;
+        int side = height[0] <= height[1] ? 0 : 1;
+        card->side = side;
+        card->x = side == 0 ? OUTER_GAP : ctx->width - OUTER_GAP - card->width;
+        widest[side] = MAX(widest[side], card->width);
+        if (height[side] != 0)
+            height[side] += zone_gap;
+        card->y = height[side];
+        height[side] += card->height;
     }
-    size_t graph_height =
-            MAX((size_t)FIREWALL_MIN_H, MAX(height[0], height[1]));
-    size_t first_link = graph_height, last_link = 0;
+
+    size_t extra = unassigned > 0 ? unassigned + 1 : 0;
+    if (routes->compact) {
+        for (size_t i = 0; i < count; i++) {
+            const struct topology_zone *card = &cards[i];
+            for (size_t j = card->first_link; j < card->end_link; j++) {
+                struct topology_link *link = &routes->links[j];
+                link->to = packed[card->side];
+                packed[card->side] +=
+                        interface_lines(NULL, 0, 0, room, false, link->iface);
+            }
+        }
+    }
+    size_t fw_height = MAX((size_t)1, MAX(packed[0], packed[1])) + 2 + extra;
+    size_t graph_height = MAX(fw_height, MAX(height[0], height[1]));
+    fw->top = (graph_height - fw_height) / 2;
+    fw->bottom = fw->top + fw_height - 1;
+
+    size_t first_link = graph_height, port_end = 0;
     for (size_t i = 0; i < count; i++) {
         struct topology_zone *card = &cards[i];
         card->y += (graph_height - height[card->side]) / 2;
-        if (card->first_link != 0) {
-            first_link = MIN(first_link, card->y + card->first_link);
-            last_link = MAX(last_link, card->y + card->last_link);
+        for (size_t j = card->first_link; j < card->end_link; j++) {
+            struct topology_link *link = &routes->links[j];
+            link->side = card->side;
+            link->zone_x =
+                    card->side == 0 ? card->x + card->width - 1 : card->x;
+            link->network_x = link->zone_x + (card->side == 0 ? -2 : 2);
+            link->from += card->y;
+            if (routes->compact) {
+                link->to += fw->top + 1;
+            } else {
+                link->to = link->from;
+                first_link = MIN(first_link, link->from);
+                size_t end = link->from + interface_lines(NULL, 0, 0, room,
+                                                  false, link->iface);
+                port_end = MAX(port_end, end);
+            }
         }
     }
-    /* Span the connected rows only; a tall unconnected zone shouldn't
-     * stretch the firewall box. Without links, center it between the banks. */
-    size_t extra = unassigned > 0 ? unassigned + 1 : 0;
-    if (last_link != 0) {
+    if (routes->compact) {
+        if (!route_bends(routes, fw, ctx->width, widest))
+            return 0;
+    } else if (port_end != 0) {
         fw->top = first_link - 1;
-        fw->bottom = last_link + 1;
-    } else {
-        size_t fw_height = FIREWALL_MIN_H + extra;
-        fw->top = graph_height > fw_height ? (graph_height - fw_height) / 2 : 0;
-        fw->bottom = fw->top + FIREWALL_MIN_H - 1;
+        fw->bottom = port_end + extra;
     }
-    fw->unassigned = unassigned > 0 ? fw->bottom : 0;
-    fw->bottom += extra;
+    fw->unassigned = unassigned > 0 ? fw->bottom - extra : 0;
     return MAX(graph_height, fw->bottom + 1) + (count == 0 ? 1 : 0);
 }
 
-static void draw_diagram(struct topology_view *ctx, struct topology_zone *cards,
-        size_t count, const struct topology_firewall *fw)
+static size_t plan_diagram(struct topology_zone *cards, size_t count,
+        const struct topology_view *ctx, struct topology_firewall *fw,
+        size_t unassigned, bool show_hosts, bool *has_hosts,
+        struct topology_routes *routes)
+{
+    routes->compact = true;
+    size_t height = place_diagram(
+            cards, count, ctx, fw, unassigned, show_hosts, has_hosts, routes);
+    if (height == 0) {
+        /* Too many bends for the available columns: preserve each route
+         * by lining up the ports directly instead of crossing wires. */
+        routes->compact = false;
+        height = place_diagram(cards, count, ctx, fw, unassigned, show_hosts,
+                has_hosts, routes);
+    }
+    return height;
+}
+
+static void draw_diagram(struct topology_view *ctx,
+        const struct topology_zone *cards, size_t count,
+        const struct topology_firewall *fw,
+        const struct topology_routes *routes)
 {
     WINDOW *win = ctx->diagram;
     int x = fw->x, w = fw->width, top = (int)fw->top, bottom = (int)fw->bottom;
@@ -363,17 +581,18 @@ static void draw_diagram(struct topology_view *ctx, struct topology_zone *cards,
             const struct vrmr_interface *iface = node->data;
             if (iface->refcnt_network != 0)
                 continue;
-            char label[LABEL_SIZE];
-            interface_label(label, iface, w - 4);
             chtype color = iface->active ? vccnf.color_bgd_cyan
                                          : vccnf.color_bgd_yellow;
             wattron(win, color | A_BOLD);
-            label_at(win, row++, x + 2, w - 4, label);
+            row += (int)interface_lines(win, row, x + 2, w - 4, false, iface);
             wattroff(win, color | A_BOLD);
         }
     }
     for (size_t i = 0; i < count; i++)
-        zone_box(&cards[i], !ctx->hosts_hidden, ctx, fw);
+        zone_box(&cards[i], !ctx->hosts_hidden, ctx, (fw->width - 5) / 2,
+                routes->compact, NULL);
+    for (size_t i = 0; i < routes->used; i++)
+        draw_link(win, fw, &routes->links[i]);
 
     if (count == 0) {
         const char *msg = gettext("No zones configured");
@@ -403,7 +622,8 @@ static void topology_layout(
 {
     struct topology_view *ctx = view->ctx;
     struct topology_firewall fw = {0};
-    size_t count = 0, unassigned = 0;
+    size_t count = 0, link_count = 0;
+    bool has_unassigned = false;
     int preferred_width = FIREWALL_MIN_W;
     bool has_hosts = false;
 
@@ -426,26 +646,45 @@ static void topology_layout(
             node != NULL; node = node->next) {
         const struct vrmr_interface *iface = node->data;
         char label[LABEL_SIZE];
-        interface_label(label, iface, LABEL_SIZE - 1);
-        int len = (int)strlen(label);
+        struct topology_addresses addr = {0};
+        interface_addresses(iface, &addr);
+        if (addr.v4[0] == '\0' && addr.v6[0] == '\0')
+            interface_label(label, iface, LABEL_SIZE - 1);
+        else
+            object_label(label, iface->name, iface->active);
+        int len =
+                (int)MAX(strlen(label), MAX(strlen(addr.v4), strlen(addr.v6)));
         if (iface->refcnt_network == 0) {
             preferred_width = MAX(preferred_width, len + 4);
-            unassigned++;
+            has_unassigned = true;
         } else {
             preferred_width = MAX(preferred_width, 2 * len + 5);
         }
     }
-    if (unassigned != 0)
+    if (has_unassigned)
         preferred_width = MAX(preferred_width,
                 (int)strlen(gettext("Unassigned interfaces")) + 7);
-    /* Reserve space for both zone banks even with very long interface names. */
+    /* Use separate rows for long names/addresses instead of widening the
+     * firewall at the expense of the zone banks and routing channels. */
     fw.width = MIN(preferred_width, ctx->width / 2);
     fw.x = (ctx->width - fw.width) / 2;
+    size_t unassigned = 0;
+    if (has_unassigned) {
+        for (const struct vrmr_list_node *node = ctx->interfaces->list.top;
+                node != NULL; node = node->next) {
+            const struct vrmr_interface *iface = node->data;
+            if (iface->refcnt_network == 0)
+                unassigned +=
+                        interface_lines(NULL, 0, 0, fw.width - 4, false, iface);
+        }
+    }
     for (const struct vrmr_list_node *node = ctx->zones->list.top; node != NULL;
             node = node->next) {
         const struct vrmr_zone *object = node->data;
         if (object->type == VRMR_TYPE_ZONE)
             count++;
+        else if (object->type == VRMR_TYPE_NETWORK)
+            link_count += object->InterfaceList.len;
     }
     struct topology_zone *cards = calloc(MAX((size_t)1, count), sizeof(*cards));
     vrmr_fatal_alloc("calloc", cards);
@@ -460,21 +699,31 @@ static void topology_layout(
         cards[i++].first = node;
     }
 
-    size_t height =
-            plan_diagram(cards, count, ctx, &fw, unassigned, true, &has_hosts);
+    struct topology_routes routes = {
+            .links = calloc(MAX((size_t)1, link_count), sizeof(*routes.links)),
+    };
+    vrmr_fatal_alloc("calloc", routes.links);
+    size_t height = plan_diagram(
+            cards, count, ctx, &fw, unassigned, true, &has_hosts, &routes);
     ctx->hosts_hidden = has_hosts && height > (size_t)ctx->visible;
     if (ctx->hosts_hidden)
         height = plan_diagram(
-                cards, count, ctx, &fw, unassigned, false, &has_hosts);
+                cards, count, ctx, &fw, unassigned, false, &has_hosts, &routes);
     if (height < (size_t)INT_MAX) {
         ctx->height = (int)height;
         ctx->diagram = newpad(ctx->height, ctx->width);
         if (ctx->diagram != NULL) {
             wbkgd(ctx->diagram, vccnf.color_bgd);
-            draw_diagram(ctx, cards, count, &fw);
+            draw_diagram(ctx, cards, count, &fw, &routes);
+            if (ctx->scroll < 0) {
+                int height = (int)(fw.bottom - fw.top + 1);
+                ctx->scroll =
+                        MAX(0, (int)fw.top - MAX(0, ctx->visible - height) / 2);
+            }
             ctx->scroll = MIN(ctx->scroll, MAX(0, ctx->height - ctx->visible));
         }
     }
+    free(routes.links);
     free(cards);
 }
 
@@ -578,6 +827,7 @@ struct ui_view *topology_view_new(const struct vrmr_zones *zones,
     vrmr_fatal_alloc("calloc", ctx);
     ctx->zones = zones;
     ctx->interfaces = interfaces;
+    ctx->scroll = -1;
     ctx->host_marker = "H";
     ctx->group_marker = "G";
 #ifdef USE_WIDEC
