@@ -1079,6 +1079,115 @@ static void case_topology_dense(
     (void)tui_session_expect(s, "Main Menu", "dense topology closes");
 }
 
+static void case_topology_zones_pane(
+        struct tui_session *s, const char *tests_dir, int update)
+{
+    tui_session_send(s, TUI_F7);
+    (void)tui_session_expect(s, "to enter the networks", "zone list opens");
+    tui_session_send(s, "t");
+    if (s->cols == 80) {
+        (void)tui_session_expect(
+                s, "Widen the terminal", "small screen keeps the list");
+        (void)tui_session_absolutely_not_contains(
+                s, "Network Topology", "no narrow pane");
+        tap_int_eq("widen the zone list", tui_session_resize(s, 40, 135), 0);
+    }
+    (void)tui_session_expect(
+            s, "Network Topology", "enabled pane opens beside the zone list");
+    (void)tui_session_expect(s, "FIREWALL", "pane opens at the firewall");
+    (void)tui_session_expect(
+            s, "-dmz", "zone remains selected with the pane open");
+    SNAP("topology-zones-pane");
+
+    tui_session_send(s, "\t");
+    (void)tui_session_expect(s, "Tab: list", "Tab focuses the topology pane");
+    tui_session_send(s, TUI_END);
+    (void)tui_session_expect(s, "!extra-12", "End scrolls the focused pane");
+    (void)tui_session_expect(
+            s, "-dmz", "scrolling the pane preserves the zone selection");
+    tui_session_send(s, TUI_ENTER);
+    tui_session_quiet(s);
+    (void)tui_session_expect(s, "Tab: list", "focused pane does not open the zone");
+    tui_session_send(s, "\t");
+    (void)tui_session_expect(s, "Tab: focus", "Tab returns to the zone list");
+    tui_session_send(s, TUI_ENTER);
+    (void)tui_session_expect_absent(s, "Network Topology", 2000,
+            "opening the networks list hides the pane");
+    (void)tui_session_expect(s, "dmznet", "selected zone's networks open");
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_expect(
+            s, "!extra-12", "return restores the pane and scroll position");
+
+    tap_int_eq("narrow the zone list", tui_session_resize(s, 30, 100), 0);
+    (void)tui_session_expect_absent(
+            s, "Network Topology", 2000, "resize hides the pane");
+    tap_int_eq("widen the zone list again", tui_session_resize(s, 40, 135), 0);
+    (void)tui_session_expect(
+            s, "Network Topology", "resize restores the enabled pane");
+    tap_int_eq("shorten the wide terminal", tui_session_resize(s, 24, 135), 0);
+    (void)tui_session_expect(
+            s, "Hosts/groups hidden", "pane fits on a 24-row wide terminal");
+    tui_session_send(s, "t");
+    (void)tui_session_expect_absent(
+            s, "Network Topology", 2000, "t closes the pane");
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_expect(s, "Main Menu", "zone list still closes normally");
+}
+
+static void case_topology_interfaces_pane(
+        struct tui_session *s, const char *tests_dir, int update)
+{
+    if (s->cols == 80) {
+        tap_int_eq("widen for the interfaces pane",
+                tui_session_resize(s, 40, 135), 0);
+        tui_session_quiet(s);
+    }
+    tui_session_main_item(s, 3);
+    (void)tui_session_expect(
+            s, "interface IP is dynamic", "full interface list opens");
+    tui_session_quiet(s);
+    char *before = tui_screen_snapshot(&s->scr);
+    tui_session_send(s, "t");
+    (void)tui_session_expect(
+            s, "Network Topology", "interface list opens the pane");
+    (void)tui_session_expect(
+            s, "FIREWALL", "interface pane contains the diagram");
+    (void)tui_session_expect_absent(s, "interface IP is dynamic", 2000,
+            "list gives up descriptions to fit the pane");
+    SNAP("topology-interfaces-pane");
+
+    tap_int_eq("widen to fit descriptions beside the pane",
+            tui_session_resize(s, 40, 170), 0);
+    (void)tui_session_expect(
+            s, "interface IP is dynamic", "room for full list and pane");
+    (void)tui_session_expect(
+            s, "Network Topology", "pane survives wider resize");
+    tap_int_eq("return to the compact list", tui_session_resize(s, 40, 135), 0);
+    (void)tui_session_expect_absent(
+            s, "interface IP is dynamic", 2000, "compact list restored");
+
+    tui_session_send(s, TUI_ENTER);
+    (void)tui_session_expect(
+            s, "Edit Interface", "editing from the compact list works");
+    (void)tui_session_expect_absent(
+            s, "Network Topology", 2000, "editor hides the pane");
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_expect(
+            s, "Network Topology", "pane returns after editing");
+    tui_session_send(s, "t");
+    (void)tui_session_expect(s, "interface IP is dynamic",
+            "turning off the pane restores the full list");
+    tui_session_quiet(s);
+    char *after = tui_screen_snapshot(&s->scr);
+    tap_str_eq("closing the pane restores the original interfaces screen",
+            after, before);
+    free(after);
+    free(before);
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_expect(
+            s, "Main Menu", "interface list still closes normally");
+}
+
 static void case_topology_empty(
         struct tui_session *s, const char *tests_dir, int update)
 {
@@ -1266,6 +1375,8 @@ int main(void)
             {"topology", case_topology, NULL},
             {"topology-overflow", case_topology_overflow, setup_topology_overflow},
             {"topology-dense", case_topology_dense, setup_topology_dense},
+            {"topology-zones-pane", case_topology_zones_pane, setup_topology_overflow},
+            {"topology-interfaces-pane", case_topology_interfaces_pane, NULL},
             {"topology-empty", case_topology_empty, setup_topology_empty},
             {"topology-addresses", case_topology_addresses, setup_topology_addresses},
 #if defined(USE_WIDEC) && defined(ENABLE_NLS)

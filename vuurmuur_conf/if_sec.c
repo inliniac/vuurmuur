@@ -20,6 +20,9 @@
 
 #include "main.h"
 
+#define IFACE_LIST_WIDTH (VRMR_MAX_INTERFACE + 44)
+#define IFACE_LIST_COMPACT_WIDTH 45
+
 struct iface_list_ctx {
     struct vrmr_ctx *vctx;
     struct vrmr_interfaces *interfaces;
@@ -51,10 +54,11 @@ struct iface_list_ctx {
     int top_row;
     bool need_reload;
     bool failed;
+    struct topology_sidebar topology;
 
     struct ui_topbar topbar;
-    const char *key_choices[6];
-    const char *cmd_choices[6];
+    const char *key_choices[7];
+    const char *cmd_choices[7];
 };
 
 struct edit_iface_ctx {
@@ -2360,12 +2364,12 @@ static void list_widgets_free(struct iface_list_ctx *ctx)
     }
 }
 
-static void list_widgets_build(struct iface_list_ctx *ctx, int rows)
+static void list_widgets_build(struct iface_list_ctx *ctx, int rows, bool compact)
 {
     int height = 0, width = 0, startx = 0, starty = 0;
     int menu_rows = 0;
 
-    width = VRMR_MAX_INTERFACE + 40 + 4;
+    width = compact ? IFACE_LIST_COMPACT_WIDTH : IFACE_LIST_WIDTH;
     startx = 1;
     starty = 4;
 
@@ -2387,6 +2391,8 @@ static void list_widgets_build(struct iface_list_ctx *ctx, int rows)
 
     ctx->menu = new_menu((ITEM **)ctx->items);
     vrmr_fatal_if_null(ctx->menu);
+    if (compact)
+        menu_opts_off(ctx->menu, O_SHOWDESC);
     set_menu_win(ctx->menu, ctx->win);
     ctx->sub = derwin(ctx->win, height - 7, width - 2, 3, 1);
     vrmr_fatal_if_null(ctx->sub);
@@ -2430,8 +2436,9 @@ static void list_widgets_build(struct iface_list_ctx *ctx, int rows)
     mvwprintw(ctx->win, height - 4, 2, "<RET> %s", STR_EDIT);
     mvwprintw(ctx->win, height - 3, 2, "<INS> %s", STR_NEW);
     mvwprintw(ctx->win, height - 2, 2, "<DEL> %s", STR_REMOVE);
-    mvwprintw(ctx->win, height - 4, 28, "(*) %s",
-            gettext("interface IP is dynamic"));
+    if (!compact)
+        mvwprintw(ctx->win, height - 4, 28, "(*) %s",
+                gettext("interface IP is dynamic"));
 
     /* create the top and bottom fields */
     if (!(ctx->win_top = newwin(1, 6, starty + 2, width - 8))) {
@@ -2472,6 +2479,8 @@ static int list_enter(struct ui_view *view, struct ui_app *app)
     ctx->cmd_choices[3] = gettext("rename");
     ctx->cmd_choices[4] = gettext("edit");
     ctx->cmd_choices[5] = gettext("back");
+    ctx->key_choices[6] = "t";
+    ctx->cmd_choices[6] = gettext("topology");
     ctx->topbar.title = gettext("Interfaces");
     ctx->topbar.keys = (const char **)ctx->key_choices;
     ctx->topbar.cmds = (const char **)ctx->cmd_choices;
@@ -2490,17 +2499,12 @@ static void list_layout(struct ui_view *view, struct ui_app *app,
         struct ui_rect area)
 {
     struct iface_list_ctx *ctx = view->ctx;
-    int rows = 0, cols = 0;
 
-    (void)app;
-    (void)area;
     if (ctx->failed) {
         view->result = -1;
         view->done = true;
         return;
     }
-    getmaxyx(stdscr, rows, cols);
-
     if (!ctx->need_reload && ctx->menu != NULL) {
         ITEM *cur = current_item(ctx->menu);
         if (cur != NULL) {
@@ -2527,15 +2531,21 @@ static void list_layout(struct ui_view *view, struct ui_app *app,
         }
         ctx->need_reload = false;
     }
-    list_widgets_build(ctx, rows);
-    (void)cols;
+    bool fits = topology_sidebar_fits(app, 1 + IFACE_LIST_COMPACT_WIDTH);
+    bool compact = ctx->topology.enabled && fits &&
+                   !topology_sidebar_fits(app, 1 + IFACE_LIST_WIDTH);
+    list_widgets_build(ctx, area.h, compact);
+    ctx->topbar.n = fits ? 7 : 6;
+    if (ui_app_top(app) == view)
+        topology_sidebar_layout(&ctx->topology, app, ctx->i_xre, ctx->zones,
+                ctx->interfaces);
 }
 
 static void list_draw(struct ui_view *view, struct ui_app *app)
 {
     struct iface_list_ctx *ctx = view->ctx;
 
-    (void)app;
+    topology_sidebar_draw(&ctx->topology, ui_app_top(app) == view);
     if (ctx->menu == NULL)
         return;
     if (ctx->top != NULL && !item_visible(ctx->top))
@@ -2554,7 +2564,7 @@ static void list_cursor(struct ui_view *view, struct ui_app *app)
     struct iface_list_ctx *ctx = view->ctx;
 
     (void)app;
-    if (ctx->menu != NULL)
+    if (ctx->menu != NULL && !ctx->topology.focused)
         pos_menu_cursor(ctx->menu);
 }
 
@@ -2562,7 +2572,7 @@ static WINDOW *list_focus(struct ui_view *view)
 {
     struct iface_list_ctx *ctx = view->ctx;
 
-    return ctx->win;
+    return topology_sidebar_focus(&ctx->topology, ctx->win);
 }
 
 static const struct ui_topbar *list_topbar(struct ui_view *view)
@@ -2578,7 +2588,7 @@ static int list_key(struct ui_view *view, struct ui_app *app, int ch)
     ITEM *cur = NULL;
     char name_buf[VRMR_MAX_INTERFACE] = "";
 
-    if (ctx->menu == NULL)
+    if (ctx->menu == NULL || topology_sidebar_key(&ctx->topology, app, ch))
         return 0;
 
     switch (ch) {
@@ -2746,6 +2756,7 @@ static void list_destroy(struct ui_view *view)
 
     if (ctx == NULL)
         return;
+    topology_sidebar_destroy(&ctx->topology);
     list_widgets_free(ctx);
     list_model_free(ctx);
 }

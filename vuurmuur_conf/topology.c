@@ -54,7 +54,7 @@ struct topology_firewall {
     int x, width;
 };
 
-struct topology_view {
+struct topology_pane {
     const struct vrmr_zones *zones;
     const struct vrmr_interfaces *interfaces;
     WINDOW *window, *diagram;
@@ -62,6 +62,10 @@ struct topology_view {
     int width, height, visible, scroll;
     bool hosts_hidden;
     const char *host_marker, *group_marker;
+};
+
+struct topology_fullscreen {
+    struct topology_pane pane;
     struct ui_topbar topbar;
     const char *keys[3], *cmds[3];
 };
@@ -332,7 +336,7 @@ static int zone_width(
 
 /* Measurement uses the same rows as painting, including badge wrapping. */
 static size_t zone_box(const struct topology_zone *card, bool show_hosts,
-        const struct topology_view *ctx, int port_room, bool compact,
+        const struct topology_pane *ctx, int port_room, bool compact,
         struct topology_routes *routes)
 {
     const struct vrmr_zone *zone = card->first->data;
@@ -483,7 +487,7 @@ static bool route_bends(struct topology_routes *routes,
 }
 
 static size_t place_diagram(struct topology_zone *cards, size_t count,
-        const struct topology_view *ctx, struct topology_firewall *fw,
+        const struct topology_pane *ctx, struct topology_firewall *fw,
         size_t unassigned, bool show_hosts, bool *has_hosts,
         struct topology_routes *routes)
 {
@@ -562,7 +566,7 @@ static size_t place_diagram(struct topology_zone *cards, size_t count,
 }
 
 static size_t plan_diagram(struct topology_zone *cards, size_t count,
-        const struct topology_view *ctx, struct topology_firewall *fw,
+        const struct topology_pane *ctx, struct topology_firewall *fw,
         size_t unassigned, bool show_hosts, bool *has_hosts,
         struct topology_routes *routes)
 {
@@ -579,7 +583,7 @@ static size_t plan_diagram(struct topology_zone *cards, size_t count,
     return height;
 }
 
-static void draw_diagram(struct topology_view *ctx,
+static void draw_diagram(struct topology_pane *ctx,
         const struct topology_zone *cards, size_t count,
         const struct topology_firewall *fw,
         const struct topology_routes *routes)
@@ -617,7 +621,7 @@ static void draw_diagram(struct topology_view *ctx,
     }
 }
 
-static void topology_clear(struct topology_view *ctx)
+static void topology_clear(struct topology_pane *ctx)
 {
     if (ctx->diagram != NULL) {
         ui_delwin(ctx->diagram);
@@ -633,10 +637,14 @@ static void topology_clear(struct topology_view *ctx)
     }
 }
 
-static void topology_layout(
-        struct ui_view *view, struct ui_app *app, struct ui_rect area)
+static bool topology_pane_fits(struct ui_rect area)
 {
-    struct topology_view *ctx = view->ctx;
+    /* The diagram scrolls vertically, but needs room for both side banks. */
+    return ui_rect_fits(area, 3, UI_MIN_COLS);
+}
+
+static void topology_layout_pane(struct topology_pane *ctx, struct ui_rect area)
+{
     struct topology_firewall fw = {0};
     size_t count = 0, link_count = 0;
     bool has_unassigned = false;
@@ -644,7 +652,8 @@ static void topology_layout(
     bool has_hosts = false;
 
     topology_clear(ctx);
-    area = app->shell.main_r;
+    if (!topology_pane_fits(area))
+        return;
     ctx->window = create_newwin(
             area.h, area.w, area.y, area.x, NULL, vccnf.color_bgd);
     if (ctx->window == NULL)
@@ -745,17 +754,32 @@ static void topology_layout(
     free(cards);
 }
 
-static void topology_draw(struct ui_view *view, struct ui_app *app)
+static void topology_paint(const struct topology_pane *ctx)
 {
-    struct topology_view *ctx = view->ctx;
-    if (ctx->diagram == NULL) {
-        ui_shell_set_status(app, "%s", gettext("Unable to draw topology."));
+    if (ctx->diagram == NULL)
         return;
-    }
     int rows = MIN(ctx->height, ctx->visible);
     int y = 1 + (ctx->visible - rows) / 2;
     copywin(ctx->diagram, ctx->window, ctx->scroll, 0, y, 1, y + rows - 1,
             ctx->width, 0);
+}
+
+static void topology_layout(struct ui_view *view, struct ui_app *app,
+        struct ui_rect area ATTR_UNUSED)
+{
+    struct topology_fullscreen *ctx = view->ctx;
+    topology_layout_pane(&ctx->pane, app->shell.main_r);
+}
+
+static void topology_draw(struct ui_view *view, struct ui_app *app)
+{
+    const struct topology_fullscreen *full = view->ctx;
+    const struct topology_pane *ctx = &full->pane;
+    if (ctx->diagram == NULL) {
+        ui_shell_set_status(app, "%s", gettext("Unable to draw topology."));
+        return;
+    }
+    topology_paint(ctx);
 
     if (ctx->hosts_hidden) {
         ui_shell_set_status(app, "%s",
@@ -769,9 +793,8 @@ static void topology_draw(struct ui_view *view, struct ui_app *app)
     }
 }
 
-static int topology_key(struct ui_view *view, struct ui_app *app, int ch)
+static bool topology_scroll(struct topology_pane *ctx, int ch)
 {
-    struct topology_view *ctx = view->ctx;
     int limit = ctx->diagram != NULL
                         ? ctx->height - MIN(ctx->height, ctx->visible)
                         : 0;
@@ -796,36 +819,40 @@ static int topology_key(struct ui_view *view, struct ui_app *app, int ch)
         case KEY_END:
             ctx->scroll = limit;
             break;
-        case 'q':
-        case 'Q':
-        case 27:
-        case KEY_F(10):
-            ui_app_pop(app);
-            break;
+        default:
+            return false;
     }
+    return true;
+}
+
+static int topology_key(struct ui_view *view, struct ui_app *app, int ch)
+{
+    struct topology_fullscreen *ctx = view->ctx;
+    if (!topology_scroll(&ctx->pane, ch) &&
+            (ch == 'q' || ch == 'Q' || ch == 27 || ch == KEY_F(10)))
+        ui_app_pop(app);
     return 0;
 }
 
 static const struct ui_topbar *topology_topbar(struct ui_view *view)
 {
-    struct topology_view *ctx = view->ctx;
-    if (ctx->diagram != NULL && ctx->height > ctx->visible)
-        ctx->topbar.n = 3;
-    else
-        ctx->topbar.n = 1;
+    struct topology_fullscreen *ctx = view->ctx;
+    const struct topology_pane *pane = &ctx->pane;
+    ctx->topbar.n =
+            pane->diagram != NULL && pane->height > pane->visible ? 3 : 1;
     return &ctx->topbar;
 }
 
 static WINDOW *topology_focus(struct ui_view *view)
 {
-    struct topology_view *ctx = view->ctx;
-    return ctx->window;
+    struct topology_fullscreen *ctx = view->ctx;
+    return ctx->pane.window;
 }
 
 static void topology_destroy(struct ui_view *view)
 {
-    struct topology_view *ctx = view->ctx;
-    topology_clear(ctx);
+    struct topology_fullscreen *ctx = view->ctx;
+    topology_clear(&ctx->pane);
     free(ctx);
 }
 
@@ -839,11 +866,10 @@ static const struct ui_view_ops topology_ops = {
         .destroy = topology_destroy,
 };
 
-struct ui_view *topology_view_new(const struct vrmr_zones *zones,
+static void topology_init_pane(struct topology_pane *ctx,
+        const struct vrmr_zones *zones,
         const struct vrmr_interfaces *interfaces)
 {
-    struct topology_view *ctx = calloc(1, sizeof(*ctx));
-    vrmr_fatal_alloc("calloc", ctx);
     ctx->zones = zones;
     ctx->interfaces = interfaces;
     ctx->scroll = -1;
@@ -856,6 +882,14 @@ struct ui_view *topology_view_new(const struct vrmr_zones *zones,
         ctx->group_marker = "\u25c6";
     }
 #endif
+}
+
+struct ui_view *topology_view_new(const struct vrmr_zones *zones,
+        const struct vrmr_interfaces *interfaces)
+{
+    struct topology_fullscreen *ctx = calloc(1, sizeof(*ctx));
+    vrmr_fatal_alloc("calloc", ctx);
+    topology_init_pane(&ctx->pane, zones, interfaces);
     ctx->keys[0] = "F10";
     ctx->cmds[0] = gettext("back");
     ctx->keys[1] = "Up/Down";
@@ -868,4 +902,138 @@ struct ui_view *topology_view_new(const struct vrmr_zones *zones,
             .cmds = ctx->cmds,
     };
     return ui_view_new(&topology_ops, ctx, UI_LAYER_CONTENT);
+}
+
+static struct ui_rect topology_sidebar_rect(
+        const struct ui_app *app, int list_right)
+{
+    struct ui_rect area = ui_rect_inset(app->shell.main_r, 1, 1);
+    int pane_x = list_right + 1;
+    area.w -= pane_x - area.x;
+    area.x = pane_x;
+    return area;
+}
+
+bool topology_sidebar_fits(const struct ui_app *app, int list_right)
+{
+    return topology_pane_fits(topology_sidebar_rect(app, list_right));
+}
+
+static bool topology_sidebar_visible(const struct topology_sidebar *side)
+{
+    return side->pane != NULL && side->pane->window != NULL;
+}
+
+void topology_sidebar_layout(struct topology_sidebar *side, struct ui_app *app,
+        int list_right, const struct vrmr_zones *zones,
+        const struct vrmr_interfaces *interfaces)
+{
+    if (!side->enabled) {
+        topology_sidebar_destroy(side);
+        return;
+    }
+    if (!topology_sidebar_fits(app, list_right)) {
+        if (side->pane != NULL)
+            topology_clear(side->pane);
+        side->focused = false;
+        ui_shell_set_status(app, "%s",
+                gettext("Widen the terminal to show the topology pane."));
+        return;
+    }
+    bool was_visible = topology_sidebar_visible(side);
+    if (side->pane == NULL) {
+        side->pane = calloc(1, sizeof(*side->pane));
+        vrmr_fatal_alloc("calloc", side->pane);
+        topology_init_pane(side->pane, zones, interfaces);
+    }
+    topology_layout_pane(side->pane, topology_sidebar_rect(app, list_right));
+    if (!topology_sidebar_visible(side)) {
+        side->focused = false;
+        ui_shell_set_status(app, "%s", gettext("Unable to draw topology."));
+    } else if (!was_visible) {
+        ui_shell_set_status(app, "%s", gettext("Ready."));
+    }
+}
+
+void topology_sidebar_draw(struct topology_sidebar *side, bool active)
+{
+    if (!topology_sidebar_visible(side))
+        return;
+    struct topology_pane *pane = side->pane;
+    if (!active) {
+        hide_panel(pane->panel);
+        return;
+    }
+    if (panel_hidden(pane->panel))
+        show_panel(pane->panel);
+
+    int w = pane->width + 2, footer = pane->visible + 1;
+    edge_title(pane->window, 0, 0, w, gettext("Network Topology"),
+            side->focused ? vccnf.color_bgd_rev : vccnf.color_bgd, false);
+    mvwhline(pane->window, footer, 1, ACS_HLINE, w - 2);
+    const char *hint = gettext("Tab: focus    4: IPv4    6: IPv6");
+    if (side->focused)
+        hint = gettext("Tab: list    Up/Down / PgUp/PgDn: scroll");
+    else if (pane->hosts_hidden)
+        hint = gettext(
+                "Tab: focus    4: IPv4    6: IPv6    Hosts/groups hidden");
+    edge_title(pane->window, footer, 0, w, hint, vccnf.color_bgd, false);
+    if (pane->diagram != NULL)
+        topology_paint(pane);
+    else
+        label_at(
+                pane->window, 1, 2, w - 4, gettext("Unable to draw topology."));
+}
+
+bool topology_sidebar_key(
+        struct topology_sidebar *side, struct ui_app *app, int ch)
+{
+    if (ch == 't' || ch == 'T') {
+        side->enabled = !side->enabled;
+        side->focused = false;
+        ui_shell_set_status(app, "%s", gettext("Ready."));
+        ui_app_request_layout(app);
+        return true;
+    }
+    if (!topology_sidebar_visible(side))
+        return false;
+    if (ch == '\t') {
+        side->focused = !side->focused;
+        return true;
+    }
+    if (!side->focused)
+        return false;
+
+    /* Keep Back and Help available, but don't edit the list from the pane. */
+    switch (ch) {
+        case 27:
+        case 'q':
+        case 'Q':
+        case KEY_F(10):
+        case KEY_F(12):
+        case 'h':
+        case 'H':
+        case '?':
+            return false;
+        default:
+            (void)topology_scroll(side->pane, ch);
+            return true;
+    }
+}
+
+WINDOW *topology_sidebar_focus(
+        const struct topology_sidebar *side, WINDOW *list)
+{
+    return side->focused && topology_sidebar_visible(side) ? side->pane->window
+                                                           : list;
+}
+
+void topology_sidebar_destroy(struct topology_sidebar *side)
+{
+    if (side->pane != NULL) {
+        topology_clear(side->pane);
+        free(side->pane);
+        side->pane = NULL;
+    }
+    side->focused = false;
 }

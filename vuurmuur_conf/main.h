@@ -398,8 +398,22 @@ int status_section(struct vrmr_config *, struct vrmr_interfaces *);
 int connections_section(struct vrmr_ctx *, struct vrmr_config *,
         struct vrmr_zones *, struct vrmr_interfaces *, struct vrmr_services *,
         struct vrmr_blocklist *);
+/* Read-only topology renderer and its optional companion to a list. */
 struct ui_view *topology_view_new(const struct vrmr_zones *,
         const struct vrmr_interfaces *);
+struct topology_pane;
+struct topology_sidebar {
+    struct topology_pane *pane;
+    bool enabled, focused;
+};
+bool topology_sidebar_fits(const struct ui_app *, int list_right);
+void topology_sidebar_layout(struct topology_sidebar *, struct ui_app *,
+        int list_right, const struct vrmr_zones *,
+        const struct vrmr_interfaces *);
+void topology_sidebar_draw(struct topology_sidebar *, bool active);
+bool topology_sidebar_key(struct topology_sidebar *, struct ui_app *, int);
+WINDOW *topology_sidebar_focus(const struct topology_sidebar *, WINDOW *list);
+void topology_sidebar_destroy(struct topology_sidebar *);
 
 /*
     help/status

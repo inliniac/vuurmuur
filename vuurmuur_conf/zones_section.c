@@ -6809,9 +6809,10 @@ struct zones_list_ctx {
     bool force_rebuild;
     bool reset_select;
     int retval;
+    struct topology_sidebar topology;
     struct ui_topbar topbar;
-    const char *key_choices[7];
-    const char *cmd_choices[7];
+    const char *key_choices[8];
+    const char *cmd_choices[8];
 };
 
 static int zones_list_enter(struct ui_view *view, struct ui_app *app)
@@ -6833,6 +6834,8 @@ static int zones_list_enter(struct ui_view *view, struct ui_app *app)
     ctx->cmd_choices[4] = gettext("open");
     ctx->cmd_choices[5] = gettext("edit");
     ctx->cmd_choices[6] = gettext("back");
+    ctx->key_choices[7] = "t";
+    ctx->cmd_choices[7] = gettext("topology");
     ctx->topbar.title = gettext("Zones");
     ctx->topbar.keys = (const char **)ctx->key_choices;
     ctx->topbar.cmds = (const char **)ctx->cmd_choices;
@@ -6871,13 +6874,19 @@ static void zones_list_layout(struct ui_view *view, struct ui_app *app,
     ctx->built = true;
     ctx->built_rows = rows;
     ctx->built_cols = cols;
+    ctx->topbar.n = topology_sidebar_fits(app, state->z_xre) ? 8 : 7;
+    if (ui_app_top(app) == view)
+        topology_sidebar_layout(&ctx->topology, app, state->z_xre, ctx->zones,
+                ctx->interfaces);
 }
 
 static void zones_list_draw(struct ui_view *view, struct ui_app *app)
 {
     struct zones_list_ctx *ctx = view->ctx;
     struct zones_section_state *state = ctx->state;
-    if (ui_app_top(app) != view)
+    bool active = ui_app_top(app) == view;
+    topology_sidebar_draw(&ctx->topology, active);
+    if (!active)
         return;
     if (state->z_top != NULL && !item_visible(state->z_top))
         (void)show_panel(state->z_panel_top[0]);
@@ -6896,6 +6905,9 @@ static int zones_list_key(struct ui_view *view, struct ui_app *app, int ch)
     int result = 0;
     char *vrmr_new_zone_ptr = NULL, save_zone_name[VRMR_MAX_ZONE] = "";
     ITEM *cur = NULL;
+
+    if (topology_sidebar_key(&ctx->topology, app, ch))
+        return 0;
 
     switch (ch) {
         case 27:
@@ -7056,26 +7068,22 @@ static void zones_list_cursor(struct ui_view *view, struct ui_app *app)
 {
     struct zones_list_ctx *ctx = view->ctx;
     struct zones_section_state *state = ctx->state;
-    (void)view;
     (void)app;
-    if (state->menu != NULL)
+    if (state->menu != NULL && !ctx->topology.focused)
         pos_menu_cursor(state->menu);
 }
 
 static WINDOW *zones_list_focus(struct ui_view *view)
 {
     struct zones_list_ctx *ctx = view->ctx;
-    struct zones_section_state *state = ctx->state;
-    (void)view;
-    return state->win;
+    return topology_sidebar_focus(&ctx->topology, ctx->state->win);
 }
 
 static void zones_list_destroy(struct ui_view *view)
 {
     struct zones_list_ctx *ctx = view->ctx;
-    struct zones_section_state *state = ctx->state;
-    (void)view;
-    zones_section_destroy(state);
+    topology_sidebar_destroy(&ctx->topology);
+    zones_section_destroy(ctx->state);
 }
 
 static const struct ui_topbar *zones_list_topbar(struct ui_view *view)

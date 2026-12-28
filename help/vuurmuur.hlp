@@ -267,6 +267,9 @@ Space/E: edit the zone.
 r: rename the zone.
 F10/Q: back.
 
+t: toggle the topology pane beside the list on a wide terminal.
+Tab: switch between the list and the pane to scroll the diagram.
+
 :[END]:
 
 :[VUURMUUR:ZONES:ZONE:EDIT]:
@@ -507,6 +510,9 @@ RET/E: edit an interface.
 r: rename the interface.
 F10/Q: back.
 
+t: toggle the topology pane beside the list on a wide terminal.
+Tab: switch between the list and the pane to scroll the diagram.
+When space is limited, the list shows names and the pane shows addresses.
 
 :[END]:
 

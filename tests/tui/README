@@ -78,6 +78,8 @@ snapshot plus TAP assertions for the action it exercises:
                 sizes, per-interface IPv4/IPv6 address lists and network
                 prefixes, exact main-menu restoration on close, scroll/resize,
                 empty zones/unassigned interfaces, and C/UTF-8 badge glyphs
+  topology-sidebar  toggle from Zones and Interfaces, Tab focus and independent
+                scrolling, visibility on resize, and return from child dialogs
   apply-error   apply changes daemon error dialog (assertions; error text
                 embeds the build-time source path, so it is not snapshotted)
 
