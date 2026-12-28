@@ -27,15 +27,14 @@ Building vuurmuur, vuurmuur_log, vuurmuur_script and vuurmuur_conf needs:
         libmnl
         libnetfilter_conntrack
         libnetfilter_log
-        libnfnetlink
         ncurses, with the panel, menu and form libraries
 
     Use the -dev / -devel package of your distribution for each of them.
-    The libmnl and libnfnetlink headers are included directly by the sources,
-    so a missing one stops the compile in its tracks; libnfnetlink itself
-    also arrives through libnetfilter_conntrack. vuurmuur_conf can build
-    against the wide-character ncurses (ncursesw) instead of the narrow one;
-    see --with-widec below.
+    configure checks the three netfilter libraries and their headers up front
+    and stops with an error if one is missing; the libmnl header is included
+    directly by vuurmuur.h. vuurmuur_conf can build against the
+    wide-character ncurses (ncursesw) instead of the narrow one; see
+    --with-widec below.
 
 Running it needs iptables, and ip6tables as well unless you configure with
 --disable-ipv6 (IPv6 support is built by default). The ruleset is handed to
@@ -124,12 +123,10 @@ configure options worth knowing:
     --with-localedir=DIR              where the translations go
     --with-shareddir=DIR              defaults to $prefix/share/vuurmuur
     --with-libmnl-includes=DIR            \
-    --with-libmnl-libraries=DIR            |  for each of the four netfilter
-    --with-libnfnetlink-includes=DIR       |  libraries, when they are not in
-    --with-libnfnetlink-libraries=DIR      |  the default include/lib path
-    --with-libnetfilter_conntrack-includes=DIR
-    --with-libnetfilter_conntrack-libraries=DIR
-    --with-libnetfilter_log-includes=DIR
+    --with-libmnl-libraries=DIR            |  for each of the three netfilter
+    --with-libnetfilter_conntrack-includes=DIR  |  libraries, when they are
+    --with-libnetfilter_conntrack-libraries=DIR |  not in the default
+    --with-libnetfilter_log-includes=DIR        |  include/lib path
     --with-libnetfilter_log-libraries=DIR
     --with-libncurses-includes=DIR
     --with-libncurses-libraries=DIR
@@ -220,18 +217,15 @@ VII. Troubleshooting
   'bash autogen.sh'.
 
 - configure stops outright when a required library or header is missing, and
-  it names the one it wanted. The netfilter checks print "ERROR
-  libnetfilter_conntrack was not found" and "ERROR libnetfilter_log was not
+  it names the one it wanted. The netfilter checks stop with "libmnl headers
+  not found" or "libmnl was not found", "libnetfilter_conntrack headers not
+  found" or "ERROR libnetfilter_conntrack was not found", and
+  "libnetfilter_log headers not found" or "ERROR libnetfilter_log was not
   found"; the terminal-library checks print "ERROR!  ncurses.h header not
   found!", "ERROR!  panel.h header not found!", "ERROR!  menu.h header not
   found!" and the matching "ERROR!  Ncurses ... library not found!" lines,
   with a separate set for the wide-character (ncursesw) headers. Install the
   development package the message points at.
-
-  Two dependencies are not checked by configure at all: libmnl and
-  libnfnetlink. A missing libmnl shows up later as a compile error - most
-  often "fatal error: libmnl/libmnl.h: No such file or directory", because
-  that header is pulled in by vuurmuur.h and so by every source file.
 
 - vuurmuur runs but nothing is logged: check that the nfnetlink_log module is
   loaded and that vuurmuur_log is running (vuurmuur_conf shows both). The
