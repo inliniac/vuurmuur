@@ -1055,8 +1055,11 @@ int vrmr_rem_iface_from_zonelist(struct vrmr_list *zonelist)
 /*  vrmr_netdev_parse_line
 
     Parse one /proc/net/dev line into `entry'. Handles the normal format and
-    the old fused-bytes format (`eth2:999 ...'). Header lines and lines with
-    fewer fields than expected are rejected rather than reported as zero.
+    the old fused-bytes format (`eth2:999 ...'). Device names may contain
+    colons (e.g. `eth0:0`), so the last colon in the token is the delimiter:
+    a trailing colon starts the normal counter list, otherwise the suffix is
+    the fused receive-byte count. Header lines and lines with fewer fields
+    than expected are rejected rather than reported as zero.
 
     Returncodes:
          0: parsed
@@ -1085,7 +1088,7 @@ int vrmr_netdev_parse_line(const char *line, struct vrmr_netdev_entry *entry)
     if (sscanf(p, "%63s", token) != 1)
         return 1;
 
-    colon = strchr(token, ':');
+    colon = strrchr(token, ':');
     if (colon == NULL || colon == token)
         return 1;
 
@@ -1101,7 +1104,8 @@ int vrmr_netdev_parse_line(const char *line, struct vrmr_netdev_entry *entry)
     rest = p + strlen(token);
 
     if (colon[1] == '\0') {
-        /* normal format: `name: rx_bytes rx_packets ...' */
+        /* normal format: `name: rx_bytes rx_packets ...' (the name may
+         * contain colons, e.g. `eth0:0:') */
         r = sscanf(rest,
                 " %" SCNu64 " %" SCNu64
                 " %u %u %u %u %u %u %" SCNu64 " %" SCNu64

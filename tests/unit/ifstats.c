@@ -139,6 +139,7 @@ static const char netdev_prefix_shared[] = NETDEV_HEADER
         "    lo: 1000 10 0 0 0 0 0 0 2000 20 0 0 0 0 0 0\n"
         "  eth0: 555 55 0 0 0 0 0 0 666 66 0 0 0 0 0 0\n"
         "  eth0.100: 777 77 0 0 0 0 0 0 888 88 0 0 0 0 0 0\n"
+        "  eth0:0: 999 99 0 0 0 0 0 0 1000 100 0 0 0 0 0 0\n"
         "  eth1: 111 11 0 0 0 0 0 0 222 22 0 0 0 0 0 0\n"
         "  eth10: 333 33 0 0 0 0 0 0 444 44 0 0 0 0 0 0\n";
 
@@ -147,6 +148,7 @@ static void test_proc_dev_prefix_stats(void)
     static const struct iface_stats cases[] = {
         {"eth0", 555, 55, 666, 66},
         {"eth0.100", 777, 77, 888, 88},
+        {"eth0:0", 999, 99, 1000, 100},
         {"eth1", 111, 11, 222, 22},
         {"eth10", 333, 33, 444, 44},
     };
@@ -220,6 +222,7 @@ static void test_proc_dev_legacy_line(void)
 {
     static const char netdev_legacy[] = NETDEV_HEADER
             "eth2:999 99 0 0 0 0 0 0 1000 10 0 0 0 0 0 0\n"
+            "  eth0:0:999 99 0 0 0 0 0 0 1000 10 0 0 0 0 0 0\n"
             "  eth20: 333 33 0 0 0 0 0 0 444 44 0 0 0 0 0 0\n";
     struct netdev_fixture fx;
     uint32_t rx = 0, rxp = 0, tx = 0, txp = 0;
@@ -235,6 +238,16 @@ static void test_proc_dev_legacy_line(void)
     r = vrmr_get_iface_stats("eth2", &rx, &rxp, &tx, &txp);
     t_ok(r == 0 && rx == 999 && rxp == 99 && tx == 1000 && txp == 10,
             "eth2: legacy line counters (r=%d rx=%" PRIu32 "/%" PRIu32
+            " tx=%" PRIu32 "/%" PRIu32 ")",
+            r, rx, rxp, tx, txp);
+
+    memset(&rx, 0, sizeof(rx));
+    memset(&rxp, 0, sizeof(rxp));
+    memset(&tx, 0, sizeof(tx));
+    memset(&txp, 0, sizeof(txp));
+    r = vrmr_get_iface_stats("eth0:0", &rx, &rxp, &tx, &txp);
+    t_ok(r == 0 && rx == 999 && rxp == 99 && tx == 1000 && txp == 10,
+            "eth0:0: legacy line counters (r=%d rx=%" PRIu32 "/%" PRIu32
             " tx=%" PRIu32 "/%" PRIu32 ")",
             r, rx, rxp, tx, txp);
 
