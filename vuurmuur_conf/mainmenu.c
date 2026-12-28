@@ -1370,6 +1370,7 @@ int vc_apply_changes(struct vrmr_ctx *vctx)
 #define MM_ITEM_SETTINGS gettext("Vuurmuur_conf Settings")
 #define MM_ITEM_APPLYCHANGES gettext("Apply Changes")
 #define MM_ITEM_ABOUT gettext("About")
+#define MM_ITEM_TOPOLOGY gettext("Topology")
 #define MM_ITEM_QUIT gettext("Quit")
 
 struct mm_view_ctx {
@@ -1466,13 +1467,13 @@ static void mm_view_layout(struct ui_view *view, struct ui_app *app,
             MM_ITEM_INTERFACES, MM_ITEM_SERVICES, MM_ITEM_VRCONFIG,
             MM_ITEM_LOGVIEW, MM_ITEM_STATUS, MM_ITEM_CONNECTIONS,
             MM_ITEM_TRAFVOL, MM_ITEM_SETTINGS, MM_ITEM_APPLYCHANGES,
-            MM_ITEM_ABOUT, MM_ITEM_QUIT, NULL};
+            MM_ITEM_ABOUT, MM_ITEM_TOPOLOGY, MM_ITEM_QUIT, NULL};
     const char *descriptions[] = {"(F9) ", "(b)  ",
             "(F7) ", "     ", "(F8) ",
             "(F6) ",
             "     ", "(s)  ", "(c)  ", "(a)  ",
             "     ",
-            "(F11)", "     ",
+            "(F11)", "     ", "(t)  ",
             "(F10)", NULL};
 
     (void)app;
@@ -1775,6 +1776,11 @@ static int mm_view_key(struct ui_view *view, struct ui_app *app, int ch)
             choice_ptr = strdup(MM_ITEM_TRAFVOL);
             vrmr_fatal_alloc("strdup", choice_ptr);
             break;
+        case 't':
+        case 'T':
+            choice_ptr = strdup(MM_ITEM_TOPOLOGY);
+            vrmr_fatal_alloc("strdup", choice_ptr);
+            break;
         case KEY_F(12):
         case '?':
         case 'H':
@@ -1823,6 +1829,8 @@ static int mm_view_key(struct ui_view *view, struct ui_app *app, int ch)
             zones_blocklist(ctx->vctx, ctx->blocklist, ctx->zones, ctx->reg);
         } else if (strcmp(choice_ptr, MM_ITEM_TRAFVOL) == 0) {
             trafvol_section(&ctx->vctx->conf, ctx->interfaces);
+        } else if (strcmp(choice_ptr, MM_ITEM_TOPOLOGY) == 0) {
+            (void)topology_section(ctx->zones, ctx->interfaces);
         } else if (strcmp(choice_ptr, MM_ITEM_SETTINGS) == 0) {
             edit_vcconfig();
             mm_check_status_settings(NULL);

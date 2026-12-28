@@ -398,6 +398,7 @@ int status_section(struct vrmr_config *, struct vrmr_interfaces *);
 int connections_section(struct vrmr_ctx *, struct vrmr_config *,
         struct vrmr_zones *, struct vrmr_interfaces *, struct vrmr_services *,
         struct vrmr_blocklist *);
+int topology_section(struct vrmr_zones *, struct vrmr_interfaces *);
 
 /*
     help/status

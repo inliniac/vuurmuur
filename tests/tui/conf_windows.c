@@ -867,6 +867,26 @@ static void case_traffic_volume(struct tui_session *s, const char *tests_dir,
     SNAP("traffic-volume");
 }
 
+static void case_topology(struct tui_session *s, const char *tests_dir,
+        int update)
+{
+    (void)update;
+    (void)tests_dir;
+    tui_session_send(s, "t");
+    (void)tui_session_expect(s, "Network Topology", "topology view opens");
+    (void)tui_session_expect(s, "FIREWALL", "firewall is centered in diagram");
+    (void)tui_session_expect(s, "zone: dmz", "configured zone is displayed");
+    (void)tui_session_expect(s, "network:", "zone network is displayed");
+    (void)tui_session_expect(s, "interface:", "network interface is displayed");
+    (void)tui_session_expect(s, "host: pc1",
+            "host appears when the diagram has space");
+    (void)tui_session_expect(s, "group: grp1",
+            "group appears when the diagram has space");
+    SNAP("topology");
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_wait(s, "Main Menu", 2000);
+}
+
 static void case_connections(struct tui_session *s, const char *tests_dir,
         int update)
 {
@@ -973,6 +993,7 @@ int main(void)
             {"rules", case_rules, NULL},
             {"status", case_status, NULL},
             {"traffic-volume", case_traffic_volume, NULL},
+            {"topology", case_topology, NULL},
             {"connections", case_connections, NULL},
             {"connections-256", case_connections_256,
                     setup_connections_256},
