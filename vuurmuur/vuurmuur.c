@@ -843,12 +843,14 @@ static void print_help(void)
     fprintf(stdout, "-v, --verbose\t\tverbose mode.\n");
     fprintf(stdout, "-n, --foreground\tfor use with -D, it goes into the loop "
                     "without daemonizing.\n");
-    fprintf(stdout, "-C, --clear-vuurmuur\tclear vuurmuur iptables rules and "
-                    "set policy to ACCEPT. PRE-VRMR-CHAINS still presents. Use "
-                    "with care!\n");
+    fprintf(stdout, "-C, --clear-vuurmuur\tflush all chains except PRE-VRMR-* "
+                    "and set policy to ACCEPT. This also clears rules in the "
+                    "built-in chains and chains of other software. Use with "
+                    "care!\n");
     fprintf(stdout,
-            "-F, --clear-all\t\tclear all iptables rules and set policy to "
-            "ACCEPT. PRE-VRMR-CHAINS (and others) cleared. Use with care!\n");
+            "-F, --clear-all\t\tclear filter, nat and mangle rules (IPv6: "
+            "filter and mangle) and set policy to ACCEPT. PRE-VRMR-CHAINS (and "
+            "others) cleared; raw is not. Use with care!\n");
     fprintf(stdout, "-k, --keep\t\tkeep the iptables ruleset (tmp)file "
                     "iptables-restore loads into the system. Useful for "
                     "debugging. The file can be found in /tmp/\n");

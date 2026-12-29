@@ -1708,7 +1708,7 @@ int vrmr_write_configfile(char *file_location, struct vrmr_config *cfg)
     fprintf(fp, "# Wait after loading a module in 1/10th of a second\n");
     fprintf(fp, "MODULES_WAIT_TIME=\"%u\"\n\n", cfg->modules_wait_time);
 
-    fprintf(fp, "# netfilter group (only applicable when RULE_NFLOG=\"Yes\"\n");
+    fprintf(fp, "# netfilter group\n");
     fprintf(fp, "NFGRP=\"%u\"\n\n", cfg->nfgrp);
     fprintf(fp,
             "# The directory where the logs will be written to (full path).\n");

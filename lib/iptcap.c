@@ -144,9 +144,9 @@ static int iptcap_check_cap(struct vrmr_config *cnf, const char *procpath,
     /* sleep for a short time if requested */
     if (cnf->modules_wait_time > 0 && !vrmr_stop_requested) {
         vrmr_debug(LOW, "after loading the module, usleep for %lu.",
-                (unsigned long)(cnf->modules_wait_time * 10000));
+                (unsigned long)(cnf->modules_wait_time * 100000));
 
-        usleep(cnf->modules_wait_time * 10000);
+        usleep(cnf->modules_wait_time * 100000);
     }
 
     if (vrmr_stop_requested)

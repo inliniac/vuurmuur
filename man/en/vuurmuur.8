@@ -78,14 +78,18 @@ Do not probe which iptables capabilities this kernel offers and assume all of
 them are supported.
 .TP
 \fB\-C\fR, \fB\-\-clear-vuurmuur\fR
-Remove the rules vuurmuur installed and set the INPUT, OUTPUT and FORWARD
-policies to ACCEPT. Chains whose name starts with \fBPRE\-VRMR\-\fR are left
-in place. Use with care: the machine is left without a firewall.
+Flush every chain in the mangle, filter, nat and raw tables (IPv6: mangle,
+filter and raw) whose name does not start with \fBPRE\-VRMR\-\fR, and set the
+INPUT, OUTPUT and FORWARD policies to ACCEPT. This includes rules in the
+built-in chains and chains installed by other software. Chains whose name
+starts with \fBPRE\-VRMR\-\fR are left in place. Use with care: the machine is
+left without a firewall.
 .TP
 \fB\-F\fR, \fB\-\-clear-all\fR
-Flush \fIall\fR iptables rules and chains, including \fBPRE\-VRMR\-\fR and any
-chain installed by other software, and set the three policies to ACCEPT. Use
-with care.
+Flush all rules and delete all user-defined chains in the filter, nat and
+mangle tables (IPv6: filter and mangle), including \fBPRE\-VRMR\-\fR and any
+chain installed by other software, and set the three policies to ACCEPT. The
+raw table and the IPv6 nat table are not touched. Use with care.
 .TP
 \fB\-f\fR, \fB\-\-force-start\fR
 Start even when no rules are defined. Without this option vuurmuur refuses to
@@ -98,7 +102,7 @@ daemon was found.
 .TP
 \fBSIGHUP\fR
 Reload the configuration and the objects from the backend and reinstall the
-ruleset. This is the hook the log rotation script uses.
+ruleset. Log rotation scripts signal \fBvuurmuur_log\fR(8), not vuurmuur.
 .TP
 \fBSIGINT\fR, \fBSIGTERM\fR
 Shut down cleanly, removing the shared memory segment and the pid file.

@@ -14,4 +14,4 @@ ACLOCAL_AMFLAGS = -I m4
 # command line stays effective.
 AM_DISTCHECK_CONFIGURE_FLAGS = --enable-werror
 
-EXTRA_DIST = config.rpath installer
+EXTRA_DIST = config.rpath installer autogen.sh

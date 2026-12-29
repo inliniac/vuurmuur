@@ -218,12 +218,31 @@ static void test_version_help_paths(void)
 {
     char out[OUT_SIZE];
     char expect[PATH_MAX + 64];
+    char custom_conf[PATH_MAX];
+    char optarg_conf[PATH_MAX + 32];
     char *argv_version[] = {(char *)"vuurmuur_script", (char *)"--version",
+            NULL};
+    char *argv_version_short[] = {(char *)"vuurmuur_script", (char *)"-V",
             NULL};
     char *argv_help[] = {(char *)"vuurmuur_script", (char *)"--help", NULL};
     char *argv_paths[] = {(char *)"vuurmuur_script", (char *)"--list-paths",
             NULL};
     int rc;
+
+    if (snprintf(custom_conf, sizeof(custom_conf), "%s/custom.conf",
+                fx.root) >= (int)sizeof(custom_conf)) {
+        (void)tap_ok(0, "custom configfile path fits");
+        return;
+    }
+    char *argv_configfile[] = {(char *)"vuurmuur_script",
+            (char *)"--configfile", custom_conf, (char *)"--list-paths", NULL};
+    if (snprintf(optarg_conf, sizeof(optarg_conf), "--configfile=%s",
+                custom_conf) >= (int)sizeof(optarg_conf)) {
+        (void)tap_ok(0, "custom --configfile= path fits");
+        return;
+    }
+    char *argv_configfile_eq[] = {(char *)"vuurmuur_script", optarg_conf,
+            (char *)"--list-paths", NULL};
 
     rc = run_script(argv_version, out, sizeof(out));
     (void)tap_int_eq("version exits 0", rc, 0);
@@ -242,6 +261,11 @@ static void test_version_help_paths(void)
     (void)tap_ok(out_has(out, "--block <name>"), "help lists --block");
     (void)tap_ok(out_has(out, "--list-blocked"), "help lists --list-blocked");
 
+    rc = run_script(argv_version_short, out, sizeof(out));
+    (void)tap_int_eq("-V without an argument exits 1", rc, 1);
+    (void)tap_ok(!out_has(out, "Vuurmuur_script "),
+            "-V does not print the version banner");
+
     rc = run_script(argv_paths, out, sizeof(out));
     (void)tap_int_eq("list-paths exits 0", rc, 0);
     (void)snprintf(expect, sizeof(expect), "SYSCONFDIR %s", fx.root);
@@ -254,6 +278,17 @@ static void test_version_help_paths(void)
     (void)snprintf(expect, sizeof(expect), "DATADIR %s/share", fx.root);
     (void)tap_ok(out_has_line(out, expect),
             "list-paths reports the sandbox datadir");
+
+    rc = run_script(argv_configfile, out, sizeof(out));
+    (void)tap_int_eq("--configfile <file> exits 0", rc, 0);
+    (void)snprintf(expect, sizeof(expect), "CONFIGFILE %s", custom_conf);
+    (void)tap_ok(out_has_line(out, expect),
+            "--configfile <file> sets the configfile");
+
+    rc = run_script(argv_configfile_eq, out, sizeof(out));
+    (void)tap_int_eq("--configfile=<file> exits 0", rc, 0);
+    (void)tap_ok(out_has_line(out, expect),
+            "--configfile=<file> sets the configfile");
 }
 
 static void test_lists_and_prints(void)

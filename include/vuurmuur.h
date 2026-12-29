@@ -158,14 +158,11 @@
 #define VRMR_DEFAULT_UDP_LIMIT (unsigned int)15
 #define VRMR_DEFAULT_UDP_LIMIT_BURST (unsigned int)45
 
-#define VRMR_DEFAULT_RULE_NFLOG TRUE
 #define VRMR_DEFAULT_NFGRP 8
 
 #define VRMR_DEFAULT_LOG_POLICY TRUE /* default we log the default policy */
 #define VRMR_DEFAULT_LOG_POLICY_LIMIT                                          \
     (unsigned int)30 /* default limit for logging the default policy */
-#define VRMR_DEFAULT_LOG_TCP_OPTIONS                                           \
-    FALSE /* default we don't log TCP options */
 
 /* default we log blocklist violations */
 #define VRMR_DEFAULT_LOG_BLOCKLIST true

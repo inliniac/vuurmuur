@@ -51,10 +51,6 @@ LOG_POLICY_LIMIT="20"
 # LOG_BLOCKLIST enables/disables logging of items on the blocklist.
 LOG_BLOCKLIST="Yes"
 
-# LOG_TCP_OPTIONS controls the logging of tcp options. This is.
-# not used by Vuurmuur itself. PSAD 1.4.x uses it for OS-detection.
-LOG_TCP_OPTIONS="No"
-
 # SYN_LIMIT sets the maximum number of SYN-packets per second.
 USE_SYN_LIMIT="Yes"
 SYN_LIMIT="10"
@@ -71,7 +67,7 @@ PROTECT_SYNCOOKIE="Yes"
 # Ignore echo-broadcasts? (yes/no)
 PROTECT_ECHOBROADCAST="Yes"
 
-# netfilter group (only applicable when RULE_NFLOG="Yes"
+# netfilter group
 NFGRP="9"
 
 # end of file

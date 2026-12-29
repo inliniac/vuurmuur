@@ -5,9 +5,6 @@ Config General
 Vuurmuur needs the paths to the 'iptables'-command and to the 'iptables-restore'
 -command. Please give the full path here.
 
-For some operations Vuurmuur uses a script. Scripts are stored in the 'Scripts
-location'. Please give the full path to it.
-
 Vuurmuur checks all config and log files it uses, and the directories they're
 in against having their permission set too wide. Here you can specify the
 maximum permissions any directory can have. This value also applies to files,
@@ -62,11 +59,10 @@ Config Logging
 
 
 Logging is an important part of the firewall, as it allows the administrator to
-check trafficrules. Vuurmuur reads the log from the system and converts it to a
-more readable logformat. Therefore the location of the systemlogfile needs to be
-supplied (e.g. /var/log/messages). When Vuurmuur loads the firewall rules, it
-can set the loglevel of logrules, so syslog can determine where to store the
-rules. See 'man syslog' for more information.
+check trafficrules. Traffic rules log through the netfilter NFLOG target to the
+multicast group set by 'NFGRP'. The vuurmuur_log daemon listens on that group
+and writes the traffic log to the directory set by 'LOGDIR'. See
+'man vuurmuur_log' for more information.
 
 Vuurmuur does some logging itself: debug.log for debug messages, vuurmuur.log
 for general information, error.log for errors and traffic.log for the
@@ -657,14 +653,15 @@ Action (press space to select an action):
 ACCEPT	allow the traffic.
 DROP	block and ignore the traffic.
 REJECT	block and send a TCP-reset or an ICMP-message.
-QUEUE	send traffic to userspace (e.g. Snort_inline).
+NFQueue	send traffic to userspace with NFQUEUE (queue number 0-65535).
 LOG	log the traffic.
 PORTFW	portforward a localport to a remote box (aka DNAT).
 REDIRECT redirect traffic to a local port to another local port.
 SNAT	NAT outgoing traffic to the interface of the firewall.
 MASQ	same as SNAT, only MASQ determines outgoing ip itself.
 CHAIN	send traffic to a custom chain which needs to be supplied.
-DNAT	Same as PORTFW with only nat rules, no ACCEPT/QUEUE.
+DNAT	Same as PORTFW with only nat rules, no ACCEPT.
+NFLog	log the traffic with NFLOG (log number 0-65535).
 BOUNCE	Bounce traffic to server on your lan that is called by its external ip.
 
 The service can be selected by pressing the Spacebar on the service field. A
@@ -690,12 +687,10 @@ Burst: a burst value for the 'Rule Limit'.
 
 
 Mark: a mark is set on the packets that match this rule. The mark never leaves
-the firewall, but can be used for traffic shaping or routing. Because of the way
-Vuurmuur handles ESTABLISHED packets for ACCEPT and for QUEUE, all packets rules
-with action ACCEPT need to have a mark between 0 and 9.999.999. QUEUE rules need
-to have a mark between 20.000.000 and 29.999.999. If no mark is set, ACCEPT
-rules will have no mark (which equals mark 0) and QUEUE rules will have
-20.000.000.
+the firewall, but can be used for traffic shaping or routing. The value is a
+32-bit packet mark. The connection marks Vuurmuur uses internally for ACCEPT,
+NFQueue and NFLog rules are managed automatically and are not affected by this
+field.
 
 Reject-type: when the action is REJECT the user can select a type of reject:
 
@@ -711,10 +706,6 @@ Listen port and Remote port: when using PORTFW the firewall can be told to
 listen on another port than issued by the service. For example, you can let the
 firewall listen on port 1022 and portfw this to a remote machine on port 22. The
 other way around is also possible.
-
-Queue: by default PORTFW and REDIRECT create ACCEPT rules in addition to the
-DNAT/REDIRECT rules. This option forces Vuurmuur to use 'QUEUE' instead of
-ACCEPT.
 
 Listen Interface: if your firewall has more than one interface in the same
 network, you might want to use portforwarding/redirecting on only one of

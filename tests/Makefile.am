@@ -355,9 +355,11 @@ TESTS = unit/rules-parse unit/rules-options unit/firewall-name unit/lineread \
 	unit/script-apply unit/ipc-sync unit/signals unit/reload unit/startup \
 	unit/rules-runtime \
 	tui/conf-smoke tui/conf-windows tui/conf-modals tui/conf-resize \
-	tui/pty-resize script/script-cli gen/ruleset.sh gen/help-coverage.sh
+	tui/pty-resize script/script-cli gen/ruleset.sh gen/help-coverage.sh \
+	gen/docs-consistency.sh gen/build-manifest.sh
 
 EXTRA_DIST = DESIGN.md unit/README tui/README script/README gen/ruleset.sh gen/help-coverage.sh \
+	gen/docs-consistency.sh gen/build-manifest.sh \
 	cases/common/etc/state/interfaces/dmz.conf \
 	cases/common/etc/state/interfaces/lan.conf \
 	cases/common/etc/state/services/http \
@@ -412,10 +414,10 @@ EXTRA_DIST = DESIGN.md unit/README tui/README script/README gen/ruleset.sh gen/h
 	cases/ipv6badnet/etc/state/rules/rules.conf \
 	cases/ipv6badnet/etc/state/zones/lan/networks/home/network.config \
 	cases/ipv6badnet/etc/state/zones/dmz/networks/dmznet/network.config \
-	$(wildcard cases/*/net/*.txt) \
-	$(wildcard cases/common/iptables/*.txt) \
-	$(wildcard cases/*/iptables/*.txt) \
-	$(wildcard unit/fixtures/*/iptables/*.txt) \
+	$(wildcard $(srcdir)/cases/*/net/*.txt) \
+	$(wildcard $(srcdir)/cases/common/iptables/*.txt) \
+	$(wildcard $(srcdir)/cases/*/iptables/*.txt) \
+	$(wildcard $(srcdir)/unit/fixtures/*/iptables/*.txt) \
 	cases/options/etc/state/rules/rules.conf \
 	cases/protect/etc/state/interfaces/lan.conf \
 	cases/protect/etc/state/rules/rules.conf \
@@ -456,8 +458,8 @@ EXTRA_DIST = DESIGN.md unit/README tui/README script/README gen/ruleset.sh gen/h
 	cases/bounce/etc/state/rules/rules.conf \
 	cases/bounce/etc/state/zones/dmz/networks/dmznet/hosts/hweb.host \
 	cases/bounce/etc/state/zones/lan/networks/home/hosts/hlocal.host \
-	$(wildcard cases/*/README) \
-	$(wildcard golden/*.txt) \
+	$(wildcard $(srcdir)/cases/*/README) \
+	$(wildcard $(srcdir)/golden/*.txt) \
 	tui/cases/common/etc/vuurmuur/config.conf \
 	tui/cases/common/etc/vuurmuur/vuurmuur_conf.conf \
 	tui/cases/common/etc/vuurmuur/plugins/textdir.conf \
@@ -465,10 +467,10 @@ EXTRA_DIST = DESIGN.md unit/README tui/README script/README gen/ruleset.sh gen/h
 	tui/cases/common/etc/state/interfaces/dmz.conf \
 	tui/cases/common/etc/state/services/https \
 	tui/cases/common/connections.fixture \
-	$(wildcard tui/cases/common/etc/state/rules/*) \
-	$(wildcard tui/cases/common/etc/state/zones/*/*.config) \
-	$(wildcard tui/cases/common/etc/state/zones/*/networks/*/*.config) \
-	$(wildcard tui/cases/common/etc/state/zones/*/networks/*/hosts/*) \
-	$(wildcard tui/cases/common/etc/state/zones/*/networks/*/groups/*) \
-	$(wildcard tui/cases/common/log/*) \
-	$(wildcard tui/screens/*.screen)
+	$(wildcard $(srcdir)/tui/cases/common/etc/state/rules/*) \
+	$(wildcard $(srcdir)/tui/cases/common/etc/state/zones/*/*.config) \
+	$(wildcard $(srcdir)/tui/cases/common/etc/state/zones/*/networks/*/*.config) \
+	$(wildcard $(srcdir)/tui/cases/common/etc/state/zones/*/networks/*/hosts/*) \
+	$(wildcard $(srcdir)/tui/cases/common/etc/state/zones/*/networks/*/groups/*) \
+	$(wildcard $(srcdir)/tui/cases/common/log/*) \
+	$(wildcard $(srcdir)/tui/screens/*.screen)

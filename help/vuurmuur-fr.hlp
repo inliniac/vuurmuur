@@ -5,10 +5,6 @@ Configuration > Général
 Vuurmuur a besoin des chemins vers les commandes 'iptables' et
 'iptables-restore'. Veuillez préciser ici les chemins absolus.
 
-Pour certaines opérations Vuurmuur utilises des scripts. Ces scripts
-sont stockés dans les répertoire 'Scripts location'. Veuillez préciser
-le chemin absolu de ce répertoire.
-
 
 Depuis la version 0.5.57 de Vuurmuur, l'introduction d'une nouvelle
 méthode de création des règles, utilisant la commande
@@ -63,12 +59,10 @@ Configuration > Rapports
 
 Les rapports constituent une partie très importante du pare-feu,
 puisqu'ils permettent à l'administrateur de vérifier la gestion des
-règles de trafic. Vuurmuur lit les rapports depuis le système et les
-convertis en un format plus lisible. Ainsi le chemin des fichiers de
-rapport du système doivent être spécifié (ex:
-/var/log/messages). Lorsque Vuurmuur charge les règles du pare-feu
-il peut définir le niveau de verbosité (loglevel), ainsi 'syslog' peut
-déterminer où stocker les règles. Voir 'man syslog' pour plus d'informations.
+règles de trafic. Les règles de trafic journalisent via la cible netfilter
+NFLOG vers le groupe multicast défini par 'NFGRP'. Le démon vuurmuur_log
+écoute ce groupe et écrit le journal du trafic dans le répertoire défini
+par 'LOGDIR'. Voir 'man vuurmuur_log' pour plus d'informations.
 
 Vuurmuur archive quelques entrées dans les journaux de rapports:
 'debug.log' pour les messages de débogage, 'vuurmuur.log' pour les
@@ -612,13 +606,16 @@ Action (Appuyez sur <Espace> pour choisir une action):
 ACCEPT	autoriser le trafic.
 DROP	bloquer et ignorer le trafic.
 REJECT	bloquer et envoyer un paquet 'tcp-reset' ou un 'icmp-message'.
-QUEUE	envoyé le trafic vers l'espace des utilisateur (ex: snort_inline).
 LOG	Rapporter le trafic.
 PORTFW	Transfert d'un port local, vers un port distant (appelé DNAT).
 REDIRECT redirige le trafic d'un port local, vers un autre port local.
 SNAT	'NAT' le trafic sortant vers l'interface du pare-feu
 MASQ	idem que 'SNAT', mais 'MASQ' détermine l'IP de destination.
+DNAT	Identique à 'PORTFW' avec des règles nat seulement, sans ACCEPT.
+NFQueue	envoie le trafic vers l'espace utilisateur avec NFQUEUE (numéro 0-65535).
+NFLog	journalise le trafic via NFLOG (numéro 0-65535).
 CHAIN	envoi le trafic vers un type personnelle qui doit être précisée.
+BOUNCE	renvoie le trafic au serveur du réseau local appelé par son IP externe.
 
 Le service peut être choisi en appuyant sur la barre d'espace dans le
 champs service. Un menu avec les 'Services' apparaîtra.
@@ -644,16 +641,11 @@ seconde. Ceci est pour prévenir des attaque DoS (par déni de service).
 Extra: une valeur d'extra pour outrepasser temporairement la 'Limite de Règle'.
 
 
-Marque: une marque est placé sur un paquet qui correspond ) cette
-règle. Ce marqueur ne quitte jamais le pare-feu, mais peut être
-utilisé pour arranger ou router le trafic réseau. A cause de la
-manière dont Vuurmuur manipule les paquets 'ESTABLISHED' pour les
-actions 'ACCEPT' et 'QUEUE', toutes les règles dont l'action est
-'ACCEPT' doit avoir une marque entre 0 et 9.999.999. Les règles
-'QUEUE'  doivent avoir une marque entre 20.000.000 et 29.999.999. Si
-aucun marqueur n'est fourni, les règles 'ACCEPT' n'auront aucune
-marque (soit un marqueur 0) et les règles 'QUEUE' auront un marqueur à
-20.000.000.
+Marque: une marque est placée sur les paquets qui correspondent à cette
+règle. La marque ne quitte jamais le pare-feu, mais peut être utilisée pour
+la gestion du trafic ou le routage. Les marques de connexion internes que
+Vuurmuur utilise pour ACCEPT, NFQueue et NFLog sont gérées automatiquement
+et ne dépendent pas de ce champ.
 
 Type de Refus: si l'action est 'REJECT', l'utilisateur peut spécifier
 un type de rejet:
@@ -671,16 +663,6 @@ pare-feu peut attendre une connexion sur un autre port que celui
 défini par le service. Par exemple, vous pouvez faire attendre le
 pare-feu d'une connexion sur le port 1022 puis rediriger cette
 connexion sur le port 22 d'un hôte distant. L'inverse est également possible.
-
-'Sélectionnez l'état': cette option est présente uniquement avec
-l'action 'QUEUE' et est spécifiquement destiné pour être utilisé avec
-Snort_inline 2.2.0. C'est une manière d'aider la fonction
-"tcp-state-engine" de Snort (Rq: Snort_inline 2.3.x n'utilise pas
-cette option).
-
-Queue: par défaut 'PORTFW' et 'REDIRECT' créées les règles 'ACCEPT'
-en plus des règles 'DNAT'/'REDIRECT'. Cette option force Vuurmuur
-d'utiliser 'QUEUE' au lieu d' 'ACCEPT'.
 
 Interface entrée: Si votre pare-feu à plus d'une interface au sein
 d'un même réseau, vous pouvez souhaiter utilisez les actions

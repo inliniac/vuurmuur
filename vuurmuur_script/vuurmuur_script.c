@@ -83,6 +83,7 @@ int main(int argc, char *argv[])
             {"rule-numbers", 0, &print_linenum_flag, 1},
 
             {"verbose", 0, NULL, 'v'},
+            {"configfile", required_argument, NULL, 'c'},
             {"debug", required_argument, NULL, 'd'},
             {"version", 0, &version_flag, 1}, {"help", 0, NULL, 'h'},
             {NULL, 0, NULL, 0}};
@@ -324,6 +325,8 @@ int main(int argc, char *argv[])
                         "high\n");
                 fprintf(stdout, " -h, --help\t\t\tgives this help\n");
                 fprintf(stdout, " -v, --verbose\t\t\tverbose mode.\n");
+                fprintf(stdout,
+                        " -c, --configfile <file>\tuse the given configfile\n");
                 fprintf(stdout, "\n");
 
                 fprintf(stdout, "Commands:\n");

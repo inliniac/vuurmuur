@@ -97,11 +97,11 @@ startup          tier 0/1 startup: -c applies before the initial config load,
 
 The list above is the unit check_PROGRAMs; TESTS also runs the five TUI programs
 (tui/conf-smoke, tui/conf-windows, tui/conf-modals, tui/conf-resize,
-tui/pty-resize), the script CLI program (script/script-cli) and the two gen
-shell drivers (gen/ruleset.sh over the gen/ruleset check_PROGRAM, and
-gen/help-coverage.sh). With 42 unit programs, five TUI programs, one script CLI
-program and two drivers, `# TOTAL: 50` is not program-count evidence in either
-direction.
+tui/pty-resize), the script CLI program (script/script-cli) and the four gen
+shell drivers (gen/ruleset.sh over the gen/ruleset check_PROGRAM,
+gen/help-coverage.sh, gen/docs-consistency.sh and gen/build-manifest.sh). With
+42 unit programs, five TUI programs, one script CLI program and four drivers,
+`# TOTAL: 52` is not program-count evidence in either direction.
 
 Each is a check_PROGRAM and runs under `make check` with no root, no
 iptables, no /etc/vuurmuur and no network. They link libvuurmuur directly, so

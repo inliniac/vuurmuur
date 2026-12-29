@@ -4796,8 +4796,7 @@ static void edit_rule_normal_draw(struct ui_view *view, struct ui_app *app)
             ui_status_print(gettext("Press SPACE to select an interface. "
                                         "Read help for more info."));
         else if (cur == ctx->widgets.nfmark_fld_ptr)
-            ui_status_print(gettext("Enter a nfmark. Use > 20.000.000 "
-                                             "when using the QUEUE action."));
+            ui_status_print(gettext("Enter a nfmark (0-4294967295)."));
         else if (cur == ctx->widgets.limit_fld_ptr)
             ui_status_print(
                     gettext("Average new connections per amount of time (to "
