@@ -1539,6 +1539,20 @@ int vrmr_zones_network_analyze_rule(struct vrmr_rule *rule_ptr,
     return (0);
 }
 
+/*
+    A token starts one past the separator that ended the previous token. At
+    the end of the line there is no next token: stay on the end so the copy
+    loop below (which checks line_pos < line_len first) never steps past the
+    NUL into stale bytes of a reused currule buffer.
+*/
+static size_t zone_rule_next_token_start(
+        const char *line, size_t line_len, size_t pos)
+{
+    if (pos >= line_len || line[pos] == '\0' || line[pos] == '\n')
+        return (line_len);
+    return (pos + 1);
+}
+
 /*  vrmr_rules_parse_line
 
     Returncodes:
@@ -1549,16 +1563,20 @@ int vrmr_zones_network_rule_parse_line(
         const char *line, struct vrmr_rule *rule_ptr)
 {
     size_t line_pos = 0, // position in line
-            var_pos = 0; // position in varible
+            var_pos = 0, // position in varible
+            line_len = 0;
     char against_keyw[32] = "";
     char action_str[32] = "";
 
     assert(line && rule_ptr);
     assert(strlen(line) <= VRMR_MAX_RULE_LENGTH);
 
+    line_len = strlen(line);
+
     /* get the action */
-    for (; line_pos < sizeof(action_str) - 1 && line[line_pos] != ' ' &&
-            line[line_pos] != '\0' && line[line_pos] != '\n';
+    for (; line_pos < line_len && line_pos < sizeof(action_str) - 1 &&
+            line[line_pos] != ' ' && line[line_pos] != '\0' &&
+            line[line_pos] != '\n';
             line_pos++, var_pos++) {
         action_str[var_pos] = line[line_pos];
     }
@@ -1572,9 +1590,11 @@ int vrmr_zones_network_rule_parse_line(
     /* now we analyze the action */
     if (rule_ptr->action == VRMR_AT_PROTECT) {
         /* get the 'against' */
-        for (line_pos++, var_pos = 0;
-                var_pos < sizeof(against_keyw) - 1 && line[line_pos] != ' ' &&
-                line[line_pos] != '\0' && line[line_pos] != '\n';
+        line_pos = zone_rule_next_token_start(line, line_len, line_pos);
+        for (var_pos = 0;
+                line_pos < line_len && var_pos < sizeof(against_keyw) - 1 &&
+                line[line_pos] != ' ' && line[line_pos] != '\0' &&
+                line[line_pos] != '\n';
                 line_pos++, var_pos++) {
             against_keyw[var_pos] = line[line_pos];
         }
@@ -1588,8 +1608,9 @@ int vrmr_zones_network_rule_parse_line(
         }
 
         /* okay, now lets see what kind of danger we are talking about */
-        for (line_pos++, var_pos = 0;
-                var_pos < sizeof(rule_ptr->danger) - 1 &&
+        line_pos = zone_rule_next_token_start(line, line_len, line_pos);
+        for (var_pos = 0;
+                line_pos < line_len && var_pos < sizeof(rule_ptr->danger) - 1 &&
                 line[line_pos] != ' ' && line[line_pos] != '\0' &&
                 line[line_pos] != '\n';
                 line_pos++, var_pos++) {
@@ -1607,9 +1628,11 @@ int vrmr_zones_network_rule_parse_line(
         }
 
         /* get the 'from' */
-        for (line_pos++, var_pos = 0;
-                var_pos < strlen("from") && line[line_pos] != ' ' &&
-                line[line_pos] != '\0' && line[line_pos] != '\n';
+        line_pos = zone_rule_next_token_start(line, line_len, line_pos);
+        for (var_pos = 0;
+                line_pos < line_len && var_pos < strlen("from") &&
+                line[line_pos] != ' ' && line[line_pos] != '\0' &&
+                line[line_pos] != '\n';
                 line_pos++, var_pos++) {
             rule_ptr->source[var_pos] = line[line_pos];
         }
@@ -1626,8 +1649,9 @@ int vrmr_zones_network_rule_parse_line(
         }
 
         /* get the source */
-        for (line_pos++, var_pos = 0;
-                var_pos < sizeof(rule_ptr->source) - 1 &&
+        line_pos = zone_rule_next_token_start(line, line_len, line_pos);
+        for (var_pos = 0;
+                line_pos < line_len && var_pos < sizeof(rule_ptr->source) - 1 &&
                 line[line_pos] != ' ' && line[line_pos] != '\0' &&
                 line[line_pos] != '\n';
                 line_pos++, var_pos++) {
@@ -1636,6 +1660,11 @@ int vrmr_zones_network_rule_parse_line(
         rule_ptr->source[var_pos] = '\0';
 
         vrmr_debug(HIGH, "protect: source: '%s'", rule_ptr->source);
+        if (rule_ptr->source[0] == '\0') {
+            vrmr_error(-1, "Error",
+                    "bad rule syntax, source is missing: %s", line);
+            return (-1);
+        }
 
         /* set the ruletype */
         rule_ptr->type = VRMR_PROT_IPTABLES;
@@ -1645,8 +1674,9 @@ int vrmr_zones_network_rule_parse_line(
         vrmr_debug(
                 MEDIUM, "action: '%s'", vrmr_rules_itoaction(rule_ptr->action));
 
-        for (line_pos++, var_pos = 0;
-                var_pos < sizeof(rule_ptr->service) - 1 &&
+        line_pos = zone_rule_next_token_start(line, line_len, line_pos);
+        for (var_pos = 0;
+                line_pos < line_len && var_pos < sizeof(rule_ptr->service) - 1 &&
                 line[line_pos] != ' ' && line[line_pos] != ',' &&
                 line[line_pos] != '\0' && line[line_pos] != '\n';
                 line_pos++, var_pos++) {
@@ -1655,6 +1685,11 @@ int vrmr_zones_network_rule_parse_line(
         rule_ptr->service[var_pos] = '\0';
 
         vrmr_debug(MEDIUM, "service: '%s'", rule_ptr->service);
+        if (rule_ptr->service[0] == '\0') {
+            vrmr_error(-1, "Error", "bad rule syntax, service is missing: %s",
+                    line);
+            return (-1);
+        }
 
         // TODO options
 

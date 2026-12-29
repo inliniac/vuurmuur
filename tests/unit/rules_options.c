@@ -96,6 +96,71 @@ static void check_none(struct vrmr_rule_options *opt, const char *what)
     (void)what;
 }
 
+static void check_numeric_unset(struct vrmr_rule_options *opt, const char *what)
+{
+    (void)what;
+    (void)tap_int_eq("options: rejected loglimit stays unset", opt->loglimit, 0);
+    (void)tap_int_eq("options: rejected logburst stays unset", opt->logburst, 0);
+    (void)tap_int_eq("options: rejected limit stays unset", opt->limit, 0);
+    (void)tap_int_eq("options: rejected burst stays unset", opt->burst, 0);
+    (void)tap_int_eq("options: rejected nfqueue stays unset", opt->nfqueue_num, 0);
+    (void)tap_int_eq("options: rejected nflog stays unset", opt->nflog_num, 0);
+    (void)tap_int_eq("options: rejected prio stays unset", opt->prio, 0);
+    (void)tap_int_eq("options: rejected nfmark stays unset", opt->nfmark, 0);
+}
+
+static void check_comment_unset(struct vrmr_rule_options *opt, const char *what)
+{
+    (void)what;
+    (void)tap_int_eq("options: ignored comment prefix leaves flag clear",
+            opt->rule_comment, 0);
+    (void)tap_str_eq("options: ignored comment prefix leaves value empty",
+            opt->comment, "");
+}
+
+static void check_reject_type_disabled(
+        struct vrmr_rule_options *opt, const char *what)
+{
+    (void)what;
+    (void)tap_int_eq("options: rejected rejecttype leaves option clear",
+            opt->reject_option, 0);
+}
+
+static void check_reject_proto_unreachable(
+        struct vrmr_rule_options *opt, const char *what)
+{
+    (void)what;
+    (void)tap_int_eq("options: longest valid rejecttype sets flag",
+            opt->reject_option, 1);
+    (void)tap_str_eq("options: longest valid rejecttype value",
+            opt->reject_type, "icmp-proto-unreachable");
+}
+
+static void check_nfqueue_max(struct vrmr_rule_options *opt, const char *what)
+{
+    (void)what;
+    (void)tap_int_eq("options: nfqueuenum 65535", opt->nfqueue_num, 65535);
+}
+
+static void check_nflog_max(struct vrmr_rule_options *opt, const char *what)
+{
+    (void)what;
+    (void)tap_int_eq("options: nflognum 65535", opt->nflog_num, 65535);
+}
+
+static void check_prio_max(struct vrmr_rule_options *opt, const char *what)
+{
+    (void)what;
+    (void)tap_int_eq("options: prio 255", opt->prio, 255);
+}
+
+static void check_nfmark_max(struct vrmr_rule_options *opt, const char *what)
+{
+    (void)what;
+    (void)tap_int_eq(
+            "options: nfmark 4294967295", (long)opt->nfmark, 4294967295L);
+}
+
 static void check_burst(struct vrmr_rule_options *opt, const char *what)
 {
     (void)what;
@@ -370,6 +435,12 @@ static const struct {
                 "hello world", "options comment=\"hello world\""},
         {"comment=\"hello world\"", "accept", STRING_OPT_COMMENT,
                 "hello world", "options comment=\"hello world\""},
+        {"comment=a\"b\"", "accept", STRING_OPT_COMMENT, "a\"b\"",
+                "options comment=\"a\"b\"\""},
+        {"comment=\"a\"\"b\"", "accept", STRING_OPT_COMMENT, "a\"\"b",
+                "options comment=\"a\"\"b\""},
+        {"comment=\"a\"b\"\"", "accept", STRING_OPT_COMMENT, "a\"b\"",
+                "options comment=\"a\"b\"\""},
         {"logprefix=test", "log", STRING_OPT_LOGPREFIX, "test",
                 "options logprefix=\"test\""},
         {"logprefix=\"test\"", "log", STRING_OPT_LOGPREFIX, "test",
@@ -500,6 +571,95 @@ static void test_string_option_rule_roundtrip(void)
     }
 }
 
+static void test_numeric_bounds(void)
+{
+    static const struct {
+        const char *optstr;
+        int expected;
+    } cases[] = {
+            {"nfqueuenum=0", 0},
+            {"nfqueuenum=\"65535\"", 0},
+            {"nfqueuenum=65536", -1},
+            {"nfqueuenum=-1", -1},
+            {"nfqueuenum=99999", -1},
+            {"nfqueuenum=12abc", -1},
+            {"nflognum=0", 0},
+            {"nflognum=\"65535\"", 0},
+            {"nflognum=65536", -1},
+            {"nflognum=-1", -1},
+            {"nflognum=99999", -1},
+            {"nflognum=12abc", -1},
+            {"prio=0", 0},
+            {"prio=255", 0},
+            {"prio=256", -1},
+            {"prio=300", -1},
+            {"prio=-1", -1},
+            {"prio=12abc", -1},
+            {"nfmark=0", 0},
+            {"nfmark=\"4294967295\"", 0},
+            {"nfmark=4294967296", -1},
+            {"nfmark=-1", -1},
+            {"nfmark=12abc", -1},
+            {"loglimit=4294967296", -1},
+            {"loglimit=4294967297", -1},
+            {"limit=4294967297/sec", -1},
+            {"burst=4294967297", -1},
+            {"redirectport=8080abc", -1},
+    };
+    size_t i = 0;
+
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        struct vrmr_rule_options *opt = vrmr_test_opt_new();
+        char desc[160] = "";
+        int rc = -1;
+
+        if (opt == NULL)
+            continue;
+        rc = vrmr_test_opt_read(opt, cases[i].optstr);
+        (void)snprintf(desc, sizeof(desc), "numeric bounds: %s",
+                cases[i].optstr);
+        (void)tap_int_eq(desc, rc, cases[i].expected);
+        if (cases[i].expected < 0 && rc < 0)
+            check_numeric_unset(opt, desc);
+        vrmr_rules_free_options(opt);
+    }
+
+    with_options("nfqueuenum=65535", 0, check_nfqueue_max,
+            "numeric bounds: nfqueuenum 65535 parses");
+    with_options("nflognum=65535", 0, check_nflog_max,
+            "numeric bounds: nflognum 65535 parses");
+    with_options("prio=255", 0, check_prio_max,
+            "numeric bounds: prio 255 parses");
+    with_options("nfmark=4294967295", 0, check_nfmark_max,
+            "numeric bounds: nfmark 4294967295 parses");
+}
+
+static void test_rejecttype_bounds(void)
+{
+    with_options("rejecttype=\"icmp-proto-unreachable\"", 0,
+            check_reject_proto_unreachable,
+            "rejecttype: longest valid value parses");
+    with_options("rejecttype=\"icmp-proto-unreachableJUNK\"", -1,
+            check_reject_type_disabled,
+            "rejecttype: overlong quoted value is refused");
+    with_options("rejecttype=\"icmp-proto-unreachable\"extra", -1,
+            check_reject_type_disabled,
+            "rejecttype: trailing text after quote is refused");
+    with_options("rejecttype=\"icmp-net-unreachableJUNK\"", -1,
+            check_reject_type_disabled,
+            "rejecttype: overlong shorter-prefix value is refused");
+}
+
+static void test_comment_quote_bounds(void)
+{
+    with_options("commentN\"\"q", 0, check_comment_unset,
+            "comment: prefix without '=' is not a comment option");
+    with_options("comment=\"a\"b", -1, check_comment_unset,
+            "comment: unbalanced closing quote is refused");
+    with_options("comment=\"a\\b\"", -1, check_comment_unset,
+            "comment: backslash in value is refused");
+}
+
 static void test_options(void)
 {
     with_options("", 0, check_empty, "options: empty string parses");
@@ -566,6 +726,22 @@ static void test_options(void)
             "options: empty remoteport value is refused");
     with_options("listenport=", -1, check_no_listenport,
             "options: empty listenport value is refused");
+    with_options("listenport= 8080", -1, check_no_listenport,
+            "options: listenport with leading space is refused");
+    with_options("remoteport= \"8080\"", -1, check_no_remoteport,
+            "options: remoteport with leading space is refused");
+    with_options("listenport=\"80:90,0\"", -1, check_no_listenport,
+            "options: zero port after a range is refused");
+    with_options("listenport=\"80:90,\"", -1, check_no_listenport,
+            "options: trailing comma after a range is refused");
+    with_options("listenport=\"80:90,abc\"", -1, check_no_listenport,
+            "options: garbage after a range is refused");
+    with_options("listenport=\"80:90,100000\"", -1, check_no_listenport,
+            "options: overlong port after a range is refused");
+    with_options("listenport=\"0:90\"", -1, check_no_listenport,
+            "options: zero low port range is refused");
+    with_options("listenport=\"80:90,443\"", 0, check_none,
+            "options: single port after a range is accepted");
     with_options("log,limit=10/sec,in_int=\"eth0\"", 0, check_multiple,
             "options: mixed list parses");
 
@@ -667,6 +843,9 @@ int main(void)
     }
 
     test_options();
+    test_numeric_bounds();
+    test_rejecttype_bounds();
+    test_comment_quote_bounds();
     test_partial_failure();
     test_string_option_roundtrip();
     test_string_option_rule_roundtrip();

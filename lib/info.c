@@ -338,6 +338,7 @@ char *vrmr_list_to_portopts(
     char options[VRMR_MAX_OPTIONS_LENGTH] = "", oneport[32] = "",
          *return_ptr = NULL;
     struct vrmr_portdata *portrange_ptr = NULL;
+    int have_port = 0;
 
     if (option_name != NULL) {
         /* option name + starting trema */
@@ -367,15 +368,25 @@ char *vrmr_list_to_portopts(
                 return (NULL);
             }
         }
+        have_port = 1;
     }
-    if (strlen(options) > 0) {
+    if (have_port) {
         /* overwrite the last comma */
         options[strlen(options) - 1] = '\0';
+    } else if (option_name != NULL) {
+        /* an option name around an empty list has no valid representation,
+         * so refuse it instead of emitting an unbalanced name=" */
+        vrmr_error(-1, "Error", "cannot assemble an empty '%s' port list",
+                option_name);
+        return (NULL);
     }
 
     if (option_name != NULL) {
         /* the trailing trema */
-        strlcat(options, "\"", sizeof(options));
+        if (strlcat(options, "\"", sizeof(options)) >= sizeof(options)) {
+            vrmr_error(-1, "Internal Error", "string overflow");
+            return (NULL);
+        }
     }
 
     if (!(return_ptr = strdup(options))) {
@@ -411,11 +422,13 @@ int vrmr_portopts_to_list(const char *opt, struct vrmr_list *dlist)
         return (-1);
     orig_len = dlist->len;
 
-    /* if the first char is a whitespace, bail out */
-    if (opt[0] == ' ') {
-        vrmr_debug(HIGH, "first char of 'opt' is a whitespace, so we bail out "
-                         "quietly (and without error).");
-        return (0);
+    /* a leading whitespace is not a valid port option and returning success
+     * with an empty list lets the caller store an option it cannot assemble */
+    if (opt == NULL || opt[0] == '\0' ||
+            isspace((unsigned char)opt[0])) {
+        vrmr_error(-1, "Error", "listenport/remoteport option is empty or "
+                                "starts with whitespace.");
+        return (-1);
     }
 
     for (o = 0, p = 0; o <= (int)strlen(opt); o++) {
@@ -440,6 +453,11 @@ int vrmr_portopts_to_list(const char *opt, struct vrmr_list *dlist)
             }
 
             if (done == 1) {
+                const int is_range = range;
+
+                /* a token ends here: the next token starts without a colon */
+                range = 0;
+
                 vrmr_debug(HIGH, "now trying to insert: %s", option_string);
 
                 if (!(portrange_ptr = malloc(sizeof(struct vrmr_portdata)))) {
@@ -454,7 +472,7 @@ int vrmr_portopts_to_list(const char *opt, struct vrmr_list *dlist)
                 portrange_ptr->dst_low = -1;
                 portrange_ptr->dst_high = -1;
 
-                if (range == 0) {
+                if (is_range == 0) {
                     int high = 0;
 
                     if (vrmr_split_portrange(option_string,
@@ -471,7 +489,10 @@ int vrmr_portopts_to_list(const char *opt, struct vrmr_list *dlist)
                     /* split it! */
                     if (vrmr_split_portrange(option_string,
                                 &portrange_ptr->dst_low,
-                                &portrange_ptr->dst_high) < 0) {
+                                &portrange_ptr->dst_high) < 0 ||
+                            portrange_ptr->dst_low <= 0 ||
+                            portrange_ptr->dst_low > 65535) {
+                        vrmr_error(-1, "Error", "listenport must be 1-65535.");
                         free(portrange_ptr);
                         portopts_rollback(dlist, orig_len);
                         return (-1);

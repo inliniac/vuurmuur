@@ -899,6 +899,20 @@ static void vrmr_term_token(char *buffer, size_t size, size_t *pos)
     buffer[*pos] = '\0';
 }
 
+/*
+    A token starts one past the separator that ended the previous token. When
+    the line ends there, there is no next token: return the end of the string
+    so the token loop (which checks line_pos < line_len first) copies nothing
+    instead of stepping over the NUL into stale bytes of a reused buffer.
+*/
+static size_t rule_next_token_start(
+        const char *line, size_t line_len, size_t pos)
+{
+    if (pos >= line_len || line[pos] == '\0' || line[pos] == '\n')
+        return (line_len);
+    return (pos + 1);
+}
+
 /*  vrmr_rules_parse_line
 
     Returncodes:
@@ -909,11 +923,18 @@ int vrmr_rules_parse_line(
         char *line, struct vrmr_rule *rule_ptr, struct vrmr_regex *reg)
 {
     size_t line_pos = 0, // position in line
-            var_pos = 0; // position in varible
+            var_pos = 0, // position in varible
+            line_len = 0;
     char options[VRMR_MAX_OPTIONS_LENGTH] = "";
     char action_str[32] = "";
 
     assert(line && rule_ptr && reg);
+
+    /* the line has to fit the buffer it came from before anything is copied */
+    if (strlen(line) >= VRMR_MAX_RULE_LENGTH) {
+        vrmr_error(-1, "Internal Error", "rule is too long");
+        return (-1);
+    }
 
     /* decode the line */
     if (vrmr_rules_decode_rule(line, VRMR_MAX_RULE_LENGTH) < 0) {
@@ -921,15 +942,11 @@ int vrmr_rules_parse_line(
         return (-1);
     }
 
-    /* this should not happen, but it can't hurt to check, right? */
-    if (strlen(line) > VRMR_MAX_RULE_LENGTH) {
-        vrmr_error(-1, "Internal Error", "rule is too long");
-        return (-1);
-    }
     /* strip the newline, if there is one: an empty line has no last byte */
     if (line[0] != '\0' && line[strlen(line) - 1] == '\n') {
         line[strlen(line) - 1] = '\0';
     }
+    line_len = strlen(line);
 
     memset(options, 0, sizeof(options));
 
@@ -947,8 +964,9 @@ int vrmr_rules_parse_line(
 
     /* get the action */
     for (var_pos = 0;
-            line_pos < sizeof(action_str) - 1 && line[line_pos] != ' ' &&
-            line[line_pos] != '\0' && line[line_pos] != '\n';
+            line_pos < line_len && line_pos < sizeof(action_str) - 1 &&
+            line[line_pos] != ' ' && line[line_pos] != '\0' &&
+            line[line_pos] != '\n';
             line_pos++, var_pos++) {
         action_str[var_pos] = line[line_pos];
     }
@@ -966,9 +984,11 @@ int vrmr_rules_parse_line(
         /*
             get the who, or 'against'
         */
-        for (line_pos++, var_pos = 0;
-                var_pos < sizeof(rule_ptr->who) && line[line_pos] != ' ' &&
-                line[line_pos] != '\0' && line[line_pos] != '\n';
+        line_pos = rule_next_token_start(line, line_len, line_pos);
+        for (var_pos = 0;
+                line_pos < line_len && var_pos < sizeof(rule_ptr->who) &&
+                line[line_pos] != ' ' && line[line_pos] != '\0' &&
+                line[line_pos] != '\n';
                 line_pos++, var_pos++) {
             rule_ptr->who[var_pos] = line[line_pos];
         }
@@ -990,8 +1010,9 @@ int vrmr_rules_parse_line(
             /*
                 okay, now lets see what kind of danger we are talking about
             */
-            for (line_pos++, var_pos = 0;
-                    var_pos < sizeof(rule_ptr->danger) &&
+            line_pos = rule_next_token_start(line, line_len, line_pos);
+            for (var_pos = 0;
+                    line_pos < line_len && var_pos < sizeof(rule_ptr->danger) &&
                     line[line_pos] != ' ' && line[line_pos] != '\0' &&
                     line[line_pos] != '\n';
                     line_pos++, var_pos++) {
@@ -1000,6 +1021,12 @@ int vrmr_rules_parse_line(
             vrmr_term_token(rule_ptr->danger, sizeof(rule_ptr->danger), &var_pos);
 
             vrmr_debug(HIGH, "protect: danger: '%s'", rule_ptr->danger);
+            if (rule_ptr->danger[0] == '\0') {
+                vrmr_error(
+                        -1, "Error", "bad rule syntax, danger is missing: %s",
+                        line);
+                return (-1);
+            }
         } else {
             vrmr_debug(HIGH,
                     "now we know who (%s), let get the danger (but first check "
@@ -1019,9 +1046,11 @@ int vrmr_rules_parse_line(
             /*
                 get the keyword 'against'
             */
-            for (line_pos++, var_pos = 0;
-                    var_pos < strlen("against") && line[line_pos] != ' ' &&
-                    line[line_pos] != '\0' && line[line_pos] != '\n';
+            line_pos = rule_next_token_start(line, line_len, line_pos);
+            for (var_pos = 0;
+                    line_pos < line_len && var_pos < strlen("against") &&
+                    line[line_pos] != ' ' && line[line_pos] != '\0' &&
+                    line[line_pos] != '\n';
                     line_pos++, var_pos++) {
                 rule_ptr->danger[var_pos] = line[line_pos];
             }
@@ -1044,8 +1073,9 @@ int vrmr_rules_parse_line(
             /*
                 okay, now lets see what kind of danger we are talking about
             */
-            for (line_pos++, var_pos = 0;
-                    var_pos < sizeof(rule_ptr->danger) &&
+            line_pos = rule_next_token_start(line, line_len, line_pos);
+            for (var_pos = 0;
+                    line_pos < line_len && var_pos < sizeof(rule_ptr->danger) &&
                     line[line_pos] != ' ' && line[line_pos] != '\0' &&
                     line[line_pos] != '\n';
                     line_pos++, var_pos++) {
@@ -1054,6 +1084,12 @@ int vrmr_rules_parse_line(
             vrmr_term_token(rule_ptr->danger, sizeof(rule_ptr->danger), &var_pos);
 
             vrmr_debug(HIGH, "protect: danger: '%s'", rule_ptr->danger);
+            if (rule_ptr->danger[0] == '\0') {
+                vrmr_error(
+                        -1, "Error", "bad rule syntax, danger is missing: %s",
+                        line);
+                return (-1);
+            }
 
             /*
                 now determine if the danger is 'spoofing'
@@ -1062,9 +1098,11 @@ int vrmr_rules_parse_line(
                 /*
                     get the 'from'
                 */
-                for (line_pos++, var_pos = 0;
-                        var_pos < strlen("from") && line[line_pos] != ' ' &&
-                        line[line_pos] != '\0' && line[line_pos] != '\n';
+                line_pos = rule_next_token_start(line, line_len, line_pos);
+                for (var_pos = 0;
+                        line_pos < line_len && var_pos < strlen("from") &&
+                        line[line_pos] != ' ' && line[line_pos] != '\0' &&
+                        line[line_pos] != '\n';
                         line_pos++, var_pos++) {
                     rule_ptr->source[var_pos] = line[line_pos];
                 }
@@ -1086,7 +1124,9 @@ int vrmr_rules_parse_line(
                 /*
                     get the source
                 */
-                for (line_pos++, var_pos = 0;
+                line_pos = rule_next_token_start(line, line_len, line_pos);
+                for (var_pos = 0;
+                        line_pos < line_len &&
                         var_pos < sizeof(rule_ptr->source) &&
                         line[line_pos] != ' ' && line[line_pos] != '\0' &&
                         line[line_pos] != '\n';
@@ -1096,6 +1136,11 @@ int vrmr_rules_parse_line(
                 vrmr_term_token(rule_ptr->source, sizeof(rule_ptr->source), &var_pos);
 
                 vrmr_debug(HIGH, "protect: source: '%s'", rule_ptr->source);
+                if (rule_ptr->source[0] == '\0') {
+                    vrmr_error(-1, "Error",
+                            "bad rule syntax, source is missing: %s", line);
+                    return (-1);
+                }
             }
 
             /*
@@ -1110,10 +1155,11 @@ int vrmr_rules_parse_line(
             /*
                 first check for the keyword 'service'
             */
-            for (line_pos++, var_pos = 0;
-                    var_pos < sizeof(rule_ptr->service) &&
+            line_pos = rule_next_token_start(line, line_len, line_pos);
+            for (var_pos = 0;
+                    line_pos < line_len && var_pos < sizeof(rule_ptr->service) &&
                     line[line_pos] != ' ' && line[line_pos] != '\0' &&
-                    line[line_pos] != '\n' && line_pos < strlen(line);
+                    line[line_pos] != '\n';
                     line_pos++, var_pos++) {
                 rule_ptr->service[var_pos] = line[line_pos];
             }
@@ -1131,10 +1177,11 @@ int vrmr_rules_parse_line(
             /*
                 get the service itself
             */
-            for (line_pos++, var_pos = 0;
-                    var_pos < sizeof(rule_ptr->service) &&
+            line_pos = rule_next_token_start(line, line_len, line_pos);
+            for (var_pos = 0;
+                    line_pos < line_len && var_pos < sizeof(rule_ptr->service) &&
                     line[line_pos] != ' ' && line[line_pos] != '\0' &&
-                    line[line_pos] != '\n' && line_pos < strlen(line);
+                    line[line_pos] != '\n';
                     line_pos++, var_pos++) {
                 rule_ptr->service[var_pos] = line[line_pos];
             }
@@ -1163,10 +1210,11 @@ int vrmr_rules_parse_line(
             /*
                 first check for the keyword 'from'
             */
-            for (line_pos++, var_pos = 0;
-                    var_pos < sizeof(rule_ptr->from) && line[line_pos] != ' ' &&
-                    line[line_pos] != '\0' && line[line_pos] != '\n' &&
-                    line_pos < strlen(line);
+            line_pos = rule_next_token_start(line, line_len, line_pos);
+            for (var_pos = 0;
+                    line_pos < line_len && var_pos < sizeof(rule_ptr->from) &&
+                    line[line_pos] != ' ' && line[line_pos] != '\0' &&
+                    line[line_pos] != '\n';
                     line_pos++, var_pos++) {
                 rule_ptr->from[var_pos] = line[line_pos];
             }
@@ -1183,10 +1231,11 @@ int vrmr_rules_parse_line(
             /*
                 get the from itself
             */
-            for (line_pos++, var_pos = 0;
-                    var_pos < sizeof(rule_ptr->from) && line[line_pos] != ' ' &&
-                    line[line_pos] != '\0' && line[line_pos] != '\n' &&
-                    line_pos < strlen(line);
+            line_pos = rule_next_token_start(line, line_len, line_pos);
+            for (var_pos = 0;
+                    line_pos < line_len && var_pos < sizeof(rule_ptr->from) &&
+                    line[line_pos] != ' ' && line[line_pos] != '\0' &&
+                    line[line_pos] != '\n';
                     line_pos++, var_pos++) {
                 rule_ptr->from[var_pos] = line[line_pos];
             }
@@ -1220,10 +1269,11 @@ int vrmr_rules_parse_line(
             /*
                 first check for the keyword 'to'
             */
-            for (line_pos++, var_pos = 0;
-                    var_pos < sizeof(rule_ptr->to) && line[line_pos] != ' ' &&
-                    line[line_pos] != '\0' && line[line_pos] != '\n' &&
-                    line_pos < strlen(line);
+            line_pos = rule_next_token_start(line, line_len, line_pos);
+            for (var_pos = 0;
+                    line_pos < line_len && var_pos < sizeof(rule_ptr->to) &&
+                    line[line_pos] != ' ' && line[line_pos] != '\0' &&
+                    line[line_pos] != '\n';
                     line_pos++, var_pos++) {
                 rule_ptr->to[var_pos] = line[line_pos];
             }
@@ -1240,10 +1290,11 @@ int vrmr_rules_parse_line(
             /*
                 get to
             */
-            for (line_pos++, var_pos = 0;
-                    var_pos < sizeof(rule_ptr->to) && line[line_pos] != ' ' &&
-                    line[line_pos] != '\0' && line[line_pos] != '\n' &&
-                    line_pos < strlen(line);
+            line_pos = rule_next_token_start(line, line_len, line_pos);
+            for (var_pos = 0;
+                    line_pos < line_len && var_pos < sizeof(rule_ptr->to) &&
+                    line[line_pos] != ' ' && line[line_pos] != '\0' &&
+                    line[line_pos] != '\n';
                     line_pos++, var_pos++) {
                 rule_ptr->to[var_pos] = line[line_pos];
             }
@@ -1278,10 +1329,11 @@ int vrmr_rules_parse_line(
         /*
             first check for the keyword 'options'
         */
-        for (line_pos++, var_pos = 0;
-                var_pos < sizeof(options) && line[line_pos] != ' ' &&
-                line[line_pos] != '\0' && line[line_pos] != '\n' &&
-                line_pos < strlen(line);
+        line_pos = rule_next_token_start(line, line_len, line_pos);
+        for (var_pos = 0;
+                line_pos < line_len && var_pos < sizeof(options) &&
+                line[line_pos] != ' ' && line[line_pos] != '\0' &&
+                line[line_pos] != '\n';
                 line_pos++, var_pos++) {
             options[var_pos] = line[line_pos];
         }
@@ -1308,10 +1360,11 @@ int vrmr_rules_parse_line(
                 fine, but not after a ',' - each item is matched against the
                 keyword from its first character
             */
-            for (line_pos++, var_pos = 0;
-                    var_pos < sizeof(options) && line[line_pos] != '\0' &&
-                    line[line_pos] != '\n' && line_pos < VRMR_MAX_RULE_LENGTH &&
-                    line_pos < strlen(line);
+            line_pos = rule_next_token_start(line, line_len, line_pos);
+            for (var_pos = 0;
+                    line_pos < line_len && var_pos < sizeof(options) &&
+                    line[line_pos] != '\0' && line[line_pos] != '\n' &&
+                    line_pos < VRMR_MAX_RULE_LENGTH;
                     line_pos++, var_pos++) {
                 options[var_pos] = line[line_pos];
             }
@@ -2072,25 +2125,91 @@ void *vrmr_search_rule(
 }
 
 /*
- * Copy the value of a string option into dst. Both `name=value` and
- * `name="value"` are accepted; the surrounding quotes are optional, matching
- * the numeric options. Quotes inside the value are kept as they are.
- */
-static void copy_option_string_value(const char *curopt, size_t name_len,
-        char *dst, size_t dst_size, size_t max_len)
+    Copy the value of an exact `name=value` or `name="value"` option token.
+    Anything before the '=' other than the exact keyword, an unclosed quote,
+    an embedded quote or trailing text after the closing quote is rejected.
+    The value must fit in dst_size.
+*/
+static int copy_exact_option_value(const char *curopt, const char *name,
+        char *dst, size_t dst_size)
 {
+    const size_t name_len = strlen(name);
     const size_t curopt_len = strlen(curopt);
-    size_t start = name_len + 1; /* skip the keyword and '=' */
+    size_t start = name_len + 1;
     size_t end = curopt_len;
     size_t len = 0;
 
-    if (start > curopt_len)
-        start = curopt_len;
+    if (strncmp(curopt, name, name_len) != 0 || curopt_len <= name_len ||
+            curopt[name_len] != '=')
+        return (-1);
 
     if (start < end && curopt[start] == '\"') {
         start++;
-        if (end > start && curopt[end - 1] == '\"')
-            end--;
+        if (end <= start || curopt[end - 1] != '\"')
+            return (-1);
+        end--;
+        if (memchr(curopt + start, '\"', end - start) != NULL)
+            return (-1);
+    } else if (memchr(curopt + start, '\"', end - start) != NULL) {
+        return (-1);
+    }
+
+    len = end - start;
+    if (len >= dst_size)
+        return (-1);
+
+    memcpy(dst, curopt + start, len);
+    dst[len] = '\0';
+    return (0);
+}
+
+static int parse_unsigned_option_value(
+        const char *curopt, const char *name, unsigned long max,
+        unsigned long *out)
+{
+    char value[512] = "";
+    char *end = NULL;
+    unsigned long parsed = 0;
+
+    if (copy_exact_option_value(curopt, name, value, sizeof(value)) < 0 ||
+            value[0] == '\0' || !isdigit((unsigned char)value[0]))
+        return (-1);
+
+    errno = 0;
+    parsed = strtoul(value, &end, 10);
+    if (errno != 0 || end == value || *end != '\0' || parsed > max)
+        return (-1);
+
+    *out = parsed;
+    return (0);
+}
+
+/*
+    Copy the value of an exact `name=value` or `name="value"` string option.
+    Quotes inside the value are kept only in balanced pairs: everything is
+    written back inside double quotes, so an odd count produces an unbalanced
+    option on the next load. Backslashes are refused because they make the
+    rules-file quote escaping ambiguous.
+*/
+static int copy_option_string_value(const char *curopt, const char *name,
+        char *dst, size_t dst_size, size_t max_len)
+{
+    const size_t name_len = strlen(name);
+    const size_t curopt_len = strlen(curopt);
+    size_t start = name_len + 1; /* skip the keyword and '=' */
+    size_t end = curopt_len;
+    size_t len = 0, i = 0;
+    int quotes = 0;
+
+    if (strncmp(curopt, name, name_len) != 0 || curopt_len <= name_len ||
+            curopt[name_len] != '=')
+        return (-1);
+
+    if (start < end && curopt[start] == '\"') {
+        start++;
+        if (end <= start || curopt[end - 1] != '\"')
+            return (-1);
+        end--;
     }
 
     if (end > start)
@@ -2101,9 +2220,19 @@ static void copy_option_string_value(const char *curopt, size_t name_len,
     if (len > max_len)
         len = max_len;
 
+    for (i = 0; i < len; i++) {
+        if (curopt[start + i] == '\\')
+            return (-1);
+        if (curopt[start + i] == '\"')
+            quotes++;
+    }
+    if (quotes % 2 != 0)
+        return (-1);
+
     if (len > 0)
         memcpy(dst, curopt + start, len);
     dst[len] = '\0';
+    return (0);
 }
 
 static int parse_option(const char *curopt, struct vrmr_rule_options *op)
@@ -2124,77 +2253,80 @@ static int parse_option(const char *curopt, struct vrmr_rule_options *op)
         op->random = 1;
     }
     /* loglimit */
-    else if (strncmp(curopt, "loglimit", strlen("loglimit")) == 0) {
-        for (p = 0, o = strlen("loglimit") + 1;
-                o < curopt_len && p < sizeof(portstring) - 1; o++) {
-            if (curopt[o] != '\"') {
-                portstring[p] = curopt[o];
-                p++;
-            }
-        }
-        portstring[p] = '\0';
+    else if (strncmp(curopt, "loglimit=", strlen("loglimit=")) == 0) {
+        unsigned long value = 0;
 
-        op->loglimit = (unsigned int)atoi(portstring);
+        if (parse_unsigned_option_value(
+                    curopt, "loglimit", UINT_MAX, &value) < 0) {
+            vrmr_error(-1, "Error", "loglimit must be a number of at most %u.",
+                    UINT_MAX);
+            return (-1);
+        }
+
+        op->loglimit = (unsigned int)value;
         op->logburst = op->loglimit * 2;
 
         vrmr_debug(MEDIUM, "loglimit: %u, logburst %u.", op->loglimit,
                 op->logburst);
     }
     /* limit */
-    else if (strncmp(curopt, "limit", strlen("limit")) == 0) {
-        const char *ptr = NULL;
+    else if (strncmp(curopt, "limit=", strlen("limit=")) == 0) {
+        char value[512] = "";
+        char *slash = NULL, *end = NULL;
+        unsigned long parsed = 0;
 
-        ptr = strstr(curopt, "/");
+        if (copy_exact_option_value(curopt, "limit", value, sizeof(value)) < 0) {
+            vrmr_error(-1, "Error", "invalid limit option.");
+            return (-1);
+        }
 
-        if (ptr == NULL) {
+        slash = strchr(value, '/');
+        if (slash == NULL) {
             strlcpy(op->limit_unit, "sec", sizeof(op->limit_unit));
         } else {
-            for (p = 0, o = ptr - curopt + 1;
-                    o < curopt_len && p < sizeof(op->limit_unit) - 1; o++) {
-                if (curopt[o] != '\"') {
-                    op->limit_unit[p] = curopt[o];
-                    p++;
-                }
-            }
-            op->limit_unit[p] = '\0';
-
-            if (strcasecmp(op->limit_unit, "sec") != 0 &&
-                    strcasecmp(op->limit_unit, "min") != 0 &&
-                    strcasecmp(op->limit_unit, "hour") != 0 &&
-                    strcasecmp(op->limit_unit, "day") != 0) {
+            *slash = '\0';
+            if (strcasecmp(slash + 1, "sec") != 0 &&
+                    strcasecmp(slash + 1, "min") != 0 &&
+                    strcasecmp(slash + 1, "hour") != 0 &&
+                    strcasecmp(slash + 1, "day") != 0) {
                 vrmr_error(-1, "Error",
                         "parsing limit option timeunit failed. Please check "
                         "the syntax of the rule.");
                 op->limit_unit[0] = '\0';
                 return (-1);
             }
+            strlcpy(op->limit_unit, slash + 1, sizeof(op->limit_unit));
         }
 
-        for (p = 0, o = strlen("limit") + 1;
-                o < curopt_len && p < sizeof(portstring) - 1; o++) {
-            if (curopt[o] != '\"') {
-                portstring[p] = curopt[o];
-                p++;
-            }
+        if (value[0] == '\0' || !isdigit((unsigned char)value[0])) {
+            vrmr_error(-1, "Error", "limit must be a number.");
+            return (-1);
         }
-        portstring[p] = '\0';
+        errno = 0;
+        parsed = strtoul(value, &end, 10);
+        if (errno != 0 || end == value || *end != '\0' ||
+                parsed > UINT_MAX) {
+            vrmr_error(-1, "Error", "limit must be a number of at most %u.",
+                    UINT_MAX);
+            return (-1);
+        }
 
-        op->limit = (unsigned int)atoi(portstring);
+        op->limit = (unsigned int)parsed;
 
         vrmr_debug(MEDIUM, "limit: %u / %s.", op->limit, op->limit_unit);
     }
     /* burst */
-    else if (strncmp(curopt, "burst", strlen("burst")) == 0) {
-        for (p = 0, o = strlen("burst") + 1;
-                o < curopt_len && p < sizeof(portstring) - 1; o++) {
-            if (curopt[o] != '\"') {
-                portstring[p] = curopt[o];
-                p++;
-            }
-        }
-        portstring[p] = '\0';
+    else if (strncmp(curopt, "burst=", strlen("burst=")) == 0) {
+        unsigned long value = 0;
 
-        op->burst = (unsigned int)atoi(portstring);
+        if (parse_unsigned_option_value(curopt, "burst", UINT_MAX, &value) <
+                0) {
+            vrmr_error(-1, "Error", "burst must be a number of at most %u.",
+                    UINT_MAX);
+            return (-1);
+        }
+
+        op->burst = (unsigned int)value;
 
         vrmr_debug(MEDIUM, "burst: %u.", op->burst);
     }
@@ -2206,38 +2338,50 @@ static int parse_option(const char *curopt, struct vrmr_rule_options *op)
                 "'queue' is no longer supported, use nfqueue instead");
     }
     /* int */
-    else if (strncmp(curopt, "int", 3) == 0) {
+    else if (strncmp(curopt, "int=", strlen("int=")) == 0) {
         vrmr_debug(MEDIUM, "int (old for in_int) option.");
 
-        copy_option_string_value(curopt, strlen("int"), op->in_int,
-                sizeof(op->in_int), sizeof(op->in_int) - 1);
+        if (copy_option_string_value(curopt, "int", op->in_int,
+                    sizeof(op->in_int), sizeof(op->in_int) - 1) < 0) {
+            vrmr_error(-1, "Error", "invalid int option.");
+            return (-1);
+        }
 
         vrmr_debug(MEDIUM, "in_int: '%s'.", op->in_int);
     }
     /* in_int */
-    else if (strncmp(curopt, "in_int", 6) == 0) {
+    else if (strncmp(curopt, "in_int=", strlen("in_int=")) == 0) {
         vrmr_debug(MEDIUM, "in_int option.");
 
-        copy_option_string_value(curopt, strlen("in_int"), op->in_int,
-                sizeof(op->in_int), sizeof(op->in_int) - 1);
+        if (copy_option_string_value(curopt, "in_int", op->in_int,
+                    sizeof(op->in_int), sizeof(op->in_int) - 1) < 0) {
+            vrmr_error(-1, "Error", "invalid in_int option.");
+            return (-1);
+        }
 
         vrmr_debug(MEDIUM, "in_int: '%s'.", op->in_int);
     }
     /* out_int */
-    else if (strncmp(curopt, "out_int", 7) == 0) {
+    else if (strncmp(curopt, "out_int=", strlen("out_int=")) == 0) {
         vrmr_debug(MEDIUM, "out_int option.");
 
-        copy_option_string_value(curopt, strlen("out_int"), op->out_int,
-                sizeof(op->out_int), sizeof(op->out_int) - 1);
+        if (copy_option_string_value(curopt, "out_int", op->out_int,
+                    sizeof(op->out_int), sizeof(op->out_int) - 1) < 0) {
+            vrmr_error(-1, "Error", "invalid out_int option.");
+            return (-1);
+        }
 
         vrmr_debug(MEDIUM, "out_int: '%s'.", op->out_int);
     }
     /* via_int */
-    else if (strncmp(curopt, "via_int", 7) == 0) {
+    else if (strncmp(curopt, "via_int=", strlen("via_int=")) == 0) {
         vrmr_debug(MEDIUM, "via_int option.");
 
-        copy_option_string_value(curopt, strlen("via_int"), op->via_int,
-                sizeof(op->via_int), sizeof(op->via_int) - 1);
+        if (copy_option_string_value(curopt, "via_int", op->via_int,
+                    sizeof(op->via_int), sizeof(op->via_int) - 1) < 0) {
+            vrmr_error(-1, "Error", "invalid via_int option.");
+            return (-1);
+        }
 
         vrmr_debug(MEDIUM, "via_int: '%s'.", op->via_int);
     }
@@ -2300,19 +2444,25 @@ static int parse_option(const char *curopt, struct vrmr_rule_options *op)
         op->listenport = 1;
     }
     /* rule comment */
-    else if (strncmp(curopt, "comment", strlen("comment")) == 0) {
+    else if (strncmp(curopt, "comment=", strlen("comment=")) == 0) {
         vrmr_debug(MEDIUM, "comment.");
 
-        copy_option_string_value(curopt, strlen("comment"), op->comment,
-                sizeof(op->comment), sizeof(op->comment) - 1);
+        if (copy_option_string_value(curopt, "comment", op->comment,
+                    sizeof(op->comment), sizeof(op->comment) - 1) < 0) {
+            vrmr_error(-1, "Error", "invalid comment option.");
+            return (-1);
+        }
         op->rule_comment = 1;
     }
     /* logprefix, max 29 characters long. */
-    else if (strncmp(curopt, "logprefix", strlen("logprefix")) == 0) {
+    else if (strncmp(curopt, "logprefix=", strlen("logprefix=")) == 0) {
         vrmr_debug(MEDIUM, "logprefix.");
 
-        copy_option_string_value(curopt, strlen("logprefix"), op->logprefix,
-                sizeof(op->logprefix), 12);
+        if (copy_option_string_value(curopt, "logprefix", op->logprefix,
+                    sizeof(op->logprefix), 12) < 0) {
+            vrmr_error(-1, "Error", "invalid logprefix option.");
+            return (-1);
+        }
 
         if (strlen(op->logprefix) > 14) {
             // TODO: not disable, but truncate */
@@ -2325,57 +2475,48 @@ static int parse_option(const char *curopt, struct vrmr_rule_options *op)
         }
     }
     /* redirectport */
-    else if (strncmp(curopt, "redirectport", strlen("redirectport")) == 0) {
-        for (p = 0, o = strlen("redirectport") + 1;
-                o < curopt_len && p < sizeof(portstring) - 1; o++) {
-            if (curopt[o] != '\"') {
-                portstring[p] = curopt[o];
-                p++;
-            }
-        }
-        portstring[p] = '\0';
+    else if (strncmp(curopt, "redirectport=", strlen("redirectport=")) == 0) {
+        unsigned long value = 0;
 
-        op->redirectport = atoi(portstring);
-        if (op->redirectport <= 0 || op->redirectport > 65535) {
+        if (parse_unsigned_option_value(
+                    curopt, "redirectport", 65535, &value) < 0 || value < 1) {
             vrmr_error(-1, "Error", "redirectport must be 1-65535.");
             op->redirectport = 0;
             return (-1);
         }
 
-        vrmr_debug(
-                MEDIUM, "redirectport: %d, %s", op->redirectport, portstring);
+        op->redirectport = (int)value;
+
+        vrmr_debug(MEDIUM, "redirectport: %d", op->redirectport);
     }
     /* nfmark */
-    else if (strncmp(curopt, "nfmark", strlen("nfmark")) == 0) {
-        for (p = 0, o = strlen("nfmark") + 1;
-                o < curopt_len && p < sizeof(portstring) - 1; o++) {
-            if (curopt[o] != '\"') {
-                portstring[p] = curopt[o];
-                p++;
-            }
+    else if (strncmp(curopt, "nfmark=", strlen("nfmark=")) == 0) {
+        unsigned long value = 0;
+
+        if (parse_unsigned_option_value(
+                    curopt, "nfmark", UINT32_MAX, &value) < 0) {
+            vrmr_error(-1, "Error", "nfmark must be 0-%" PRIu32 ".",
+                    UINT32_MAX);
+            return (-1);
         }
-        portstring[p] = '\0';
 
-        op->nfmark = strtoul(portstring, (char **)NULL, 10);
+        op->nfmark = (uint32_t)value;
 
-        vrmr_debug(MEDIUM, "nfmark: %" PRIu32 ", %s", op->nfmark, portstring);
+        vrmr_debug(MEDIUM, "nfmark: %" PRIu32, op->nfmark);
     }
     /* reject type */
-    else if (strncmp(curopt, "rejecttype", strlen("rejecttype")) == 0) {
+    else if (strncmp(curopt, "rejecttype=", strlen("rejecttype=")) == 0) {
+        char value[sizeof(op->reject_type)] = "";
+
         vrmr_debug(MEDIUM, "rejecttype.");
 
-        for (p = 0, o = strlen("rejecttype") + 1;
-                o < curopt_len && o < 23 + strlen("rejecttype") + 1 &&
-                p < sizeof(op->reject_type) - 1;
-                o++) { /* 23 is from the length of the string */
-
-            if (curopt[o] != '\"') {
-                op->reject_type[p] = curopt[o];
-                p++;
-            }
+        if (copy_exact_option_value(
+                    curopt, "rejecttype", value, sizeof(value)) < 0) {
+            vrmr_error(-1, "Error", "invalid rejecttype value.");
+            op->reject_option = 0;
+            return (-1);
         }
-        op->reject_type[p] = '\0';
-        op->reject_option = 1;
+        strlcpy(op->reject_type, value, sizeof(op->reject_type));
 
         /* check if the option is valid. */
         if (strcmp(op->reject_type, "icmp-net-unreachable") == 0 ||
@@ -2385,6 +2526,7 @@ static int parse_option(const char *curopt, struct vrmr_rule_options *op)
                 strcmp(op->reject_type, "icmp-net-prohibited") == 0 ||
                 strcmp(op->reject_type, "icmp-host-prohibited") == 0 ||
                 strcmp(op->reject_type, "tcp-reset") == 0) {
+            op->reject_option = 1;
             vrmr_debug(HIGH, "valid reject type %s", op->reject_type);
         } else {
             vrmr_error(-1, "Error", "%s is not a valid reject-type.",
@@ -2395,11 +2537,14 @@ static int parse_option(const char *curopt, struct vrmr_rule_options *op)
         }
     }
     /* chain */
-    else if (strncmp(curopt, "chain", strlen("chain")) == 0) {
+    else if (strncmp(curopt, "chain=", strlen("chain=")) == 0) {
         vrmr_debug(HIGH, "chain.");
 
-        copy_option_string_value(curopt, strlen("chain"), op->chain,
-                sizeof(op->chain), sizeof(op->chain) - 1);
+        if (copy_option_string_value(curopt, "chain", op->chain,
+                    sizeof(op->chain), sizeof(op->chain) - 1) < 0) {
+            vrmr_error(-1, "Error", "invalid chain option.");
+            return (-1);
+        }
 
         if (vrmr_validate_chainname(op->chain) < 0) {
             vrmr_error(-1, "Error", "invalid chain name '%s'", op->chain);
@@ -2407,49 +2552,45 @@ static int parse_option(const char *curopt, struct vrmr_rule_options *op)
         }
     }
     /* nfqueuenum */
-    else if (strncmp(curopt, "nfqueuenum", strlen("nfqueuenum")) == 0) {
-        for (p = 0, o = strlen("nfqueuenum") + 1;
-                o < curopt_len && p < sizeof(portstring) - 1; o++) {
-            if (curopt[o] != '\"') {
-                portstring[p] = curopt[o];
-                p++;
-            }
+    else if (strncmp(curopt, "nfqueuenum=", strlen("nfqueuenum=")) == 0) {
+        unsigned long value = 0;
+
+        if (parse_unsigned_option_value(
+                    curopt, "nfqueuenum", 65535, &value) < 0) {
+            vrmr_error(-1, "Error", "nfqueuenum must be 0-65535.");
+            return (-1);
         }
-        portstring[p] = '\0';
 
-        op->nfqueue_num = atoi(portstring);
+        op->nfqueue_num = (uint16_t)value;
 
-        vrmr_debug(MEDIUM, "nfqueuenum: %d, %s", op->nfqueue_num, portstring);
+        vrmr_debug(MEDIUM, "nfqueuenum: %u", op->nfqueue_num);
     }
     /* nflognum */
-    else if (strncmp(curopt, "nflognum", strlen("nflognum")) == 0) {
-        for (p = 0, o = strlen("nflognum") + 1;
-                o < curopt_len && p < sizeof(portstring) - 1; o++) {
-            if (curopt[o] != '\"') {
-                portstring[p] = curopt[o];
-                p++;
-            }
+    else if (strncmp(curopt, "nflognum=", strlen("nflognum=")) == 0) {
+        unsigned long value = 0;
+
+        if (parse_unsigned_option_value(
+                    curopt, "nflognum", 65535, &value) < 0) {
+            vrmr_error(-1, "Error", "nflognum must be 0-65535.");
+            return (-1);
         }
-        portstring[p] = '\0';
 
-        op->nflog_num = atoi(portstring);
+        op->nflog_num = (uint16_t)value;
 
-        vrmr_debug(MEDIUM, "nflognum: %d, %s", op->nflog_num, portstring);
+        vrmr_debug(MEDIUM, "nflognum: %u", op->nflog_num);
     }
     /* prio */
-    else if (strncmp(curopt, "prio", strlen("prio")) == 0) {
-        for (p = 0, o = strlen("prio") + 1;
-                o < curopt_len && p < sizeof(portstring) - 1; o++) {
-            if (curopt[o] != '\"') {
-                portstring[p] = curopt[o];
-                p++;
-            }
+    else if (strncmp(curopt, "prio=", strlen("prio=")) == 0) {
+        unsigned long value = 0;
+
+        if (parse_unsigned_option_value(curopt, "prio", 255, &value) < 0) {
+            vrmr_error(-1, "Error", "prio must be 0-255.");
+            return (-1);
         }
-        portstring[p] = '\0';
 
-        op->prio = atoi(portstring);
+        op->prio = (uint8_t)value;
 
-        vrmr_debug(MEDIUM, "prio: %d, %s", op->prio, portstring);
+        vrmr_debug(MEDIUM, "prio: %u", op->prio);
     }
     /* in_max */
     else if (strncmp(curopt, "in_max", strlen("in_max")) == 0) {
@@ -2664,6 +2805,10 @@ int vrmr_rules_read_options(const char *optstr, struct vrmr_rule_options *op)
     }
 
     while (x <= optstr_len) {
+        if (cur_pos >= sizeof(curopt)) {
+            vrmr_error(-1, "Error", "option is too long");
+            return (-1);
+        }
         curopt[cur_pos] = optstr[x];
         cur_pos++;
 
@@ -3074,20 +3219,31 @@ int vrmr_rules_get_system_chains(
 int vrmr_rules_encode_rule(char *rulestr, size_t size)
 {
     char line[1024] = "";
-    size_t i = 0, x = 0;
+    size_t i = 0, x = 0, len = 0;
+    size_t limit = size < sizeof(line) ? size : sizeof(line);
 
     assert(rulestr);
 
-    for (i = 0, x = 0; i < strlen(rulestr) && x < size; i++, x++) {
+    if (limit == 0)
+        return (-1);
+
+    len = strlen(rulestr);
+    for (i = 0, x = 0; i < len; i++) {
+        size_t need = 1;
+
         if (rulestr[i] == '\"' &&
                 (i == 0 || rulestr[i - 1] !=
                                    '\\')) /* check for not double encoding */
-        {
-            line[x] = '\\';
-            x++;
-        }
+            need = 2;
 
-        line[x] = rulestr[i];
+        /* leave room for the terminator in both the local and caller buffer */
+        if (x + need >= limit) {
+            vrmr_error(-1, "Error", "rule is too long to encode");
+            return (-1);
+        }
+        if (need == 2)
+            line[x++] = '\\';
+        line[x++] = rulestr[i];
     }
     line[x] = '\0';
 
@@ -3098,14 +3254,23 @@ int vrmr_rules_encode_rule(char *rulestr, size_t size)
 int vrmr_rules_decode_rule(char *rulestr, size_t size)
 {
     char line[1024] = "";
-    size_t i = 0, x = 0;
+    size_t i = 0, x = 0, len = 0;
+    size_t limit = size < sizeof(line) ? size : sizeof(line);
 
     assert(rulestr);
 
-    for (i = 0, x = 0; i < strlen(rulestr) && x < size; i++) {
+    if (limit == 0)
+        return (-1);
+
+    len = strlen(rulestr);
+    for (i = 0, x = 0; i < len; i++) {
         if (rulestr[i] == '\\' && rulestr[i + 1] == '\"') {
             /* nothing */
         } else {
+            if (x + 1 >= limit) {
+                vrmr_error(-1, "Error", "rule is too long to decode");
+                return (-1);
+            }
             line[x] = rulestr[i];
             x++;
         }

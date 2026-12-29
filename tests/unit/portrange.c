@@ -363,6 +363,47 @@ int main(void)
             portopts("80:90", &count), 0);
     (void)tap_int_eq("portopts: a valid range makes one entry", (long)count, 1);
 
+    /* finding 293: the range flag is per token, so a plain token after a
+     * range still gets single-port validation */
+    (void)tap_int_eq("portopts: zero after a range is refused",
+            portopts("80:90,0", &count), -1);
+    (void)tap_int_eq("portopts: zero range low is refused",
+            portopts("0:90", &count), -1);
+    (void)tap_int_eq("portopts: zero after a range adds no entry",
+            (long)count, 0);
+    (void)tap_int_eq("portopts: trailing comma after a range is refused",
+            portopts("80:90,", &count), -1);
+    (void)tap_int_eq("portopts: garbage after a range is refused",
+            portopts("80:90,abc", &count), -1);
+    (void)tap_int_eq("portopts: overlong port after a range is refused",
+            portopts("80:90,100000", &count), -1);
+    (void)tap_int_eq("portopts: single port after a range is accepted",
+            portopts("80:90,443", &count), 0);
+    (void)tap_int_eq("portopts: mixed range and single port has two entries",
+            (long)count, 2);
+
+    /* finding 230: leading whitespace is not an empty list, and an empty
+     * named list has no valid representation */
+    (void)tap_int_eq("portopts: leading whitespace is refused",
+            portopts(" 80", &count), -1);
+    (void)tap_int_eq("portopts: leading whitespace adds no entry",
+            (long)count, 0);
+    {
+        struct vrmr_list empty;
+        char *str = NULL;
+
+        vrmr_list_setup(&empty, free);
+        str = vrmr_list_to_portopts(&empty, "listenport");
+        tap_is_null("portopts: empty named list has no representation", str);
+        free(str);
+        str = vrmr_list_to_portopts(&empty, NULL);
+        tap_non_null("portopts: empty unnamed list still assembles", str);
+        if (str != NULL)
+            (void)tap_str_eq("portopts: empty unnamed list is empty", str, "");
+        free(str);
+        vrmr_list_cleanup(&empty);
+    }
+
     /* service hash lookup: an omitted source half parses to src 0:0 and must
      * match any client source port; explicit source ranges keep their bounds */
     {

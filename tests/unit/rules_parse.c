@@ -468,6 +468,314 @@ static void test_bad_lines(void)
     vrmr_test_rule_free(rule);
 }
 
+/*
+    Findings 317 and 232: token loops must stop at the NUL and never read the
+    stale bytes a reused currule buffer keeps after a shorter line.
+*/
+static int parse_exact_heap_line(const char *content, struct vrmr_rule *rule)
+{
+    const size_t len = strlen(content);
+    char *buf = malloc(len + 1);
+    int rc = -1;
+
+    if (buf == NULL)
+        return (-1);
+    memcpy(buf, content, len + 1);
+    rc = vrmr_rules_parse_line(buf, rule, &vrmr_test_ctx.reg);
+    free(buf);
+    return (rc);
+}
+
+static void test_parser_token_bounds(void)
+{
+    static const char *const truncated[] = {
+            "accept",
+            "accept service",
+            "accept service http",
+            "accept service http from",
+            "accept service http from lan",
+            "accept service http from lan to",
+            "protect",
+            "protect against",
+            "protect lan against",
+            "protect lan against spoofing from",
+    };
+    size_t i = 0;
+
+    for (i = 0; i < sizeof(truncated) / sizeof(truncated[0]); i++) {
+        struct vrmr_rule *rule = vrmr_rule_malloc();
+        char desc[160] = "";
+
+        tap_non_null("bounds: rule allocated for exact heap line", rule);
+        if (rule == NULL)
+            continue;
+        (void)snprintf(desc, sizeof(desc),
+                "bounds: exact-size truncated line '%s' is refused",
+                truncated[i]);
+        (void)tap_int_eq(desc,
+                parse_exact_heap_line(truncated[i], rule) < 0, 1);
+        vrmr_test_rule_free(rule);
+    }
+
+    /* a valid newline-free line is accepted and no longer reads past its NUL */
+    {
+        struct vrmr_rule *rule = vrmr_rule_malloc();
+
+        if (rule != NULL) {
+            (void)tap_int_eq("bounds: valid newline-free line is accepted",
+                    parse_exact_heap_line(
+                            "accept service http from lan to dmz", rule),
+                    0);
+            vrmr_test_rule_free(rule);
+        }
+    }
+
+    /* reused rule buffer: a longer valid line followed by just "accept" must
+     * not parse the stale tail as service/from/to */
+    {
+        char buf[VRMR_MAX_RULE_LENGTH] = "";
+        struct vrmr_rule *rule = NULL;
+        int rc = 0;
+
+        (void)strlcpy(buf,
+                "accept service http from lan to dmz options limit=5/sec",
+                sizeof(buf));
+        rule = vrmr_rule_malloc();
+        if (rule != NULL) {
+            rc = vrmr_rules_parse_line(buf, rule, &vrmr_test_ctx.reg);
+            (void)tap_int_eq("bounds: stale test setup line parses", rc, 0);
+            vrmr_test_rule_free(rule);
+        }
+
+        (void)strlcpy(buf, "accept", sizeof(buf));
+        rule = vrmr_rule_malloc();
+        if (rule != NULL) {
+            rc = vrmr_rules_parse_line(buf, rule, &vrmr_test_ctx.reg);
+            (void)tap_int_eq(
+                    "bounds: short line over stale tail is refused", rc < 0,
+                    1);
+            (void)tap_str_eq("bounds: no stale service is kept",
+                    rule->service, "");
+            vrmr_test_rule_free(rule);
+        }
+    }
+
+    /* protect rule in a reused buffer: the stale "against spoofing from"
+     * tail must not turn "protect" into a valid rule */
+    {
+        char buf[VRMR_MAX_RULE_LENGTH] = "";
+        struct vrmr_rule *rule = NULL;
+        int rc = 0;
+
+        (void)strlcpy(buf, "protect dmz against spoofing from dmz.host1",
+                sizeof(buf));
+        rule = vrmr_rule_malloc();
+        if (rule != NULL) {
+            rc = vrmr_rules_parse_line(buf, rule, &vrmr_test_ctx.reg);
+            (void)tap_int_eq("bounds: protect setup line parses", rc, 0);
+            vrmr_test_rule_free(rule);
+        }
+
+        (void)strlcpy(buf, "protect", sizeof(buf));
+        rule = vrmr_rule_malloc();
+        if (rule != NULL) {
+            rc = vrmr_rules_parse_line(buf, rule, &vrmr_test_ctx.reg);
+            (void)tap_int_eq("bounds: short protect over stale tail is refused",
+                    rc < 0, 1);
+            (void)tap_str_eq("bounds: no stale danger is kept", rule->danger,
+                    "");
+            vrmr_test_rule_free(rule);
+        }
+    }
+}
+
+static void test_protect_parsers_past_nul(void)
+{
+    char buf[VRMR_MAX_RULE_LENGTH] = "";
+    struct vrmr_rule *rule = NULL;
+    int rc = 0;
+
+    /* zones network parser: valid line leaves a stale tail behind "protect" */
+    (void)strlcpy(buf, "protect against spoofing from class-a", sizeof(buf));
+    rule = vrmr_rule_malloc();
+    if (rule != NULL) {
+        rc = vrmr_zones_network_rule_parse_line(buf, rule);
+        (void)tap_int_eq("zones protect: setup line parses", rc, 0);
+        vrmr_test_rule_free(rule);
+    }
+
+    (void)strlcpy(buf, "protect", sizeof(buf));
+    rule = vrmr_rule_malloc();
+    if (rule != NULL) {
+        rc = vrmr_zones_network_rule_parse_line(buf, rule);
+        (void)tap_int_eq("zones protect: reused short line is refused", rc < 0,
+                1);
+        vrmr_test_rule_free(rule);
+    }
+
+    /* interfaces parser: same stale-tail case */
+    (void)strlcpy(
+            buf, "protect against source-routed-packets", sizeof(buf));
+    rule = vrmr_rule_malloc();
+    if (rule != NULL) {
+        rc = vrmr_interfaces_rule_parse_line(buf, rule);
+        (void)tap_int_eq("interfaces protect: setup line parses", rc, 0);
+        vrmr_test_rule_free(rule);
+    }
+
+    (void)strlcpy(buf, "protect", sizeof(buf));
+    rule = vrmr_rule_malloc();
+    if (rule != NULL) {
+        rc = vrmr_interfaces_rule_parse_line(buf, rule);
+        (void)tap_int_eq("interfaces protect: reused short line is refused",
+                rc < 0, 1);
+        vrmr_test_rule_free(rule);
+    }
+
+    /* exact-size heap input catches the one-past-NUL read under ASan */
+    rule = vrmr_rule_malloc();
+    if (rule != NULL) {
+        char *heap = strdup("protect");
+        rc = heap != NULL ? vrmr_zones_network_rule_parse_line(heap, rule) : 0;
+        (void)tap_int_eq("zones protect: exact heap 'protect' is refused",
+                rc < 0, 1);
+        free(heap);
+        vrmr_test_rule_free(rule);
+    }
+    rule = vrmr_rule_malloc();
+    if (rule != NULL) {
+        char *heap = strdup("protect");
+        rc = heap != NULL ? vrmr_interfaces_rule_parse_line(heap, rule) : 0;
+        (void)tap_int_eq("interfaces protect: exact heap 'protect' is refused",
+                rc < 0, 1);
+        free(heap);
+        vrmr_test_rule_free(rule);
+    }
+}
+
+/*
+    Finding 291: the length guard has to run before decode/truncation, using
+    the 512-byte rule buffer size as the limit.
+*/
+static void test_line_length_guard(void)
+{
+    static const char base[] = "accept service http from lan to dmz";
+    char line[600] = "";
+    struct vrmr_rule *rule = NULL;
+    size_t base_len = strlen(base);
+    size_t i = 0;
+
+    /* 511 content bytes is the longest string a 512-byte buffer can hold */
+    memset(line, ' ', VRMR_MAX_RULE_LENGTH - 1);
+    memcpy(line, base, base_len);
+    line[VRMR_MAX_RULE_LENGTH - 1] = '\0';
+    rule = vrmr_rule_malloc();
+    if (rule != NULL) {
+        (void)tap_int_eq("bounds: 511 byte rule line is accepted",
+                vrmr_rules_parse_line(line, rule, &vrmr_test_ctx.reg), 0);
+        vrmr_test_rule_free(rule);
+    }
+
+    /* 512 content bytes do not fit the rule buffer */
+    memset(line, ' ', VRMR_MAX_RULE_LENGTH);
+    memcpy(line, base, base_len);
+    line[VRMR_MAX_RULE_LENGTH] = '\0';
+    rule = vrmr_rule_malloc();
+    if (rule != NULL) {
+        (void)tap_int_eq("bounds: 512 byte rule line is refused",
+                vrmr_rules_parse_line(line, rule, &vrmr_test_ctx.reg) < 0, 1);
+        vrmr_test_rule_free(rule);
+    }
+
+    /* a valid 511-byte prefix followed by options must be rejected instead of
+       being truncated to the prefix and parsed as a rule without options */
+    memset(line, ' ', sizeof(line) - 1);
+    memcpy(line, base, base_len);
+    i = VRMR_MAX_RULE_LENGTH - 1;
+    (void)strlcpy(line + i, " options log,comment=\"TAIL\"",
+            sizeof(line) - i);
+    rule = vrmr_rule_malloc();
+    if (rule != NULL) {
+        (void)tap_int_eq("bounds: overlong valid-prefix line is refused",
+                vrmr_rules_parse_line(line, rule, &vrmr_test_ctx.reg) < 0, 1);
+        vrmr_test_rule_free(rule);
+    }
+}
+
+/*
+    Finding 66: encode/decode and read_options must bound their local buffers.
+*/
+static void test_codec_and_options_bounds(void)
+{
+    char buf[1024] = "";
+    char *big = malloc(2048);
+    struct vrmr_rule_options *opt = NULL;
+    int rc = 0;
+
+    memset(buf, '"', 512);
+    buf[512] = '\0';
+    (void)tap_int_eq("bounds: 512 quotes do not fit encode buffer",
+            vrmr_rules_encode_rule(buf, sizeof(buf)) < 0, 1);
+
+    memset(buf, 'a', 1023);
+    buf[0] = '"';
+    buf[1023] = '\0';
+    (void)tap_int_eq("bounds: 1023 chars with a quote do not fit",
+            vrmr_rules_encode_rule(buf, sizeof(buf)) < 0, 1);
+
+    memset(buf, 'a', 1022);
+    buf[0] = '"';
+    buf[1022] = '\0';
+    (void)tap_int_eq("bounds: escaped line that fits is accepted",
+            vrmr_rules_encode_rule(buf, sizeof(buf)), 0);
+
+    tap_non_null("bounds: large decode buffer", big);
+    if (big != NULL) {
+        memset(big, 'a', 1100);
+        big[1100] = '\0';
+        (void)tap_int_eq("bounds: decode over local line buffer is refused",
+                vrmr_rules_decode_rule(big, 2048) < 0, 1);
+
+        memset(big, 'a', 1024);
+        big[1024] = '\0';
+        (void)tap_int_eq("bounds: decode 1024 chars is refused",
+                vrmr_rules_decode_rule(big, 2048) < 0, 1);
+
+        memset(big, 'a', 1023);
+        big[1023] = '\0';
+        (void)tap_int_eq("bounds: decode 1023 chars is accepted",
+                vrmr_rules_decode_rule(big, 2048), 0);
+        free(big);
+    }
+
+    opt = vrmr_test_opt_new();
+    if (opt != NULL) {
+        memset(buf, 'a', 600);
+        buf[600] = '\0';
+        rc = vrmr_test_opt_read(opt, buf);
+        (void)tap_int_eq("bounds: 600 byte option is refused", rc < 0, 1);
+        vrmr_rules_free_options(opt);
+    }
+
+    opt = vrmr_test_opt_new();
+    if (opt != NULL) {
+        memset(buf, 'a', 512);
+        buf[512] = '\0';
+        rc = vrmr_test_opt_read(opt, buf);
+        (void)tap_int_eq("bounds: 512 byte option is refused", rc < 0, 1);
+        vrmr_rules_free_options(opt);
+    }
+
+    opt = vrmr_test_opt_new();
+    if (opt != NULL) {
+        memset(buf, 'a', 511);
+        buf[511] = '\0';
+        rc = vrmr_test_opt_read(opt, buf);
+        (void)tap_int_eq("bounds: 511 byte option fits read_options", rc, 0);
+        vrmr_rules_free_options(opt);
+    }
+}
+
 static void test_encode_decode(void)
 {
     char buf[512] = "";
@@ -690,6 +998,10 @@ int main(void)
     test_option_parse_failure_cleanup();
     test_options_keyword();
     test_overlong_tokens();
+    test_parser_token_bounds();
+    test_protect_parsers_past_nul();
+    test_line_length_guard();
+    test_codec_and_options_bounds();
     test_encode_decode();
     test_assemble_roundtrip();
     test_assemble_bounce_ports();

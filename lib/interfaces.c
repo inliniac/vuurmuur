@@ -1516,6 +1516,20 @@ int vrmr_interfaces_analyze_rule(struct vrmr_rule *rule_ptr,
     return (0);
 }
 
+/*
+    A token starts one past the separator that ended the previous token. At
+    the end of the line there is no next token: stay on the end so the copy
+    loop below (which checks line_pos < line_len first) never steps past the
+    NUL into stale bytes of a reused currule buffer.
+*/
+static size_t interface_rule_next_token_start(
+        const char *line, size_t line_len, size_t pos)
+{
+    if (pos >= line_len || line[pos] == '\0' || line[pos] == '\n')
+        return (line_len);
+    return (pos + 1);
+}
+
 /*  vrmr_rules_parse_line
 
     Returncodes:
@@ -1526,16 +1540,20 @@ int vrmr_interfaces_rule_parse_line(
         const char *line, struct vrmr_rule *rule_ptr)
 {
     size_t line_pos = 0, /* position in line */
-            var_pos = 0; /* position in varible */
+            var_pos = 0, /* position in varible */
+            line_len = 0;
     char against_keyw[32] = "";
     char action_str[32] = "";
 
     assert(line && rule_ptr);
     assert(strlen(line) <= VRMR_MAX_RULE_LENGTH);
 
+    line_len = strlen(line);
+
     /* get the action */
-    for (; line_pos < sizeof(action_str) - 1 && line[line_pos] != ' ' &&
-            line[line_pos] != '\0' && line[line_pos] != '\n';
+    for (; line_pos < line_len && line_pos < sizeof(action_str) - 1 &&
+            line[line_pos] != ' ' && line[line_pos] != '\0' &&
+            line[line_pos] != '\n';
             line_pos++, var_pos++) {
         action_str[var_pos] = line[line_pos];
     }
@@ -1549,9 +1567,11 @@ int vrmr_interfaces_rule_parse_line(
     /* now we analyze the action */
     if (rule_ptr->action == VRMR_AT_PROTECT) {
         /* get the 'against' */
-        for (line_pos++, var_pos = 0;
-                var_pos < sizeof(against_keyw) - 1 && line[line_pos] != ' ' &&
-                line[line_pos] != '\0' && line[line_pos] != '\n';
+        line_pos = interface_rule_next_token_start(line, line_len, line_pos);
+        for (var_pos = 0;
+                line_pos < line_len && var_pos < sizeof(against_keyw) - 1 &&
+                line[line_pos] != ' ' && line[line_pos] != '\0' &&
+                line[line_pos] != '\n';
                 line_pos++, var_pos++) {
             against_keyw[var_pos] = line[line_pos];
         }
@@ -1569,8 +1589,9 @@ int vrmr_interfaces_rule_parse_line(
         /*
             okay, now lets see what kind of danger we are talking about
         */
-        for (line_pos++, var_pos = 0;
-                var_pos < sizeof(rule_ptr->danger) - 1 &&
+        line_pos = interface_rule_next_token_start(line, line_len, line_pos);
+        for (var_pos = 0;
+                line_pos < line_len && var_pos < sizeof(rule_ptr->danger) - 1 &&
                 line[line_pos] != ' ' && line[line_pos] != '\0' &&
                 line[line_pos] != '\n';
                 line_pos++, var_pos++) {
@@ -1579,6 +1600,11 @@ int vrmr_interfaces_rule_parse_line(
         rule_ptr->danger[var_pos] = '\0';
 
         vrmr_debug(HIGH, "protect: danger: '%s'", rule_ptr->danger);
+        if (rule_ptr->danger[0] == '\0') {
+            vrmr_error(-1, "Error", "bad rule syntax, danger is missing: %s",
+                    line);
+            return (-1);
+        }
 
         rule_ptr->type = VRMR_PROT_PROC_INT;
     } else {

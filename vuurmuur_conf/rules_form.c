@@ -3355,8 +3355,7 @@ static int edit_rule_fields_to_rule(FIELD **fields, size_t n_fields,
         struct vrmr_regex *reg)
 {
     int z = 0, retval = 0;
-    char port_one[16] = "", nfmarkstr[9] = "";
-    char limit_str[6] = "";
+    char port_one[16] = "";
     char nfqueuenum_str[16] = "";
     char nflognum_str[16] = "";
     int last_char = 0;
@@ -3433,16 +3432,20 @@ static int edit_rule_fields_to_rule(FIELD **fields, size_t n_fields,
 
                 retval = 1;
             } else if (fields[i] == widgets->nfmark_fld_ptr) {
-                /* option redirect port */
+                unsigned long nfmark_val = 0;
+
                 if (rule_ptr->opt == NULL) {
                     rule_ptr->opt = vrmr_rule_option_malloc();
                     vrmr_fatal_alloc("vrmr_rule_option_malloc", rule_ptr->opt);
                 }
 
-                copy_field2buf(nfmarkstr, field_buffer(fields[i], 0),
-                        sizeof(nfmarkstr));
-
-                rule_ptr->opt->nfmark = strtoul(nfmarkstr, (char **)NULL, 10);
+                if (parse_field_ulong(field_buffer(fields[i], 0), 0xffffffffUL,
+                            &nfmark_val) < 0) {
+                    vrmr_warning(
+                            VR_WARN, gettext("nfmark must be 0-4294967295."));
+                    nfmark_val = 0;
+                }
+                rule_ptr->opt->nfmark = (uint32_t)nfmark_val;
                 retval = 1;
             } else if (fields[i] == widgets->listen_fld_ptr) {
                 if (rule_ptr->opt == NULL) {
@@ -3577,15 +3580,14 @@ static int edit_rule_fields_to_rule(FIELD **fields, size_t n_fields,
                     vrmr_fatal_alloc("vrmr_rule_option_malloc", rule_ptr->opt);
                 }
 
-                copy_field2buf(limit_str, field_buffer(fields[i], 0),
-                        sizeof(limit_str));
-
-                rule_ptr->opt->loglimit = (unsigned int)atoi(limit_str);
-                if (rule_ptr->opt->loglimit > 999) {
+                unsigned long loglimit_val = 0;
+                if (parse_field_ulong(field_buffer(fields[i], 0), 999,
+                            &loglimit_val) < 0) {
                     /* TRANSLATORS: don't translate 'loglimit'. */
                     vrmr_warning(VR_WARN, gettext("loglimit must be 0-999."));
-                    rule_ptr->opt->loglimit = 0;
+                    loglimit_val = 0;
                 }
+                rule_ptr->opt->loglimit = (unsigned int)loglimit_val;
 
                 retval = 1;
             } else if (fields[i] == widgets->log_fld_ptr) {
@@ -3708,15 +3710,14 @@ static int edit_rule_fields_to_rule(FIELD **fields, size_t n_fields,
                     vrmr_fatal_alloc("vrmr_rule_option_malloc", rule_ptr->opt);
                 }
 
-                copy_field2buf(limit_str, field_buffer(fields[i], 0),
-                        sizeof(limit_str));
-
-                rule_ptr->opt->limit = (unsigned int)atoi(limit_str);
-                if (rule_ptr->opt->limit > 9999) {
+                unsigned long limit_val = 0;
+                if (parse_field_ulong(field_buffer(fields[i], 0), 9999,
+                            &limit_val) < 0) {
                     vrmr_warning(VR_WARN,
                             gettext("new connection limit must be 0-9999."));
-                    rule_ptr->opt->limit = 0;
+                    limit_val = 0;
                 }
+                rule_ptr->opt->limit = (unsigned int)limit_val;
 
                 retval = 1;
             } else if (fields[i] == widgets->limit_unit_fld_ptr) {
@@ -3735,15 +3736,14 @@ static int edit_rule_fields_to_rule(FIELD **fields, size_t n_fields,
                     vrmr_fatal_alloc("vrmr_rule_option_malloc", rule_ptr->opt);
                 }
 
-                copy_field2buf(limit_str, field_buffer(fields[i], 0),
-                        sizeof(limit_str));
-
-                rule_ptr->opt->burst = (unsigned int)atoi(limit_str);
-                if (rule_ptr->opt->burst > 9999 || rule_ptr->opt->burst == 0) {
+                unsigned long burst_val = 0;
+                if (parse_field_ulong(field_buffer(fields[i], 0), 9999,
+                            &burst_val) < 0 || burst_val == 0) {
                     vrmr_warning(VR_WARN, gettext("new connection limit burst "
                                                   "must be 1-9999."));
-                    rule_ptr->opt->burst = 0;
+                    burst_val = 0;
                 }
+                rule_ptr->opt->burst = (unsigned int)burst_val;
 
                 retval = 1;
             }
