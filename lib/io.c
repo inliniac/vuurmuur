@@ -1147,7 +1147,7 @@ static int validate_shmid(
     errno = 0;
     value = strtol(shm_c, &endptr, 10);
     if (errno == ERANGE || endptr == shm_c || endptr == NULL ||
-            *endptr != '\0' || value <= 0 || value > INT_MAX) {
+            *endptr != '\0' || value < 0 || value > INT_MAX) {
         vrmr_error(-1, "Error", "shmid string '%s' in '%s'", shm_c, pidfile);
         return (-1);
     }

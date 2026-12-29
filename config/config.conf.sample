@@ -24,6 +24,9 @@ IP6TABLES="/sbin/ip6tables"
 # Location of the iptables-restore-command (full path).
 IP6TABLES_RESTORE="/sbin/ip6tables-restore"
 
+# Fail startup when the IPv6 capability check fails? (yes/no)
+CHECK_IPV6="Yes"
+
 # Location of the modprobe-command (full path).
 MODPROBE="/sbin/modprobe"
 

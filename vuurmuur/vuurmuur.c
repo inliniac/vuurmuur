@@ -484,34 +484,11 @@ int main(int argc, char *argv[])
                         strerror(errno));
                 exit(EXIT_FAILURE);
             }
-            /* for some reason on my machine the shm_id is zero when vuurmuur is
-               started at boot if we sleep for some time and retry it works */
-            else if (shm_id == 0) {
-                /* sleep 3 seconds before trying again */
-                (void)sleep(3);
-
-                shm_id = shmget(IPC_PRIVATE, sizeof(*shm_table), 0600);
-                if (shm_id < 0) {
-                    vrmr_error(-1, "Error",
-                            "Unable to create shared memory: %s (retry).",
-                            strerror(errno));
-                    exit(EXIT_FAILURE);
-                } else if (shm_id == 0) {
-                    vrmr_info("Info", "Still no valid shm_id. Giving up.");
-                } else {
-                    vrmr_info("Info",
-                            "Creating shared memory successfull: shm_id: %d "
-                            "(retry).",
-                            shm_id);
-                }
-            } else {
-                vrmr_info("Info",
-                        "Creating shared memory successfull: shm_id: %d.",
-                        shm_id);
-            }
+            vrmr_info("Info", "Creating shared memory successfull: shm_id: %d.",
+                    shm_id);
 
             /* now attach to the shared mem */
-            if (shm_id > 0) {
+            if (shm_id >= 0) {
                 shmp = shmat(shm_id, 0, 0);
                 if (shmp == (char *)(-1)) {
                     vrmr_error(-1, "Error",

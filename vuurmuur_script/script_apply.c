@@ -23,14 +23,14 @@
 int script_apply(struct vuurmuur_script *vr_script)
 {
     /* vuurmuur */
-    int vuurmuur_shmid = 0;
+    int vuurmuur_shmid = -1;
     int vuurmuur_semid = -1;
     /*@null@*/
     struct vrmr_shm_table *vuurmuur_shmtable = NULL;
     char *vuurmuur_shmp = NULL;
 
     /* vuurmuur_log */
-    int vuurmuurlog_shmid = 0;
+    int vuurmuurlog_shmid = -1;
     int vuurmuurlog_semid = -1;
     char *vuurmuurlog_shmp = NULL;
     /*@null@*/
@@ -47,7 +47,7 @@ int script_apply(struct vuurmuur_script *vr_script)
     /* try to connect to vuurmuur trough shm */
     vuurmuur_shmtable = NULL;
     get_vuurmuur_pid("/var/run/vuurmuur.pid", &vuurmuur_shmid);
-    if (vuurmuur_shmid > 0) {
+    if (vuurmuur_shmid >= 0) {
         /* attach to shared memory */
         vuurmuur_shmp = shmat(vuurmuur_shmid, 0, 0);
         if (vuurmuur_shmp == (char *)(-1)) {
@@ -83,7 +83,7 @@ int script_apply(struct vuurmuur_script *vr_script)
     /* try to connect to vuurmuur trough shm */
     vuurmuurlog_shmtable = NULL;
     get_vuurmuur_pid("/var/run/vuurmuur_log.pid", &vuurmuurlog_shmid);
-    if (vuurmuurlog_shmid > 0) {
+    if (vuurmuurlog_shmid >= 0) {
         /* attach to shared memory */
         vuurmuurlog_shmp = shmat(vuurmuurlog_shmid, 0, 0);
         if (vuurmuurlog_shmp == (char *)(-1)) {

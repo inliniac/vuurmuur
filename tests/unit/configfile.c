@@ -118,6 +118,35 @@ static void test_ask_configfile(void)
             -1);
     (void)tap_str_eq("configfile: the answer is left alone", answer, "");
 
+    /* an over-long value on an unrelated line must not break later keys */
+    {
+        char body[1024] = "";
+
+        memset(big, 'C', 300);
+        big[300] = '\0';
+        (void)snprintf(body, sizeof(body),
+                "BEFORE=\"1\"\nUNRELATED=\"%s\"\nAFTER=\"2\"\n", big);
+        write_config(body);
+
+        answer[0] = '\0';
+        r = vrmr_ask_configfile(&vrmr_test_ctx.conf, "AFTER", answer, path,
+                sizeof(answer));
+        (void)tap_int_eq(
+                "configfile: an over-long unrelated value does not fail a "
+                "later key",
+                r, 1);
+        (void)tap_str_eq("configfile: the later key still answers", answer,
+                "2");
+
+        answer[0] = '\0';
+        (void)tap_int_eq(
+                "configfile: a missing key after an over-long unrelated value "
+                "is not an error",
+                vrmr_ask_configfile(&vrmr_test_ctx.conf, "MISSING", answer,
+                        path, sizeof(answer)),
+                0);
+    }
+
     /* a line with no assignment at all */
     write_config("just some text\nOK_ONE=\"1\"\n");
     answer[0] = '\0';

@@ -232,15 +232,58 @@ int init_vcconfig(struct vrmr_config *conf, char *configfile_location,
 int write_vcconfigfile(char *file_location, struct vrmr_gui_conf *cnf)
 {
     FILE *fp = NULL;
+    char tmp_file[PATH_MAX] = "";
+    struct stat st;
+    struct vrmr_config check_cfg;
+    mode_t mode = 0600;
+    int saved_errno = 0;
 
     /* safety */
     vrmr_fatal_if_null(file_location);
     vrmr_fatal_if_null(cnf);
 
-    /* open for over-writing */
-    if (!(fp = fopen(file_location, "w+"))) {
-        vrmr_error(
-                -1, VR_ERR, "%s: %s", STR_OPENING_FILE_FAILED, strerror(errno));
+    /* this writer has no MAX_PERMISSION of its own, but the target still has
+     * to pass the same symlink and ownership checks as the read path */
+    memset(&check_cfg, 0, sizeof(check_cfg));
+    check_cfg.max_permission = VRMR_ANY_PERMISSION;
+    if (!vrmr_stat_ok(&check_cfg, file_location, VRMR_STATOK_WANT_FILE,
+                VRMR_STATOK_VERBOSE, VRMR_STATOK_ALLOW_NOTFOUND)) {
+        vrmr_error(-1, VR_ERR, "refusing to write configfile '%s'",
+                file_location);
+        return (-1);
+    }
+
+    if (stat(file_location, &st) == 0 && S_ISREG(st.st_mode))
+        mode = st.st_mode & 0777;
+
+    if (snprintf(tmp_file, sizeof(tmp_file), "%s.tmp.XXXXXX", file_location) >=
+            (int)sizeof(tmp_file)) {
+        vrmr_error(-1, VR_ERR, "configfile path '%s' is too long",
+                file_location);
+        return (-1);
+    }
+
+    int fd = mkstemp(tmp_file);
+    if (fd < 0) {
+        vrmr_error(-1, VR_ERR, "unable to create temporary configfile for "
+                "'%s': %s", file_location, strerror(errno));
+        return (-1);
+    }
+    if (fchmod(fd, mode) != 0) {
+        saved_errno = errno;
+        (void)close(fd);
+        (void)unlink(tmp_file);
+        vrmr_error(-1, VR_ERR,
+                "unable to set permissions on temporary configfile '%s': %s",
+                tmp_file, strerror(saved_errno));
+        return (-1);
+    }
+    if (!(fp = fdopen(fd, "w"))) {
+        saved_errno = errno;
+        (void)close(fd);
+        (void)unlink(tmp_file);
+        vrmr_error(-1, VR_ERR, "unable to open temporary configfile '%s': %s",
+                tmp_file, strerror(saved_errno));
         return (-1);
     }
 
@@ -274,10 +317,28 @@ int write_vcconfigfile(char *file_location, struct vrmr_gui_conf *cnf)
 
     fprintf(fp, "# end of file\n");
 
-    /* flush buffer */
-    fflush(fp);
-    /* close file */
-    fclose(fp);
+    if (ferror(fp) || fflush(fp) != 0) {
+        saved_errno = errno != 0 ? errno : EIO;
+        (void)fclose(fp);
+        (void)unlink(tmp_file);
+        vrmr_error(-1, VR_ERR, "writing configfile '%s' failed: %s",
+                file_location, strerror(saved_errno));
+        return (-1);
+    }
+    if (fclose(fp) != 0) {
+        saved_errno = errno != 0 ? errno : EIO;
+        (void)unlink(tmp_file);
+        vrmr_error(-1, VR_ERR, "closing '%s' failed: %s.", tmp_file,
+                strerror(saved_errno));
+        return (-1);
+    }
+    if (rename(tmp_file, file_location) != 0) {
+        saved_errno = errno;
+        (void)unlink(tmp_file);
+        vrmr_error(-1, VR_ERR, "replacing configfile '%s' failed: %s",
+                file_location, strerror(saved_errno));
+        return (-1);
+    }
 
     vrmr_info(VR_INFO, gettext("rewritten Vuurmuur_conf config file."));
     return (0);

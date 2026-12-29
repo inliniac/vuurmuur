@@ -181,6 +181,9 @@
 #define VRMR_DEFAULT_PROTECT_ECHOBROADCAST                                     \
     TRUE /* default we protect against echo-broadcasting */
 
+#define VRMR_DEFAULT_CHECK_IPV6                                                \
+    TRUE /* default we fail when the IPv6 capability check fails */
+
 #define VRMR_DEFAULT_OLD_CREATE_METHOD FALSE /* default we use new method */
 
 #define VRMR_DEFAULT_LOAD_MODULES TRUE  /* default we load modules */

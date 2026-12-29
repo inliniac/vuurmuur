@@ -1554,6 +1554,13 @@ int vrmr_zones_network_analyze_rule(struct vrmr_rule *rule_ptr,
                     rule_ptr->service);
             return (-1);
         }
+    } else {
+        const char *action_name = vrmr_rules_itoaction(rule_ptr->action);
+
+        vrmr_error(-1, "Error",
+                "unsupported network rule action '%s' for type %d",
+                action_name != NULL ? action_name : "?", rule_ptr->type);
+        return (-1);
     }
 
     return (0);
@@ -1606,6 +1613,13 @@ int vrmr_zones_network_rule_parse_line(
     if (rule_ptr->action <= VRMR_AT_ERROR ||
             rule_ptr->action >= VRMR_AT_TOO_BIG)
         return (-1);
+
+    /* only protect and accept are valid in a network RULE */
+    if (rule_ptr->action != VRMR_AT_PROTECT && rule_ptr->action != VRMR_AT_ACCEPT) {
+        vrmr_error(-1, "Error",
+                "expected action 'protect' or 'accept', got '%s'", action_str);
+        return (-1);
+    }
 
     /* now we analyze the action */
     if (rule_ptr->action == VRMR_AT_PROTECT) {
@@ -1746,9 +1760,11 @@ int vrmr_zones_network_get_protectrules(
         vrmr_debug(HIGH, "currule: '%s'.", currule);
 
         if (vrmr_zones_network_rule_parse_line(currule, rule_ptr) < 0) {
-            vrmr_error(-1, "Internal Error", "parsing network rule failed");
+            vrmr_warning("Warning",
+                    "ignoring invalid rule '%s' in network '%s'.", currule,
+                    network_ptr->name);
             free(rule_ptr);
-            return (-1);
+            continue;
         }
 
         /* append to list */

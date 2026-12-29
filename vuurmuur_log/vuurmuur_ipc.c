@@ -34,7 +34,9 @@ int sem_id;
 
 int ipc_setup(int *shm_id, struct vrmr_shm_table **shm_table)
 {
-    /* create shared memory segment */
+    *shm_table = NULL;
+
+    /* create shared memory segment: a SysV id of 0 is a valid segment */
     *shm_id = shmget(IPC_PRIVATE, sizeof(**shm_table), 0600);
     if (*shm_id < 0) {
         vrmr_error(-1, "Error", "unable to create shared memory: %s.",
@@ -42,73 +44,50 @@ int ipc_setup(int *shm_id, struct vrmr_shm_table **shm_table)
         return (-1);
     }
 
-    /* for some reason on my machine the shm_id is zero when vuurmuur is started
-       at boot if we sleep for some time and retry it works */
-    else if (*shm_id == 0) {
-        /* sleep 3 seconds before trying again */
-        (void)sleep(3);
-
-        *shm_id = shmget(IPC_PRIVATE, sizeof(**shm_table), 0600);
-        if (*shm_id < 0) {
-            vrmr_error(-1, "Error",
-                    "Unable to create shared memory: %s (retry).",
-                    strerror(errno));
-            return (-1);
-        } else if (*shm_id == 0) {
-            vrmr_info("Info", "Still no valid shm_id. Giving up.");
-        } else {
-            vrmr_info("Info",
-                    "Creating shared memory successfull: shm_id: %d (retry).",
-                    *shm_id);
-        }
-    } else {
-        vrmr_debug(NONE, "Creating shared memory successfull: shm_id: %d.",
-                *shm_id);
-    }
+    vrmr_debug(NONE, "Creating shared memory successfull: shm_id: %d.",
+            *shm_id);
 
     /* now attach to the shared mem */
-    if (*shm_id > 0) {
-        char *shmp = shmat(*shm_id, 0, 0);
-        if (shmp == (char *)(-1)) {
-            vrmr_error(-1, "Error", "unable to attach to shared memory: %s.",
+    char *shmp = shmat(*shm_id, 0, 0);
+    if (shmp == (char *)(-1)) {
+        vrmr_error(-1, "Error", "unable to attach to shared memory: %s.",
+                strerror(errno));
+        (void)shmctl(*shm_id, IPC_RMID, NULL);
+        return (-1);
+    }
+    *shm_table = (struct vrmr_shm_table *)shmp;
+    vrmr_info("Info", "Attaching to shared memory successfull.");
+
+    /* if all went well we create a semaphore */
+    if (*shm_table) {
+        sem_id = semget(IPC_PRIVATE, 2, 0600);
+        if (sem_id == -1) {
+            vrmr_error(-1, "Error", "Unable to create semaphore: %s.",
                     strerror(errno));
-            exit(EXIT_FAILURE);
+            return (-1);
         } else {
-            *shm_table = (struct vrmr_shm_table *)shmp;
-            vrmr_info("Info", "Attaching to shared memory successfull.");
+            vrmr_info("Info", "Creating a semaphore success: %d", sem_id);
         }
 
-        /* if all went well we create a semaphore */
-        if (*shm_table) {
-            sem_id = semget(IPC_PRIVATE, 2, 0600);
-            if (sem_id == -1) {
-                vrmr_error(-1, "Error", "Unable to create semaphore: %s.",
-                        strerror(errno));
-                return (-1);
-            } else {
-                vrmr_info("Info", "Creating a semaphore success: %d", sem_id);
-            }
+        semarg.array = seminit;
+        if (semctl(sem_id, 0, SETALL, semarg) == -1) {
+            vrmr_error(-1, "Error", "Unable to initialize semaphore: %s.",
+                    strerror(errno));
+            return (-1);
+        } else {
+            vrmr_info("Info", "Initializing the semaphore successfull.");
+        }
 
-            semarg.array = seminit;
-            if (semctl(sem_id, 0, SETALL, semarg) == -1) {
-                vrmr_error(-1, "Error", "Unable to initialize semaphore: %s.",
-                        strerror(errno));
-                return (-1);
-            } else {
-                vrmr_info("Info", "Initializing the semaphore successfull.");
-            }
+        /* now initialize the shared mem */
+        if (vrmr_lock(sem_id)) {
+            (*shm_table)->sem_id = sem_id;
+            (*shm_table)->backend_changed = 0;
+            (*shm_table)->reload_result = VRMR_RR_READY;
+            (*shm_table)->reload_progress = 0;
+            (*shm_table)->reload_request_epoch = 0;
+            (*shm_table)->reload_result_epoch = 0;
 
-            /* now initialize the shared mem */
-            if (vrmr_lock(sem_id)) {
-                (*shm_table)->sem_id = sem_id;
-                (*shm_table)->backend_changed = 0;
-                (*shm_table)->reload_result = VRMR_RR_READY;
-                (*shm_table)->reload_progress = 0;
-                (*shm_table)->reload_request_epoch = 0;
-                (*shm_table)->reload_result_epoch = 0;
-
-                vrmr_unlock(sem_id);
-            }
+            vrmr_unlock(sem_id);
         }
     }
     return (0);

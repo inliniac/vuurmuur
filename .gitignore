@@ -147,6 +147,21 @@ tests/unit/startup.trs
 tests/unit/script-apply
 tests/unit/script-apply.log
 tests/unit/script-apply.trs
+tests/unit/config-init
+tests/unit/config-write
+tests/unit/ipc-shmid
+tests/unit/network-rule
+tests/unit/vrmr-load
+tests/unit/config-init.log
+tests/unit/config-init.trs
+tests/unit/config-write.log
+tests/unit/config-write.trs
+tests/unit/ipc-shmid.log
+tests/unit/ipc-shmid.trs
+tests/unit/network-rule.log
+tests/unit/network-rule.trs
+tests/unit/vrmr-load.log
+tests/unit/vrmr-load.trs
 
 # TUI log fixtures are tracked despite the *.log rule
 !tests/tui/cases/common/log/*.log

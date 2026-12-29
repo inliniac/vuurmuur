@@ -203,6 +203,23 @@ unit_max_permission_LDADD = $(LIBVUURMUUR_LDADD)
 
 check_PROGRAMS += unit/max-permission
 
+# config validation: fatal errors survive unrelated warnings, broken LOGDIR is
+# fatal, CHECK_IPV6 defaults on/parses, and load_plugin rejects empty names
+unit_config_init_SOURCES = unit/config_init.c lib/tap.c lib/tap.h \
+	lib/vrmr_test.c lib/vrmr_test.h
+unit_config_init_LDADD = $(LIBVUURMUUR_LDADD)
+
+check_PROGRAMS += unit/config-init
+
+# the vuurmuur.conf / vuurmuur_conf.conf writers: write failures, symlinks and
+# new-file permissions are handled atomically
+unit_config_write_SOURCES = unit/config_write.c \
+	$(top_srcdir)/vuurmuur_conf/config.c \
+	lib/tap.c lib/tap.h lib/vrmr_test.c lib/vrmr_test.h
+unit_config_write_LDADD = $(LIBVUURMUUR_LDADD)
+
+check_PROGRAMS += unit/config-write
+
 unit_port_range_SOURCES = unit/portrange.c lib/tap.c lib/tap.h \
 	lib/vrmr_test.c lib/vrmr_test.h
 unit_port_range_LDADD = $(LIBVUURMUUR_LDADD)
@@ -268,6 +285,15 @@ unit_ipc_sync_SOURCES = unit/ipc_sync.c \
 unit_ipc_sync_LDADD = $(LIBVUURMUUR_LDADD)
 
 check_PROGRAMS += unit/ipc-sync
+
+# vuurmuur_log ipc_setup: id 0 is a valid SysV segment and must not be retried
+unit_ipc_shmid_SOURCES = unit/ipc_shmid.c \
+	$(top_srcdir)/vuurmuur_log/vuurmuur_ipc.c \
+	lib/tap.c lib/tap.h lib/vrmr_test.c lib/vrmr_test.h
+unit_ipc_shmid_LDADD = $(LIBVUURMUUR_LDADD)
+unit_ipc_shmid_LDFLAGS = -Wl,--wrap=shmget -Wl,--wrap=shmat -Wl,--wrap=shmctl
+
+check_PROGRAMS += unit/ipc-shmid
 
 # daemon signal helpers: SIGHUP is consumed before reload work so a later
 # SIGHUP stays pending; SIGTERM/SIGINT set the shared stop flag
@@ -337,6 +363,21 @@ unit_zones_membership_LDADD = $(LIBVUURMUUR_LDADD)
 
 check_PROGRAMS += unit/zones-membership
 
+# network RULE parser/analyzer: only protect and accept are supported
+unit_network_rule_SOURCES = unit/network_rule.c lib/tap.c lib/tap.h \
+	lib/vrmr_test.c lib/vrmr_test.h
+unit_network_rule_LDADD = $(LIBVUURMUUR_LDADD)
+
+check_PROGRAMS += unit/network-rule
+
+# exported vrmr_load() propagates interface load failures and cleans up
+unit_vrmr_load_SOURCES = unit/vrmr_load.c lib/tap.c lib/tap.h \
+	lib/vrmr_test.c lib/vrmr_test.h lib/sandbox.c lib/sandbox.h
+unit_vrmr_load_LDADD = $(top_builddir)/vuurmuur/libvuurmuur_engine.la \
+	$(LIBVUURMUUR_LDADD) $(top_builddir)/lib/libvuurmuur.la
+
+check_PROGRAMS += unit/vrmr-load
+
 # automake does not export srcdir to test programs, and the binaries live under
 # the libtool wrapper: the .sh finds the fixtures and execs the program
 AM_TESTS_ENVIRONMENT = abs_srcdir="$(abs_srcdir)"; export abs_srcdir; \
@@ -355,6 +396,8 @@ TESTS = unit/rules-parse unit/rules-options unit/firewall-name unit/lineread \
 	unit/rules-read-stopped unit/zones-membership unit/pidfile unit/shm-lock \
 	unit/script-apply unit/ipc-sync unit/signals unit/reload unit/startup \
 	unit/rules-runtime \
+	unit/config-init unit/config-write unit/ipc-shmid unit/network-rule \
+	unit/vrmr-load \
 	tui/conf-smoke tui/conf-windows tui/conf-modals tui/conf-resize \
 	tui/pty-resize script/script-cli gen/ruleset.sh gen/help-coverage.sh \
 	gen/docs-consistency.sh gen/build-manifest.sh

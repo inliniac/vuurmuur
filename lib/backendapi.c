@@ -74,7 +74,11 @@ static int load_plugin(struct vrmr_config *cfg ATTR_UNUSED,
     struct vrmr_list_node *d_node = NULL;
 
     assert(plugin_list && plugin_name && func_ptr);
-    assert(strlen(plugin_name) > 0);
+
+    if (plugin_name[0] == '\0') {
+        vrmr_error(-1, "Error", "no backend plugin configured");
+        return (-1);
+    }
 
     vrmr_debug(HIGH, "plugin_nane: '%s', pluginlist size: '%u'.", plugin_name,
             plugin_list->len);

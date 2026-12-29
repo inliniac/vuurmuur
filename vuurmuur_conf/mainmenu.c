@@ -310,7 +310,7 @@ static void mm_shm_connect_vuurmuur(void)
 
     /* reconnect */
     vuurmuur_pid = get_vuurmuur_pid("/var/run/vuurmuur.pid", &vuurmuur_shmid);
-    if (vuurmuur_shmid > 0) {
+    if (vuurmuur_shmid >= 0) {
         /* attach to shared memory */
         vuurmuur_shmp = shmat(vuurmuur_shmid, 0, 0);
         if (vuurmuur_shmp == (char *)(-1)) {
@@ -353,7 +353,7 @@ static void mm_shm_connect_vuurmuurlog(void)
 
     vuurmuurlog_pid =
             get_vuurmuur_pid("/var/run/vuurmuur_log.pid", &vuurmuurlog_shmid);
-    if (vuurmuurlog_shmid > 0) {
+    if (vuurmuurlog_shmid >= 0) {
         /* attach to shared memory */
         vuurmuurlog_shmp = shmat(vuurmuurlog_shmid, 0, 0);
         if (vuurmuurlog_shmp == (char *)(-1)) {

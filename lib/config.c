@@ -460,7 +460,10 @@ int vrmr_init_config(struct vrmr_config *cnf)
     if (result == 1) {
         /* ok */
         if (cnf->serv_backend_name[0] == '\0') {
-            retval = VRMR_CNF_E_MISSING_VAR;
+            vrmr_error(VRMR_CNF_E_MISSING_VAR, "Error",
+                    "Variable SERVICES_BACKEND is empty in '%s'.",
+                    cnf->configfile);
+            return (VRMR_CNF_E_MISSING_VAR);
         }
     } else if (result == 0) {
         if (strlcpy(cnf->serv_backend_name, VRMR_DEFAULT_BACKEND,
@@ -483,7 +486,10 @@ int vrmr_init_config(struct vrmr_config *cnf)
     if (result == 1) {
         /* ok */
         if (cnf->zone_backend_name[0] == '\0') {
-            retval = VRMR_CNF_E_MISSING_VAR;
+            vrmr_error(VRMR_CNF_E_MISSING_VAR, "Error",
+                    "Variable ZONES_BACKEND is empty in '%s'.",
+                    cnf->configfile);
+            return (VRMR_CNF_E_MISSING_VAR);
         }
     } else if (result == 0) {
         if (strlcpy(cnf->zone_backend_name, VRMR_DEFAULT_BACKEND,
@@ -506,7 +512,10 @@ int vrmr_init_config(struct vrmr_config *cnf)
     if (result == 1) {
         /* ok */
         if (cnf->ifac_backend_name[0] == '\0') {
-            retval = VRMR_CNF_E_MISSING_VAR;
+            vrmr_error(VRMR_CNF_E_MISSING_VAR, "Error",
+                    "Variable INTERFACES_BACKEND is empty in '%s'.",
+                    cnf->configfile);
+            return (VRMR_CNF_E_MISSING_VAR);
         }
     } else if (result == 0) {
         if (strlcpy(cnf->ifac_backend_name, VRMR_DEFAULT_BACKEND,
@@ -529,7 +538,10 @@ int vrmr_init_config(struct vrmr_config *cnf)
     if (result == 1) {
         /* ok */
         if (cnf->rule_backend_name[0] == '\0') {
-            retval = VRMR_CNF_E_MISSING_VAR;
+            vrmr_error(VRMR_CNF_E_MISSING_VAR, "Error",
+                    "Variable RULES_BACKEND is empty in '%s'.",
+                    cnf->configfile);
+            return (VRMR_CNF_E_MISSING_VAR);
         }
     } else if (result == 0) {
         if (strlcpy(cnf->rule_backend_name, VRMR_DEFAULT_BACKEND,
@@ -1192,6 +1204,25 @@ int vrmr_init_config(struct vrmr_config *cnf)
     vrmr_sanitize_path(cnf->ip6tablesrestore_location,
             sizeof(cnf->ip6tablesrestore_location));
 
+    /* CHECK_IPV6 */
+    result = vrmr_ask_configfile(
+            cnf, "CHECK_IPV6", answer, cnf->configfile, sizeof(answer));
+    if (result == 1) {
+        if (strcasecmp(answer, "yes") == 0) {
+            cnf->check_ipv6 = TRUE;
+        } else if (strcasecmp(answer, "no") == 0) {
+            cnf->check_ipv6 = FALSE;
+        } else {
+            vrmr_warning("Warning",
+                    "'%s' is not a valid value for option CHECK_IPV6.", answer);
+            cnf->check_ipv6 = VRMR_DEFAULT_CHECK_IPV6;
+            retval = VRMR_CNF_W_ILLEGAL_VAR;
+        }
+    } else if (result == 0) {
+        cnf->check_ipv6 = VRMR_DEFAULT_CHECK_IPV6;
+    } else
+        return (VRMR_CNF_E_UNKNOWN_ERR);
+
     result = vrmr_ask_configfile(cnf, "TC", cnf->tc_location, cnf->configfile,
             sizeof(cnf->tc_location));
     if (result == 1) {
@@ -1301,7 +1332,7 @@ int vrmr_init_config(struct vrmr_config *cnf)
 
     /* check if we can open the logdir */
     if (vrmr_config_check_logdir(cnf->vuurmuur_logdir_location) < 0)
-        return (VRMR_CNF_W_ILLEGAL_VAR);
+        return (VRMR_CNF_E_ILLEGAL_VAR);
 
     /* set/update the lognames */
     if (vrmr_config_set_log_names(cnf) < 0)
@@ -1518,6 +1549,7 @@ static int vrmr_pre_init_config(struct vrmr_config *cnf)
 
     /* default to yes */
     cnf->vrmr_check_iptcaps = TRUE;
+    cnf->check_ipv6 = VRMR_DEFAULT_CHECK_IPV6;
 
     /* Don't do any permissin checks until we loaded MAX_PERMISSION from the
      * config file */
@@ -1604,6 +1636,11 @@ int vrmr_ask_configfile(const struct vrmr_config *cnf, char *question,
             vrmr_debug(HIGH, "question '%s' variable '%s' (%d)", question,
                     variable, (int)size);
 
+            /* ignore lines for other keys before looking at their value: an
+             * over-long value on an unrelated line must not break every ask */
+            if (strcmp(question, variable) != 0)
+                continue;
+
             /* value */
             const char *v = line + eq + 1;
             if (*v == '\"') {
@@ -1627,21 +1664,18 @@ int vrmr_ask_configfile(const struct vrmr_config *cnf, char *question,
 
             vrmr_debug(HIGH, "question '%s' value '%s' (%d)", question, value,
                     (int)size);
+            vrmr_debug(HIGH, "question '%s' matched, value: '%s'", question,
+                    value);
 
-            if (strcmp(question, variable) == 0) {
-                vrmr_debug(HIGH, "question '%s' matched, value: '%s'", question,
-                        value);
-
-                if (strlcpy(answer_ptr, value, size) >= size) {
-                    vrmr_error(-1, "Error", "value for question '%s' too big",
-                            question);
-                    retval = -1;
-                } else {
-                    retval = 1;
-                }
-
-                break;
+            if (strlcpy(answer_ptr, value, size) >= size) {
+                vrmr_error(-1, "Error", "value for question '%s' too big",
+                        question);
+                retval = -1;
+            } else {
+                retval = 1;
             }
+
+            break;
         }
     }
 
@@ -1661,14 +1695,64 @@ int vrmr_ask_configfile(const struct vrmr_config *cnf, char *question,
 int vrmr_write_configfile(char *file_location, struct vrmr_config *cfg)
 {
     FILE *fp = NULL;
+    char tmp_file[PATH_MAX] = "";
+    struct stat st;
+    mode_t max_mode = 0777;
+    mode_t mode = 0600;
+    int saved_errno = 0;
 
     assert(file_location);
+    assert(cfg);
 
-    /* open for over-writing */
-    if (!(fp = fopen(file_location, "w+"))) {
+    /* the read path refuses symlinks and foreign or too-permissive files;
+     * the write path must refuse them too instead of truncating the target */
+    if (!vrmr_stat_ok(cfg, file_location, VRMR_STATOK_WANT_FILE,
+                VRMR_STATOK_VERBOSE, VRMR_STATOK_ALLOW_NOTFOUND)) {
+        vrmr_error(-1, "Error", "refusing to write configfile '%s'",
+                file_location);
+        return (-1);
+    }
+
+    if (cfg->max_permission != VRMR_ANY_PERMISSION)
+        max_mode = cfg->max_permission & ~(S_IXUSR | S_IXGRP | S_IXOTH);
+    if (stat(file_location, &st) == 0 && S_ISREG(st.st_mode))
+        mode = st.st_mode & 0777;
+    else if (cfg->max_permission != VRMR_ANY_PERMISSION)
+        mode = max_mode;
+    mode &= max_mode;
+
+    if (snprintf(tmp_file, sizeof(tmp_file), "%s.tmp.XXXXXX", file_location) >=
+            (int)sizeof(tmp_file)) {
+        vrmr_error(-1, "Error", "configfile path '%s' is too long",
+                file_location);
+        return (-1);
+    }
+
+    /* write a sibling temp file and rename it over the target only after all
+     * of it reached the file, so a failed write cannot destroy the old config */
+    int fd = mkstemp(tmp_file);
+    if (fd < 0) {
         vrmr_error(-1, "Error",
-                "unable to open configfile '%s' for writing: %s", file_location,
-                strerror(errno));
+                "unable to create temporary configfile for '%s': %s",
+                file_location, strerror(errno));
+        return (-1);
+    }
+    if (fchmod(fd, mode) != 0) {
+        saved_errno = errno;
+        (void)close(fd);
+        (void)unlink(tmp_file);
+        vrmr_error(-1, "Error",
+                "unable to set permissions on temporary configfile '%s': %s",
+                tmp_file, strerror(saved_errno));
+        return (-1);
+    }
+    if (!(fp = fdopen(fd, "w"))) {
+        saved_errno = errno;
+        (void)close(fd);
+        (void)unlink(tmp_file);
+        vrmr_error(-1, "Error",
+                "unable to open temporary configfile '%s': %s", tmp_file,
+                strerror(saved_errno));
         return (-1);
     }
 
@@ -1692,6 +1776,9 @@ int vrmr_write_configfile(char *file_location, struct vrmr_config *cfg)
     fprintf(fp, "IP6TABLES=\"%s\"\n\n", cfg->ip6tables_location);
     fprintf(fp, "# Location of the ip6tables-restore-command (full path).\n");
     fprintf(fp, "IP6TABLES_RESTORE=\"%s\"\n\n", cfg->ip6tablesrestore_location);
+
+    fprintf(fp, "# Fail when the IPv6 capability check fails? (yes/no)\n");
+    fprintf(fp, "CHECK_IPV6=\"%s\"\n\n", cfg->check_ipv6 ? "Yes" : "No");
 
     fprintf(fp, "# Location of the tc-command (full path).\n");
     fprintf(fp, "TC=\"%s\"\n\n", cfg->tc_location);
@@ -1772,12 +1859,26 @@ int vrmr_write_configfile(char *file_location, struct vrmr_config *cfg)
 
     fprintf(fp, "# end of file\n");
 
-    /* flush buffer */
-    (void)fflush(fp);
-    /* close file */
-    if (fclose(fp) == -1) {
-        vrmr_error(-1, "Error", "closing '%s' failed: %s.", file_location,
-                strerror(errno));
+    if (ferror(fp) || fflush(fp) != 0) {
+        saved_errno = errno != 0 ? errno : EIO;
+        (void)fclose(fp);
+        (void)unlink(tmp_file);
+        vrmr_error(-1, "Error", "writing configfile '%s' failed: %s",
+                file_location, strerror(saved_errno));
+        return (-1);
+    }
+    if (fclose(fp) != 0) {
+        saved_errno = errno != 0 ? errno : EIO;
+        (void)unlink(tmp_file);
+        vrmr_error(-1, "Error", "closing '%s' failed: %s.", tmp_file,
+                strerror(saved_errno));
+        return (-1);
+    }
+    if (rename(tmp_file, file_location) != 0) {
+        saved_errno = errno;
+        (void)unlink(tmp_file);
+        vrmr_error(-1, "Error", "replacing configfile '%s' failed: %s",
+                file_location, strerror(saved_errno));
         return (-1);
     }
 
@@ -1848,8 +1949,9 @@ int vrmr_load(struct vrmr_ctx *vctx)
     }
 
     result = vrmr_interfaces_load(vctx, &vctx->interfaces);
-    if (result < -1) {
+    if (result < 0) {
         vrmr_error(-1, "Error", "initializing interfaces failed");
+        vrmr_destroy_interfaceslist(&vctx->interfaces);
         return -1;
     }
 
