@@ -1137,6 +1137,73 @@ static void test_read_error_fails_reload(void)
     vrmr_test_sandbox_teardown();
 }
 
+/* A failed read of a temporary network/group must release the member
+ * references it took while parsing. */
+static void test_read_error_releases_member_refs(void)
+{
+    struct vrmr_interface *lan;
+    struct vrmr_zone *web;
+    char long_value[301];
+    char body[1024];
+    int rc;
+
+    memset(long_value, 'x', sizeof(long_value) - 1);
+    long_value[sizeof(long_value) - 1] = '\0';
+
+    begin("network read error refs");
+    if (load_context() < 0) {
+        vrmr_test_sandbox_teardown();
+        return;
+    }
+    lan = find_iface("lan");
+    t_ok(lan != NULL && lan->refcnt_network == 1,
+            "network read error: lan starts attached once");
+    (void)snprintf(body, sizeof(body),
+            "ACTIVE=\"Yes\"\n"
+            "NETWORK=\"%s\"\n"
+            "NETMASK=\"255.255.255.0\"\n"
+            "INTERFACE=\"lan\"\n"
+            "RULE=\"\"\n"
+            "COMMENT=\"home\"\n",
+            long_value);
+    write_rel("state/zones/lan/networks/home/network.config", body);
+    rc = apply_changes(&vctx, &vctx.reg);
+    t_ok(rc < 0, "network read error: reload fails (%d)", rc);
+    lan = find_iface("lan");
+    t_ok(lan != NULL && lan->refcnt_network == 1,
+            "network read error: interface refcount is restored");
+    unload_context();
+    vrmr_test_sandbox_teardown();
+
+    begin("group read error refs");
+    write_host_fixture();
+    write_rel("state/zones/lan/networks/home/groups/servers.group",
+            "ACTIVE=\"Yes\"\n"
+            "MEMBER=\"web\"\n"
+            "COMMENT=\"servers\"\n");
+    if (load_context() < 0) {
+        vrmr_test_sandbox_teardown();
+        return;
+    }
+    web = find_zone("web.home.lan");
+    t_ok(web != NULL && web->refcnt_group == 1,
+            "group read error: host starts in one group");
+    (void)snprintf(body, sizeof(body),
+            "ACTIVE=\"Yes\"\n"
+            "MEMBER=\"web\"\n"
+            "MEMBER=\"%s\"\n"
+            "COMMENT=\"servers\"\n",
+            long_value);
+    write_rel("state/zones/lan/networks/home/groups/servers.group", body);
+    rc = apply_changes(&vctx, &vctx.reg);
+    t_ok(rc < 0, "group read error: reload fails (%d)", rc);
+    web = find_zone("web.home.lan");
+    t_ok(web != NULL && web->refcnt_group == 1,
+            "group read error: host refcount is restored");
+    unload_context();
+    vrmr_test_sandbox_teardown();
+}
+
 /* Removing or changing an interface protect rule must restore the per-device
  * proc entry the previous generation wrote. */
 static void test_interface_proc_cleanup(void)
@@ -1246,6 +1313,7 @@ int main(void)
     test_new_group_validation();
     test_enumeration_error_reload();
     test_read_error_fails_reload();
+    test_read_error_releases_member_refs();
     test_interface_proc_cleanup();
 
     return tap_finish();

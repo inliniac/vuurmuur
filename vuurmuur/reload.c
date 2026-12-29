@@ -651,6 +651,14 @@ static void zonedata_release_member_refs(struct vrmr_zone *zone_ptr)
     }
 }
 
+/* Drop member references held by a partially read temporary zone before
+ * releasing its lists. */
+static void zonedata_free_partial(struct vrmr_zone *zone_ptr)
+{
+    zonedata_release_member_refs(zone_ptr);
+    vrmr_zone_free(zone_ptr);
+}
+
 /*  reload_zonedata_check
 
     Checks the content of an host, group, network or zone for changes.
@@ -695,7 +703,7 @@ int reload_zonedata_check(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
             if (result != 0) {
                 vrmr_error(-1, "Error", "getting info for zone '%s' failed",
                         zone_ptr->name);
-                vrmr_zone_free(vrmr_new_zone_ptr);
+                zonedata_free_partial(vrmr_new_zone_ptr);
                 return (-1);
             }
 
@@ -725,7 +733,7 @@ int reload_zonedata_check(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
             if (result != 0) {
                 vrmr_error(-1, "Error", "getting info for network '%s' failed",
                         zone_ptr->name);
-                vrmr_zone_free(vrmr_new_zone_ptr);
+                zonedata_free_partial(vrmr_new_zone_ptr);
                 return (-1);
             } else {
                 /* check */
@@ -945,7 +953,7 @@ int reload_zonedata_check(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
             if (result != 0) {
                 vrmr_error(-1, "Error", "getting info for host '%s' failed",
                         zone_ptr->name);
-                vrmr_zone_free(vrmr_new_zone_ptr);
+                zonedata_free_partial(vrmr_new_zone_ptr);
                 return (-1);
             } else {
                 /* check */
@@ -1036,7 +1044,7 @@ int reload_zonedata_check(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
             if (result != 0) {
                 vrmr_error(-1, "Error", "getting info for group '%s' failed",
                         zone_ptr->name);
-                vrmr_zone_free(vrmr_new_zone_ptr);
+                zonedata_free_partial(vrmr_new_zone_ptr);
                 return (-1);
             } else {
                 status = VRMR_ST_KEEP;
