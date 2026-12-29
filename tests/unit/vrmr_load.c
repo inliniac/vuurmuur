@@ -58,7 +58,7 @@ static const char *cases_root(char *buf, size_t size)
     return buf;
 }
 
-/* DEVICE is longer than the 16 byte answer buffer ask_textdir() accepts */
+/* an invalid BW_IN_UNIT makes vrmr_read_interface_info() fail */
 static int break_lan_conf(void)
 {
     char path[PATH_MAX] = "";
@@ -76,8 +76,9 @@ static int break_lan_conf(void)
         return -1;
     (void)fputs("ACTIVE=\"Yes\"\n"
                 "IPADDRESS=\"10.0.0.1\"\n"
-                "DEVICE=\"0123456789abcdef\"\n"
+                "DEVICE=\"eth9\"\n"
                 "VIRTUAL=\"No\"\n"
+                "BW_IN_UNIT=\"bogus\"\n"
                 "RULE=\"\"\n"
                 "COMMENT=\"lan\"\n",
             fp);

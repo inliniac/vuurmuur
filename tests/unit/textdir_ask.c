@@ -255,6 +255,19 @@ static void test_close_releases_open_handle(void)
             "ask: closing the backend releases the open object file");
 }
 
+static void test_too_long_value_reports_code(void)
+{
+    char small[4] = "";
+    int r = 0;
+
+    r = ask_textdir(&tb, "rules", "RULE", small, sizeof(small),
+            VRMR_TYPE_RULE, 0);
+    (void)tap_int_eq("ask: an overlong value returns VRMR_ASK_TOO_LONG", r,
+            VRMR_ASK_TOO_LONG);
+    (void)tap_ok(tb.file == NULL,
+            "ask: a too-long value closes the object handle");
+}
+
 int main(void)
 {
     if (vrmr_test_setup() < 0) {
@@ -272,6 +285,7 @@ int main(void)
 
     test_multi_handle_bound_to_object();
     test_overlong_line_rejected();
+    test_too_long_value_reports_code();
     test_close_releases_open_handle();
 
     cleanup_tree();

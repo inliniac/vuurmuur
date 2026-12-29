@@ -137,13 +137,18 @@ network-rule     the network RULE parser and analyzer accept only protect and
                  accept; invalid rules are skipped rather than aborting the load
 vrmr-load        exported vrmr_load: an interface load failure is propagated
                  and leaves no partially inserted interfaces
+config-robustness malformed backend booleans, device names, IPV6CIDR and
+                 service RANGE/HELPER/BROADCAST values deactivate one object
+                 instead of aborting the load; shipped sixxs/pptp are usable
+rules-lock       vrmr_rules_file_open: a failed rules-file open removes the
+                 lock it created and the next open does not wait
 
 The list above is the unit check_PROGRAMs; TESTS also runs the five TUI programs
 (tui/conf-smoke, tui/conf-windows, tui/conf-modals, tui/conf-resize,
 tui/pty-resize), the script CLI program (script/script-cli) and the four gen
 shell drivers (gen/ruleset.sh over the gen/ruleset check_PROGRAM,
 gen/help-coverage.sh, gen/docs-consistency.sh and gen/build-manifest.sh). With
-48 unit programs, five TUI programs, one script CLI program and four drivers,
+50 unit programs, five TUI programs, one script CLI program and four drivers,
 `# TOTAL: 58` is not program-count evidence in either direction.
 
 Each is a check_PROGRAM and runs under `make check` with no root, no

@@ -187,6 +187,12 @@ int backend_check_network_rule(char *value, struct vrmr_regex *reg)
         return (VRS_ERR_COMMANDLINE);
     }
 
+    if (strlen(line) > VRMR_MAX_RULE_LENGTH) {
+        vrmr_error(VRS_ERR_COMMANDLINE, VR_ERR,
+                "value for variable 'RULE' to long");
+        return (VRS_ERR_COMMANDLINE);
+    }
+
     if (vrmr_zones_network_rule_parse_line(line, &rule) < 0) {
         vrmr_error(VRS_ERR_COMMANDLINE, VR_ERR, "parsing rule failed");
         return (VRS_ERR_COMMANDLINE);
@@ -271,6 +277,12 @@ int backend_check_interface_rule(char *value, struct vrmr_regex *reg)
 
     if (vrmr_rules_decode_rule(line, sizeof(line)) < 0) {
         vrmr_error(VRS_ERR_COMMANDLINE, VR_ERR, "decoding 'RULE' failed");
+        return (VRS_ERR_COMMANDLINE);
+    }
+
+    if (strlen(line) > VRMR_MAX_RULE_LENGTH) {
+        vrmr_error(VRS_ERR_COMMANDLINE, VR_ERR,
+                "value for variable 'RULE' to long");
         return (VRS_ERR_COMMANDLINE);
     }
 
@@ -414,6 +426,31 @@ int backend_check_service_helper(char *value, struct vrmr_regex *reg)
 
     vrmr_error(VRS_ERR_COMMANDLINE, VR_ERR,
             "'%s' is not a valid value for variable 'HELPER'", value);
+    return (VRS_ERR_COMMANDLINE);
+}
+
+/*  RANGE
+
+*/
+int backend_check_service_range(char *value, struct vrmr_regex *reg)
+{
+    struct vrmr_service service = VRMR_SERVICE_INITIALIZER;
+
+    assert(value && reg);
+
+    /* empty is also possible for clearing */
+    if (value[0] == '\0')
+        return (0);
+
+    /* check */
+    if (vrmr_process_portrange("RANGE", value, &service) == 0) {
+        (void)vrmr_list_cleanup(&service.PortrangeList);
+        return (0);
+    }
+    (void)vrmr_list_cleanup(&service.PortrangeList);
+
+    vrmr_error(VRS_ERR_COMMANDLINE, VR_ERR,
+            "'%s' is not a valid value for variable 'RANGE'", value);
     return (VRS_ERR_COMMANDLINE);
 }
 
@@ -592,13 +629,60 @@ int backend_check_service_proto41(char *value, struct vrmr_regex *reg)
     return (VRS_ERR_COMMANDLINE);
 }
 
-static int backend_check_blocklist_rule(char *value, struct vrmr_regex *reg)
+/* A blocklist line has to be "block <target>", with one non-empty target:
+ * the loader rejects anything else and silently drops it. */
+static int backend_check_blocklist_rule(char *line, struct vrmr_regex *reg)
 {
-    assert(value && reg);
+    char target[128] = "";
+    char zone[VRMR_MAX_ZONE] = "", net[VRMR_MAX_NETWORK] = "",
+         host[VRMR_MAX_HOST] = "";
+    struct in_addr ip4;
+    const char *p = NULL;
+    size_t n = 0;
 
-    /* empty is also possible for clearing */
-    if (value[0] == '\0')
+    assert(line && reg);
+
+    if (strncmp(line, "block ", 6) != 0) {
+        vrmr_error(VRS_ERR_COMMANDLINE, VR_ERR,
+                "blocklist rules must have the form 'block <target>'");
+        return (VRS_ERR_COMMANDLINE);
+    }
+
+    p = line + 6;
+    while (*p == ' ' || *p == '\t')
+        p++;
+    while (*p != '\0' && *p != ' ' && *p != '\t') {
+        if (n + 1 >= sizeof(target)) {
+            vrmr_error(VRS_ERR_COMMANDLINE, VR_ERR,
+                    "blocklist target is too long");
+            return (VRS_ERR_COMMANDLINE);
+        }
+        target[n++] = *p++;
+    }
+    target[n] = '\0';
+    while (*p == ' ' || *p == '\t')
+        p++;
+    if (target[0] == '\0' || *p != '\0') {
+        vrmr_error(VRS_ERR_COMMANDLINE, VR_ERR,
+                "blocklist rules must have the form 'block <target>'");
+        return (VRS_ERR_COMMANDLINE);
+    }
+
+    if (vrmr_check_ipv4address(NULL, NULL, target, 1) == 1)
         return (0);
+    if (vrmr_check_ipv6address(NULL, NULL, target, 1) == 1)
+        return (0);
+    if (inet_aton(target, &ip4) != 0) {
+        vrmr_error(VRS_ERR_COMMANDLINE, VR_ERR,
+                "'%s' is not a canonical IPv4 address", target);
+        return (VRS_ERR_COMMANDLINE);
+    }
+    if (vrmr_validate_zonename_for_type(target, VRMR_TYPE_HOST, zone, net,
+                host, reg->zonename, VRMR_QUIET) != 0) {
+        vrmr_error(VRS_ERR_COMMANDLINE, VR_ERR,
+                "'%s' is not a valid address, host or group", target);
+        return (VRS_ERR_COMMANDLINE);
+    }
 
     return (0);
 }
@@ -606,7 +690,8 @@ static int backend_check_blocklist_rule(char *value, struct vrmr_regex *reg)
 /*  RULE
 
 */
-int backend_check_rule_rule(char *value, struct vrmr_regex *reg)
+int backend_check_rule_for_ruleset(
+        const char *ruleset, char *value, struct vrmr_regex *reg)
 {
     char line[1024] = "";
     char action[32] = "";
@@ -630,22 +715,31 @@ int backend_check_rule_rule(char *value, struct vrmr_regex *reg)
         return (VRS_ERR_COMMANDLINE);
     }
 
+    if (ruleset != NULL && strcmp(ruleset, "blocklist") == 0)
+        return (backend_check_blocklist_rule(line, reg));
+
     sscanf(line, "%31s", action);
     if (strcasecmp(action, "block") == 0) {
-        return (backend_check_blocklist_rule(value, reg));
-    } else {
-        if (vrmr_rules_parse_line(line, &rule, reg) < 0) {
-            vrmr_error(VRS_ERR_COMMANDLINE, VR_ERR, "parsing rule failed");
-            return (VRS_ERR_COMMANDLINE);
-        }
-        vrmr_rules_free_options(rule.opt);
+        vrmr_error(VRS_ERR_COMMANDLINE, VR_ERR,
+                "action 'block' is only valid in the blocklist");
+        return (VRS_ERR_COMMANDLINE);
     }
+    if (vrmr_rules_parse_line(line, &rule, reg) < 0) {
+        vrmr_error(VRS_ERR_COMMANDLINE, VR_ERR, "parsing rule failed");
+        return (VRS_ERR_COMMANDLINE);
+    }
+    vrmr_rules_free_options(rule.opt);
 
     return (0);
 }
 
-int backend_check(
-        int type, char *var, char *val, char overwrite, struct vrmr_regex *reg)
+int backend_check_rule_rule(char *value, struct vrmr_regex *reg)
+{
+    return backend_check_rule_for_ruleset("rules", value, reg);
+}
+
+int backend_check(int type, char *var, char *val, char overwrite,
+        const char *name, struct vrmr_regex *reg)
 {
     for (int i = 0;; i++) {
         if (backend_vars[i].type == -1)
@@ -659,6 +753,9 @@ int backend_check(
                         "%s does not support appending", var);
                 return (VRS_ERR_COMMANDLINE);
             }
+
+            if (type == VRMR_TYPE_RULE && strcmp(var, "RULE") == 0)
+                return backend_check_rule_for_ruleset(name, val, reg);
 
             if (backend_vars[i].chk == NULL) {
                 vrmr_error(VRS_ERR_INTERNAL, VR_INTERR,

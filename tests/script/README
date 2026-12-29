@@ -19,8 +19,9 @@ tests/tui overlay for rules, blocklist, hosts and groups). It checks:
                for INTERFACE, RULE and TCP and stays visible to --print
   validation   duplicate/missing objects, invalid names and wrong-arity
                zone/network/host/group names, missing command, missing type,
-               and the non-root gate with and without
-               VUURMUUR_ALLOW_NONROOT=1
+               ruleset-kind and overlong RULE checks, canonical IPv4 blocking,
+               legacy var rejection on RANGE services, and the non-root gate
+               with and without VUURMUUR_ALLOW_NONROOT=1
   debug        -d/--debug/--debug=level set the same level; a missing, empty,
                non-numeric or out-of-range level and unknown long/short
                options exit 1 instead of crashing or printing the help

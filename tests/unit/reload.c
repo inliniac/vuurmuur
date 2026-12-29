@@ -1299,6 +1299,54 @@ static void test_interface_proc_cleanup(void)
     vrmr_test_sandbox_teardown();
 }
 
+/* A malformed service RANGE value is a user error: the valid entries are
+ * skipped over/kept, and a service left without ports is deactivated on
+ * reload instead of being marked removed while the old definition stays. */
+static void test_malformed_service_range_reload(void)
+{
+    struct vrmr_service *http;
+    int rc;
+
+    begin("malformed service range with a valid entry");
+    if (load_context() < 0) {
+        vrmr_test_sandbox_teardown();
+        return;
+    }
+    replace_rel("state/services/http", "TCP=\"80\"", "RANGE=\"6;80,\"");
+    vrmr_test_effects_reset();
+    rc = apply_changes(&vctx, &vctx.reg);
+    t_ok(rc == 0, "malformed range reload succeeds (%d)", rc);
+    http = find_service("http");
+    t_ok(http != NULL && http->status != VRMR_ST_REMOVED,
+            "malformed range service is not marked removed");
+    t_ok(http != NULL && http->active == TRUE,
+            "malformed range service stays active with its valid entry");
+    t_ok(http != NULL && http->PortrangeList.len == 1,
+            "malformed range keeps the one valid portrange");
+    t_ok(render_has("--dport 80"),
+            "malformed range still emits the valid port rule");
+    unload_context();
+    vrmr_test_sandbox_teardown();
+
+    begin("malformed service range without valid entries");
+    if (load_context() < 0) {
+        vrmr_test_sandbox_teardown();
+        return;
+    }
+    replace_rel("state/services/http", "TCP=\"80\"", "RANGE=\"6;,\"");
+    vrmr_test_effects_reset();
+    rc = apply_changes(&vctx, &vctx.reg);
+    t_ok(rc == 0, "all-malformed range reload succeeds (%d)", rc);
+    http = find_service("http");
+    t_ok(http != NULL && http->active == FALSE &&
+                    http->status == VRMR_ST_DEACTIVATED,
+            "all-malformed range deactivates the service");
+    t_ok(!render_has("--dport 80"),
+            "all-malformed range stops generating the port rule");
+    unload_context();
+    vrmr_test_sandbox_teardown();
+}
+
 int main(void)
 {
     test_deleted_objects();
@@ -1315,6 +1363,7 @@ int main(void)
     test_read_error_fails_reload();
     test_read_error_releases_member_refs();
     test_interface_proc_cleanup();
+    test_malformed_service_range_reload();
 
     return tap_finish();
 }

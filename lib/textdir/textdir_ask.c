@@ -189,7 +189,7 @@ int ask_textdir(void *backend, const char *name, const char *question,
             tb->file = NULL;
             tb->ask_file_location[0] = '\0';
             textdir_unlock(lock_fd);
-            return (-1);
+            return (VRMR_ASK_TOO_LONG);
         }
 
         /* only return when bigger than 0 */

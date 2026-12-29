@@ -435,6 +435,20 @@ unit_vrmr_load_LDADD = $(top_builddir)/vuurmuur/libvuurmuur_engine.la \
 
 check_PROGRAMS += unit/vrmr-load
 
+# malformed backend values degrade one object instead of aborting the load
+unit_config_robustness_SOURCES = unit/config_robustness.c lib/tap.c lib/tap.h \
+	lib/vrmr_test.c lib/vrmr_test.h lib/sandbox.c lib/sandbox.h
+unit_config_robustness_LDADD = $(LIBVUURMUUR_LDADD)
+
+check_PROGRAMS += unit/config-robustness
+
+# vrmr_rules_file_open() removes its lock when the rules file open fails
+unit_rules_lock_SOURCES = unit/rules_lock.c lib/tap.c lib/tap.h \
+	lib/vrmr_test.c lib/vrmr_test.h lib/sandbox.c lib/sandbox.h
+unit_rules_lock_LDADD = $(LIBVUURMUUR_LDADD)
+
+check_PROGRAMS += unit/rules-lock
+
 # automake does not export srcdir to test programs, and the binaries live under
 # the libtool wrapper: the .sh finds the fixtures and execs the program
 AM_TESTS_ENVIRONMENT = abs_srcdir="$(abs_srcdir)"; export abs_srcdir; \
@@ -456,7 +470,7 @@ TESTS = unit/rules-parse unit/rules-options unit/firewall-name unit/lineread \
 	unit/script-apply unit/ipc-sync unit/signals unit/reload unit/log-reload \
 	unit/startup unit/rules-runtime \
 	unit/config-init unit/config-write unit/ipc-shmid unit/network-rule \
-	unit/vrmr-load \
+	unit/vrmr-load unit/config-robustness unit/rules-lock \
 	tui/conf-smoke tui/conf-windows tui/conf-modals tui/conf-resize \
 	tui/pty-resize script/script-cli gen/ruleset.sh gen/help-coverage.sh \
 	gen/docs-consistency.sh gen/build-manifest.sh

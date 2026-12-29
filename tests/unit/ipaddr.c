@@ -107,6 +107,16 @@ int main(void)
             vrmr_check_ipv4address(NULL, NULL, "10.1.2.3", 1), 1);
     (void)tap_int_eq("ipv4: a command separator is not an address",
             vrmr_check_ipv4address(NULL, NULL, "10.1.2.3; rm -rf /", 1), -1);
+    /* inet_aton() accepted octal, hex and abbreviated forms that iptables
+     * would interpret as a different address */
+    (void)tap_int_eq("ipv4: octal octets are not canonical",
+            vrmr_check_ipv4address(NULL, NULL, "010.0.0.1", 1), -1);
+    (void)tap_int_eq("ipv4: a hex address is not canonical",
+            vrmr_check_ipv4address(NULL, NULL, "0x7f000001", 1), -1);
+    (void)tap_int_eq("ipv4: a three part address is not canonical",
+            vrmr_check_ipv4address(NULL, NULL, "1.2.3", 1), -1);
+    (void)tap_int_eq("ipv4: octal 0177 is not canonical",
+            vrmr_check_ipv4address(NULL, NULL, "0177.0.0.1", 1), -1);
     (void)tap_int_eq("ipv4: an address in the network",
             vrmr_check_ipv4address("10.1.2.0", "255.255.255.0", "10.1.2.5", 1),
             1);

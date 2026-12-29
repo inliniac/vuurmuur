@@ -1624,7 +1624,11 @@ int vrmr_zones_network_rule_parse_line(
     char action_str[32] = "";
 
     assert(line && rule_ptr);
-    assert(strlen(line) <= VRMR_MAX_RULE_LENGTH);
+
+    if (strlen(line) > VRMR_MAX_RULE_LENGTH) {
+        vrmr_error(-1, "Error", "rule is too long");
+        return (-1);
+    }
 
     line_len = strlen(line);
 

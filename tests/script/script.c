@@ -1293,6 +1293,156 @@ static void test_ruleset_delete_and_rename(void)
             "deleting the rules ruleset removes its file");
 }
 
+/* Ruleset validation knows whether the target is 'rules' or 'blocklist':
+ * normal rules are rejected for blocklist, block lines for rules. An
+ * overlong RULE for network/interface is a commandline error, not an assert
+ * abort, and ambiguous IPv4 literals such as 010.0.0.1 are refused. */
+static void test_ruleset_and_length_validation(void)
+{
+    char out[OUT_SIZE];
+    char long_rule[VRMR_MAX_RULE_LENGTH + 4] = "";
+    char *argv_block_to_rules[] = {(char *)"vuurmuur_script", (char *)"-v",
+            (char *)"-M", (char *)"-r", (char *)"rules", (char *)"-V",
+            (char *)"RULE", (char *)"-S", (char *)"block 9.9.9.9",
+            (char *)"-A", NULL};
+    char *argv_rule_to_blocklist[] = {(char *)"vuurmuur_script",
+            (char *)"-v", (char *)"-M", (char *)"-r", (char *)"blocklist",
+            (char *)"-V", (char *)"RULE", (char *)"-S",
+            (char *)"accept service http from any to any", (char *)"-A",
+            NULL};
+    char *argv_valid_blocklist[] = {(char *)"vuurmuur_script", (char *)"-M",
+            (char *)"-r", (char *)"blocklist", (char *)"-V", (char *)"RULE",
+            (char *)"-S", (char *)"block 10.0.0.5", (char *)"-A", NULL};
+    char *argv_valid_rules[] = {(char *)"vuurmuur_script", (char *)"-M",
+            (char *)"-r", (char *)"rules", (char *)"-V", (char *)"RULE",
+            (char *)"-S", (char *)"accept service ssh from any to any",
+            (char *)"-A", NULL};
+    char *argv_block_octal[] = {(char *)"vuurmuur_script",
+            (char *)"--block", (char *)"010.0.0.1", (char *)"--no-apply",
+            NULL};
+    char *argv_block_short[] = {(char *)"vuurmuur_script",
+            (char *)"--block", (char *)"1.2.3", (char *)"--no-apply", NULL};
+    char *argv_block_hex[] = {(char *)"vuurmuur_script", (char *)"--block",
+            (char *)"0x7f000001", (char *)"--no-apply", NULL};
+    char *argv_block_valid[] = {(char *)"vuurmuur_script",
+            (char *)"--block", (char *)"10.0.0.5", (char *)"--no-apply",
+            NULL};
+    char *argv_net_long[] = {(char *)"vuurmuur_script", (char *)"-v",
+            (char *)"-M", (char *)"-n", (char *)"home.lan", (char *)"-V",
+            (char *)"RULE", (char *)"-S", long_rule, (char *)"-A", NULL};
+    char *argv_iface_long[] = {(char *)"vuurmuur_script", (char *)"-v",
+            (char *)"-M", (char *)"-i", (char *)"lan", (char *)"-V",
+            (char *)"RULE", (char *)"-S", long_rule, (char *)"-A", NULL};
+    int rc;
+
+    rc = run_script(argv_block_to_rules, out, sizeof(out));
+    (void)tap_int_eq("block rule written to rules is rejected", rc, 1);
+    (void)tap_ok(out_has(out, "only valid in the blocklist"),
+            "block in rules explains the ruleset mismatch");
+    (void)tap_ok(fixture_file_lacks("state/rules/rules.conf",
+                        "block 9.9.9.9"),
+            "rejected block rule is not written to rules.conf");
+
+    rc = run_script(argv_rule_to_blocklist, out, sizeof(out));
+    (void)tap_int_eq("normal rule written to blocklist is rejected", rc, 1);
+    (void)tap_ok(out_has(out, "blocklist rules must have the form"),
+            "normal rule in blocklist explains the ruleset mismatch");
+    (void)tap_ok(fixture_file_lacks("state/rules/blocklist.conf",
+                        "accept service http from any to any"),
+            "rejected normal rule is not written to blocklist.conf");
+
+    rc = run_script(argv_valid_blocklist, out, sizeof(out));
+    (void)tap_int_eq("valid blocklist rule still succeeds", rc, 0);
+    (void)tap_ok(fixture_file_has("state/rules/blocklist.conf",
+                        "block 10.0.0.5"),
+            "valid blocklist rule is written");
+    rc = run_script(argv_valid_rules, out, sizeof(out));
+    (void)tap_int_eq("valid rules rule still succeeds", rc, 0);
+    (void)tap_ok(fixture_file_has("state/rules/rules.conf",
+                        "accept service ssh from any to any"),
+            "valid rules rule is written");
+
+    rc = run_script(argv_block_octal, out, sizeof(out));
+    (void)tap_int_eq("blocking an octal IPv4 literal is rejected", rc, 1);
+    (void)tap_ok(fixture_file_lacks("state/rules/blocklist.conf",
+                        "010.0.0.1"),
+            "octal literal is not stored in blocklist.conf");
+    rc = run_script(argv_block_short, out, sizeof(out));
+    (void)tap_int_eq("blocking a short IPv4 literal is rejected", rc, 1);
+    rc = run_script(argv_block_hex, out, sizeof(out));
+    (void)tap_int_eq("blocking a hex IPv4 literal is rejected", rc, 1);
+    (void)tap_ok(fixture_file_lacks("state/rules/blocklist.conf",
+                        "0x7f000001"),
+            "ambiguous hex literal is not stored in blocklist.conf");
+    rc = run_script(argv_block_valid, out, sizeof(out));
+    (void)tap_int_eq("blocking a canonical IPv4 address still succeeds", rc,
+            0);
+    (void)tap_ok(fixture_file_has("state/rules/blocklist.conf",
+                        "block 10.0.0.5"),
+            "canonical IPv4 block entry is stored");
+
+    memset(long_rule, 'a', sizeof(long_rule) - 1);
+    long_rule[sizeof(long_rule) - 1] = '\0';
+    rc = run_script(argv_net_long, out, sizeof(out));
+    (void)tap_int_eq("overlong network RULE exits 1, not SIGABRT", rc, 1);
+    (void)tap_ok(out_has(out, "to long") || out_has(out, "too long"),
+            "overlong network RULE reports the length error");
+    rc = run_script(argv_iface_long, out, sizeof(out));
+    (void)tap_int_eq("overlong interface RULE exits 1, not SIGABRT", rc, 1);
+    (void)tap_ok(out_has(out, "to long") || out_has(out, "too long"),
+            "overlong interface RULE reports the length error");
+}
+
+/* A service storing RANGE portranges ignores legacy TCP/UDP writes, so the
+ * script must reject those instead of reporting success, and accept RANGE. */
+static void test_service_range_consistency(void)
+{
+    char out[OUT_SIZE];
+    const char range_service[] = "ACTIVE=\"Yes\"\n"
+                                 "RANGE=\"6;80*0\"\n"
+                                 "TCP=\"22\"\n"
+                                 "UDP=\"\"\n"
+                                 "ICMP=\"\"\n"
+                                 "GRE=\"\"\n"
+                                 "AH=\"\"\n"
+                                 "ESP=\"\"\n"
+                                 "PROTO_41=\"\"\n"
+                                 "BROADCAST=\"\"\n"
+                                 "HELPER=\"\"\n"
+                                 "COMMENT=\"RANGE only\"\n";
+    char *argv_legacy_append[] = {(char *)"vuurmuur_script", (char *)"-v",
+            (char *)"-M", (char *)"-s", (char *)"rsvc", (char *)"-V",
+            (char *)"TCP", (char *)"-S", (char *)"8080", (char *)"-A", NULL};
+    char *argv_legacy_clear[] = {(char *)"vuurmuur_script", (char *)"-M",
+            (char *)"-s", (char *)"rsvc", (char *)"-V", (char *)"TCP",
+            (char *)"-S", (char *)"", (char *)"-O", NULL};
+    char *argv_range_append[] = {(char *)"vuurmuur_script", (char *)"-M",
+            (char *)"-s", (char *)"rsvc", (char *)"-V", (char *)"RANGE",
+            (char *)"-S", (char *)"6;8080*0", (char *)"-A", NULL};
+    int rc;
+
+    rc = fixture_write("state/services/rsvc", range_service);
+    (void)tap_int_eq("range fixture service is written", rc, 0);
+
+    rc = run_script(argv_legacy_append, out, sizeof(out));
+    (void)tap_int_eq("legacy TCP append to a RANGE service is rejected", rc,
+            1);
+    (void)tap_ok(out_has(out, "uses RANGE portranges"),
+            "the rejected legacy write explains the RANGE service");
+    (void)tap_ok(fixture_file_lacks("state/services/rsvc", "TCP=\"8080\""),
+            "the ignored TCP value is not written");
+
+    rc = run_script(argv_legacy_clear, out, sizeof(out));
+    (void)tap_int_eq("legacy TCP clear on a RANGE service is rejected", rc,
+            1);
+
+    rc = run_script(argv_range_append, out, sizeof(out));
+    (void)tap_int_eq("RANGE append to a RANGE service succeeds", rc, 0);
+    (void)tap_ok(fixture_file_has("state/services/rsvc",
+                        "RANGE=\"6;8080*0\""),
+            "the appended RANGE entry is written");
+}
+
 int main(void)
 {
     script_bin = getenv("VUURMUUR_SCRIPT_BIN");
@@ -1388,6 +1538,20 @@ int main(void)
     }
     test_rename_failure_rolls_back_backend();
     test_ruleset_delete_and_rename();
+    fixture_close();
+
+    if (fixture_open() != 0) {
+        (void)fprintf(stderr, "fixture setup failed\n");
+        return EXIT_FAILURE;
+    }
+    test_ruleset_and_length_validation();
+    fixture_close();
+
+    if (fixture_open() != 0) {
+        (void)fprintf(stderr, "fixture setup failed\n");
+        return EXIT_FAILURE;
+    }
+    test_service_range_consistency();
     fixture_close();
 
     return tap_finish() != 0 ? 1 : 0;

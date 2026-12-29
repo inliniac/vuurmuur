@@ -184,6 +184,29 @@ static void test_parse(void)
     expect_lines("trailing tokens", extra_tokens, 0, NULL);
 }
 
+static void test_ambiguous_ipv4(void)
+{
+    const char *octal[] = {"block 010.0.0.1\n", NULL};
+    const char *short_form[] = {"block 1.2.3\n", NULL};
+    const char *hex_form[] = {"block 0x7f000001\n", NULL};
+    struct vrmr_blocklist blocklist;
+
+    expect_lines("an octal IPv4 blocklist entry", octal, 0, NULL);
+    expect_lines("a short IPv4 blocklist entry", short_form, 0, NULL);
+    expect_lines("a hex IPv4 blocklist entry", hex_form, 0, NULL);
+
+    reset_stub();
+    memset(&blocklist, 0, sizeof(blocklist));
+    vrmr_list_setup(&blocklist.list, free);
+    tap_int_eq("direct add of an octal IPv4 literal is refused",
+            vrmr_blocklist_add_one(&vrmr_test_ctx.zones, &blocklist, FALSE,
+                    FALSE, "010.0.0.1"),
+            -1);
+    tap_int_eq("the refused literal is not in the list",
+            (long)blocklist.list.len, 0);
+    (void)vrmr_list_cleanup(&blocklist.list);
+}
+
 static void test_empty_item(void)
 {
     struct vrmr_blocklist blocklist;
@@ -327,6 +350,7 @@ int main(void)
             read_once((const int[]){-1, 0, 0, 0}), -1);
 
     test_parse();
+    test_ambiguous_ipv4();
     test_empty_item();
     test_duplicates();
     test_ipv6_entries();

@@ -93,6 +93,16 @@ static int blocklist_is_address(const char *value)
     return 0;
 }
 
+/* inet_aton() accepts octal, hex and abbreviated IPv4 forms that iptables
+ * then interprets as an address the operator did not type. */
+static int blocklist_is_ambiguous_ipv4(const char *value)
+{
+    struct in_addr ip;
+
+    return inet_aton(value, &ip) != 0 &&
+           vrmr_check_ipv4address(NULL, NULL, value, 1) != 1;
+}
+
 /* Add the addresses of an active host (one host pointer) to the list. A
  * host can carry an IPv4 address, an IPv6 address, or both. */
 static int blocklist_add_host_ips(struct vrmr_blocklist *blocklist,
@@ -144,6 +154,12 @@ static int blocklist_add_one_refs(struct vrmr_zones *zones,
         const char *existing = d_node->data;
         if (existing != NULL && strcmp(existing, line) == 0)
             return (0);
+    }
+
+    if (blocklist_is_ambiguous_ipv4(line)) {
+        vrmr_error(-1, "Error",
+                "'%s' is not a canonical IPv4 address", line);
+        return (-1);
     }
 
     /* valid IPv4 or IPv6 literal? check both with the quiet flag */
@@ -424,6 +440,14 @@ int vrmr_blocklist_init_list_refs(struct vrmr_ctx *vctx,
         if (*rest != '\0') {
             vrmr_warning("Warning",
                     "ignoring blocklist rule with extra tokens '%s'.", line);
+            continue;
+        }
+
+        if (blocklist_is_ambiguous_ipv4(value)) {
+            vrmr_warning("Warning",
+                    "ignoring blocklist rule with a non-canonical IPv4 "
+                    "address '%s'.",
+                    line);
             continue;
         }
 

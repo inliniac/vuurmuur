@@ -512,59 +512,68 @@ FILE *vrmr_rules_file_open(const struct vrmr_config *cnf, const char *path,
         return (NULL);
     }
 
-    /* try to open the lockfile */
-    FILE *lock_fp = fopen(lock_path, "r");
-    if (lock_fp != NULL) {
-        /* we are locked! enter wait loop */
-        vrmr_warning(
-                "Warning", "rulesfile is locked, will try for 60 seconds.");
-        for (size_t i = 0; i < 60 && !vrmr_stop_requested; i++) {
-            /* close the lockfile */
-            (void)fclose(lock_fp);
+    /* acquire the lock atomically so two creators cannot both win */
+    int lock_fd = -1;
+    int waited = 0;
+    int warned = 0;
 
-            lock_fp = fopen(lock_path, "r");
-            if (lock_fp != NULL) {
-                /* we are still locked! */
-                sleep(1);
-            } else
-                break;
-        }
-        if (vrmr_stop_requested) {
-            if (lock_fp != NULL)
-                (void)fclose(lock_fp);
+    for (;;) {
+        lock_fd = open(lock_path, O_WRONLY | O_CREAT | O_EXCL, 0600);
+        if (lock_fd >= 0)
+            break;
+        if (errno != EEXIST) {
+            vrmr_error(-1, "Error", "creating lockfile '%s' failed: %s.",
+                    lock_path, strerror(errno));
             free(lock_path);
             return (NULL);
         }
-        if (lock_fp) {
-            (void)fclose(lock_fp);
-            /* one last try */
-            lock_fp = fopen(lock_path, "r");
-            if (lock_fp != NULL) {
-                vrmr_error(-1, "Error",
-                        "opening rulesfile timed out, check if there was a "
-                        "crash.");
-
-                fclose(lock_fp);
-                free(lock_path);
-                return (NULL);
-            }
+        if (!warned) {
+            vrmr_warning(
+                    "Warning", "rulesfile is locked, will try for 60 seconds.");
+            warned = 1;
         }
+        if (vrmr_stop_requested) {
+            free(lock_path);
+            return (NULL);
+        }
+        if (waited >= 60) {
+            vrmr_error(-1, "Error",
+                    "opening rulesfile timed out, check if there was a "
+                    "crash.");
+            free(lock_path);
+            return (NULL);
+        }
+        sleep(1);
+        waited++;
     }
 
-    lock_fp = fopen(lock_path, "w");
+    FILE *lock_fp = fdopen(lock_fd, "w");
     if (!lock_fp) {
+        vrmr_error(-1, "Error", "creating lockfile '%s' failed: %s.",
+                lock_path, strerror(errno));
+        (void)close(lock_fd);
+        (void)remove(lock_path);
         free(lock_path);
-
-        vrmr_error(
-                -1, "Error", "creating lockfile failed: %s.", strerror(errno));
         return (NULL);
     }
 
-    fprintf(lock_fp, "%d\n", caller);
-    fclose(lock_fp);
-    free(lock_path);
+    int lock_write_failed = fprintf(lock_fp, "%d\n", caller) < 0;
+    if (fclose(lock_fp) != 0)
+        lock_write_failed = 1;
+    if (lock_write_failed) {
+        vrmr_error(-1, "Error", "writing lockfile '%s' failed: %s.",
+                lock_path, strerror(errno));
+        (void)remove(lock_path);
+        free(lock_path);
+        return (NULL);
+    }
 
     FILE *fp = vuurmuur_fopen(cnf, path, mode);
+    if (fp == NULL) {
+        /* this call owns the lock it created, so do not leave it behind */
+        (void)remove(lock_path);
+    }
+    free(lock_path);
     return (fp);
 }
 

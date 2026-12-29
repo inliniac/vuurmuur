@@ -173,6 +173,37 @@ void *vrmr_search_service(
     return (NULL);
 }
 
+/* Read and process every multi-value entry of one portrange question. A
+ * malformed user entry is logged and skipped so that one typo cannot abort the
+ * whole service/interfaces/zones load; a backend failure is still an error. */
+static int service_ask_portranges(struct vrmr_ctx *vctx, const char *sername,
+        struct vrmr_service *service_ptr, const char *question,
+        char *portrange, size_t portrange_size)
+{
+    int result = 0;
+
+    while ((result = vctx->sf->ask(vctx->serv_backend, sername, question,
+                    portrange, portrange_size, VRMR_TYPE_SERVICE, 1)) == 1) {
+        if (vrmr_process_portrange(question, portrange, service_ptr) < 0) {
+            vrmr_warning("Warning",
+                    "ignoring invalid %s entry for service '%s'", question,
+                    sername);
+        }
+    }
+    if (result == VRMR_ASK_TOO_LONG) {
+        vrmr_warning("Warning",
+                "ignoring %s entry for service '%s' that is too long",
+                question, sername);
+        return (0);
+    }
+    if (result < 0) {
+        vrmr_error(-1, "Internal Error", "sf->ask() failed");
+        return (-1);
+    }
+
+    return (0);
+}
+
 /*  vrmr_read_service
 
     This function takes the service 'sername', and reads the info from the
@@ -180,16 +211,17 @@ void *vrmr_search_service(
    and puts them into the 'struct vrmr_service_' structure.
 
     Returncodes:
-         0: succes
+         0: succes (malformed entries are skipped with a warning)
         -1: error
 */
 int vrmr_read_service(
         struct vrmr_ctx *vctx, char *sername, struct vrmr_service *service_ptr)
 {
-    int retval = 0, result = 0;
+    int result = 0;
     char portrange[512] =
             ""; /* string in which we store the line from the backend */
-    char broadcast[4] = ""; /* max: 'yes' */
+    char broadcast[32] = "";
+    char helper[64] = "";
 
     assert(sername && service_ptr);
 
@@ -215,137 +247,81 @@ int vrmr_read_service(
     vrmr_list_setup(&service_ptr->PortrangeList, free);
 
     /* first check RANGE */
-    while ((result = vctx->sf->ask(vctx->serv_backend, sername, "RANGE",
-                    portrange, sizeof(portrange), VRMR_TYPE_SERVICE, 1)) == 1) {
-        /* process */
-        if (vrmr_process_portrange("RANGE", portrange, service_ptr) < 0)
-            retval = -1;
-    }
-    if (result < 0) {
-        vrmr_error(-1, "Internal Error", "sf->ask() failed");
+    if (service_ask_portranges(vctx, sername, service_ptr, "RANGE",
+                portrange, sizeof(portrange)) < 0)
         return (-1);
-    }
+
     /* no ranges, fallback to old behavior */
     if (service_ptr->PortrangeList.len == 0) {
-        /* first check TCP */
-        while ((result = vctx->sf->ask(vctx->serv_backend, sername, "TCP",
-                        portrange, sizeof(portrange), VRMR_TYPE_SERVICE, 1)) ==
-                1) {
-            /* process */
-            if (vrmr_process_portrange("TCP", portrange, service_ptr) < 0)
-                retval = -1;
-        }
-        if (result < 0) {
-            vrmr_error(-1, "Internal Error", "sf->ask() failed");
-            return (-1);
-        }
+        static const char *const legacy_questions[] = {"TCP", "UDP", "ICMP",
+                "GRE", "AH", "ESP", "PROTO_41"};
+        size_t i = 0;
 
-        /* then check udp */
-        while ((result = vctx->sf->ask(vctx->serv_backend, sername, "UDP",
-                        portrange, sizeof(portrange), VRMR_TYPE_SERVICE, 1)) ==
-                1) {
-            /* process */
-            if (vrmr_process_portrange("UDP", portrange, service_ptr) < 0)
-                retval = -1;
-        }
-        if (result < 0) {
-            vrmr_error(-1, "Internal Error", "sf->ask() failed");
-            return (-1);
-        }
-
-        /* then check icmp */
-        while ((result = vctx->sf->ask(vctx->serv_backend, sername, "ICMP",
-                        portrange, sizeof(portrange), VRMR_TYPE_SERVICE, 1)) ==
-                1) {
-            /* process */
-            if (vrmr_process_portrange("ICMP", portrange, service_ptr) < 0)
-                retval = -1;
-        }
-        if (result < 0) {
-            vrmr_error(-1, "Internal Error", "sf->ask() failed");
-            return (-1);
-        }
-
-        /* then check gre */
-        while ((result = vctx->sf->ask(vctx->serv_backend, sername, "GRE",
-                        portrange, sizeof(portrange), VRMR_TYPE_SERVICE, 1)) ==
-                1) {
-            /* process */
-            if (vrmr_process_portrange("GRE", portrange, service_ptr) < 0)
-                retval = -1;
-        }
-        if (result < 0) {
-            vrmr_error(-1, "Internal Error", "sf->ask() failed");
-            return (-1);
-        }
-
-        /* then check ah */
-        while ((result = vctx->sf->ask(vctx->serv_backend, sername, "AH",
-                        portrange, sizeof(portrange), VRMR_TYPE_SERVICE, 1)) ==
-                1) {
-            /* process */
-            if (vrmr_process_portrange("AH", portrange, service_ptr) < 0)
-                retval = -1;
-        }
-        if (result < 0) {
-            vrmr_error(-1, "Internal Error", "sf->ask() failed");
-            return (-1);
-        }
-
-        /* then check esp */
-        while ((result = vctx->sf->ask(vctx->serv_backend, sername, "ESP",
-                        portrange, sizeof(portrange), VRMR_TYPE_SERVICE, 1)) ==
-                1) {
-            /* process */
-            if (vrmr_process_portrange("ESP", portrange, service_ptr) < 0)
-                retval = -1;
-        }
-        if (result < 0) {
-            vrmr_error(-1, "Internal Error", "sf->ask() failed");
-            return (-1);
-        }
-
-        /* then check protocol 41 */
-        while ((result = vctx->sf->ask(vctx->serv_backend, sername, "PROTO_41",
-                        portrange, sizeof(portrange), VRMR_TYPE_SERVICE, 1)) ==
-                1) {
-            /* process */
-            if (vrmr_process_portrange("PROTO_41", portrange, service_ptr) < 0)
-                retval = -1;
-        }
-        if (result < 0) {
-            vrmr_error(-1, "Internal Error", "sf->ask() failed");
-            return (-1);
+        for (i = 0; i < sizeof(legacy_questions) /
+                        sizeof(legacy_questions[0]);
+                i++) {
+            if (service_ask_portranges(vctx, sername, service_ptr,
+                        legacy_questions[i], portrange, sizeof(portrange)) < 0)
+                return (-1);
         }
     }
 
     /* see if we need a helper */
-    result = vctx->sf->ask(vctx->serv_backend, sername, "HELPER",
-            service_ptr->helper, sizeof(service_ptr->helper), VRMR_TYPE_SERVICE,
-            0);
-    if (result < 0) {
+    result = vctx->sf->ask(vctx->serv_backend, sername, "HELPER", helper,
+            sizeof(helper), VRMR_TYPE_SERVICE, 0);
+    if (result == VRMR_ASK_TOO_LONG) {
+        vrmr_error(-1, "Error",
+                "service '%s' has a HELPER value that is too long, ignoring "
+                "it",
+                sername);
+        service_ptr->helper[0] = '\0';
+    } else if (result < 0) {
         vrmr_error(-1, "Internal Error", "sf->ask() failed");
         return (-1);
+    } else if (result == 1) {
+        if (strlcpy(service_ptr->helper, helper,
+                    sizeof(service_ptr->helper)) >=
+                sizeof(service_ptr->helper)) {
+            vrmr_error(-1, "Error",
+                    "service '%s' has an invalid HELPER value '%s', ignoring "
+                    "it",
+                    sername, helper);
+            service_ptr->helper[0] = '\0';
+        }
+    } else {
+        service_ptr->helper[0] = '\0';
     }
 
     /* check if the protocol is broadcasting */
     result = vctx->sf->ask(vctx->serv_backend, sername, "BROADCAST", broadcast,
             sizeof(broadcast), VRMR_TYPE_SERVICE, 0);
-    if (result < 0) {
+    if (result == VRMR_ASK_TOO_LONG) {
+        vrmr_error(-1, "Error",
+                "service '%s' has a BROADCAST value that is too long, "
+                "assuming not broadcasting",
+                sername);
+        service_ptr->broadcast = FALSE;
+    } else if (result < 0) {
         vrmr_error(-1, "Internal Error", "sf->ask() failed");
         return (-1);
     } else if (result == 0) {
         service_ptr->broadcast = FALSE;
     } else {
-        if (strncasecmp(broadcast, "yes", 3) == 0) {
+        if (strcasecmp(broadcast, "yes") == 0) {
             vrmr_debug(LOW, "%s is broadcasting protocol.", sername);
             service_ptr->broadcast = TRUE;
         } else {
+            if (strcasecmp(broadcast, "no") != 0) {
+                vrmr_error(-1, "Error",
+                        "service '%s' has an invalid BROADCAST value '%s', "
+                        "assuming not broadcasting",
+                        sername, broadcast);
+            }
             service_ptr->broadcast = FALSE;
         }
     }
 
-    return (retval);
+    return (0);
 }
 
 /* debug function */
@@ -901,6 +877,9 @@ int vrmr_services_save_portranges(
     char prot_format[32] = "", frmt_src[16] = "", frmt_dst[16] = "";
     struct vrmr_list_node *d_node = NULL;
     char overwrite = 1;
+    static const char *const legacy_keys[] = {"TCP", "UDP", "ICMP", "GRE",
+            "AH", "ESP", "PROTO_41"};
+    size_t k = 0;
 
     assert(ser_ptr);
 
@@ -908,10 +887,11 @@ int vrmr_services_save_portranges(
      * cleared too: leave TCP="22" next to RANGE="" and vrmr_read_service()
      * falls back to the legacy keys and resurrects the deleted ports. */
     if (ser_ptr->PortrangeList.len == 0) {
-        static const char *const legacy_keys[] = {"RANGE", "TCP", "UDP",
-                "ICMP", "GRE", "AH", "ESP", "PROTO_41"};
-        size_t k = 0;
-
+        if (vctx->sf->tell(vctx->serv_backend, ser_ptr->name, "RANGE", "", 1,
+                    VRMR_TYPE_SERVICE) < 0) {
+            vrmr_error(-1, "Internal Error", "sf->tell() failed");
+            return (-1);
+        }
         for (k = 0; k < sizeof(legacy_keys) / sizeof(legacy_keys[0]); k++) {
             if (vctx->sf->tell(vctx->serv_backend, ser_ptr->name,
                         legacy_keys[k], "", 1, VRMR_TYPE_SERVICE) < 0) {
@@ -920,6 +900,17 @@ int vrmr_services_save_portranges(
             }
         }
     } else {
+        /* one representation per service: clear the legacy keys before
+         * writing the RANGE lines, otherwise they stay in the file and a
+         * later read would ignore or resurrect them */
+        for (k = 0; k < sizeof(legacy_keys) / sizeof(legacy_keys[0]); k++) {
+            if (vctx->sf->tell(vctx->serv_backend, ser_ptr->name,
+                        legacy_keys[k], "", 1, VRMR_TYPE_SERVICE) < 0) {
+                vrmr_error(-1, "Internal Error", "sf->tell() failed");
+                return (-1);
+            }
+        }
+
         /* safe the ports */
         for (d_node = ser_ptr->PortrangeList.top; d_node;
                 d_node = d_node->next) {

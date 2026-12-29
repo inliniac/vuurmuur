@@ -174,3 +174,9 @@ tests/unit/log-reload.trs
 
 # TUI log fixtures are tracked despite the *.log rule
 !tests/tui/cases/common/log/*.log
+tests/unit/config-robustness
+tests/unit/config-robustness.log
+tests/unit/config-robustness.trs
+tests/unit/rules-lock
+tests/unit/rules-lock.log
+tests/unit/rules-lock.trs

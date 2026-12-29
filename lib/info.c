@@ -155,17 +155,28 @@ int vrmr_get_ip_info(struct vrmr_ctx *vctx, const char *name,
                 return (-1);
             }
 
-            char cidrstr[4] = "";
+            char cidrstr[16] = "";
+            int cidr_too_long = 0;
             result = vctx->zf->ask(vctx->zone_backend, name, "IPV6CIDR",
                     cidrstr, sizeof(cidrstr), VRMR_TYPE_NETWORK, 0);
-            if (result < 0) {
+            if (result == VRMR_ASK_TOO_LONG) {
+                cidr_too_long = 1;
+            } else if (result < 0) {
                 vrmr_error(-1, "Internal Error", "zf->ask() failed");
                 return (-1);
             }
 
             const int have_net6 = answer_ptr->ipv6.net6[0] != '\0';
             const int have_cidr = cidrstr[0] != '\0';
-            if (!have_net6 && !have_cidr) {
+            if (cidr_too_long) {
+                vrmr_error(-1, "Error",
+                        "network '%s' has an invalid IPV6CIDR value that is "
+                        "too long, deactivating it",
+                        answer_ptr->name);
+                answer_ptr->ipv6.net6[0] = '\0';
+                answer_ptr->ipv6.cidr6 = -1;
+                answer_ptr->active = FALSE;
+            } else if (!have_net6 && !have_cidr) {
                 /* IPv4-only network: no IPv6 match is generated */
             } else if (!have_net6 || !have_cidr) {
                 vrmr_error(-1, "Error",
@@ -326,7 +337,7 @@ int vrmr_get_group_info(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
             }
         }
     }
-    if (result == -1) {
+    if (result < 0) {
         vrmr_error(-1, "Internal Error", "zf->ask() failed");
         return (-1);
     }
@@ -544,7 +555,7 @@ int vrmr_portopts_to_list(const char *opt, struct vrmr_list *dlist)
 int vrmr_check_active(struct vrmr_ctx *vctx, char *name, int type)
 {
     int result = 0;
-    char active[4] = "";
+    char active[32] = "";
 
     assert(name);
     assert(type < VRMR_TYPE_TOO_BIG);
@@ -582,15 +593,26 @@ int vrmr_check_active(struct vrmr_ctx *vctx, char *name, int type)
 
     /* if we have an anwser, check it out */
     if (result == 1) {
-        if (strncasecmp(active, "yes", 3) == 0) {
+        if (strcasecmp(active, "yes") == 0) {
             vrmr_debug(LOW, "'%s' is active.", name);
             return (1);
-        } else {
-            vrmr_debug(LOW, "'%s' is not active.", name);
-            return (0);
         }
+        if (strcasecmp(active, "no") != 0) {
+            vrmr_error(-1, "Error",
+                    "'%s' has an invalid ACTIVE value '%s', assuming "
+                    "inactive",
+                    name, active);
+        }
+        vrmr_debug(LOW, "'%s' is not active.", name);
+        return (0);
     } else if (result == 0) {
         vrmr_debug(LOW, "keyword ACTIVE not found in '%s', assuming inactive.",
+                name);
+        return (0);
+    } else if (result == VRMR_ASK_TOO_LONG) {
+        vrmr_error(-1, "Error",
+                "'%s' has an ACTIVE value that is too long, assuming "
+                "inactive",
                 name);
         return (0);
     } else {
@@ -834,8 +856,10 @@ int vrmr_check_ipv4address(const char *network, const char *netmask,
     /* safety */
     assert(ipaddress);
 
-    /* first check if the ipaddress itself is valid */
-    if (inet_aton(ipaddress, &ip) == 0) {
+    /* first check if the ipaddress itself is valid: inet_pton accepts only
+     * canonical dotted-quad, unlike inet_aton's octal/hex/short forms which
+     * the firewall would later interpret as a different address */
+    if (inet_pton(AF_INET, ipaddress, &ip) != 1) {
         if (!quiet) {
             vrmr_error(-1, "Error", "invalid ipaddress: '%s'", ipaddress);
         }
@@ -849,14 +873,14 @@ int vrmr_check_ipv4address(const char *network, const char *netmask,
     }
 
     /* check if the networkadress is valid */
-    if (inet_aton(network, &net) == 0) {
+    if (inet_pton(AF_INET, network, &net) != 1) {
         vrmr_error(-1, "Error", "invalid network: '%s'", network);
         return (-1);
     }
     vrmr_debug(HIGH, "network = %s", inet_ntoa(net));
 
     /* check if the netmask is valid */
-    if (inet_aton(netmask, &mask) == 0) {
+    if (inet_pton(AF_INET, netmask, &mask) != 1) {
         vrmr_error(-1, "Error", "invalid netmask: '%s'", netmask);
         return (-1);
     }

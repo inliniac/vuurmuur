@@ -20,6 +20,39 @@
 
 #include "vuurmuur_script.h"
 
+static int is_legacy_portrange_var(const char *var)
+{
+    static const char *const legacy[] = {"TCP", "UDP", "ICMP", "GRE", "AH",
+            "ESP", "PROTO_41"};
+    size_t i = 0;
+
+    for (i = 0; i < sizeof(legacy) / sizeof(legacy[0]); i++) {
+        if (strcmp(var, legacy[i]) == 0)
+            return (1);
+    }
+    return (0);
+}
+
+/* 1 if the service stores its ports in RANGE lines, 0 if it does not, -1 on a
+ * backend read error. */
+static int service_has_range(struct vuurmuur_script *vr_script)
+{
+    char range[512] = "";
+    int result = 0;
+    int found = 0;
+
+    while ((result = vr_script->vctx.sf->ask(vr_script->vctx.serv_backend,
+                    vr_script->name, "RANGE", range, sizeof(range),
+                    VRMR_TYPE_SERVICE, 1)) == 1)
+        found = 1;
+
+    if (result == VRMR_ASK_TOO_LONG)
+        return (1);
+    if (result < 0)
+        return (-1);
+    return (found);
+}
+
 int script_modify(struct vuurmuur_script *vr_script)
 {
     char found = FALSE;
@@ -101,11 +134,33 @@ int script_modify(struct vuurmuur_script *vr_script)
         }
     }
 
+    /* A service with RANGE lines ignores the legacy keys on read, so writing
+     * one would be reported as success while having no effect. */
+    if (vr_script->type == VRMR_TYPE_SERVICE &&
+            is_legacy_portrange_var(vr_script->var)) {
+        int has_range = service_has_range(vr_script);
+
+        if (has_range < 0) {
+            vrmr_error(VRS_ERR_COMMAND_FAILED, VR_ERR,
+                    "reading service '%s' failed", vr_script->name);
+            return (VRS_ERR_COMMAND_FAILED);
+        }
+        if (has_range == 1) {
+            vrmr_error(VRS_ERR_COMMANDLINE, VR_ERR,
+                    "service '%s' uses RANGE portranges; modify RANGE "
+                    "instead of '%s'",
+                    vr_script->name, vr_script->var);
+            return (VRS_ERR_COMMANDLINE);
+        }
+    }
+
     /*
         check if the value makes sense
     */
     result = backend_check(vr_script->type, vr_script->var, vr_script->set,
-            vr_script->overwrite, &vr_script->vctx.reg);
+            vr_script->overwrite,
+            vr_script->type == VRMR_TYPE_RULE ? vr_script->name : NULL,
+            &vr_script->vctx.reg);
     if (result != 0)
         return (result);
 

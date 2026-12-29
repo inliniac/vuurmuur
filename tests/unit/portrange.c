@@ -665,7 +665,10 @@ int main(void)
         (void)tap_int_eq("save: protocol 58 service saves",
                 svc != NULL ? vrmr_services_save_portranges(&vctx, svc) : -1,
                 0);
-        (void)tap_int_eq("save: one RANGE line written", saved_tell_calls, 1);
+        /* seven legacy keys are cleared, then the one RANGE line is written */
+        (void)tap_int_eq(
+                "save: legacy keys cleared and one RANGE line written",
+                saved_tell_calls, 8);
         (void)tap_str_eq(
                 "save: RANGE is the question", saved_question, "RANGE");
         (void)tap_str_eq("save: protocol 58 type/code is preserved",

@@ -231,6 +231,16 @@ int vrmr_interface_ipv6_enabled(struct vrmr_interface *iface_ptr)
     return 0;
 }
 
+/* 1 for yes, 0 for no, -1 when the value is neither */
+static int parse_yesno_answer(const char *value)
+{
+    if (strcasecmp(value, "yes") == 0)
+        return (1);
+    if (strcasecmp(value, "no") == 0)
+        return (0);
+    return (-1);
+}
+
 /*  vrmr_read_interface_info
 
     Gets the info from the backend:
@@ -249,7 +259,8 @@ int vrmr_read_interface_info(
         struct vrmr_ctx *vctx, struct vrmr_interface *iface_ptr)
 {
     int result = 0;
-    char yesno[4] = "";
+    char yesno[32] = "";
+    char devbuf[64] = "";
     char bw_str[11] = ""; /* 32 bit string, so max 4294967296 */
 
     assert(iface_ptr);
@@ -271,10 +282,18 @@ int vrmr_read_interface_info(
     result = vctx->af->ask(vctx->ifac_backend, iface_ptr->name, "VIRTUAL",
             yesno, sizeof(yesno), VRMR_TYPE_INTERFACE, 0);
     if (result == 1) {
-        if (strcasecmp(yesno, "yes") == 0)
-            iface_ptr->device_virtual = TRUE;
-        else
+        int yn = parse_yesno_answer(yesno);
+
+        if (yn < 0) {
+            vrmr_error(-1, "Error",
+                    "interface '%s' has an invalid VIRTUAL value '%s', "
+                    "deactivating it",
+                    iface_ptr->name, yesno);
             iface_ptr->device_virtual = FALSE;
+            iface_ptr->active = FALSE;
+        } else {
+            iface_ptr->device_virtual = yn;
+        }
     } else if (result == 0) {
         /* if the interface is undefined, issue a warning and set inactive */
         vrmr_debug(LOW,
@@ -282,6 +301,13 @@ int vrmr_read_interface_info(
                 iface_ptr->name);
 
         iface_ptr->device_virtual = FALSE;
+    } else if (result == VRMR_ASK_TOO_LONG) {
+        vrmr_error(-1, "Error",
+                "interface '%s' has a VIRTUAL value that is too long, "
+                "deactivating it",
+                iface_ptr->name);
+        iface_ptr->device_virtual = FALSE;
+        iface_ptr->active = FALSE;
     } else {
         vrmr_error(-1, "Internal Error", "vctx->af->ask() failed");
         return (-1);
@@ -289,18 +315,8 @@ int vrmr_read_interface_info(
 
     /* ask the backend about the interface of this interface. Get it? */
     result = vctx->af->ask(vctx->ifac_backend, iface_ptr->name, "DEVICE",
-            iface_ptr->device, sizeof(iface_ptr->device), VRMR_TYPE_INTERFACE,
-            0);
-    if (result == 1) {
-        vrmr_debug(HIGH, "device: %s.", iface_ptr->device);
-
-        if (iface_ptr->device_virtual == TRUE) {
-            if (vrmr_interface_check_devicename(iface_ptr->device) == 0) {
-                /* set oldstyle (eth0:0) which is not supported by iptables */
-                iface_ptr->device_virtual_oldstyle = TRUE;
-            }
-        }
-    } else if (result == 0) {
+            devbuf, sizeof(devbuf), VRMR_TYPE_INTERFACE, 0);
+    if (result == 0) {
         /* if the interface is undefined, issue a warning and set inactive */
         vrmr_debug(HIGH,
                 "no DEVICE defined for interface '%s', trying pre-0.5.68s "
@@ -308,29 +324,39 @@ int vrmr_read_interface_info(
                 iface_ptr->name);
 
         result = vctx->af->ask(vctx->ifac_backend, iface_ptr->name, "INTERFACE",
-                iface_ptr->device, sizeof(iface_ptr->device),
-                VRMR_TYPE_INTERFACE, 0);
-        if (result == 1) {
+                devbuf, sizeof(devbuf), VRMR_TYPE_INTERFACE, 0);
+    }
+    if (result == 1) {
+        if (strlcpy(iface_ptr->device, devbuf, sizeof(iface_ptr->device)) >=
+                sizeof(iface_ptr->device)) {
+            vrmr_error(-1, "Error",
+                    "interface '%s' has an invalid device name (too long), "
+                    "deactivating it",
+                    iface_ptr->name);
+            iface_ptr->device[0] = '\0';
+            iface_ptr->active = FALSE;
+        } else {
             vrmr_debug(HIGH, "device: %s.", iface_ptr->device);
 
-            if (iface_ptr->device_virtual == TRUE) {
-                if (vrmr_interface_check_devicename(iface_ptr->device) == 0) {
-                    /* set oldstyle (eth0:0) which is not supported by iptables
-                     */
-                    iface_ptr->device_virtual_oldstyle = TRUE;
-                }
+            if (iface_ptr->device_virtual == TRUE &&
+                    vrmr_interface_check_devicename(iface_ptr->device) == 0) {
+                /* set oldstyle (eth0:0) which is not supported by iptables */
+                iface_ptr->device_virtual_oldstyle = TRUE;
             }
-        } else if (result == 0) {
-            /* if the interface is undefined, issue a warning and set inactive
-             */
-            vrmr_debug(LOW,
-                    "no INTERFACE defined for interface '%s', assuming not "
-                    "virtual.",
-                    iface_ptr->name);
-        } else {
-            vrmr_error(-1, "Internal Error", "vctx->af->ask() failed");
-            return (-1);
         }
+    } else if (result == 0) {
+        /* if the interface is undefined, issue a warning and set inactive */
+        vrmr_debug(LOW,
+                "no INTERFACE defined for interface '%s', assuming not "
+                "virtual.",
+                iface_ptr->name);
+    } else if (result == VRMR_ASK_TOO_LONG) {
+        vrmr_error(-1, "Error",
+                "interface '%s' has an invalid device name (too long), "
+                "deactivating it",
+                iface_ptr->name);
+        iface_ptr->device[0] = '\0';
+        iface_ptr->active = FALSE;
     } else {
         vrmr_error(-1, "Internal Error", "vctx->af->ask() failed");
         return (-1);
@@ -428,10 +454,18 @@ int vrmr_read_interface_info(
     result = vctx->af->ask(vctx->ifac_backend, iface_ptr->name, "SHAPE", yesno,
             sizeof(yesno), VRMR_TYPE_INTERFACE, 0);
     if (result == 1) {
-        if (strcasecmp(yesno, "yes") == 0)
-            iface_ptr->shape = TRUE;
-        else
+        int yn = parse_yesno_answer(yesno);
+
+        if (yn < 0) {
+            vrmr_error(-1, "Error",
+                    "interface '%s' has an invalid SHAPE value '%s', "
+                    "deactivating it",
+                    iface_ptr->name, yesno);
             iface_ptr->shape = FALSE;
+            iface_ptr->active = FALSE;
+        } else {
+            iface_ptr->shape = yn;
+        }
     } else if (result == 0) {
         /* if the interface is undefined, issue a warning and set inactive */
         vrmr_debug(LOW,
@@ -439,6 +473,13 @@ int vrmr_read_interface_info(
                 iface_ptr->name);
 
         iface_ptr->shape = FALSE;
+    } else if (result == VRMR_ASK_TOO_LONG) {
+        vrmr_error(-1, "Error",
+                "interface '%s' has a SHAPE value that is too long, "
+                "deactivating it",
+                iface_ptr->name);
+        iface_ptr->shape = FALSE;
+        iface_ptr->active = FALSE;
     } else {
         vrmr_error(-1, "Internal Error", "vctx->af->ask() failed");
         return (-1);
@@ -550,10 +591,18 @@ int vrmr_read_interface_info(
     result = vctx->af->ask(vctx->ifac_backend, iface_ptr->name, "TCPMSS", yesno,
             sizeof(yesno), VRMR_TYPE_INTERFACE, 0);
     if (result == 1) {
-        if (strcasecmp(yesno, "yes") == 0)
-            iface_ptr->tcpmss_clamp = TRUE;
-        else
+        int yn = parse_yesno_answer(yesno);
+
+        if (yn < 0) {
+            vrmr_error(-1, "Error",
+                    "interface '%s' has an invalid TCPMSS value '%s', "
+                    "deactivating it",
+                    iface_ptr->name, yesno);
             iface_ptr->tcpmss_clamp = FALSE;
+            iface_ptr->active = FALSE;
+        } else {
+            iface_ptr->tcpmss_clamp = yn;
+        }
     } else if (result == 0) {
         /* if the interface is undefined, issue a warning and set inactive */
         vrmr_debug(LOW,
@@ -562,6 +611,13 @@ int vrmr_read_interface_info(
                 iface_ptr->name);
 
         iface_ptr->tcpmss_clamp = FALSE;
+    } else if (result == VRMR_ASK_TOO_LONG) {
+        vrmr_error(-1, "Error",
+                "interface '%s' has a TCPMSS value that is too long, "
+                "deactivating it",
+                iface_ptr->name);
+        iface_ptr->tcpmss_clamp = FALSE;
+        iface_ptr->active = FALSE;
     } else {
         vrmr_error(-1, "Internal Error", "vctx->af->ask() failed");
         return (-1);
@@ -1574,7 +1630,11 @@ int vrmr_interfaces_rule_parse_line(
     char action_str[32] = "";
 
     assert(line && rule_ptr);
-    assert(strlen(line) <= VRMR_MAX_RULE_LENGTH);
+
+    if (strlen(line) > VRMR_MAX_RULE_LENGTH) {
+        vrmr_error(-1, "Error", "rule is too long");
+        return (-1);
+    }
 
     line_len = strlen(line);
 

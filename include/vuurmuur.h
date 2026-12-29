@@ -1292,7 +1292,9 @@ enum vrmr_objecttypes
 /*  These functions are to be used for modifing the backend, reading from it,
  * etc. */
 struct vrmr_plugin_data {
-    /* asking from and telling to the backend */
+    /* asking from and telling to the backend: ask returns 1 for a value,
+     * 0 when the key is absent, VRMR_ASK_TOO_LONG for a value that does not
+     * fit answer, and another negative value on error */
     int (*ask)(void *backend, const char *name, const char *question,
             char *answer, size_t max_answer, enum vrmr_objecttypes type,
             int multi);
@@ -1375,6 +1377,12 @@ struct vrmr_ctx {
     struct vrmr_plugin_data *rf;
     /*@null@*/ void *rule_backend;
 };
+
+/* backend ask() result when the stored value did not fit the caller's
+ * buffer. It is still an error for callers that reject any negative answer,
+ * but fields that can degrade per object can tell it apart from an I/O
+ * error and treat the value as malformed configuration instead. */
+#define VRMR_ASK_TOO_LONG (-2)
 
 enum vrmr_objectstatus
 {

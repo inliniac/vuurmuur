@@ -45,6 +45,7 @@ int backend_check_interface_tcpmss(char *, struct vrmr_regex *);
 
 int backend_check_service_broadcast(char *, struct vrmr_regex *);
 int backend_check_service_helper(char *, struct vrmr_regex *);
+int backend_check_service_range(char *, struct vrmr_regex *);
 int backend_check_service_tcp(char *, struct vrmr_regex *);
 int backend_check_service_udp(char *, struct vrmr_regex *);
 int backend_check_service_icmp(char *, struct vrmr_regex *);
@@ -54,6 +55,8 @@ int backend_check_service_ah(char *, struct vrmr_regex *);
 int backend_check_service_proto41(char *, struct vrmr_regex *);
 
 int backend_check_rule_rule(char *, struct vrmr_regex *);
+int backend_check_rule_for_ruleset(
+        const char *, char *, struct vrmr_regex *);
 
 struct backend_vars_ {
     int type;
@@ -104,6 +107,7 @@ struct backend_vars_ {
         {VRMR_TYPE_SERVICE, "ACTIVE", 0, backend_vrmr_check_active},
         {VRMR_TYPE_SERVICE, "BROADCAST", 0, backend_check_service_broadcast},
         {VRMR_TYPE_SERVICE, "HELPER", 0, backend_check_service_helper},
+        {VRMR_TYPE_SERVICE, "RANGE", 1, backend_check_service_range},
         {VRMR_TYPE_SERVICE, "TCP", 1, backend_check_service_tcp},
         {VRMR_TYPE_SERVICE, "UDP", 1, backend_check_service_udp},
         {VRMR_TYPE_SERVICE, "ICMP", 1, backend_check_service_icmp},

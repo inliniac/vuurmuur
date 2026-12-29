@@ -94,6 +94,15 @@ static void test_parse_actions(void)
     (void)tap_str_eq("network-rule: accept service is stored", rule->service,
             "dhcp-client");
     free(rule);
+
+    /* an overlong line is rejected instead of tripping the length assert */
+    {
+        char long_line[VRMR_MAX_RULE_LENGTH + 4] = "";
+
+        memset(long_line, 'a', sizeof(long_line) - 1);
+        long_line[sizeof(long_line) - 1] = '\0';
+        check_parse(long_line, -1);
+    }
 }
 
 static void test_analyze_rejects_unhandled(void)
