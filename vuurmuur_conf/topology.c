@@ -977,7 +977,9 @@ static void flash_forward(const struct topology_ink *ink,
         int port = firewall_port(&pane->firewall, ends[i]);
         for (int x = port + step; x != mid; x += step) {
             chtype ch = mvwinch(pane->diagram, row, x);
-            flash_cell(ink, row, x, (ch & A_CHARTEXT) == ' ' ? ACS_HLINE : ch);
+            /* Older ncurses can report an untouched pad cell as NUL. */
+            chtype text = ch & A_CHARTEXT;
+            flash_cell(ink, row, x, text == 0 || text == ' ' ? ACS_HLINE : ch);
         }
         if (first != last)
             flash_cell(ink, row, mid,
@@ -1295,6 +1297,9 @@ static void topology_layout(struct ui_view *view, struct ui_app *app,
     struct ui_rect diagram_area = app->shell.main_r;
     diagram_area.h -= recent_layout(&ctx->recent, diagram_area);
     topology_layout_pane(&ctx->pane, diagram_area);
+    /* On ncurses 6.2, incremental updates after replacing these panels can
+     * shift the status text left. Repaint on layout, not on each flash. */
+    clearok(curscr, TRUE);
 }
 
 static void topology_draw(struct ui_view *view, struct ui_app *app)
@@ -1409,6 +1414,8 @@ static void topology_destroy(struct ui_view *view)
     topology_log_close(&ctx->log);
     recent_clear(&ctx->recent);
     topology_clear(&ctx->pane);
+    /* Clear the old status cells when the main menu comes back. */
+    clearok(curscr, TRUE);
     free(ctx);
 }
 
