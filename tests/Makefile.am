@@ -491,11 +491,11 @@ TESTS = unit/rules-parse unit/rules-options unit/firewall-name unit/lineread \
 	tui/conf-smoke tui/conf-windows tui/conf-modals tui/conf-resize \
 	tui/pty-resize script/script-cli gen/ruleset.sh gen/help-coverage.sh \
 	gen/docs-consistency.sh gen/build-manifest.sh gen/installer-cli.sh \
-	gen/help-encoding.sh gen/package-slackbuild.sh
+	gen/help-encoding.sh
 
 EXTRA_DIST = DESIGN.md unit/README tui/README script/README gen/ruleset.sh gen/help-coverage.sh \
 	gen/docs-consistency.sh gen/build-manifest.sh gen/installer-cli.sh \
-	gen/help-encoding.sh gen/package-slackbuild.sh \
+	gen/help-encoding.sh \
 	cases/common/etc/state/interfaces/dmz.conf \
 	cases/common/etc/state/interfaces/lan.conf \
 	cases/common/etc/state/services/http \
