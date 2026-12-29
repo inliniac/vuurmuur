@@ -1,0 +1,3 @@
+A conntrack helper only applies to rule components whose L4 protocol the
+helper supports: ftp is TCP-only and tftp is UDP-only. The other protocol
+components of these multi-protocol services must not get CT/helper rules.

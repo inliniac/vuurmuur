@@ -891,15 +891,20 @@ static int ruleset_fill_file(struct vrmr_ctx *vctx, struct rule_set *ruleset,
         snprintf(cmd, sizeof(cmd), "--new UDPLIMIT\n");
         ruleset_writeprint(ruleset_fd, cmd);
 
-        if (vrmr_rules_chain_in_list(
-                    &vctx->rules.system_chain_filter, "TCPRESET")) {
-            snprintf(cmd, sizeof(cmd), "--flush TCPRESET\n");
-            ruleset_writeprint(ruleset_fd, cmd);
-            snprintf(cmd, sizeof(cmd), "--delete-chain TCPRESET\n");
+        /* the TCPRESET chain is built from the REJECT target */
+        if (vctx->conf.vrmr_check_iptcaps == FALSE ||
+                VR_CAP(ipver, vctx->iptcaps.target_reject,
+                            vctx->iptcaps.target_ip6_reject) == TRUE) {
+            if (vrmr_rules_chain_in_list(
+                        &vctx->rules.system_chain_filter, "TCPRESET")) {
+                snprintf(cmd, sizeof(cmd), "--flush TCPRESET\n");
+                ruleset_writeprint(ruleset_fd, cmd);
+                snprintf(cmd, sizeof(cmd), "--delete-chain TCPRESET\n");
+                ruleset_writeprint(ruleset_fd, cmd);
+            }
+            snprintf(cmd, sizeof(cmd), "--new TCPRESET\n");
             ruleset_writeprint(ruleset_fd, cmd);
         }
-        snprintf(cmd, sizeof(cmd), "--new TCPRESET\n");
-        ruleset_writeprint(ruleset_fd, cmd);
 
         /* finally the accounting chains */
         for (d_node = accounting_chain_names.top; d_node;

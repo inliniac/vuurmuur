@@ -1,0 +1,3 @@
+Shaping default-rate accounting resolves host and group endpoints to their
+parent network's interfaces. Host and group rules must contribute to the
+default-rate calculation like equivalent network rules.

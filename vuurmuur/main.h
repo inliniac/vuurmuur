@@ -97,7 +97,9 @@ static inline int vrmr_action_is_nfqueue(const char *action)
 
 static inline int vrmr_action_is_reject(const char *action)
 {
-    return vrmr_action_is_target(action, "REJECT");
+    /* TCPRESET is the dedicated tcp-reset chain built from -j REJECT */
+    return vrmr_action_is_target(action, "REJECT") ||
+           strcmp(action, "TCPRESET") == 0;
 }
 
 /* define these here so converting to gettext will be easier */
@@ -385,6 +387,7 @@ int create_rule_output_broadcast(struct vrmr_config *conf,
         struct rule_scratch *, struct vrmr_rule_cache *, struct vrmr_iptcaps *);
 int create_rule_input_broadcast(struct vrmr_config *conf, struct rule_scratch *,
         struct vrmr_rule_cache *, struct vrmr_iptcaps *);
+bool vr_helper_proto_compatible(const char *helper, int protocol);
 
 int clear_vuurmuur_iptables_rules(struct vrmr_config *cnf);
 int clear_all_iptables_rules(struct vrmr_config *);
@@ -450,7 +453,8 @@ int shaping_shape_create_rule(struct vrmr_config *cnf,
         struct vrmr_interface *class_iface_ptr, uint16_t clss, uint32_t rate,
         char *rate_unit, uint32_t ceil, char *ceil_unit, uint8_t prio);
 int shaping_determine_minimal_default_rates(
-        struct vrmr_interfaces *interfaces, struct vrmr_rules *rules);
+        struct vrmr_interfaces *interfaces, struct vrmr_zones *zones,
+        struct vrmr_rules *rules);
 int shaping_create_default_rules(struct vrmr_config *cnf,
         struct vrmr_interfaces *interfaces,
         /*@null@*/ struct rule_set *ruleset);

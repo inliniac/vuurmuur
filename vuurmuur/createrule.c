@@ -492,6 +492,40 @@ static bool vr_helper_ipv4_only(int ipv, const char *helper)
     return (strcmp(helper, "irc") == 0 || strcmp(helper, "pptp") == 0);
 }
 
+/* conntrack helpers are registered for one L4 protocol in the kernel:
+ * xt_CT/xt_helper reject e.g. -p udp --helper ftp. Unknown helper names are
+ * left to the kernel instead of guessing their protocol. */
+bool vr_helper_proto_compatible(const char *helper, int protocol)
+{
+    /* TCP-only helpers */
+    if (strcmp(helper, "ftp") == 0 || strcmp(helper, "irc") == 0 ||
+            strcmp(helper, "pptp") == 0)
+        return (protocol == 6);
+
+    /* UDP-only helpers */
+    if (strcmp(helper, "tftp") == 0 || strcmp(helper, "amanda") == 0 ||
+            strcmp(helper, "netbios-ns") == 0 || strcmp(helper, "snmp") == 0)
+        return (protocol == 17);
+
+    return (true);
+}
+
+static bool vr_helper_applicable(const struct rule_scratch *rule)
+{
+    if (rule->helper[0] == '\0')
+        return (false);
+
+    if (vr_helper_ipv4_only(rule->ipv, rule->helper))
+        return (false);
+
+    if (rule->portrange_ptr != NULL &&
+            !vr_helper_proto_compatible(
+                    rule->helper, rule->portrange_ptr->protocol))
+        return (false);
+
+    return (true);
+}
+
 int create_rule_input(struct vrmr_config *conf, struct rule_scratch *rule,
         struct vrmr_rule_cache *create, struct vrmr_iptcaps *iptcap)
 {
@@ -552,12 +586,11 @@ int create_rule_input(struct vrmr_config *conf, struct rule_scratch *rule,
     create->iptcount.input++;
 
     /* if CT and raw are available, create a CT rule */
-    if (strcmp(rule->helper, "") != 0 &&
+    if (vr_helper_applicable(rule) &&
             (!conf->vrmr_check_iptcaps ||
                     (VR_CAP(rule->ipv, iptcap->table_raw, iptcap->table_ip6_raw) == TRUE &&
                     VR_CAP(rule->ipv, iptcap->target_ct, iptcap->target_ip6_ct) == TRUE &&
-                    VR_CAP(rule->ipv, iptcap->match_connmark, iptcap->match_ip6_connmark) == TRUE)) &&
-            !vr_helper_ipv4_only(rule->ipv, rule->helper)) {
+                    VR_CAP(rule->ipv, iptcap->match_connmark, iptcap->match_ip6_connmark) == TRUE))) {
         snprintf(cmd, sizeof(cmd),
                 "%s %s %s %s %s %s %s -m connmark --mark 0 -j CT --helper %s",
                 input_device, rule->proto, rule->temp_src, rule->temp_src_port,
@@ -644,8 +677,7 @@ int create_rule_input(struct vrmr_config *conf, struct rule_scratch *rule,
                 return (-1);
         }
 
-        if (strcmp(rule->helper, "") != 0 &&
-                !vr_helper_ipv4_only(rule->ipv, rule->helper)) {
+        if (vr_helper_applicable(rule)) {
             /* check cap */
             if (conf->vrmr_check_iptcaps == TRUE) {
                 if (VR_CAP(rule->ipv, iptcap->match_helper, iptcap->match_ip6_helper) == FALSE) {
@@ -773,8 +805,7 @@ int create_rule_input(struct vrmr_config *conf, struct rule_scratch *rule,
         if (queue_rule(rule, TB_MANGLE, CH_OUTPUT, cmd, 0, 0) < 0)
             return (-1);
 
-        if (strcmp(rule->helper, "") != 0 &&
-                !vr_helper_ipv4_only(rule->ipv, rule->helper)) {
+        if (vr_helper_applicable(rule)) {
             /* check cap */
             if (conf->vrmr_check_iptcaps == TRUE) {
                 if (VR_CAP(rule->ipv, iptcap->match_helper, iptcap->match_ip6_helper) == FALSE) {
@@ -899,8 +930,7 @@ int create_rule_input(struct vrmr_config *conf, struct rule_scratch *rule,
                 return (-1);
         }
 
-        if (strcmp(rule->helper, "") != 0 &&
-                !vr_helper_ipv4_only(rule->ipv, rule->helper)) {
+        if (vr_helper_applicable(rule)) {
             /* check cap */
             if (conf->vrmr_check_iptcaps == TRUE) {
                 if (VR_CAP(rule->ipv, iptcap->match_helper, iptcap->match_ip6_helper) == FALSE) {
@@ -1018,12 +1048,11 @@ int create_rule_output(struct vrmr_config *conf, struct rule_scratch *rule,
     create->iptcount.output++;
 
     /* if CT and raw are available, create a CT rule */
-    if (strcmp(rule->helper, "") != 0 &&
+    if (vr_helper_applicable(rule) &&
             (!conf->vrmr_check_iptcaps ||
                     (VR_CAP(rule->ipv, iptcap->table_raw, iptcap->table_ip6_raw) == TRUE &&
                     VR_CAP(rule->ipv, iptcap->target_ct, iptcap->target_ip6_ct) == TRUE &&
-                    VR_CAP(rule->ipv, iptcap->match_connmark, iptcap->match_ip6_connmark) == TRUE)) &&
-            !vr_helper_ipv4_only(rule->ipv, rule->helper)) {
+                    VR_CAP(rule->ipv, iptcap->match_connmark, iptcap->match_ip6_connmark) == TRUE))) {
         snprintf(cmd, sizeof(cmd), "%s %s %s %s %s %s -j CT --helper %s",
                 output_device, rule->proto, rule->temp_src, rule->temp_src_port,
                 rule->temp_dst, rule->temp_dst_port, rule->helper);
@@ -1107,8 +1136,7 @@ int create_rule_output(struct vrmr_config *conf, struct rule_scratch *rule,
         }
 
         /* helperrrr */
-        if (strcmp(rule->helper, "") != 0 &&
-                !vr_helper_ipv4_only(rule->ipv, rule->helper)) {
+        if (vr_helper_applicable(rule)) {
             /* check cap */
             if (conf->vrmr_check_iptcaps == TRUE) {
                 if (VR_CAP(rule->ipv, iptcap->match_helper, iptcap->match_ip6_helper) == FALSE) {
@@ -1236,8 +1264,7 @@ int create_rule_output(struct vrmr_config *conf, struct rule_scratch *rule,
             return (-1);
 
         /* helperrrr */
-        if (strcmp(rule->helper, "") != 0 &&
-                !vr_helper_ipv4_only(rule->ipv, rule->helper)) {
+        if (vr_helper_applicable(rule)) {
             /* check cap */
             if (conf->vrmr_check_iptcaps == TRUE) {
                 if (VR_CAP(rule->ipv, iptcap->match_helper, iptcap->match_ip6_helper) == FALSE) {
@@ -1365,8 +1392,7 @@ int create_rule_output(struct vrmr_config *conf, struct rule_scratch *rule,
 #endif
 
         /* helperrrr */
-        if (strcmp(rule->helper, "") != 0 &&
-                !vr_helper_ipv4_only(rule->ipv, rule->helper)) {
+        if (vr_helper_applicable(rule)) {
             /* check cap */
             if (conf->vrmr_check_iptcaps == TRUE) {
                 if (VR_CAP(rule->ipv, iptcap->match_helper, iptcap->match_ip6_helper) == FALSE) {
@@ -1488,12 +1514,11 @@ int create_rule_forward(struct vrmr_config *conf, struct rule_scratch *rule,
     create->iptcount.forward++;
 
     /* if CT and raw are available, create a CT rule */
-    if (strcmp(rule->helper, "") != 0 &&
+    if (vr_helper_applicable(rule) &&
             (!conf->vrmr_check_iptcaps ||
                     (VR_CAP(rule->ipv, iptcap->table_raw, iptcap->table_ip6_raw) == TRUE &&
                     VR_CAP(rule->ipv, iptcap->target_ct, iptcap->target_ip6_ct) == TRUE &&
-                    VR_CAP(rule->ipv, iptcap->match_connmark, iptcap->match_ip6_connmark) == TRUE)) &&
-            !vr_helper_ipv4_only(rule->ipv, rule->helper)) {
+                    VR_CAP(rule->ipv, iptcap->match_connmark, iptcap->match_ip6_connmark) == TRUE))) {
         snprintf(cmd, sizeof(cmd), "%s %s %s %s %s %s %s -j CT --helper %s",
                 input_device, rule->proto, rule->temp_src, rule->temp_src_port,
                 rule->temp_dst, rule->temp_dst_port, rule->from_mac,
@@ -1598,8 +1623,7 @@ int create_rule_forward(struct vrmr_config *conf, struct rule_scratch *rule,
                 return (-1);
         }
 
-        if (strcmp(rule->helper, "") != 0 &&
-                !vr_helper_ipv4_only(rule->ipv, rule->helper)) {
+        if (vr_helper_applicable(rule)) {
             /* check cap */
             if (conf->vrmr_check_iptcaps == TRUE) {
                 if (VR_CAP(rule->ipv, iptcap->match_helper, iptcap->match_ip6_helper) == FALSE) {
@@ -1733,8 +1757,7 @@ int create_rule_forward(struct vrmr_config *conf, struct rule_scratch *rule,
         if (queue_rule(rule, TB_MANGLE, CH_FORWARD, cmd, 0, 0) < 0)
             return (-1);
 
-        if (strcmp(rule->helper, "") != 0 &&
-                !vr_helper_ipv4_only(rule->ipv, rule->helper)) {
+        if (vr_helper_applicable(rule)) {
             /* check cap */
             if (conf->vrmr_check_iptcaps == TRUE) {
                 if (VR_CAP(rule->ipv, iptcap->match_helper, iptcap->match_ip6_helper) == FALSE) {
@@ -1871,8 +1894,7 @@ int create_rule_forward(struct vrmr_config *conf, struct rule_scratch *rule,
                 return (-1);
         }
 
-        if (strcmp(rule->helper, "") != 0 &&
-                !vr_helper_ipv4_only(rule->ipv, rule->helper)) {
+        if (vr_helper_applicable(rule)) {
             /* check cap */
             if (conf->vrmr_check_iptcaps == TRUE) {
                 if (VR_CAP(rule->ipv, iptcap->match_helper, iptcap->match_ip6_helper) == FALSE) {
@@ -4559,10 +4581,24 @@ static int pre_rules_nflog(struct vrmr_config *conf,
 }
 
 static int pre_rules_tcpreset(struct vrmr_config *conf,
-        /*@null@*/ struct rule_set *ruleset, int ipv)
+        /*@null@*/ struct rule_set *ruleset, struct vrmr_iptcaps *iptcap,
+        int ipv)
 {
     int retval = 0;
     char cmd[VRMR_MAX_PIPE_COMMAND] = "";
+
+    /* the TCPRESET chain is built from the REJECT target, so it can only
+     * exist where the filter table and REJECT are available */
+    if (conf->vrmr_check_iptcaps == TRUE &&
+            (VR_CAP(ipv, iptcap->table_filter, iptcap->table_ip6_filter) ==
+                            FALSE ||
+                    VR_CAP(ipv, iptcap->target_reject,
+                            iptcap->target_ip6_reject) == FALSE)) {
+        vrmr_warning("Warning", "TCPRESET target not setup. "
+                                "REJECT-target or filter table not supported "
+                                "by system.");
+        return (0);
+    }
 
     if (conf->bash_out == TRUE)
         fprintf(stdout, "\n# Creating TCPRESET target...\n");
@@ -4893,10 +4929,10 @@ int pre_rules(struct vrmr_config *conf, /*@null@*/ struct rule_set *ruleset,
     }
 
     /* create the conntrack invalid log & drop rules */
-    if (pre_rules_tcpreset(conf, ruleset, VRMR_IPV4) < 0)
+    if (pre_rules_tcpreset(conf, ruleset, iptcap, VRMR_IPV4) < 0)
         retval = -1;
 #ifdef IPV6_ENABLED
-    if (pre_rules_tcpreset(conf, ruleset, VRMR_IPV6) < 0)
+    if (pre_rules_tcpreset(conf, ruleset, iptcap, VRMR_IPV6) < 0)
         retval = -1;
 #endif
 
@@ -5767,6 +5803,13 @@ static int create_network_protect_rules_dhcp_server(struct vrmr_config *conf,
                     "DEVICE is not set.\n",
                     if_ptr->name);
         return (0);
+    } else if (if_ptr->active == FALSE) {
+        if (conf->bash_out == TRUE)
+            fprintf(stdout,
+                    "# dhcp-server rules for interface '%s' not created. The "
+                    "interface is inactive.\n",
+                    if_ptr->name);
+        return (0);
     }
 
     /*  external DHCP client request to server
@@ -5880,6 +5923,13 @@ static int create_network_protect_rules_dhcp_client(struct vrmr_config *conf,
             fprintf(stdout,
                     "# dhcp-client rules for interface '%s' not created. The "
                     "DEVICE is not set.\n",
+                    if_ptr->name);
+        return (0);
+    } else if (if_ptr->active == FALSE) {
+        if (conf->bash_out == TRUE)
+            fprintf(stdout,
+                    "# dhcp-client rules for interface '%s' not created. The "
+                    "interface is inactive.\n",
                     if_ptr->name);
         return (0);
     }

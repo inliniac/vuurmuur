@@ -54,10 +54,13 @@ rules-read-stopped  the rules file reader, including a read that fails halfway:
 rules-runtime    runtime properties of generation: load_ruleset() validates
                  both families before applying, bash output flushes no table
                  and keeps PRE-VRMR chains, a missing CONNMARK target falls
-                 back to plain state rules instead of dead mark guards, and
-                 an unknown interface bandwidth unit is rejected at load
+                 back to plain state rules instead of dead mark guards,
+                 creates IPv6 custom chains, gates TCPRESET on REJECT
+                 capability, rejects overflowing shaping rates and unknown
+                 interface bandwidth units
 rule-errors      invalid in_int/out_int/via_int options fail analysis and
-                 rule build failures propagate out of create_normal_rules()
+                 non-network broadcast targets are dropped, while rule build
+                 failures propagate out of create_normal_rules()
 textdir-tell     tell_textdir: a failed write returns -1, leaves the object file
                  intact and cleans up its temp file; a good write keeps mode
                  and owner

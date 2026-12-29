@@ -22,23 +22,42 @@
 
 #include "main.h"
 
-static uint32_t shaping_convert_rate(uint32_t rate, char *unit)
+/* convert a configured rate to kbit without wrapping uint32_t. A rate that
+ * does not fit is rejected instead of producing a 0 or tiny tc rate. */
+static int shaping_convert_rate(
+        uint32_t rate, const char *unit, uint32_t *kbit_rate)
 {
-    uint32_t kbit_rate = 0;
+    uint64_t converted = 0;
+
+    assert(kbit_rate);
+    *kbit_rate = 0;
 
     vrmr_debug(NONE, "rate %u, unit %s", rate, unit);
 
     if (strcasecmp(unit, "kbit") == 0) {
-        kbit_rate = rate;
+        converted = rate;
     } else if (strcasecmp(unit, "mbit") == 0) {
-        kbit_rate = rate * 1024;
+        converted = (uint64_t) rate * 1024;
     } else if (strcasecmp(unit, "kbps") == 0) {
-        kbit_rate = rate * 8;
+        converted = (uint64_t) rate * 8;
     } else if (strcasecmp(unit, "mbps") == 0) {
-        kbit_rate = rate * 1024 * 8;
+        converted = (uint64_t) rate * 1024 * 8;
+    } else {
+        vrmr_debug(LOW, "unknown rate unit '%s', using 0kbit.", unit);
+        return (0);
+    }
     }
 
-    return (kbit_rate);
+    if (converted > UINT32_MAX) {
+        vrmr_error(-1, "Error",
+                "rate %u %s is too large: maximum is %u kbit.", rate, unit,
+                UINT32_MAX);
+        return (-1);
+    }
+
+    *kbit_rate = (uint32_t) converted;
+
+    return (0);
 }
 
 /* structure for storing an iptables rule in the queue.
@@ -239,8 +258,15 @@ static int shaping_setup_interface_classes(struct vrmr_config *cnf,
 
     /* create this interface's class */
 
-    iface_rate =
-            shaping_convert_rate(iface_ptr->bw_out, iface_ptr->bw_out_unit);
+    if (shaping_convert_rate(iface_ptr->bw_out, iface_ptr->bw_out_unit,
+                &iface_rate) < 0)
+        return (-1);
+    if (iface_rate == 0) {
+        vrmr_error(-1, "Error",
+                "interface '%s' has an invalid out bandwidth configured.",
+                iface_ptr->name);
+        return (-1);
+    }
 
     /* tc class add dev ppp0 parent 1: classid 1:1 htb rate 512kbit */
     snprintf(cmd, sizeof(cmd),
@@ -259,8 +285,16 @@ static int shaping_setup_interface_classes(struct vrmr_config *cnf,
 
         if (iface_ptr != inner_iface_ptr && /* don't add a class for yourself */
                 vrmr_is_shape_interface(inner_iface_ptr) == 1) {
-            rate = shaping_convert_rate(
-                    inner_iface_ptr->bw_in, inner_iface_ptr->bw_in_unit);
+            if (shaping_convert_rate(inner_iface_ptr->bw_in,
+                        inner_iface_ptr->bw_in_unit, &rate) < 0)
+                return (-1);
+            if (rate == 0) {
+                vrmr_error(-1, "Error",
+                        "interface '%s' has an invalid in bandwidth "
+                        "configured.",
+                        inner_iface_ptr->name);
+                return (-1);
+            }
             if (iface_rate < rate)
                 rate = iface_rate;
 
@@ -289,6 +323,7 @@ int shaping_setup_roots(struct vrmr_config *cnf,
     struct vrmr_interface *iface_ptr = NULL;
     char cmd[VRMR_MAX_PIPE_COMMAND] = "";
     uint16_t handle = 2; /* start at 2 so the parents can be parent:current */
+    uint32_t bw_in = 0, bw_out = 0;
 
     /* if have no tc, no shaping is possible */
     if (strcmp(cnf->tc_location, "") == 0)
@@ -303,12 +338,14 @@ int shaping_setup_roots(struct vrmr_config *cnf,
             /* htb classes need a positive rate; without a configured
              * bandwidth or a unit that converts it, the tc script would fail
              * with rate 0kbit and the whole ruleset apply would fail */
-            if (shaping_convert_rate(iface_ptr->bw_in,
-                        iface_ptr->bw_in_unit) == 0 ||
+            if (shaping_convert_rate(
+                        iface_ptr->bw_in, iface_ptr->bw_in_unit, &bw_in) < 0 ||
                     shaping_convert_rate(iface_ptr->bw_out,
-                            iface_ptr->bw_out_unit) == 0) {
+                            iface_ptr->bw_out_unit, &bw_out) < 0)
+                return (-1);
+            if (bw_in == 0 || bw_out == 0) {
                 vrmr_error(-1, "Error",
-                        "interface '%s' is shaped but has no "
+                        "interface '%s' is shaped but has an invalid "
                         "in/out bandwidth configured.",
                         iface_ptr->name);
                 return (-1);
@@ -355,7 +392,8 @@ static int shaping_add_rate_to_iface(
 
     vrmr_debug(NONE, "rate %u, unit %s", rate, unit);
 
-    kbit_rate = shaping_convert_rate(rate, unit);
+    if (shaping_convert_rate(rate, unit, &kbit_rate) < 0)
+        return (-1);
 
     vrmr_debug(NONE, "kbit rate %u", kbit_rate);
 
@@ -364,6 +402,61 @@ static int shaping_add_rate_to_iface(
         iface_ptr->total_shape_rules++;
     } else {
         iface_ptr->total_default_shape_rules++;
+    }
+
+    return (0);
+}
+
+static int shaping_add_rate_to_list(
+        struct vrmr_list *list, uint32_t rate, char *unit)
+{
+    struct vrmr_list_node *d_node = NULL;
+    struct vrmr_interface *iface_ptr = NULL;
+
+    for (d_node = list->top; d_node != NULL; d_node = d_node->next) {
+        iface_ptr = d_node->data;
+
+        if (shaping_add_rate_to_iface(iface_ptr, rate, unit) < 0)
+            return (-1);
+    }
+
+    return (0);
+}
+
+/* Resolve a rule endpoint to interfaces the same way rule creation does:
+ * networks carry InterfaceList, zones expand to their child networks, and
+ * hosts/groups use the parent network's interfaces. */
+static int shaping_add_rate_to_zone(struct vrmr_zone *zone,
+        struct vrmr_zones *zones, uint32_t rate, char *unit)
+{
+    struct vrmr_list_node *d_node = NULL;
+
+    if (zone == NULL)
+        return (0);
+
+    if (zone->type == VRMR_TYPE_NETWORK)
+        return (shaping_add_rate_to_list(&zone->InterfaceList, rate, unit));
+
+    if (zone->type == VRMR_TYPE_ZONE) {
+        for (d_node = zones->list.top; d_node != NULL;
+                d_node = d_node->next) {
+            struct vrmr_zone *net_ptr = d_node->data;
+
+            if (net_ptr != NULL && net_ptr->type == VRMR_TYPE_NETWORK &&
+                    strcmp(net_ptr->zone_name, zone->name) == 0) {
+                if (shaping_add_rate_to_list(
+                            &net_ptr->InterfaceList, rate, unit) < 0)
+                    return (-1);
+            }
+        }
+        return (0);
+    }
+
+    if (zone->type == VRMR_TYPE_HOST || zone->type == VRMR_TYPE_GROUP) {
+        if (zone->network_parent != NULL)
+            return (shaping_add_rate_to_list(
+                    &zone->network_parent->InterfaceList, rate, unit));
+        return (0);
     }
 
     return (0);
@@ -382,12 +475,15 @@ static int shaping_add_rate_to_iface(
 
  * call after analyzing the rules */
 int shaping_determine_minimal_default_rates(
-        struct vrmr_interfaces *interfaces, struct vrmr_rules *rules)
+        struct vrmr_interfaces *interfaces, struct vrmr_zones *zones,
+        struct vrmr_rules *rules)
 {
     struct vrmr_list_node *d_node = NULL, *d_node_iface = NULL;
     struct vrmr_rule *rule_ptr = NULL;
     struct vrmr_interface *iface_ptr = NULL;
     uint32_t rate = 0;
+
+    assert(interfaces && zones && rules);
 
     for (d_node_iface = interfaces->list.top; d_node_iface != NULL;
             d_node_iface = d_node_iface->next) {
@@ -407,25 +503,16 @@ int shaping_determine_minimal_default_rates(
                                                  rule_ptr->opt->bw_in_max > 0 ||
                                                  rule_ptr->opt->prio > 0)) {
                 if (rule_ptr->rulecache.from != NULL) {
-                    d_node_iface = rule_ptr->rulecache.from->InterfaceList.top;
+                    if (shaping_add_rate_to_zone(rule_ptr->rulecache.from,
+                                zones, rule_ptr->opt->bw_in_min,
+                                rule_ptr->opt->bw_in_min_unit) < 0)
+                        return (-1);
                 } else if (rule_ptr->rulecache.from_any == TRUE) {
-                    d_node_iface = interfaces->list.top;
+                    if (shaping_add_rate_to_list(&interfaces->list,
+                                rule_ptr->opt->bw_in_min,
+                                rule_ptr->opt->bw_in_min_unit) < 0)
+                        return (-1);
                 }
-                if (d_node_iface != NULL) {
-                    for (; d_node_iface != NULL;
-                            d_node_iface = d_node_iface->next) {
-                        iface_ptr = d_node_iface->data;
-                        vrmr_debug(NONE, "FROM iface_ptr->name %s, rate %u %s",
-                                iface_ptr->name, rule_ptr->opt->bw_in_min,
-                                rule_ptr->opt->bw_in_min_unit);
-
-                        if (shaping_add_rate_to_iface(iface_ptr,
-                                    rule_ptr->opt->bw_in_min,
-                                    rule_ptr->opt->bw_in_min_unit) < 0)
-                            return (-1);
-                    }
-                }
-                d_node_iface = NULL;
             }
 
             /* look at dst */
@@ -434,25 +521,16 @@ int shaping_determine_minimal_default_rates(
                             rule_ptr->opt->bw_out_max > 0 ||
                             rule_ptr->opt->prio > 0)) {
                 if (rule_ptr->rulecache.to != NULL) {
-                    d_node_iface = rule_ptr->rulecache.to->InterfaceList.top;
+                    if (shaping_add_rate_to_zone(rule_ptr->rulecache.to, zones,
+                                rule_ptr->opt->bw_out_min,
+                                rule_ptr->opt->bw_out_min_unit) < 0)
+                        return (-1);
                 } else if (rule_ptr->rulecache.to_any == TRUE) {
-                    d_node_iface = interfaces->list.top;
+                    if (shaping_add_rate_to_list(&interfaces->list,
+                                rule_ptr->opt->bw_out_min,
+                                rule_ptr->opt->bw_out_min_unit) < 0)
+                        return (-1);
                 }
-                if (d_node_iface != NULL) {
-                    for (; d_node_iface != NULL;
-                            d_node_iface = d_node_iface->next) {
-                        iface_ptr = d_node_iface->data;
-                        vrmr_debug(NONE, "TO iface_ptr->name %s, rate %u %s",
-                                iface_ptr->name, rule_ptr->opt->bw_out_min,
-                                rule_ptr->opt->bw_out_min_unit);
-
-                        if (shaping_add_rate_to_iface(iface_ptr,
-                                    rule_ptr->opt->bw_out_min,
-                                    rule_ptr->opt->bw_out_min_unit) < 0)
-                            return (-1);
-                    }
-                }
-                d_node_iface = NULL;
             }
         }
     }
@@ -463,8 +541,16 @@ int shaping_determine_minimal_default_rates(
         iface_ptr = d_node_iface->data;
 
         if (vrmr_is_shape_interface(iface_ptr) == 1) {
-            rate = shaping_convert_rate(
-                    iface_ptr->bw_out, iface_ptr->bw_out_unit);
+            if (shaping_convert_rate(
+                        iface_ptr->bw_out, iface_ptr->bw_out_unit, &rate) < 0)
+                return (-1);
+            if (rate == 0) {
+                vrmr_error(-1, "Error",
+                        "interface '%s' is shaped but has an invalid out "
+                        "bandwidth configured.",
+                        iface_ptr->name);
+                return (-1);
+            }
 
             vrmr_debug(NONE,
                     "total rate %u, total rules %u, rules using default rate "
@@ -521,8 +607,16 @@ int shaping_create_default_rules(struct vrmr_config *cnf,
         iface_ptr = d_node->data;
 
         if (vrmr_is_shape_interface(iface_ptr) == 1) {
-            rate = shaping_convert_rate(
-                    iface_ptr->bw_out, iface_ptr->bw_out_unit);
+            if (shaping_convert_rate(
+                        iface_ptr->bw_out, iface_ptr->bw_out_unit, &rate) < 0)
+                return (-1);
+            if (rate == 0) {
+                vrmr_error(-1, "Error",
+                        "interface '%s' is shaped but has an invalid out "
+                        "bandwidth configured.",
+                        iface_ptr->name);
+                return (-1);
+            }
 
             /* tc class add dev ppp0 parent 1:1 classid 1:100 htb rate 15kbit
              * ceil 512kbit prio 3 tc qdisc add dev ppp0 parent 1:100 handle
@@ -585,8 +679,9 @@ int shaping_shape_create_rule(struct vrmr_config *cnf,
     }
 
     /* convert rates to kbit */
-    rate = shaping_convert_rate(rate, rate_unit);
-    ceil = shaping_convert_rate(ceil, ceil_unit);
+    if (shaping_convert_rate(rate, rate_unit, &rate) < 0 ||
+            shaping_convert_rate(ceil, ceil_unit, &ceil) < 0)
+        return (-1);
     vrmr_debug(NONE, "rate %u, ceil %u", rate, ceil);
 
     /* use defaults for unused settings */
@@ -594,9 +689,11 @@ int shaping_shape_create_rule(struct vrmr_config *cnf,
         prio = 3;
     if (rate == 0)
         rate = shape_iface_ptr->shape_default_rate;
-    if (ceil == 0)
-        ceil = shaping_convert_rate(
-                shape_iface_ptr->bw_out, shape_iface_ptr->bw_out_unit);
+    if (ceil == 0) {
+        if (shaping_convert_rate(shape_iface_ptr->bw_out,
+                    shape_iface_ptr->bw_out_unit, &ceil) < 0)
+            return (-1);
+    }
 
     /* in some cases class_iface_ptr and shape_iface_ptr are the same
      * in that case use :1 */

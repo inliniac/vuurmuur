@@ -137,25 +137,26 @@ void create_logprefix_string(struct vrmr_config *conf ATTR_UNUSED,
     return;
 }
 
-int oldrules_create_custom_chains(
-        struct vrmr_rules *rules, struct vrmr_config *cnf)
+/* create the custom chains for one address family, mirroring the per-family
+ * handling of ruleset_fill_file() */
+static int oldrules_create_custom_chains_family(
+        struct vrmr_rules *rules, struct vrmr_config *cnf, int ipv)
 {
     const char *chain = NULL;
+    const char *location = NULL;
     struct vrmr_list_node *d_node = NULL;
     char cmd[256] = "";
 
     assert(rules && cnf);
 
     /* get the current chains */
-    if (vrmr_rules_get_system_chains(rules, cnf, VRMR_IPV4) < 0) {
+    if (vrmr_rules_get_system_chains(rules, cnf, ipv) < 0) {
         vrmr_error(-1, "Error", "getting the current chains failed");
         return (-1);
     }
-    /* get the custom chains we have to create */
-    if (vrmr_rules_get_custom_chains(rules) < 0) {
-        vrmr_error(-1, "Internal Error", "rules_get_chains() failed");
-        return (-1);
-    }
+
+    location = (ipv == VRMR_IPV4) ? cnf->iptables_location
+                                  : cnf->ip6tables_location;
 
     for (d_node = rules->custom_chain_list.top; d_node; d_node = d_node->next) {
         if (!(chain = d_node->data)) {
@@ -164,8 +165,7 @@ int oldrules_create_custom_chains(
         }
 
         if (vrmr_rules_chain_in_list(&rules->system_chain_filter, chain) == 0) {
-            snprintf(cmd, sizeof(cmd), "%s -N %s", cnf->iptables_location,
-                    chain);
+            snprintf(cmd, sizeof(cmd), "%s -N %s", location, chain);
             (void)vrmr_pipe_command(cnf, cmd, VRMR_PIPE_QUIET);
         }
     }
@@ -175,6 +175,32 @@ int oldrules_create_custom_chains(
     vrmr_list_cleanup(&rules->system_chain_mangle);
     vrmr_list_cleanup(&rules->system_chain_nat);
     vrmr_list_cleanup(&rules->system_chain_raw);
+
+    return (0);
+}
+
+int oldrules_create_custom_chains(
+        struct vrmr_rules *rules, struct vrmr_config *cnf)
+{
+    assert(rules && cnf);
+
+    /* get the custom chains we have to create */
+    if (vrmr_rules_get_custom_chains(rules) < 0) {
+        vrmr_error(-1, "Internal Error", "rules_get_chains() failed");
+        return (-1);
+    }
+
+    if (oldrules_create_custom_chains_family(rules, cnf, VRMR_IPV4) < 0) {
+        vrmr_list_cleanup(&rules->custom_chain_list);
+        return (-1);
+    }
+#ifdef IPV6_ENABLED
+    if (oldrules_create_custom_chains_family(rules, cnf, VRMR_IPV6) < 0) {
+        vrmr_list_cleanup(&rules->custom_chain_list);
+        return (-1);
+    }
+#endif
+
     /* cleanup */
     vrmr_list_cleanup(&rules->custom_chain_list);
 
@@ -384,7 +410,8 @@ int analyze_all_rules(struct vrmr_ctx *vctx, struct vrmr_rules *rules)
                 &vctx->interfaces) < 0)
         return (-1);
 
-    if (shaping_determine_minimal_default_rates(&vctx->interfaces, rules) < 0)
+    if (shaping_determine_minimal_default_rates(
+                &vctx->interfaces, &vctx->zones, rules) < 0)
         return (-1);
 
     return (0);
@@ -1706,6 +1733,15 @@ static int rulecreate_service_loop(struct vrmr_config *conf,
         if (create_rule_set_proto(rule, create) < 0) {
             vrmr_error(-1, "Internal Error", "create_rule_set_proto() failed");
             return (-1);
+        }
+
+        if (rule->helper[0] != '\0' &&
+                !vr_helper_proto_compatible(
+                        rule->helper, rule->portrange_ptr->protocol)) {
+            vrmr_warning("Warning",
+                    "conntrack helper '%s' not used for service '%s': the "
+                    "helper is not supported for this protocol.",
+                    rule->helper, create->service->name);
         }
 
         vrmr_debug(NONE, "service %s %s %s", rule->proto, rule->temp_src_port,

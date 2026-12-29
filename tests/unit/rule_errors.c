@@ -115,13 +115,13 @@ static int append_rule(const char *text)
     return 0;
 }
 
-static void check_invalid_option(const char *cases, const char *line,
-        const char *what)
+static void check_invalid_option_fixture(const char *cases,
+        const char *fixture, const char *line, const char *what)
 {
     char msg[256] = "";
     int result = 0;
 
-    if (fixture_load(cases, "simple") != 0) {
+    if (fixture_load(cases, fixture) != 0) {
         (void)snprintf(msg, sizeof(msg), "%s: fixture load failed", what);
         (void)tap_ok(0, msg);
         return;
@@ -139,6 +139,12 @@ static void check_invalid_option(const char *cases, const char *line,
     (void)tap_ok(result < 0, msg);
 
     fixture_unload();
+}
+
+static void check_invalid_option(const char *cases, const char *line,
+        const char *what)
+{
+    check_invalid_option_fixture(cases, "simple", line, what);
 }
 
 /* An invalid rule must be dropped by analysis; a valid one must survive. */
@@ -195,6 +201,57 @@ static void check_valid_option(const char *cases)
     fixture_unload();
 }
 
+static void check_rule_dropped(const char *cases, const char *fixture,
+        const char *line, const char *what)
+{
+    char msg[256] = "";
+    unsigned int before = 0;
+    int result = 0;
+
+    if (fixture_load(cases, fixture) != 0) {
+        (void)snprintf(msg, sizeof(msg), "%s: fixture load failed", what);
+        (void)tap_ok(0, msg);
+        return;
+    }
+    before = vctx.rules.list.len;
+
+    if (append_rule(line) < 0) {
+        (void)snprintf(msg, sizeof(msg), "%s: appending the rule failed", what);
+        (void)tap_ok(0, msg);
+        fixture_unload();
+        return;
+    }
+
+    result = analyze_all_rules(&vctx, &vctx.rules);
+    (void)snprintf(msg, sizeof(msg), "analysis rejects %s", what);
+    (void)tap_ok(result == 0 && vctx.rules.list.len == before, msg);
+
+    fixture_unload();
+}
+
+static void check_valid_network_broadcast(const char *cases)
+{
+    int result = 0;
+
+    if (fixture_load(cases, "simple") != 0) {
+        (void)tap_ok(0, "network broadcast target: fixture load failed");
+        return;
+    }
+
+    if (append_rule("accept service http from any to "
+                    "dmznet.dmz(broadcast)\n") < 0) {
+        (void)tap_ok(0, "network broadcast target: appending failed");
+        fixture_unload();
+        return;
+    }
+
+    result = analyze_all_rules(&vctx, &vctx.rules);
+    (void)tap_ok(result == 0,
+            "analysis accepts a broadcast target on a network");
+
+    fixture_unload();
+}
+
 static void check_create_failure_propagates(const char *cases)
 {
     struct vrmr_rule *rule = NULL;
@@ -244,6 +301,16 @@ int main(void)
             "accept service http from lan to dmz "
             "options via_int=\"nosuch\"\n", "invalid via_int");
     check_valid_option(cases);
+    check_rule_dropped(cases, "ipv6v4only",
+            "accept service http from any to dmz(broadcast)\n",
+            "zone broadcast target");
+    check_rule_dropped(cases, "ipv6v4only",
+            "accept service http from any to h4.home.lan(broadcast)\n",
+            "host broadcast target");
+    check_rule_dropped(cases, "ipv6v4only",
+            "accept service http from any to g4.home.lan(broadcast)\n",
+            "group broadcast target");
+    check_valid_network_broadcast(cases);
     check_create_failure_propagates(cases);
 
     /* Finding 145: NAT port options need a concrete port-bearing service */

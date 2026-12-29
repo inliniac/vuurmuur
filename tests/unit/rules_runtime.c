@@ -756,6 +756,192 @@ static void test_invalid_bw_unit(void)
     }
 }
 
+static int line_has(const char *line, size_t len, const char *needle)
+{
+    size_t n = strlen(needle);
+    size_t i;
+
+    if (n == 0 || n > len)
+        return 0;
+    for (i = 0; i + n <= len; i++) {
+        if (memcmp(line + i, needle, n) == 0)
+            return 1;
+    }
+    return 0;
+}
+
+static const char *artifact_line_with(
+        const char *text, const char *first, const char *second)
+{
+    const char *p = text;
+
+    while (p != NULL && *p != '\0') {
+        const char *nl = strchr(p, '\n');
+        size_t len = nl != NULL ? (size_t)(nl - p) : strlen(p);
+
+        if (line_has(p, len, first) &&
+                (second == NULL || line_has(p, len, second)))
+            return p;
+        if (nl == NULL)
+            break;
+        p = nl + 1;
+    }
+    return NULL;
+}
+
+static struct vrmr_interface *find_interface(const char *name)
+{
+    struct vrmr_list_node *node = NULL;
+
+    for (node = vctx.interfaces.list.top; node != NULL; node = node->next) {
+        struct vrmr_interface *iface = node->data;
+
+        if (strcmp(iface->name, name) == 0)
+            return iface;
+    }
+    return NULL;
+}
+
+static void test_bash_custom_chains_ipv6(void)
+{
+    char *out = malloc(1024 * 1024);
+    FILE *tmp = NULL;
+    int saved = -1, len, ar, cr;
+    const char *v4_create = NULL, *v6_create = NULL, *v6_jump = NULL;
+
+    if (out == NULL) {
+        t_ok(0, "custom chain test out of memory");
+        return;
+    }
+    if (setup_case("ipv6v4only") != 0) {
+        free(out);
+        return;
+    }
+    if (append_rule("chain service http from h6.home.lan to dmz "
+                    "options chain=\"MYCHAIN\"\n") < 0) {
+        t_ok(0, "custom chain rule could not be appended");
+        teardown_case();
+        free(out);
+        return;
+    }
+
+    vctx.conf.bash_out = TRUE;
+    if (quiet_stdout_begin(&tmp, &saved) != 0) {
+        t_ok(0, "custom chain stdout capture failed");
+        teardown_case();
+        free(out);
+        return;
+    }
+    vrmr_test_effects_reset();
+    ar = analyze_all_rules(&vctx, &vctx.rules);
+    cr = create_all_rules(&vctx, 1);
+    quiet_stdout_end(tmp, saved);
+    t_ok(ar == 0 && cr == 0, "bash mode custom chain generation completes");
+
+    len = render_artifact(out, 1024 * 1024);
+    t_ok(len > 0, "bash mode custom chain commands render");
+
+    v4_create = artifact_line_with(out, "/sbin/iptables -N MYCHAIN", NULL);
+    v6_create = artifact_line_with(out, "/sbin/ip6tables -N MYCHAIN", NULL);
+    v6_jump = artifact_line_with(out, "/sbin/ip6tables", "-j MYCHAIN");
+
+    t_ok(v4_create != NULL, "bash output creates the IPv4 custom chain");
+    t_ok(v6_create != NULL, "bash output creates the IPv6 custom chain");
+    t_ok(v6_create != NULL && v6_jump != NULL && v6_create < v6_jump,
+            "bash output creates the IPv6 custom chain before its jump");
+
+    teardown_case();
+    free(out);
+}
+
+static void test_tcpreset_without_reject(void)
+{
+    char *out = malloc(1024 * 1024);
+    int len, ar, lr;
+
+    if (out == NULL) {
+        t_ok(0, "tcpreset test out of memory");
+        return;
+    }
+    if (setup_case("tcpreset") != 0) {
+        free(out);
+        return;
+    }
+
+    set_caps_all_true();
+    vctx.iptcaps.target_reject = FALSE;
+    vctx.iptcaps.target_ip6_reject = FALSE;
+
+    ar = analyze_all_rules(&vctx, &vctx.rules);
+    vrmr_test_effects_reset();
+    lr = load_ruleset(&vctx);
+    t_ok(ar == 0 && lr == 0,
+            "ruleset with a tcp-reset rule generates without REJECT");
+
+    len = render_artifact(out, 1024 * 1024);
+    t_ok(len > 0, "capability-gated tcpreset ruleset renders");
+    t_ok(strstr(out, "TCPRESET") == NULL,
+            "no TCPRESET chain or jump without the REJECT target");
+    t_ok(strstr(out, "-j REJECT") == NULL,
+            "no REJECT target without REJECT capability");
+
+    teardown_case();
+    free(out);
+}
+
+static void test_shaping_rate_overflow(void)
+{
+    struct vrmr_interface *iface = NULL;
+    struct vrmr_rule *rule = NULL;
+    int r;
+
+    /* interface bandwidth overflow must be rejected during analysis */
+    if (setup_case("shaping") == 0) {
+        iface = find_interface("lan");
+        if (iface != NULL) {
+            iface->bw_out = 4194304;
+            (void)strlcpy(iface->bw_out_unit, "mbit",
+                    sizeof(iface->bw_out_unit));
+        }
+        r = analyze_all_rules(&vctx, &vctx.rules);
+        t_ok(iface != NULL && r < 0,
+                "analysis rejects an overflowing interface bandwidth");
+        teardown_case();
+    }
+
+    /* setup_roots must reject an overflowing rate before emitting tc rules */
+    if (setup_case("shaping") == 0) {
+        r = analyze_all_rules(&vctx, &vctx.rules);
+        iface = find_interface("lan");
+        if (r == 0 && iface != NULL) {
+            iface->bw_out = 536870913;
+            (void)strlcpy(iface->bw_out_unit, "kbps",
+                    sizeof(iface->bw_out_unit));
+        }
+        vrmr_test_effects_reset();
+        r = load_ruleset(&vctx);
+        t_ok(iface != NULL && r < 0,
+                "load_ruleset rejects an overflowing interface bandwidth");
+        teardown_case();
+    }
+
+    /* a wrapping rule rate must fail the rule build, not fall back to 0 */
+    if (setup_case("shaping") == 0) {
+        r = analyze_all_rules(&vctx, &vctx.rules);
+        if (r == 0 && vctx.rules.list.top != NULL) {
+            rule = vctx.rules.list.top->data;
+            rule->rulecache.option.bw_out_max = 536870912;
+            (void)strlcpy(rule->rulecache.option.bw_out_max_unit, "kbps",
+                    sizeof(rule->rulecache.option.bw_out_max_unit));
+        }
+        vrmr_test_effects_reset();
+        r = load_ruleset(&vctx);
+        t_ok(rule != NULL && r < 0,
+                "load_ruleset rejects an overflowing shaping rule rate");
+        teardown_case();
+    }
+}
+
 int main(void)
 {
     if (vrmr_test_setup() != 0) {
@@ -767,6 +953,9 @@ int main(void)
     test_load_ruleset_atomic();
     test_bash_flush_preserves_chains();
     test_connmark_without_target();
+    test_bash_custom_chains_ipv6();
+    test_tcpreset_without_reject();
+    test_shaping_rate_overflow();
     test_ipv6_dynamic_rejected();
     test_icmp_type_only_generation();
     test_nfqueue_nflog_state_only_caps();

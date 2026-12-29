@@ -476,6 +476,24 @@ EXTRA_DIST = DESIGN.md unit/README tui/README script/README gen/ruleset.sh gen/h
 	cases/bounce/etc/state/rules/rules.conf \
 	cases/bounce/etc/state/zones/dmz/networks/dmznet/hosts/hweb.host \
 	cases/bounce/etc/state/zones/lan/networks/home/hosts/hlocal.host \
+	cases/helper-multiprotocol/etc/state/rules/rules.conf \
+	cases/helper-multiprotocol/etc/state/services/ftpmix \
+	cases/helper-multiprotocol/etc/state/services/tftpmix \
+	cases/tcpreset/etc/state/rules/rules.conf \
+	cases/protect-dhcp-inactive/etc/state/rules/rules.conf \
+	cases/protect-dhcp-inactive/etc/state/interfaces/dmz.conf \
+	cases/protect-dhcp-inactive/etc/state/zones/dmz/networks/dmznet/network.config \
+	cases/protect-dhcp-active/etc/state/rules/rules.conf \
+	cases/protect-dhcp-active/etc/state/interfaces/dmz.conf \
+	cases/protect-dhcp-active/etc/state/zones/dmz/networks/dmznet/network.config \
+	cases/shaping-zone/etc/state/rules/rules.conf \
+	cases/shaping-zone/etc/state/interfaces/lan.conf \
+	cases/shaping-zone/etc/state/interfaces/dmz.conf \
+	cases/shaping-host-group/etc/state/rules/rules.conf \
+	cases/shaping-host-group/etc/state/interfaces/lan.conf \
+	cases/shaping-host-group/etc/state/interfaces/dmz.conf \
+	cases/shaping-host-group/etc/state/zones/lan/networks/home/hosts/h10.host \
+	cases/shaping-host-group/etc/state/zones/lan/networks/home/groups/grp.group \
 	$(wildcard $(srcdir)/cases/*/README) \
 	$(wildcard $(srcdir)/golden/*.txt) \
 	tui/cases/common/etc/vuurmuur/config.conf \

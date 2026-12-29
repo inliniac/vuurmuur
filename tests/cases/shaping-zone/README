@@ -1,0 +1,3 @@
+Shaping default-rate accounting resolves zone endpoints to the interfaces of
+their child networks. Zone and network rules with the same rates must produce
+the same tc default rates.

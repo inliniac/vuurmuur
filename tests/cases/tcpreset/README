@@ -1,0 +1,3 @@
+A tcp-reset reject rule jumps to the TCPRESET chain, which is built from the
+REJECT target. Both the rule and the chain must be suppressed when REJECT is
+not available (covered by unit/rules-runtime).

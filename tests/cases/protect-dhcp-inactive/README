@@ -1,0 +1,1 @@
+DHCP protect rules for an inactive interface. An inactive interface must get no DHCP server or client rules.

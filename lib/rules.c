@@ -228,6 +228,14 @@ static const char *port_option_name(const struct vrmr_rule_options *opt)
     return "remoteport";
 }
 
+/* Only a true trailing "(broadcast)" suffix selects the broadcast target. */
+static int is_broadcast_target(const char *target)
+{
+    size_t len = strlen(target);
+
+    return (len > 11 && strcmp(target + len - 11, "(broadcast)") == 0);
+}
+
 /*  rules_analyse_rule
 
     Function for gathering the info for creation of the rule
@@ -401,15 +409,30 @@ int vrmr_rules_analyze_rule(struct vrmr_rule *rule_ptr,
         } else if (strcasecmp(rule_ptr->to, "any") == 0) {
             /* we get the data later */
             create->to_any = TRUE;
-        } else if (strstr(rule_ptr->to, "(broadcast)") != NULL) {
+        } else if (is_broadcast_target(rule_ptr->to)) {
             char network_name[VRMR_MAX_HOST_NET_ZONE];
-            strlcpy(network_name, rule_ptr->to, sizeof(network_name));
-            network_name[strlen(network_name) - 11] = '\0';
+            size_t name_len = strlen(rule_ptr->to) - 11;
 
             /* get the pointer to the zonedata in the ZonedataList */
+            if (name_len >= sizeof(network_name)) {
+                vrmr_error(-1, "Error", "'to' zone '%s' is too long",
+                        rule_ptr->to);
+                return (-1);
+            }
+            memcpy(network_name, rule_ptr->to, name_len);
+            network_name[name_len] = '\0';
+
             if (!(create->to = vrmr_search_zonedata(zones, network_name))) {
                 vrmr_error(
                         -1, "Error", "'to' zone '%s' not found", rule_ptr->to);
+                return (-1);
+            }
+
+            /* the broadcast address is only defined per network */
+            if (create->to->type != VRMR_TYPE_NETWORK) {
+                vrmr_error(-1, "Error",
+                        "broadcast target '%s' is not a network",
+                        rule_ptr->to);
                 return (-1);
             }
 
