@@ -46,8 +46,6 @@ enum scenario {
     SCEN_NO_CONNECTION,
 };
 
-struct vrprint vrprint;
-int vrmr_debug_level = NONE;
 char version_string[128] = "test (using libvuurmuur test)";
 
 static struct vrmr_shm_table vuurmuur_table;
@@ -108,12 +106,12 @@ static void advance(struct vrmr_shm_table *table, enum scenario scenario,
     if (table->reload_progress >= 100)
         return;
 
-    /* the first lock is the pre-loop backend_changed handshake; the next
-     * polls stay below 100% for a few rounds before completing */
-    if (*locks == 2) {
-        table->reload_progress = scenario == SCEN_ERROR ? 100 : 25;
-        if (scenario == SCEN_ERROR)
-            table->reload_result = VRMR_RR_ERROR;
+    /* lock 1 connects the configtool, lock 2 is the backend_changed
+     * handshake where the script bumps the request epoch; the next polls
+     * stay below 100% for a couple of rounds before completing */
+    if (*locks >= 3 && *locks < 5) {
+        table->reload_progress = 25;
+        table->reload_result_epoch = table->reload_request_epoch;
     } else if (*locks >= 5) {
         table->reload_progress = 100;
         if (scenario == SCEN_SUCCESS)
@@ -122,6 +120,7 @@ static void advance(struct vrmr_shm_table *table, enum scenario scenario,
             table->reload_result = VRMR_RR_NOCHANGES;
         else if (scenario == SCEN_ERROR)
             table->reload_result = VRMR_RR_ERROR;
+        table->reload_result_epoch = table->reload_request_epoch;
     }
 }
 
