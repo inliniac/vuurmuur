@@ -1140,6 +1140,19 @@ static void test_read_error_fails_reload(void)
 
 /* A failed read of a temporary network/group must release the member
  * references it took while parsing. */
+static int (*saved_zone_ask)(void *, const char *, const char *, char *,
+        size_t, enum vrmr_objecttypes, int);
+
+static int failing_network_ask(void *backend, const char *name,
+        const char *question, char *answer, size_t max_answer,
+        enum vrmr_objecttypes type, int multi)
+{
+    if (strcmp(name, "home.lan") == 0 && strcmp(question, "NETWORK") == 0)
+        return (-1);
+    return saved_zone_ask(backend, name, question, answer, max_answer, type,
+            multi);
+}
+
 static void test_read_error_releases_member_refs(void)
 {
     struct vrmr_interface *lan;
@@ -1159,16 +1172,10 @@ static void test_read_error_releases_member_refs(void)
     lan = find_iface("lan");
     t_ok(lan != NULL && lan->refcnt_network == 1,
             "network read error: lan starts attached once");
-    (void)snprintf(body, sizeof(body),
-            "ACTIVE=\"Yes\"\n"
-            "NETWORK=\"%s\"\n"
-            "NETMASK=\"255.255.255.0\"\n"
-            "INTERFACE=\"lan\"\n"
-            "RULE=\"\"\n"
-            "COMMENT=\"home\"\n",
-            long_value);
-    write_rel("state/zones/lan/networks/home/network.config", body);
+    saved_zone_ask = vctx.zf->ask;
+    vctx.zf->ask = failing_network_ask;
     rc = apply_changes(&vctx, &vctx.reg);
+    vctx.zf->ask = saved_zone_ask;
     t_ok(rc < 0, "network read error: reload fails (%d)", rc);
     lan = find_iface("lan");
     t_ok(lan != NULL && lan->refcnt_network == 1,
