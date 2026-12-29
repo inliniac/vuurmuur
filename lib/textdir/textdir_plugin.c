@@ -757,7 +757,6 @@ int add_textdir(void *backend, const char *name, enum vrmr_objecttypes type)
                 strerror(saved_errno));
         goto error;
     }
-    fd = -1;
 
     free(file_location);
     textdir_unlock(lock_fd);
