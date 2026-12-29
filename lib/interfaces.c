@@ -422,6 +422,13 @@ int vrmr_read_interface_info(
                 "no IPADDRESS defined for interface '%s', assuming not "
                 "virtual.",
                 iface_ptr->name);
+    } else if (result == VRMR_ASK_TOO_LONG) {
+        vrmr_error(-1, "Error",
+                "interface '%s' has an IPADDRESS value that is too long, "
+                "deactivating it",
+                iface_ptr->name);
+        iface_ptr->ipv4.ipaddress[0] = '\0';
+        iface_ptr->active = FALSE;
     } else {
         vrmr_error(-1, "Internal Error", "vctx->af->ask() failed");
         return (-1);
@@ -465,6 +472,14 @@ int vrmr_read_interface_info(
                 "no IPV6ADDRESS defined for interface '%s', assuming not "
                 "virtual.",
                 iface_ptr->name);
+    } else if (result == VRMR_ASK_TOO_LONG) {
+        vrmr_error(-1, "Error",
+                "interface '%s' has an IPV6ADDRESS value that is too long, "
+                "deactivating it",
+                iface_ptr->name);
+        iface_ptr->ipv6.ip6[0] = '\0';
+        iface_ptr->ipv6.cidr6 = -1;
+        iface_ptr->active = FALSE;
     } else {
         vrmr_error(-1, "Internal Error", "vctx->af->ask() failed");
         return (-1);

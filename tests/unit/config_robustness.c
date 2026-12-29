@@ -61,16 +61,21 @@ static const char *cases_root(char *buf, size_t size)
     return buf;
 }
 
-static int sandbox_begin(const char *what)
+static int sandbox_begin_case(const char *what, const char *case_name)
 {
     char root[PATH_MAX];
 
-    if (vrmr_test_sandbox_setup(cases_root(root, sizeof(root)), "simple") !=
+    if (vrmr_test_sandbox_setup(cases_root(root, sizeof(root)), case_name) !=
             0) {
         t_ok(0, "%s: sandbox setup failed", what);
         return -1;
     }
     return 0;
+}
+
+static int sandbox_begin(const char *what)
+{
+    return sandbox_begin_case(what, "simple");
 }
 
 static int sb_path(char *dst, size_t size, const char *rel)
@@ -415,6 +420,173 @@ static void test_network_ipv6cidr_length(void)
     vrmr_test_sandbox_teardown();
 }
 
+/* Overlong IP fields are parse errors for the one object that contains them,
+ * not fatal errors for the whole interface/zone load. */
+static void test_overlong_ip_values(void)
+{
+    struct vrmr_ctx vctx;
+    struct vrmr_interface *lan = NULL, *dmz = NULL;
+    struct vrmr_zone *h10 = NULL, *home = NULL, *dmznet = NULL;
+    char longval[61];
+    char body[512];
+    int rc = 0;
+
+    memset(longval, '9', sizeof(longval) - 1);
+    longval[sizeof(longval) - 1] = '\0';
+
+    if (sandbox_begin_case("interface overlong IPADDRESS", "hostin") != 0)
+        return;
+    sb_replace("state/interfaces/lan.conf", "IPADDRESS=\"10.0.0.1\"",
+            "IPADDRESS=\"12345678901234567890\"");
+    if (ctx_open(&vctx) == 0) {
+        rc = vrmr_interfaces_load(&vctx, &vctx.interfaces);
+        lan = find_iface(&vctx.interfaces, "lan");
+        dmz = find_iface(&vctx.interfaces, "dmz");
+        t_ok(rc == 0, "interface overlong IPADDRESS loads (%d)", rc);
+        t_ok(lan != NULL && lan->active == FALSE &&
+                        lan->ipv4.ipaddress[0] == '\0',
+                "interface overlong IPADDRESS deactivates and clears it");
+        t_ok(dmz != NULL && dmz->active == TRUE,
+                "interface overlong IPADDRESS keeps the other interface active");
+        ctx_close(&vctx);
+    }
+    vrmr_test_sandbox_teardown();
+
+    if (sandbox_begin_case("interface overlong IPV6ADDRESS", "hostin") != 0)
+        return;
+    (void)snprintf(body, sizeof(body), "IPV6ADDRESS=\"%s\"\n", longval);
+    sb_append("state/interfaces/lan.conf", body);
+    if (ctx_open(&vctx) == 0) {
+        rc = vrmr_interfaces_load(&vctx, &vctx.interfaces);
+        lan = find_iface(&vctx.interfaces, "lan");
+        dmz = find_iface(&vctx.interfaces, "dmz");
+        t_ok(rc == 0, "interface overlong IPV6ADDRESS loads (%d)", rc);
+        t_ok(lan != NULL && lan->active == FALSE &&
+                        lan->ipv6.ip6[0] == '\0' && lan->ipv6.cidr6 == -1,
+                "interface overlong IPV6ADDRESS deactivates and clears it");
+        t_ok(dmz != NULL && dmz->active == TRUE,
+                "interface overlong IPV6ADDRESS keeps the other interface active");
+        ctx_close(&vctx);
+    }
+    vrmr_test_sandbox_teardown();
+
+    if (sandbox_begin_case("host overlong IPADDRESS", "hostin") != 0)
+        return;
+    sb_replace("state/zones/lan/networks/home/hosts/h10.host",
+            "IPADDRESS=\"10.0.0.10\"", "IPADDRESS=\"12345678901234567890\"");
+    if (ctx_open(&vctx) == 0) {
+        rc = vrmr_interfaces_load(&vctx, &vctx.interfaces);
+        if (rc == 0)
+            rc = vrmr_zones_load(
+                    &vctx, &vctx.zones, &vctx.interfaces, &vctx.reg);
+        h10 = find_zone(&vctx.zones, "h10.home.lan");
+        home = find_zone(&vctx.zones, "home.lan");
+        t_ok(rc == 0, "host overlong IPADDRESS loads zones (%d)", rc);
+        t_ok(h10 != NULL && h10->active == FALSE &&
+                        h10->ipv4.ipaddress[0] == '\0',
+                "host overlong IPADDRESS deactivates and clears that host");
+        t_ok(home != NULL && home->active == TRUE,
+                "host overlong IPADDRESS keeps its network active");
+        ctx_close(&vctx);
+    }
+    vrmr_test_sandbox_teardown();
+
+    if (sandbox_begin_case("host overlong IPV6ADDRESS", "hostin") != 0)
+        return;
+    (void)snprintf(body, sizeof(body), "IPV6ADDRESS=\"%s\"\n", longval);
+    sb_append("state/zones/lan/networks/home/hosts/h10.host", body);
+    if (ctx_open(&vctx) == 0) {
+        rc = vrmr_interfaces_load(&vctx, &vctx.interfaces);
+        if (rc == 0)
+            rc = vrmr_zones_load(
+                    &vctx, &vctx.zones, &vctx.interfaces, &vctx.reg);
+        h10 = find_zone(&vctx.zones, "h10.home.lan");
+        home = find_zone(&vctx.zones, "home.lan");
+        t_ok(rc == 0, "host overlong IPV6ADDRESS loads zones (%d)", rc);
+        t_ok(h10 != NULL && h10->active == FALSE &&
+                        h10->ipv6.ip6[0] == '\0' && h10->ipv6.cidr6 == -1,
+                "host overlong IPV6ADDRESS deactivates and clears that host");
+        t_ok(home != NULL && home->active == TRUE,
+                "host overlong IPV6ADDRESS keeps its network active");
+        ctx_close(&vctx);
+    }
+    vrmr_test_sandbox_teardown();
+
+    if (sandbox_begin_case("network overlong NETWORK", "simple") != 0)
+        return;
+    sb_replace("state/zones/lan/networks/home/network.config",
+            "NETWORK=\"10.0.0.0\"", "NETWORK=\"12345678901234567890\"");
+    if (ctx_open(&vctx) == 0) {
+        rc = vrmr_interfaces_load(&vctx, &vctx.interfaces);
+        if (rc == 0)
+            rc = vrmr_zones_load(
+                    &vctx, &vctx.zones, &vctx.interfaces, &vctx.reg);
+        home = find_zone(&vctx.zones, "home.lan");
+        dmznet = find_zone(&vctx.zones, "dmznet.dmz");
+        t_ok(rc == 0, "network overlong NETWORK loads zones (%d)", rc);
+        t_ok(home != NULL && home->active == FALSE &&
+                        home->ipv4.network[0] == '\0',
+                "network overlong NETWORK deactivates and clears that network");
+        t_ok(dmznet != NULL && dmznet->active == TRUE,
+                "network overlong NETWORK keeps the other network active");
+        ctx_close(&vctx);
+    }
+    vrmr_test_sandbox_teardown();
+
+    if (sandbox_begin_case("network overlong NETMASK", "simple") != 0)
+        return;
+    sb_replace("state/zones/lan/networks/home/network.config",
+            "NETMASK=\"255.255.255.0\"",
+            "NETMASK=\"12345678901234567890\"");
+    if (ctx_open(&vctx) == 0) {
+        rc = vrmr_interfaces_load(&vctx, &vctx.interfaces);
+        if (rc == 0)
+            rc = vrmr_zones_load(
+                    &vctx, &vctx.zones, &vctx.interfaces, &vctx.reg);
+        home = find_zone(&vctx.zones, "home.lan");
+        dmznet = find_zone(&vctx.zones, "dmznet.dmz");
+        t_ok(rc == 0, "network overlong NETMASK loads zones (%d)", rc);
+        t_ok(home != NULL && home->active == FALSE &&
+                        home->ipv4.netmask[0] == '\0',
+                "network overlong NETMASK deactivates and clears that network");
+        t_ok(dmznet != NULL && dmznet->active == TRUE,
+                "network overlong NETMASK keeps the other network active");
+        ctx_close(&vctx);
+    }
+    vrmr_test_sandbox_teardown();
+
+    if (sandbox_begin_case("network overlong IPV6NETWORK", "simple") != 0)
+        return;
+    (void)snprintf(body, sizeof(body),
+            "ACTIVE=\"Yes\"\n"
+            "NETWORK=\"10.0.0.0\"\n"
+            "NETMASK=\"255.255.255.0\"\n"
+            "INTERFACE=\"lan\"\n"
+            "RULE=\"\"\n"
+            "IPV6NETWORK=\"%s\"\n"
+            "IPV6CIDR=\"64\"\n"
+            "COMMENT=\"home\"\n",
+            longval);
+    sb_write("state/zones/lan/networks/home/network.config", body);
+    if (ctx_open(&vctx) == 0) {
+        rc = vrmr_interfaces_load(&vctx, &vctx.interfaces);
+        if (rc == 0)
+            rc = vrmr_zones_load(
+                    &vctx, &vctx.zones, &vctx.interfaces, &vctx.reg);
+        home = find_zone(&vctx.zones, "home.lan");
+        dmznet = find_zone(&vctx.zones, "dmznet.dmz");
+        t_ok(rc == 0, "network overlong IPV6NETWORK loads zones (%d)", rc);
+        t_ok(home != NULL && home->active == FALSE &&
+                        home->ipv6.net6[0] == '\0' &&
+                        home->ipv6.cidr6 == -1,
+                "network overlong IPV6NETWORK deactivates and clears it");
+        t_ok(dmznet != NULL && dmznet->active == TRUE,
+                "network overlong IPV6NETWORK keeps the other network active");
+        ctx_close(&vctx);
+    }
+    vrmr_test_sandbox_teardown();
+}
+
 static void test_service_malformed_values(void)
 {
     struct vrmr_ctx vctx;
@@ -566,6 +738,7 @@ int main(void)
     test_interface_boolean_values();
     test_interface_device_length();
     test_network_ipv6cidr_length();
+    test_overlong_ip_values();
     test_service_malformed_values();
     test_shipped_services();
 

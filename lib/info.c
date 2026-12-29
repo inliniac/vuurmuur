@@ -37,7 +37,14 @@ int vrmr_get_ip_info(struct vrmr_ctx *vctx, const char *name,
             result = vctx->zf->ask(vctx->zone_backend, name, "IPADDRESS",
                     answer_ptr->ipv4.ipaddress,
                     sizeof(answer_ptr->ipv4.ipaddress), VRMR_TYPE_HOST, 0);
-            if (result < 0) {
+            if (result == VRMR_ASK_TOO_LONG) {
+                vrmr_error(-1, "Error",
+                        "host '%s' has an IPADDRESS value that is too long, "
+                        "deactivating it",
+                        name);
+                answer_ptr->ipv4.ipaddress[0] = '\0';
+                answer_ptr->active = FALSE;
+            } else if (result < 0) {
                 vrmr_error(-1, "Internal Error", "zf->ask() failed");
                 return (-1);
             }
@@ -67,7 +74,15 @@ int vrmr_get_ip_info(struct vrmr_ctx *vctx, const char *name,
             result = vctx->zf->ask(vctx->zone_backend, name, "IPV6ADDRESS",
                     answer_ptr->ipv6.ip6, sizeof(answer_ptr->ipv6.ip6),
                     VRMR_TYPE_HOST, 0);
-            if (result < 0) {
+            if (result == VRMR_ASK_TOO_LONG) {
+                vrmr_error(-1, "Error",
+                        "host '%s' has an IPV6ADDRESS value that is too long, "
+                        "deactivating it",
+                        name);
+                answer_ptr->ipv6.ip6[0] = '\0';
+                answer_ptr->ipv6.cidr6 = -1;
+                answer_ptr->active = FALSE;
+            } else if (result < 0) {
                 vrmr_error(-1, "Internal Error", "zf->ask() failed");
                 return (-1);
             }
@@ -115,7 +130,14 @@ int vrmr_get_ip_info(struct vrmr_ctx *vctx, const char *name,
             result = vctx->zf->ask(vctx->zone_backend, name, "NETWORK",
                     answer_ptr->ipv4.network, sizeof(answer_ptr->ipv4.network),
                     VRMR_TYPE_NETWORK, 0);
-            if (result < 0) {
+            if (result == VRMR_ASK_TOO_LONG) {
+                vrmr_error(-1, "Error",
+                        "network '%s' has a NETWORK value that is too long, "
+                        "deactivating it",
+                        name);
+                answer_ptr->ipv4.network[0] = '\0';
+                answer_ptr->active = FALSE;
+            } else if (result < 0) {
                 vrmr_error(-1, "Internal Error", "zf->ask() failed");
                 return (-1);
             }
@@ -126,7 +148,14 @@ int vrmr_get_ip_info(struct vrmr_ctx *vctx, const char *name,
             result = vctx->zf->ask(vctx->zone_backend, name, "NETMASK",
                     answer_ptr->ipv4.netmask, sizeof(answer_ptr->ipv4.netmask),
                     VRMR_TYPE_NETWORK, 0);
-            if (result < 0) {
+            if (result == VRMR_ASK_TOO_LONG) {
+                vrmr_error(-1, "Error",
+                        "network '%s' has a NETMASK value that is too long, "
+                        "deactivating it",
+                        name);
+                answer_ptr->ipv4.netmask[0] = '\0';
+                answer_ptr->active = FALSE;
+            } else if (result < 0) {
                 vrmr_error(-1, "Internal Error", "zf->ask() failed");
                 return (-1);
             }
@@ -150,7 +179,15 @@ int vrmr_get_ip_info(struct vrmr_ctx *vctx, const char *name,
             result = vctx->zf->ask(vctx->zone_backend, name, "IPV6NETWORK",
                     answer_ptr->ipv6.net6, sizeof(answer_ptr->ipv6.net6),
                     VRMR_TYPE_NETWORK, 0);
-            if (result < 0) {
+            if (result == VRMR_ASK_TOO_LONG) {
+                vrmr_error(-1, "Error",
+                        "network '%s' has an IPV6NETWORK value that is too "
+                        "long, deactivating it",
+                        name);
+                answer_ptr->ipv6.net6[0] = '\0';
+                answer_ptr->ipv6.cidr6 = -1;
+                answer_ptr->active = FALSE;
+            } else if (result < 0) {
                 vrmr_error(-1, "Internal Error", "zf->ask() failed");
                 return (-1);
             }
