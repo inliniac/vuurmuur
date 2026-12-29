@@ -69,29 +69,25 @@ static const char *read_device(const char *text, const char *key,
 
 static bool parse_event(const char *line, struct topology_event *event)
 {
-    struct log_record record;
-    if (!vc_parse_traffic_log(line, &record) || record.details[0] != '(' ||
-            record.from[0] == '\0' || record.to[0] == '\0')
+    struct log_record *record = &event->record;
+    if (!vc_parse_traffic_log(line, record) || record->details[0] != '(' ||
+            record->from[0] == '\0' || record->to[0] == '\0')
         return false;
 
-    enum topology_action kind;
-    if (strcmp(record.action, "DROP") == 0 ||
-            strcmp(record.action, "REJECT") == 0 ||
-            strcmp(record.action, "SREJECT") == 0)
-        kind = TOPOLOGY_DROP;
-    else if (strcmp(record.action, "NFQUEUE") == 0 ||
-             strcmp(record.action, "QUEUE") == 0)
-        kind = TOPOLOGY_QUEUE;
-    else if (strcmp(record.action, "ACCEPT") == 0)
-        kind = TOPOLOGY_ACCEPT;
+    if (strcmp(record->action, "DROP") == 0 ||
+            strcmp(record->action, "REJECT") == 0 ||
+            strcmp(record->action, "SREJECT") == 0)
+        event->kind = TOPOLOGY_DROP;
+    else if (strcmp(record->action, "NFQUEUE") == 0 ||
+             strcmp(record->action, "QUEUE") == 0)
+        event->kind = TOPOLOGY_QUEUE;
+    else if (strcmp(record->action, "ACCEPT") == 0)
+        event->kind = TOPOLOGY_ACCEPT;
     else
         return false;
 
-    *event = (struct topology_event){.kind = kind};
-    strlcpy(event->action, record.action, sizeof(event->action));
-    strlcpy(event->from, record.from, sizeof(event->from));
-    strlcpy(event->to, record.to, sizeof(event->to));
-    const char *details = read_device(record.details + 1, "in: ", event->in);
+    event->in[0] = event->out[0] = '\0';
+    const char *details = read_device(record->details + 1, "in: ", event->in);
     (void)read_device(details, "out: ", event->out);
     return true;
 }

@@ -478,6 +478,7 @@ struct log_record {
     char details[256];
 };
 bool vc_parse_traffic_log(const char *, struct log_record *);
+void vc_draw_traffic_log_row(WINDOW *, const struct log_record *, size_t width);
 
 struct conntrack {
     /* hashes for the vuurmuur names */

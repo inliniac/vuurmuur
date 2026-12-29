@@ -231,7 +231,7 @@ static int check_search_script(const char *script)
     return (1);
 }
 
-static void print_logrule(WINDOW *log_win, struct log_record *log_record,
+static void print_logrule(WINDOW *log_win, const struct log_record *log_record,
         size_t max_logrule_length, size_t cur_logrule_length, char hide_date,
         char hide_action, char hide_service, char hide_from, char hide_to,
         char hide_prefix, char hide_details)
@@ -457,11 +457,14 @@ static void print_logrule(WINDOW *log_win, struct log_record *log_record,
 
         snprintf(print_str, tmpstr_i, "%s", log_record->details);
         wprintw(log_win, "%s", print_str);
-
-        // cur_logrule_length = cur_logrule_length + tmpstr_i-1;
     }
+}
 
-    wprintw(log_win, "\n");
+/* The topology log pane uses Logview's normal, all-fields row format. */
+void vc_draw_traffic_log_row(WINDOW *win, const struct log_record *record,
+        size_t width)
+{
+    print_logrule(win, record, width, 0, 0, 0, 0, 0, 0, 0, 0);
 }
 
 static void print_plainlogrule(WINDOW *log_win, char *line,
@@ -1117,6 +1120,7 @@ static void logview_draw(struct ui_view *view, struct ui_app *app)
                             ctx->hide_date, ctx->hide_action,
                             ctx->hide_service, ctx->hide_from, ctx->hide_to,
                             ctx->hide_prefix, ctx->hide_details);
+                    waddch(ctx->log_win, '\n');
                 }
             } else {
                 vrmr_fatal_if_null(d_node->data);

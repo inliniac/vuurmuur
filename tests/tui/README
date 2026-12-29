@@ -79,7 +79,8 @@ snapshot plus TAP assertions for the action it exercises:
                 prefixes, exact main-menu restoration on close, scroll/resize,
                 empty zones/unassigned interfaces, and C/UTF-8 badge glyphs
   topology-live append real-format traffic records through the fixture log;
-                observe drop/reject, red rendering, forwarding and expiry,
+                observe red drop/reject paths, forwarding and expiry, recent
+                records in Logview format, pane toggle and retained history,
                 partial writes, missing log recovery, truncation and rotation
   topology-live-actions  filter cycling, yellow Q without an onward leg,
                 green directed forwarding, and priority of overlapping drops

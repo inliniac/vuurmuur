@@ -939,6 +939,10 @@ connects them through the firewall. Drops take priority on shared links. A
 host uses its network's link. The view shows logged decisions, not delivery
 or the verdict of a queued packet. The side panes remain configuration-only.
 
+Recent Traffic shows matching records below the diagram in the same format as
+Logview. Records stay in this pane after the highlight fades. Press l to hide
+or show the pane; the diagram keeps following traffic when it is hidden.
+
 :[END]:
 
 :[VUURMUUR:STATUS]:

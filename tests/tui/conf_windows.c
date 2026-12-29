@@ -1054,8 +1054,10 @@ static void case_topology_overflow(
             tui_session_resize(s, 20, 70), 0);
     (void)tui_session_expect(
             s, "Terminal too small", "standard shell resize overlay");
-    tap_int_eq("grow topology to fit", tui_session_resize(s, 75, 135), 0);
+    /* Allow ten extra rows for the Recent Traffic pane at this height. */
+    tap_int_eq("grow topology to fit", tui_session_resize(s, 85, 135), 0);
     (void)tui_session_expect(s, "Network Topology", "topology survives resize");
+    (void)tui_session_expect(s, "Recent Traffic", "recent pane survives resize");
     (void)tui_session_expect(
             s, "[H pc1]", "host badges reappear when they fit");
     (void)tui_session_expect(
@@ -1114,8 +1116,10 @@ static void case_topology_live(
     }
     tui_session_send(s, "t");
     (void)tui_session_expect(s, "FIREWALL", "live topology opens");
-    tap_ok(!tui_session_wait(s, "DROP:", 350), "does not replay the old drop");
-    char *before = tui_screen_snapshot(&s->scr);
+    (void)tui_session_expect(
+            s, "Recent Traffic", "recent pane is visible by default");
+    tap_ok(!tui_session_wait(s, "12:34:57:", 350),
+            "does not replay the old drop");
 
     tap_int_eq("append accept and part of a drop",
             write_test_file(path,
@@ -1127,23 +1131,36 @@ static void case_topology_live(
                     "firewall(dmz), prefix: \"x\" (in: tui1 10.1.0.9:3000 -> ",
                     1),
             0);
-    tap_ok(!tui_session_wait(s, "DROP:", 350),
+    tap_ok(!tui_session_wait(s, "DROP https", 350),
             "wait for a complete drop record");
-    (void)tui_session_absolutely_not_contains(s, "ACCEPT:", "no accept flash");
+    (void)tui_session_absolutely_not_contains(
+            s, "ACCEPT https", "no accept in drops-only mode");
     tap_int_eq("complete the drop record",
             write_test_file(
                     path, "10.1.0.1:443 TCP flags: ****S* len:52 ttl:64)\n", 1),
             0);
-    (void)tui_session_expect(s, "DROP: pc1.dmznet.dmz -> firewall(dmz)",
-            "new host drop is shown");
+    static const char log_row[] =
+            "Oct  3 12:34:59: DROP https  pc1.dmznet.dmz -> firewall(dmz)  'x'";
+    (void)tui_session_expect(s, log_row, "new record uses the Logview format");
+    (void)tui_session_expect(
+            s, "4: IPv4   6: IPv6", "status keeps the legend during a drop");
     (void)tui_session_expect(s, "X dmz", "inbound drop marks the DMZ port");
     (void)tui_session_raw_contains(s, "\x1b[31m\x1b[44mX", "drop X is red");
-    (void)tui_session_expect_absent(s, "DROP:", 4000, "first drop expires");
-    tui_session_quiet(s);
-    char *after = tui_screen_snapshot(&s->scr);
-    tap_str_eq("expiry restores the unmarked topology", after, before);
-    free(after);
-    free(before);
+    (void)tui_session_expect_absent(
+            s, "X dmz", 4000, "first drop flash expires");
+    (void)tui_session_expect(
+            s, "+ dmz", "expiry restores the unmarked firewall port");
+    (void)tui_session_expect(
+            s, log_row, "record stays visible after the flash expires");
+
+    tui_session_send(s, "l");
+    (void)tui_session_expect_absent(
+            s, "Recent Traffic", 2000, "l collapses the recent pane");
+    (void)tui_session_expect_absent(
+            s, log_row, 2000, "collapsed pane does not show the record");
+    tui_session_send(s, "l");
+    (void)tui_session_expect(
+            s, log_row, "reopening the pane restores its history");
 
     /* Check this flash's terminal output, not colors from the earlier drop. */
     s->raw_len = 0;
@@ -1156,12 +1173,14 @@ static void case_topology_live(
                     "10.0.0.40:443 TCP flags: ****S* len:52 ttl:64)\n",
                     1),
             0);
-    (void)tui_session_expect(
-            s, "DROP: 10.1.0.30 -> 10.0.0.40", "forwarding drop is shown");
+    (void)tui_session_expect(s, "DROP https  10.1.0.30 -> 10.0.0.40",
+            "forwarding drop is shown");
     SNAP("topology-live-forward");
     /* xterm ACS t is the left network tee; x is the right rail's riser. */
-    (void)tui_session_raw_contains(s, "\x1b[31m\x1b[44mt", "source rail is red");
-    (void)tui_session_raw_contains(s, "\x1b[31m\x1b[44mx", "destination rail is red");
+    (void)tui_session_raw_contains(
+            s, "\x1b[31m\x1b[44mt", "source rail is red");
+    (void)tui_session_raw_contains(
+            s, "\x1b[31m\x1b[44mx", "destination rail is red");
     tui_session_send(s, TUI_F10);
     (void)tui_session_expect(s, "Main Menu", "can exit during a flash");
 }
@@ -1191,7 +1210,7 @@ static void case_topology_live_follow(
                     "2001:db8::99:443 TCP flags: ****S* len:52 ttl:64)\n",
                     0),
             0);
-    (void)tui_session_expect(s, "REJECT: 2001:db8::1 -> 2001:db8::99",
+    (void)tui_session_expect(s, "REJECT https  2001:db8::1 -> 2001:db8::99",
             "IPv6 firewall address and peer are read");
     (void)tui_session_expect(
             s, "X dmz", "IPv6 destination maps to the DMZ link");
@@ -1205,7 +1224,7 @@ static void case_topology_live_follow(
                     "ttl:64)\n",
                     0),
             0);
-    (void)tui_session_expect(s, "DROP: 10.2.0.1 -> firewall(lan)",
+    (void)tui_session_expect(s, "DROP ICMP  10.2.0.1 -> firewall(lan)",
             "reads new entries after same-inode truncation");
     (void)tui_session_expect(
             s, "X lan", "select /32 over /0 on the shared device");
@@ -1219,10 +1238,16 @@ static void case_topology_live_follow(
                     "len:64 ttl:64)\n",
                     0),
             0);
-    (void)tui_session_expect(s, "DROP: firewall(lan) -> 10.0.0.40",
+    (void)tui_session_expect(s, "DROP ICMP  firewall(lan) -> 10.0.0.40",
             "follows the replacement traffic log");
     (void)tui_session_expect(
             s, "lan (tui0) X", "outbound drop marks the right LAN port");
+    if (s->cols == 80)
+        (void)tui_session_absolutely_not_contains(
+                s, "12:35:01:", "two rows fit at 80x24");
+    else
+        (void)tui_session_expect(
+                s, "12:35:01:", "a taller pane fits older records");
     tui_session_send(s, TUI_F10);
     (void)tui_session_expect(s, "Main Menu", "can exit after rotation");
 }
@@ -1252,7 +1277,7 @@ static void case_topology_live_actions(
     (void)tui_session_expect(s, "a:drops only", "defaults to drops only");
     tap_int_eq("append queue in drops-only mode",
             write_test_file(path, queue, 1), 0);
-    tap_ok(!tui_session_wait(s, "NFQUEUE:", 350),
+    tap_ok(!tui_session_wait(s, "NFQUEUE https", 350),
             "default hides queued traffic");
 
     tui_session_send(s, "a");
@@ -1262,8 +1287,8 @@ static void case_topology_live_actions(
     s->raw_len = 0;
     tap_int_eq("append a forwarded NFQUEUE record",
             write_test_file(path, queue, 1), 0);
-    (void)tui_session_expect(
-            s, "NFQUEUE: 10.1.0.30 -> 10.0.0.40", "shows queued decision");
+    (void)tui_session_expect(s, "NFQUEUE https  10.1.0.30 -> 10.0.0.40",
+            "shows queued decision");
     (void)tui_session_expect(s, "Q dmz", "Q marks the ingress port");
     (void)tui_session_raw_contains(s, "\x1b[33m\x1b[44mQ", "Q is yellow");
     (void)tui_session_raw_contains(
@@ -1273,10 +1298,12 @@ static void case_topology_live_actions(
     tap_ok(memmem(s->raw, s->raw_len, yellow_riser, sizeof(yellow_riser) - 1) ==
                     NULL,
             "no yellow onward leg for a queued packet");
-    (void)tui_session_expect_absent(s, "NFQUEUE:", 4000, "queue flash expires");
+    (void)tui_session_expect_absent(s, "Q dmz", 4000, "queue flash expires");
+    (void)tui_session_expect(
+            s, "NFQUEUE https", "queue record outlives its flash");
     tap_int_eq("append accept in drops plus queues mode",
             write_test_file(path, accept, 1), 0);
-    tap_ok(!tui_session_wait(s, "ACCEPT:", 350),
+    tap_ok(!tui_session_wait(s, "ACCEPT https", 350),
             "queue mode does not show accepts");
 
     tui_session_send(s, "a");
@@ -1286,7 +1313,7 @@ static void case_topology_live_actions(
     tap_int_eq(
             "append a forwarding accept", write_test_file(path, accept, 1), 0);
     (void)tui_session_expect(
-            s, "ACCEPT: 10.1.0.30 -> 10.0.0.40", "accept is shown");
+            s, "ACCEPT https  10.1.0.30 -> 10.0.0.40", "accept is shown");
     (void)tui_session_expect(
             s, "(tui0)->", "accept arrow points out of the LAN port");
     (void)tui_session_raw_contains(
@@ -1317,9 +1344,9 @@ static void case_topology_live_actions(
             0);
     tap_int_eq("refresh the overlapping accept",
             write_test_file(path, accept, 1), 0);
-    (void)tui_session_expect(s, "DROP: 10.1.0.30 -> firewall(dmz)",
-            "a newer accept does not replace the drop");
     (void)tui_session_expect(s, "X dmz", "drop wins their shared link");
+    (void)tui_session_expect(s, "NFQUEUE https  10.2.0.50 -> firewall(lan)",
+            "recent pane shows queue despite the overlapping traffic");
     (void)tui_session_expect_absent(
             s, "(tui0)->", 1000, "suppresses the entire conflicting accept");
     (void)tui_session_expect(s, "Q lan", "non-overlapping queue still shows");
@@ -1328,6 +1355,10 @@ static void case_topology_live_actions(
     (void)tui_session_expect(s, "a:drops only", "a cycles back to drops only");
     (void)tui_session_expect_absent(
             s, "Q lan", 1000, "drops-only mode clears the queue flash");
+    (void)tui_session_expect_absent(s, "ACCEPT https", 1000,
+            "action filter also applies to the recent pane");
+    (void)tui_session_expect(s, "DROP https  10.1.0.30 -> firewall(dmz)",
+            "recent pane still displays the drop");
     (void)tui_session_expect(
             s, "X dmz", "mode change preserves the drop flash");
     tui_session_send(s, TUI_F10);
@@ -1343,7 +1374,7 @@ static void case_topology_live_names(
                                "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn."
                                "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz";
     _Static_assert(sizeof(peer) == 99, "maximum host.network.zone name");
-    char path[PATH_MAX], record[256], status[160];
+    char path[PATH_MAX], record[256], row[160];
     if (snprintf(path, sizeof(path), "%s/log/traffic.log", s->fx.root) >=
             (int)sizeof(path)) {
         tap_ok(0, "traffic log path fits");
@@ -1351,6 +1382,12 @@ static void case_topology_live_names(
     }
     tui_session_send(s, "t");
     (void)tui_session_expect(s, "FIREWALL", "topology opens");
+    if (s->cols > 80) {
+        tap_int_eq("widen the pane to fit the complete record",
+                tui_session_resize(s, 40, 170), 0);
+        (void)tui_session_expect(
+                s, "Recent Traffic", "recent pane survives resize");
+    }
     (void)snprintf(record, sizeof(record),
             "Oct  3 12:35:00: DROP service ICMP from %s to firewall(dmz), "
             "prefix: \"x\" (in: tui1 10.1.0.40 -> 10.1.0.1 ICMP len:64 "
@@ -1358,8 +1395,8 @@ static void case_topology_live_names(
             peer);
     tap_int_eq(
             "append full-length source", write_test_file(path, record, 1), 0);
-    (void)snprintf(status, sizeof(status), "DROP: %s -> firewall(dmz)", peer);
-    (void)tui_session_expect(s, s->cols == 80 ? "DROP: hhhh" : status,
+    (void)snprintf(row, sizeof(row), "DROP ICMP  %s -> firewall(dmz)", peer);
+    (void)tui_session_expect(s, s->cols == 80 ? "DROP ICMP  hhhh" : row,
             "reads a full-length source name");
     (void)tui_session_expect(s, "X dmz", "record maps to the DMZ port");
 
@@ -1370,9 +1407,9 @@ static void case_topology_live_names(
             peer);
     tap_int_eq("append full-length destination",
             write_test_file(path, record, 1), 0);
-    (void)snprintf(status, sizeof(status), "REJECT: firewall(dmz) -> %s", peer);
+    (void)snprintf(row, sizeof(row), "REJECT ICMP  firewall(dmz) -> %s", peer);
     (void)tui_session_expect(s,
-            s->cols == 80 ? "REJECT: firewall(dmz) -> hhhh" : status,
+            s->cols == 80 ? "REJECT ICMP  firewall(dmz) -> hhhh" : row,
             "reads a full-length destination before the log comma");
     tui_session_send(s, TUI_F10);
     (void)tui_session_expect(s, "Main Menu", "quit returns to main menu");

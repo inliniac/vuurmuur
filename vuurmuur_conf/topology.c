@@ -24,6 +24,8 @@
 #define LOG_POLL_MS 100
 #define FLASH_MS 1500
 #define MAX_FLASHES 16
+#define MAX_RECENT_ROWS 8
+#define RECENT_CAPACITY 32
 
 #define FIREWALL_MIN_W 15
 #define ZONE_MIN_W 16
@@ -87,19 +89,33 @@ struct topology_link_id {
 };
 
 struct topology_flash {
-    struct topology_event event;
+    enum topology_action kind;
     struct topology_link_id from, to;
     uint64_t until, order;
+};
+
+struct topology_recent_record {
+    struct log_record record;
+    enum topology_action kind;
+};
+
+struct topology_recent {
+    WINDOW *window, *row;
+    PANEL *panel;
+    struct topology_recent_record records[RECENT_CAPACITY];
+    size_t next, count;
+    bool hidden;
 };
 
 struct topology_fullscreen {
     struct topology_pane pane;
     struct topology_log log;
+    struct topology_recent recent;
     struct topology_flash flashes[MAX_FLASHES];
     uint64_t next_poll, order;
     enum topology_mode mode;
     struct ui_topbar topbar;
-    const char *keys[4], *cmds[4];
+    const char *keys[5], *cmds[5];
 };
 
 static bool is_endpoint(const struct vrmr_zone *object)
@@ -1010,8 +1026,7 @@ static bool mode_shows(enum topology_mode mode, enum topology_action kind)
 static bool flash_precedes(
         const struct topology_flash *a, const struct topology_flash *b)
 {
-    return a->event.kind > b->event.kind ||
-           (a->event.kind == b->event.kind && a->order > b->order);
+    return a->kind > b->kind || (a->kind == b->kind && a->order > b->order);
 }
 
 struct topology_poll {
@@ -1028,16 +1043,26 @@ static void on_traffic(const struct topology_event *event, void *data)
     if (!mode_shows(ctx->mode, event->kind))
         return;
 
+    /* History is chronological, independent of flash lifetime/priority. */
+    struct topology_recent *recent = &ctx->recent;
+    recent->records[recent->next] = (struct topology_recent_record){
+            .record = event->record, .kind = event->kind};
+    recent->next = (recent->next + 1) % RECENT_CAPACITY;
+    if (recent->count < RECENT_CAPACITY)
+        recent->count++;
+    poll->changed = true;
+
+    const struct log_record *record = &event->record;
     bool in = event->in[0] != '\0', out = event->out[0] != '\0';
     /* With device information for only one leg, don't infer the other. */
-    bool inbound = in || (!out && !is_firewall_peer(pane, event->from));
-    bool outbound = out || (!in && !is_firewall_peer(pane, event->to));
+    bool inbound = in || (!out && !is_firewall_peer(pane, record->from));
+    bool outbound = out || (!in && !is_firewall_peer(pane, record->to));
     struct topology_link_id from = {0}, to = {0};
     if (inbound)
-        from = link_id(match_log_peer(pane, event->from, event->in));
+        from = link_id(match_log_peer(pane, record->from, event->in));
     /* A queued packet can have an out device, but has no verdict yet. */
     if (outbound && (event->kind != TOPOLOGY_QUEUE || !inbound))
-        to = link_id(match_log_peer(pane, event->to, event->out));
+        to = link_id(match_log_peer(pane, record->to, event->out));
 
     struct topology_flash *slot = NULL, *empty = NULL, *weakest = NULL;
     for (size_t i = 0; i < MAX_FLASHES; i++) {
@@ -1045,8 +1070,8 @@ static void on_traffic(const struct topology_event *event, void *data)
         if (flash->until == 0) {
             if (empty == NULL)
                 empty = flash;
-        } else if (flash->event.kind == event->kind &&
-                   same_id(flash->from, from) && same_id(flash->to, to)) {
+        } else if (flash->kind == event->kind && same_id(flash->from, from) &&
+                   same_id(flash->to, to)) {
             slot = flash;
             break;
         } else if (weakest == NULL || flash_precedes(weakest, flash)) {
@@ -1057,16 +1082,15 @@ static void on_traffic(const struct topology_event *event, void *data)
         slot = empty;
     if (slot == NULL) {
         /* A busy lower-priority path cannot evict a drop. */
-        if (weakest == NULL || weakest->event.kind > event->kind)
+        if (weakest == NULL || weakest->kind > event->kind)
             return;
         slot = weakest;
     }
-    *slot = (struct topology_flash){.event = *event,
+    *slot = (struct topology_flash){.kind = event->kind,
             .from = from,
             .to = to,
             .until = poll->now + FLASH_MS,
             .order = ++ctx->order};
-    poll->changed = true;
 }
 
 struct topology_path {
@@ -1103,8 +1127,8 @@ static bool paths_overlap(
 static void paint_path(
         const struct topology_pane *pane, const struct topology_path *path)
 {
-    bool accepted = path->flash->event.kind == TOPOLOGY_ACCEPT;
-    bool queued = path->flash->event.kind == TOPOLOGY_QUEUE;
+    bool accepted = path->flash->kind == TOPOLOGY_ACCEPT;
+    bool queued = path->flash->kind == TOPOLOGY_QUEUE;
     struct topology_ink ink = {.pane = pane,
             .color = accepted ? vccnf.color_bgd_green
                               : (queued ? vccnf.color_bgd_yellow
@@ -1127,8 +1151,7 @@ static void paint_path(
     }
 }
 
-static const struct topology_event *topology_paint_flashes(
-        const struct topology_fullscreen *ctx)
+static void topology_paint_flashes(const struct topology_fullscreen *ctx)
 {
     const struct topology_pane *pane = &ctx->pane;
     struct topology_path paths[MAX_FLASHES];
@@ -1141,7 +1164,7 @@ static const struct topology_event *topology_paint_flashes(
                     .to = resolve_link(pane, flash->to)};
     }
     if (count == 0)
-        return NULL;
+        return;
     qsort(paths, count, sizeof(paths[0]), compare_paths);
     for (size_t i = 0; i < count; i++) {
         bool blocked = false;
@@ -1158,7 +1181,6 @@ static const struct topology_event *topology_paint_flashes(
             paths[i].painted = true;
         }
     }
-    return &paths[0].flash->event;
 }
 
 static int topology_enter(struct ui_view *view, struct ui_app *app)
@@ -1193,28 +1215,101 @@ static int topology_tick(struct ui_view *view, struct ui_app *app)
     return 0;
 }
 
+static void recent_clear(struct topology_recent *recent)
+{
+    if (recent->panel != NULL) {
+        del_panel(recent->panel);
+        recent->panel = NULL;
+    }
+    if (recent->window != NULL) {
+        ui_delwin(recent->window);
+        recent->window = NULL;
+    }
+    if (recent->row != NULL) {
+        ui_delwin(recent->row);
+        recent->row = NULL;
+    }
+}
+
+static int recent_layout(struct topology_recent *recent, struct ui_rect area)
+{
+    recent_clear(recent);
+    /* Two rows at 80x24, one extra per four additional terminal rows. */
+    int rows = MIN(MAX_RECENT_ROWS, 2 + MAX(0, area.h - (UI_MIN_ROWS - 6)) / 4);
+    int height = rows + 2;
+    if (recent->hidden || area.h < height + 3 || area.w < UI_MIN_COLS)
+        return 0;
+    recent->window = create_newwin(height, area.w, area.y + area.h - height,
+            area.x, NULL, vccnf.color_bgd);
+    if (recent->window == NULL)
+        return 0;
+    recent->panel = new_panel(recent->window);
+    /* Render each row in isolation so clipping can't affect the frame. */
+    recent->row = newpad(1, area.w - 2);
+    if (recent->panel == NULL || recent->row == NULL) {
+        recent_clear(recent);
+        return 0;
+    }
+    wbkgd(recent->row, vccnf.color_bgd);
+    return height;
+}
+
+static void recent_draw(
+        const struct topology_recent *recent, enum topology_mode mode)
+{
+    WINDOW *window = recent->window;
+    if (window == NULL)
+        return;
+    int h, w;
+    getmaxyx(window, h, w);
+    werase(window);
+    box(window, 0, 0);
+    edge_title(
+            window, 0, 0, w, gettext("Recent Traffic"), vccnf.color_bgd, false);
+
+    const struct log_record *rows[MAX_RECENT_ROWS];
+    int count = 0, limit = MIN(MAX_RECENT_ROWS, h - 2);
+    for (size_t i = 0; i < recent->count && count < limit; i++) {
+        size_t index =
+                (recent->next + RECENT_CAPACITY - 1 - i) % RECENT_CAPACITY;
+        const struct topology_recent_record *entry = &recent->records[index];
+        if (mode_shows(mode, entry->kind))
+            rows[count++] = &entry->record;
+    }
+    if (count == 0) {
+        label_at(window, 1, 2, w - 4, gettext("No recent matching traffic."));
+        return;
+    }
+    for (int i = 0; i < count; i++) {
+        werase(recent->row);
+        vc_draw_traffic_log_row(
+                recent->row, rows[count - 1 - i], (size_t)(w - 2));
+        copywin(recent->row, window, 0, 0, i + 1, 1, i + 1, w - 2, 0);
+    }
+}
+
 static void topology_layout(struct ui_view *view, struct ui_app *app,
         struct ui_rect area ATTR_UNUSED)
 {
     struct topology_fullscreen *ctx = view->ctx;
-    topology_layout_pane(&ctx->pane, app->shell.main_r);
+    struct ui_rect diagram_area = app->shell.main_r;
+    diagram_area.h -= recent_layout(&ctx->recent, diagram_area);
+    topology_layout_pane(&ctx->pane, diagram_area);
 }
 
 static void topology_draw(struct ui_view *view, struct ui_app *app)
 {
     const struct topology_fullscreen *full = view->ctx;
     const struct topology_pane *ctx = &full->pane;
+    recent_draw(&full->recent, full->mode);
     if (ctx->diagram == NULL) {
         ui_shell_set_status(app, "%s", gettext("Unable to draw topology."));
         return;
     }
     topology_paint(ctx);
+    topology_paint_flashes(full);
 
-    const struct topology_event *event = topology_paint_flashes(full);
-    if (event != NULL) {
-        ui_shell_set_status(
-                app, "%s: %s -> %s", event->action, event->from, event->to);
-    } else if (full->log.fd < 0) {
+    if (full->log.fd < 0) {
         ui_shell_set_status(app, "%s",
                 gettext("4: IPv4   6: IPv6   Traffic log unavailable."));
     } else if (ctx->hosts_hidden) {
@@ -1268,9 +1363,12 @@ static int topology_key(struct ui_view *view, struct ui_app *app, int ch)
         ctx->mode = ctx->mode == TOPOLOGY_MODE_ALL ? TOPOLOGY_MODE_DROPS
                                                    : ctx->mode + 1;
         for (size_t i = 0; i < MAX_FLASHES; i++) {
-            if (!mode_shows(ctx->mode, ctx->flashes[i].event.kind))
+            if (!mode_shows(ctx->mode, ctx->flashes[i].kind))
                 ctx->flashes[i].until = 0;
         }
+    } else if (ch == 'l' || ch == 'L') {
+        ctx->recent.hidden = !ctx->recent.hidden;
+        ui_app_request_layout(app);
     } else if (!topology_scroll(&ctx->pane, ch) &&
                (ch == 'q' || ch == 'Q' || ch == 27 || ch == KEY_F(10))) {
         ui_app_pop(app);
@@ -1295,7 +1393,7 @@ static const struct ui_topbar *topology_topbar(struct ui_view *view)
             break;
     }
     ctx->topbar.n =
-            pane->diagram != NULL && pane->height > pane->visible ? 4 : 2;
+            pane->diagram != NULL && pane->height > pane->visible ? 5 : 3;
     return &ctx->topbar;
 }
 
@@ -1309,6 +1407,7 @@ static void topology_destroy(struct ui_view *view)
 {
     struct topology_fullscreen *ctx = view->ctx;
     topology_log_close(&ctx->log);
+    recent_clear(&ctx->recent);
     topology_clear(&ctx->pane);
     free(ctx);
 }
@@ -1353,10 +1452,12 @@ struct ui_view *topology_view_new(const struct vrmr_zones *zones,
     ctx->keys[0] = "F10";
     ctx->cmds[0] = gettext("back");
     ctx->keys[1] = "a";
-    ctx->keys[2] = "Up/Down";
-    ctx->cmds[2] = gettext("scroll");
-    ctx->keys[3] = "PgUp/PgDn";
-    ctx->cmds[3] = gettext("page");
+    ctx->keys[2] = "l";
+    ctx->cmds[2] = gettext("traffic");
+    ctx->keys[3] = "Up/Down";
+    ctx->cmds[3] = gettext("scroll");
+    ctx->keys[4] = "PgUp/PgDn";
+    ctx->cmds[4] = gettext("page");
     ctx->topbar = (struct ui_topbar){
             .title = gettext("Network Topology"),
             .keys = ctx->keys,

@@ -2,7 +2,7 @@
 #ifndef VRMR_TOPOLOGY_LOG_H
 #define VRMR_TOPOLOGY_LOG_H
 
-#include <vuurmuur.h>
+#include "main.h"
 
 /* Ordered by display priority. */
 enum topology_action
@@ -14,8 +14,7 @@ enum topology_action
 
 struct topology_event {
     enum topology_action kind;
-    char action[16];
-    char from[VRMR_MAX_HOST_NET_ZONE], to[VRMR_MAX_HOST_NET_ZONE];
+    struct log_record record;
     char in[VRMR_MAX_INTERFACE_DEVICE], out[VRMR_MAX_INTERFACE_DEVICE];
 };
 
