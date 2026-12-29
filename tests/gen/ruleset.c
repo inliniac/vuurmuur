@@ -534,14 +534,14 @@ static void check_generation_invariants(const char *name, const char *artifact)
 
         /* Finding 301: an inactive network or zone gets no DHCP rules; the
          * antispoofing rule of an inactive network stays */
-        if ((strcmp(name, "protect-dhcp-inact-net") == 0 ||
-                    strcmp(name, "protect-dhcp-inact-zone") == 0) &&
+        if ((strcmp(name, "protect-dhcp-net") == 0 ||
+                    strcmp(name, "protect-dhcp-zone") == 0) &&
                 (line_contains(p, len, "--dport 67") ||
                         line_contains(p, len, "--dport 68") ||
                         line_contains(p, len, "--sport 67") ||
                         line_contains(p, len, "--sport 68")))
             dhcp_rule = 1;
-        if (strcmp(name, "protect-dhcp-inact-net") == 0 &&
+        if (strcmp(name, "protect-dhcp-net") == 0 &&
                 memcmp(p, "-A ANTISPOOF ", 13) == 0 &&
                 line_contains(p, len, "-i eth1") &&
                 line_contains(p, len, "-j DROP"))
@@ -614,12 +614,12 @@ static void check_generation_invariants(const char *name, const char *artifact)
         t_ok(host_accepts == 6,
                 "%s: in_int emits the selected interfaces only", name);
     }
-    if (strcmp(name, "protect-dhcp-inact-net") == 0 ||
-            strcmp(name, "protect-dhcp-inact-zone") == 0) {
+    if (strcmp(name, "protect-dhcp-net") == 0 ||
+            strcmp(name, "protect-dhcp-zone") == 0) {
         t_ok(!dhcp_rule, "%s: inactive network or zone gets no DHCP rules",
                 name);
     }
-    if (strcmp(name, "protect-dhcp-inact-net") == 0) {
+    if (strcmp(name, "protect-dhcp-net") == 0) {
         t_ok(antispoof_inact,
                 "%s: anti-spoofing stays for an inactive network", name);
     }

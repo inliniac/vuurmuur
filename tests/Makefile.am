@@ -643,13 +643,13 @@ EXTRA_DIST = DESIGN.md unit/README tui/README script/README gen/ruleset.sh gen/h
 	cases/hostin/etc/state/zones/lan/networks/home/network.config \
 	cases/hostin/etc/state/zones/lan/networks/home/hosts/h10.host \
 	cases/hostin/etc/state/zones/lan/networks/home/groups/hgrp.group \
-	cases/protect-dhcp-inact-net/etc/state/rules/rules.conf \
-	cases/protect-dhcp-inact-net/etc/state/interfaces/dmz.conf \
-	cases/protect-dhcp-inact-net/etc/state/zones/dmz/networks/dmznet/network.config \
-	cases/protect-dhcp-inact-zone/etc/state/rules/rules.conf \
-	cases/protect-dhcp-inact-zone/etc/state/interfaces/dmz.conf \
-	cases/protect-dhcp-inact-zone/etc/state/zones/dmz/zone.config \
-	cases/protect-dhcp-inact-zone/etc/state/zones/dmz/networks/dmznet/network.config \
+	cases/protect-dhcp-net/etc/state/rules/rules.conf \
+	cases/protect-dhcp-net/etc/state/interfaces/dmz.conf \
+	cases/protect-dhcp-net/etc/state/zones/dmz/networks/dmznet/network.config \
+	cases/protect-dhcp-zone/etc/state/rules/rules.conf \
+	cases/protect-dhcp-zone/etc/state/interfaces/dmz.conf \
+	cases/protect-dhcp-zone/etc/state/zones/dmz/zone.config \
+	cases/protect-dhcp-zone/etc/state/zones/dmz/networks/dmznet/network.config \
 	cases/ipv6only-host/etc/state/interfaces/dmz.conf \
 	cases/ipv6only-host/etc/state/interfaces/lan.conf \
 	cases/ipv6only-host/etc/state/rules/rules.conf \
