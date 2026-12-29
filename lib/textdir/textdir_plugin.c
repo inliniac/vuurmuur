@@ -402,6 +402,37 @@ int close_textdir(void *backend, enum vrmr_backend_types type)
         tb->ask_file_location[0] = '\0';
     }
 
+    /* close any partially consumed directory handle left by an early stop or
+     * an error while listing */
+    if (tb->service_p != NULL) {
+        (void)closedir(tb->service_p);
+        tb->service_p = NULL;
+    }
+    if (tb->interface_p != NULL) {
+        (void)closedir(tb->interface_p);
+        tb->interface_p = NULL;
+    }
+    if (tb->rule_p != NULL) {
+        (void)closedir(tb->rule_p);
+        tb->rule_p = NULL;
+    }
+    if (tb->zone_p != NULL) {
+        (void)closedir(tb->zone_p);
+        tb->zone_p = NULL;
+    }
+    if (tb->network_p != NULL) {
+        (void)closedir(tb->network_p);
+        tb->network_p = NULL;
+    }
+    if (tb->host_p != NULL) {
+        (void)closedir(tb->host_p);
+        tb->host_p = NULL;
+    }
+    if (tb->group_p != NULL) {
+        (void)closedir(tb->group_p);
+        tb->group_p = NULL;
+    }
+
     /* cleanup regex */
     if (type == VRMR_BT_ZONES && tb->zonename_reg != NULL) {
         vrmr_debug(HIGH, "cleaning up regex.");

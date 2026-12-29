@@ -1664,6 +1664,7 @@ static int load_ruleset_prepare(struct vrmr_ctx *vctx, int ipv,
     return (0);
 
 fail:
+    (void)ruleset_clear_interface_counters(&vctx->interfaces);
     load_ruleset_stage_destroy(st);
     if (failed_path != NULL)
         (void)ruleset_store_failed_set(failed_path);
