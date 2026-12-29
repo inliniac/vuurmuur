@@ -287,6 +287,25 @@ int vrmr_insert_zonedata_list(
         -1: error
          0: succes
 */
+static void vrmr_zone_free_partial(struct vrmr_zone *zone_ptr)
+{
+    if (zone_ptr == NULL)
+        return;
+
+    if (zone_ptr->type == VRMR_TYPE_NETWORK) {
+        struct vrmr_list_node *d_node = NULL;
+
+        for (d_node = zone_ptr->InterfaceList.top; d_node;
+                d_node = d_node->next) {
+            struct vrmr_interface *iface_ptr = d_node->data;
+
+            if (iface_ptr != NULL && iface_ptr->refcnt_network > 0)
+                iface_ptr->refcnt_network--;
+        }
+    }
+    vrmr_zone_free(zone_ptr);
+}
+
 int vrmr_insert_zonedata(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
         struct vrmr_interfaces *interfaces, const char *name, int type,
         struct vrmr_regex *reg)
@@ -303,12 +322,13 @@ int vrmr_insert_zonedata(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
     /* read the data for this zone */
     if (vrmr_read_zonedata(vctx, zones, interfaces, name, type, zone_ptr, reg) <
             0) {
-        free(zone_ptr);
+        vrmr_zone_free_partial(zone_ptr);
         return (-1);
     }
 
     if (vrmr_insert_zonedata_list(zones, zone_ptr) < 0) {
         vrmr_error(-1, "Internal Error", "vrmr_insert_zonedata_list() failed");
+        vrmr_zone_free_partial(zone_ptr);
         return (-1);
     }
 

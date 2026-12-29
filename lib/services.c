@@ -845,6 +845,7 @@ int vrmr_delete_service(struct vrmr_ctx *vctx, struct vrmr_services *services,
         }
 
         if (strcmp(name, ser_list_ptr->name) == 0) {
+            vrmr_list_cleanup(&ser_list_ptr->PortrangeList);
             if (vrmr_list_remove_node(&services->list, d_node) < 0) {
                 vrmr_error(
                         -1, "Internal Error", "vrmr_list_remove_node() failed");

@@ -604,12 +604,14 @@ int vrmr_insert_interface(struct vrmr_ctx *vctx,
     /* call vrmr_read_interface_info. here the info is read. */
     if (vrmr_read_interface_info(vctx, iface_ptr) < 0) {
         vrmr_error(-1, "Internal Error", "vrmr_read_interface_info() failed");
+        vrmr_list_cleanup(&iface_ptr->ProtectList);
         free(iface_ptr);
         return (-1);
     }
 
     /* insert into the list (sorted) */
     if (vrmr_insert_interface_list(interfaces, iface_ptr) < 0) {
+        vrmr_list_cleanup(&iface_ptr->ProtectList);
         free(iface_ptr);
         return (-1);
     }
@@ -915,6 +917,7 @@ int vrmr_delete_interface(struct vrmr_ctx *vctx,
             }
 
             /* finally free the memory */
+            vrmr_list_cleanup(&iface_ptr->ProtectList);
             free(iface_ptr);
 
             return (0);
