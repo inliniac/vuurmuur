@@ -124,7 +124,7 @@ static void advance(struct vrmr_shm_table *table, enum scenario scenario,
     }
 }
 
-int vrmr_shm_lock(int lock, int sem_id)
+int __wrap_vrmr_shm_lock(int lock, int sem_id)
 {
     if (lock == 1) {
         if (sem_id == FAKE_VUURMUUR_SHM)

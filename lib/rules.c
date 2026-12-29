@@ -2259,7 +2259,7 @@ static int parse_option(const char *curopt, struct vrmr_rule_options *op)
         if (parse_unsigned_option_value(
                     curopt, "loglimit", UINT_MAX, &value) < 0) {
             vrmr_error(-1, "Error", "loglimit must be a number of at most %u.",
-                    UINT_MAX);
+                    (unsigned int)UINT_MAX);
             return (-1);
         }
 
@@ -2307,7 +2307,7 @@ static int parse_option(const char *curopt, struct vrmr_rule_options *op)
         if (errno != 0 || end == value || *end != '\0' ||
                 parsed > UINT_MAX) {
             vrmr_error(-1, "Error", "limit must be a number of at most %u.",
-                    UINT_MAX);
+                    (unsigned int)UINT_MAX);
             return (-1);
         }
 
@@ -2322,7 +2322,7 @@ static int parse_option(const char *curopt, struct vrmr_rule_options *op)
         if (parse_unsigned_option_value(curopt, "burst", UINT_MAX, &value) <
                 0) {
             vrmr_error(-1, "Error", "burst must be a number of at most %u.",
-                    UINT_MAX);
+                    (unsigned int)UINT_MAX);
             return (-1);
         }
 

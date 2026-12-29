@@ -251,6 +251,7 @@ check_PROGRAMS += unit/pidfile
 unit_script_apply_SOURCES = unit/script_apply.c \
 	$(top_srcdir)/vuurmuur_script/script_apply.c lib/tap.c lib/tap.h
 unit_script_apply_LDADD = $(LIBVUURMUUR_LDADD)
+unit_script_apply_LDFLAGS = -Wl,--wrap=vrmr_shm_lock
 
 check_PROGRAMS += unit/script-apply
 
