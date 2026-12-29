@@ -49,6 +49,8 @@
 
 static int fd = -1;
 static struct nflog_handle *h = NULL;
+static struct nflog_g_handle *qh = NULL;
+static unsigned int bound_nfgrp = 0;
 
 union ipv4_adress {
     uint8_t a[4];
@@ -458,34 +460,59 @@ static int createlogrule_callback(struct nflog_g_handle *gh ATTR_UNUSED,
 int subscribe_nflog(
         const struct vrmr_config *conf, struct vrmr_log_record *log_record)
 {
-    h = nflog_open();
-    if (!h) {
+    struct nflog_handle *new_h = NULL;
+    struct nflog_g_handle *new_qh = NULL;
+
+    /* already listening to this group: nothing to do on reload */
+    if (h != NULL && bound_nfgrp == conf->nfgrp)
+        return 0;
+
+    new_h = nflog_open();
+    if (!new_h) {
         vrmr_error(-1, "Internal Error", "nflog_open error");
         return (-1);
     }
 
-    if (nflog_bind_pf(h, AF_INET) < 0) {
+    if (nflog_bind_pf(new_h, AF_INET) < 0) {
         vrmr_error(-1, "Internal Error", "nflog_bind_pf error");
+        nflog_close(new_h);
         return (-1);
     }
 
-    struct nflog_g_handle *qh = nflog_bind_group(h, conf->nfgrp);
-    if (!qh) {
+    new_qh = nflog_bind_group(new_h, conf->nfgrp);
+    if (!new_qh) {
         vrmr_error(-1, "Internal Error",
-                "nflog_bind_group(%p, %d) error, other process attached? %s", h,
-                conf->nfgrp, strerror(errno));
+                "nflog_bind_group(%p, %d) error, other process attached? %s",
+                new_h, conf->nfgrp, strerror(errno));
+        (void)nflog_unbind_pf(new_h, AF_INET);
+        nflog_close(new_h);
         return (-1);
     }
 
-    if (nflog_set_mode(qh, NFULNL_COPY_PACKET, NFLOG_SNAPLEN) < 0) {
+    if (nflog_set_mode(new_qh, NFULNL_COPY_PACKET, NFLOG_SNAPLEN) < 0) {
         vrmr_error(-1, "Internal Error", "nflog_set_mode error %s",
                 strerror(errno));
+        (void)nflog_unbind_group(new_qh);
+        (void)nflog_unbind_pf(new_h, AF_INET);
+        nflog_close(new_h);
         return (-1);
     }
 
-    nflog_callback_register(qh, &createlogrule_callback, log_record);
+    nflog_callback_register(new_qh, &createlogrule_callback, log_record);
 
+    /* switch over only after the new group is fully set up, so a failed
+       rebind leaves the old subscription serving */
+    if (h != NULL) {
+        if (qh != NULL)
+            (void)nflog_unbind_group(qh);
+        (void)nflog_unbind_pf(h, AF_INET);
+        nflog_close(h);
+    }
+
+    h = new_h;
+    qh = new_qh;
     fd = nflog_fd(h);
+    bound_nfgrp = conf->nfgrp;
 
     vrmr_info("Info", "subscribed to nflog group %u", conf->nfgrp);
     return 0;

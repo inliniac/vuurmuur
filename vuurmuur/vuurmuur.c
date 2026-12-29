@@ -50,6 +50,7 @@ int main(int argc, char *argv[])
 
     pid_t pid;
     char reload_shm = FALSE, reload_dyn = FALSE;
+    unsigned int reload_shm_epoch = 0;
 
     /* clear vuurmur/all the iptables rules? */
     char clear_vuurmuur_rules = FALSE;
@@ -551,6 +552,9 @@ int main(int argc, char *argv[])
                         shm_table->sem_id = sem_id;
                         shm_table->backend_changed = 0;
                         shm_table->reload_result = VRMR_RR_READY;
+                        shm_table->reload_progress = 0;
+                        shm_table->reload_request_epoch = 0;
+                        shm_table->reload_result_epoch = 0;
 
                         vrmr_unlock(sem_id);
                     }
@@ -622,10 +626,13 @@ int main(int argc, char *argv[])
                                 "IPC-SHM: backend changed: reload (user: %s).",
                                 shm_table->configtool.username);
                         reload_shm = TRUE;
+                        reload_shm_epoch = shm_table->reload_request_epoch;
                         shm_table->backend_changed = FALSE;
+                        shm_table->reload_result = VRMR_RR_READY;
+                        shm_table->reload_result_epoch = reload_shm_epoch;
 
                         /* start at 0% */
-                        shm_table->reload_progress = FALSE;
+                        shm_table->reload_progress = 0;
                     }
 
                     vrmr_unlock(sem_id);
@@ -677,6 +684,7 @@ int main(int argc, char *argv[])
                             } else {
                                 shm_table->reload_result = VRMR_RR_NOCHANGES;
                             }
+                            shm_table->reload_result_epoch = reload_shm_epoch;
                             vrmr_unlock(sem_id);
                         }
 
@@ -690,11 +698,14 @@ int main(int argc, char *argv[])
                         while (result == 0 && wait_time < 30 &&
                                 !vrmr_shutdown_requested()) {
                             if (vrmr_lock(sem_id)) {
-                                /* ah, we got one */
+                                /* ah, we got one for this request */
                                 if (shm_table->reload_result ==
-                                        VRMR_RR_RESULT_ACK) {
+                                                VRMR_RR_RESULT_ACK &&
+                                        shm_table->reload_result_epoch ==
+                                                reload_shm_epoch) {
                                     shm_table->reload_result = VRMR_RR_READY;
                                     shm_table->reload_progress = 0;
+                                    shm_table->reload_result_epoch = 0;
                                     result = 1;
 
                                     vrmr_info("Info",
@@ -718,6 +729,7 @@ int main(int argc, char *argv[])
                             if (vrmr_lock(sem_id)) {
                                 shm_table->reload_result = VRMR_RR_READY;
                                 shm_table->reload_progress = 0;
+                                shm_table->reload_result_epoch = 0;
                                 vrmr_unlock(sem_id);
                             } else {
                                 vrmr_info("Info",

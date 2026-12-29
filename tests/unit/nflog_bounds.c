@@ -96,6 +96,25 @@ int nflog_fd(struct nflog_handle *handle)
     return -1;
 }
 
+int nflog_unbind_group(struct nflog_g_handle *gh)
+{
+    (void)gh;
+    return 0;
+}
+
+int nflog_unbind_pf(struct nflog_handle *handle, uint16_t pf)
+{
+    (void)handle;
+    (void)pf;
+    return 0;
+}
+
+int nflog_close(struct nflog_handle *handle)
+{
+    (void)handle;
+    return 0;
+}
+
 int nflog_handle_packet(struct nflog_handle *handle, char *buf, int len)
 {
     (void)handle;

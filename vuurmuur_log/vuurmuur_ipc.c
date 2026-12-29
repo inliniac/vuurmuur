@@ -103,6 +103,9 @@ int ipc_setup(int *shm_id, struct vrmr_shm_table **shm_table)
                 (*shm_table)->sem_id = sem_id;
                 (*shm_table)->backend_changed = 0;
                 (*shm_table)->reload_result = VRMR_RR_READY;
+                (*shm_table)->reload_progress = 0;
+                (*shm_table)->reload_request_epoch = 0;
+                (*shm_table)->reload_result_epoch = 0;
 
                 vrmr_unlock(sem_id);
             }
@@ -137,7 +140,7 @@ int ipc_destroy(int shm_id)
  *  \retval 1 reload
  *  \retval 0 don't reload
  */
-int ipc_check_reload(struct vrmr_shm_table *shm_table)
+int ipc_check_reload(struct vrmr_shm_table *shm_table, unsigned int *epoch)
 {
     int retval = 0;
 
@@ -158,6 +161,10 @@ int ipc_check_reload(struct vrmr_shm_table *shm_table)
                     shm_table->configtool.username);
             retval = 1;
             shm_table->backend_changed = 0;
+            if (epoch != NULL)
+                *epoch = shm_table->reload_request_epoch;
+            shm_table->reload_result = VRMR_RR_READY;
+            shm_table->reload_result_epoch = shm_table->reload_request_epoch;
 
             /* start at 0% */
             shm_table->reload_progress = 0;
@@ -169,7 +176,7 @@ int ipc_check_reload(struct vrmr_shm_table *shm_table)
 }
 
 int ipc_sync(int wait_time, int *result, struct vrmr_shm_table *shm_table,
-        int *reload)
+        int *reload, unsigned int epoch)
 {
     if (vrmr_lock(sem_id)) {
         /* finished so 100% */
@@ -183,6 +190,7 @@ int ipc_sync(int wait_time, int *result, struct vrmr_shm_table *shm_table,
         } else {
             shm_table->reload_result = VRMR_RR_NOCHANGES;
         }
+        shm_table->reload_result_epoch = epoch;
         vrmr_unlock(sem_id);
     }
     *reload = 0;
@@ -195,10 +203,12 @@ int ipc_sync(int wait_time, int *result, struct vrmr_shm_table *shm_table,
      * when shutdown is requested */
     while (*result == 0 && waited < wait_time && !vrmr_stop_requested) {
         if (vrmr_lock(sem_id)) {
-            /* ah, we got one */
-            if (shm_table->reload_result == VRMR_RR_RESULT_ACK) {
+            /* ah, we got one for this request */
+            if (shm_table->reload_result == VRMR_RR_RESULT_ACK &&
+                    shm_table->reload_result_epoch == epoch) {
                 shm_table->reload_result = VRMR_RR_READY;
                 shm_table->reload_progress = 0;
+                shm_table->reload_result_epoch = 0;
                 *result = 1;
 
                 vrmr_info("Info", "We got an VRMR_RR_RESULT_ACK!");
@@ -217,6 +227,7 @@ int ipc_sync(int wait_time, int *result, struct vrmr_shm_table *shm_table,
         if (vrmr_lock(sem_id)) {
             shm_table->reload_result = VRMR_RR_READY;
             shm_table->reload_progress = 0;
+            shm_table->reload_result_epoch = 0;
             vrmr_unlock(sem_id);
         } else {
             vrmr_info("Info",

@@ -120,11 +120,13 @@ static int blocklist_add_host_ips(struct vrmr_blocklist *blocklist,
 
 /*  the no_refcnt flag is for disabling the 'added more than once' warning,
     and for preventing the updating of the refcnt. It is annoying when
-    we reload in vuurmuur.
+    we reload in vuurmuur. When referenced is not NULL, the name of every
+    active host/group counted in the blocklist is appended to it, so a reload
+    can rebuild the refcounts after swapping the list.
 */
-int vrmr_blocklist_add_one(struct vrmr_zones *zones,
+static int blocklist_add_one_refs(struct vrmr_zones *zones,
         struct vrmr_blocklist *blocklist, char load_ips, char no_refcnt,
-        const char *line)
+        const char *line, struct vrmr_list *referenced)
 {
     struct vrmr_zone *zone_ptr = NULL, *member_ptr = NULL;
     struct vrmr_list_node *d_node = NULL;
@@ -191,6 +193,18 @@ int vrmr_blocklist_add_one(struct vrmr_zones *zones,
                                     zone_ptr->name);
                         }
                         zone_ptr->refcnt_blocklist++;
+                    }
+
+                    if (referenced != NULL) {
+                        char *name = strdup(zone_ptr->name);
+
+                        if (name == NULL ||
+                                vrmr_list_append(referenced, name) == NULL) {
+                            free(name);
+                            vrmr_error(-1, "Internal Error",
+                                    "tracking blocklist reference failed");
+                            return (-1);
+                        }
                     }
 
                     if (zone_ptr->type == VRMR_TYPE_HOST) {
@@ -283,6 +297,14 @@ int vrmr_blocklist_add_one(struct vrmr_zones *zones,
     return (0);
 }
 
+int vrmr_blocklist_add_one(struct vrmr_zones *zones,
+        struct vrmr_blocklist *blocklist, char load_ips, char no_refcnt,
+        const char *line)
+{
+    return blocklist_add_one_refs(
+            zones, blocklist, load_ips, no_refcnt, line, NULL);
+}
+
 int vrmr_blocklist_rem_one(struct vrmr_zones *zones,
         struct vrmr_blocklist *blocklist, char *itemname)
 {
@@ -332,9 +354,10 @@ int vrmr_blocklist_rem_one(struct vrmr_zones *zones,
     return (-1);
 }
 
-int vrmr_blocklist_init_list(struct vrmr_ctx *vctx,
+int vrmr_blocklist_init_list_refs(struct vrmr_ctx *vctx,
         struct vrmr_config *cfg ATTR_UNUSED, struct vrmr_zones *zones,
-        struct vrmr_blocklist *blocklist, char load_ips, char no_refcnt)
+        struct vrmr_blocklist *blocklist, char load_ips, char no_refcnt,
+        struct vrmr_list *referenced)
 {
     char line[128] = "";
     size_t len = 0;
@@ -405,8 +428,9 @@ int vrmr_blocklist_init_list(struct vrmr_ctx *vctx,
         }
 
         /* add it to the list */
-        if (vrmr_blocklist_add_one(zones, blocklist, load_ips, no_refcnt,
-                    value) < 0) {
+        if (blocklist_add_one_refs(
+                    zones, blocklist, load_ips, no_refcnt, value, referenced) <
+                0) {
             vrmr_error(-1, "Error", "adding to the blocklist failed");
             blocklist->load_failed = TRUE;
             return (-1);
@@ -422,6 +446,14 @@ int vrmr_blocklist_init_list(struct vrmr_ctx *vctx,
     }
 
     return (0);
+}
+
+int vrmr_blocklist_init_list(struct vrmr_ctx *vctx,
+        struct vrmr_config *cfg, struct vrmr_zones *zones,
+        struct vrmr_blocklist *blocklist, char load_ips, char no_refcnt)
+{
+    return vrmr_blocklist_init_list_refs(
+            vctx, cfg, zones, blocklist, load_ips, no_refcnt, NULL);
 }
 
 int vrmr_blocklist_save_list(struct vrmr_ctx *vctx,

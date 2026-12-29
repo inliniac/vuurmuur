@@ -212,6 +212,7 @@ int main(int argc, char *argv[])
     /* shm, sem stuff */
     int shm_id;
     int reload = 0;
+    unsigned int reload_epoch = 0;
     char quit = 0;
 
     snprintf(version_string, sizeof(version_string),
@@ -410,7 +411,7 @@ int main(int argc, char *argv[])
 
     /* enter the main loop */
     while (quit == 0) {
-        reload = ipc_check_reload(shm_table);
+        reload = ipc_check_reload(shm_table, &reload_epoch);
         if (reload == 0) {
             switch (conntrack_read(&logconn)) {
                 case 0:
@@ -557,13 +558,21 @@ int main(int argc, char *argv[])
             }
             vrmr_shm_update_progress(sem_id, &shm_table->reload_progress, 95);
 
-            /* only ok now */
-            result = 0;
+            /* NFGRP may have changed: subscribe_nflog() keeps the old
+               handle if the new group cannot be bound */
+            if (subscribe_nflog(&vctx.conf, &logrule) < 0) {
+                vrmr_error(-1, "Error",
+                        "could not switch nflog subscription to group %u.",
+                        vctx.conf.nfgrp);
+                result = -1;
+            } else {
+                result = 0;
+            }
 
             /* if we are reloading because of an IPC command, we need to
              * communicate with the caller */
             if (reload == 1)
-                ipc_sync(30, &result, shm_table, &reload);
+                ipc_sync(30, &result, shm_table, &reload, reload_epoch);
         }
 
         /* check for a signal */

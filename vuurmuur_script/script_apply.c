@@ -39,6 +39,7 @@ int script_apply(struct vuurmuur_script *vr_script)
     int waittime = 0;
 
     int vuurmuur_progress = 0, vuurmuurlog_progress = 0;
+    unsigned int vuurmuur_epoch = 0, vuurmuurlog_epoch = 0;
 
     char failed = FALSE;
     int retval = 0;
@@ -119,6 +120,8 @@ int script_apply(struct vuurmuur_script *vr_script)
     /* handle no vuurmuur connection */
     if (vuurmuur_shmtable != NULL && vuurmuur_semid != -1) {
         if (vrmr_lock(vuurmuur_semid)) {
+            vuurmuur_shmtable->reload_request_epoch++;
+            vuurmuur_epoch = vuurmuur_shmtable->reload_request_epoch;
             vuurmuur_shmtable->backend_changed = 1;
             vrmr_unlock(vuurmuur_semid);
 
@@ -131,6 +134,8 @@ int script_apply(struct vuurmuur_script *vr_script)
     /* handle no vuurmuur_log connection */
     if (vuurmuurlog_shmtable != NULL && vuurmuurlog_semid != -1) {
         if (vrmr_lock(vuurmuurlog_semid)) {
+            vuurmuurlog_shmtable->reload_request_epoch++;
+            vuurmuurlog_epoch = vuurmuurlog_shmtable->reload_request_epoch;
             vuurmuurlog_shmtable->backend_changed = 1;
             vrmr_unlock(vuurmuurlog_semid);
 
@@ -149,17 +154,29 @@ int script_apply(struct vuurmuur_script *vr_script)
         if (vuurmuur_shmtable != NULL && vuurmuur_semid != -1) {
             if (vuurmuur_progress < 100) {
                 if (vrmr_lock(vuurmuur_semid)) {
-                    if (vuurmuur_shmtable->reload_result != VRMR_RR_READY) {
-                        vuurmuur_result = vuurmuur_shmtable->reload_result;
+                    if (vuurmuur_shmtable->reload_result_epoch ==
+                            vuurmuur_epoch) {
+                        if (vuurmuur_shmtable->reload_result !=
+                                VRMR_RR_READY) {
+                            vuurmuur_result =
+                                    vuurmuur_shmtable->reload_result;
+                        }
+                        vuurmuur_progress =
+                                vuurmuur_shmtable->reload_progress;
                     }
-                    vuurmuur_progress = vuurmuur_shmtable->reload_progress;
                     vrmr_unlock(vuurmuur_semid);
                 }
             }
 
             if (vuurmuur_progress == 100) {
                 if (vrmr_lock(vuurmuur_semid)) {
-                    vuurmuur_shmtable->reload_result = VRMR_RR_RESULT_ACK;
+                    if (vuurmuur_shmtable->reload_result_epoch ==
+                            vuurmuur_epoch) {
+                        vuurmuur_shmtable->reload_result =
+                                VRMR_RR_RESULT_ACK;
+                        vuurmuur_shmtable->reload_result_epoch =
+                                vuurmuur_epoch;
+                    }
                     vrmr_unlock(vuurmuur_semid);
 
                     if (vuurmuur_result != VRMR_RR_SUCCES &&
@@ -177,19 +194,29 @@ int script_apply(struct vuurmuur_script *vr_script)
         if (vuurmuurlog_shmtable != NULL && vuurmuurlog_semid != -1) {
             if (vuurmuurlog_progress < 100) {
                 if (vrmr_lock(vuurmuurlog_semid)) {
-                    if (vuurmuurlog_shmtable->reload_result != VRMR_RR_READY) {
-                        vuurmuurlog_result =
-                                vuurmuurlog_shmtable->reload_result;
+                    if (vuurmuurlog_shmtable->reload_result_epoch ==
+                            vuurmuurlog_epoch) {
+                        if (vuurmuurlog_shmtable->reload_result !=
+                                VRMR_RR_READY) {
+                            vuurmuurlog_result =
+                                    vuurmuurlog_shmtable->reload_result;
+                        }
+                        vuurmuurlog_progress =
+                                vuurmuurlog_shmtable->reload_progress;
                     }
-                    vuurmuurlog_progress =
-                            vuurmuurlog_shmtable->reload_progress;
                     vrmr_unlock(vuurmuurlog_semid);
                 }
             }
 
             if (vuurmuurlog_progress == 100) {
                 if (vrmr_lock(vuurmuurlog_semid)) {
-                    vuurmuurlog_shmtable->reload_result = VRMR_RR_RESULT_ACK;
+                    if (vuurmuurlog_shmtable->reload_result_epoch ==
+                            vuurmuurlog_epoch) {
+                        vuurmuurlog_shmtable->reload_result =
+                                VRMR_RR_RESULT_ACK;
+                        vuurmuurlog_shmtable->reload_result_epoch =
+                                vuurmuurlog_epoch;
+                    }
                     vrmr_unlock(vuurmuurlog_semid);
 
                     if (vuurmuurlog_result != VRMR_RR_SUCCES &&

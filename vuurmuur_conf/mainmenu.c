@@ -1004,6 +1004,7 @@ static int mm_reload_shm(struct vrmr_ctx *vctx)
     int vuurmuur_result = 0, vuurmuurlog_result = 0;
     int waittime = 0;
     int vuurmuur_progress = 0, vuurmuurlog_progress = 0;
+    unsigned int vuurmuur_epoch = 0, vuurmuurlog_epoch = 0;
     char str[4] = "";
     char failed = 0;
 
@@ -1050,6 +1051,8 @@ static int mm_reload_shm(struct vrmr_ctx *vctx)
     /* notify both vuurmuur and vuurmuurlog */
     if (vuurmuur_semid != -1) {
         if (vrmr_lock(vuurmuur_semid)) {
+            vuurmuur_shmtable->reload_request_epoch++;
+            vuurmuur_epoch = vuurmuur_shmtable->reload_request_epoch;
             vuurmuur_shmtable->backend_changed = 1;
             (void)strlcpy(vuurmuur_shmtable->configtool.username,
                     vctx->user_data.realusername,
@@ -1067,6 +1070,8 @@ static int mm_reload_shm(struct vrmr_ctx *vctx)
     }
     if (vuurmuurlog_semid != -1) {
         if (vrmr_lock(vuurmuurlog_semid)) {
+            vuurmuurlog_shmtable->reload_request_epoch++;
+            vuurmuurlog_epoch = vuurmuurlog_shmtable->reload_request_epoch;
             vuurmuurlog_shmtable->backend_changed = 1;
             (void)strlcpy(vuurmuurlog_shmtable->configtool.username,
                     vctx->user_data.realusername,
@@ -1091,10 +1096,13 @@ static int mm_reload_shm(struct vrmr_ctx *vctx)
             waittime < 60000000) {
         if (vuurmuur_progress < 100) {
             if (vrmr_lock(vuurmuur_semid)) {
-                if (vuurmuur_shmtable->reload_result != VRMR_RR_READY) {
-                    vuurmuur_result = vuurmuur_shmtable->reload_result;
+                if (vuurmuur_shmtable->reload_result_epoch == vuurmuur_epoch) {
+                    if (vuurmuur_shmtable->reload_result != VRMR_RR_READY) {
+                        vuurmuur_result = vuurmuur_shmtable->reload_result;
+                    }
+                    vuurmuur_progress =
+                            vuurmuur_shmtable->reload_progress;
                 }
-                vuurmuur_progress = vuurmuur_shmtable->reload_progress;
                 vrmr_unlock(vuurmuur_semid);
             }
 
@@ -1110,7 +1118,10 @@ static int mm_reload_shm(struct vrmr_ctx *vctx)
                 last_vuurmuur_result = 0;
                 failed = 1;
             } else if (vrmr_lock(vuurmuur_semid)) {
-                vuurmuur_shmtable->reload_result = VRMR_RR_RESULT_ACK;
+                if (vuurmuur_shmtable->reload_result_epoch == vuurmuur_epoch) {
+                    vuurmuur_shmtable->reload_result = VRMR_RR_RESULT_ACK;
+                    vuurmuur_shmtable->reload_result_epoch = vuurmuur_epoch;
+                }
                 vrmr_unlock(vuurmuur_semid);
 
                 if (vuurmuur_result == VRMR_RR_SUCCES) {
@@ -1132,10 +1143,16 @@ static int mm_reload_shm(struct vrmr_ctx *vctx)
 
         if (vuurmuurlog_progress < 100) {
             if (vrmr_lock(vuurmuurlog_semid)) {
-                if (vuurmuurlog_shmtable->reload_result != VRMR_RR_READY) {
-                    vuurmuurlog_result = vuurmuurlog_shmtable->reload_result;
+                if (vuurmuurlog_shmtable->reload_result_epoch ==
+                        vuurmuurlog_epoch) {
+                    if (vuurmuurlog_shmtable->reload_result !=
+                            VRMR_RR_READY) {
+                        vuurmuurlog_result =
+                                vuurmuurlog_shmtable->reload_result;
+                    }
+                    vuurmuurlog_progress =
+                            vuurmuurlog_shmtable->reload_progress;
                 }
-                vuurmuurlog_progress = vuurmuurlog_shmtable->reload_progress;
                 vrmr_unlock(vuurmuurlog_semid);
             }
 
@@ -1150,7 +1167,13 @@ static int mm_reload_shm(struct vrmr_ctx *vctx)
                 wattroff(wait_win, vccnf.color_win_red);
                 last_vuurmuur_log_result = 0;
             } else if (vrmr_lock(vuurmuurlog_semid)) {
-                vuurmuurlog_shmtable->reload_result = VRMR_RR_RESULT_ACK;
+                if (vuurmuurlog_shmtable->reload_result_epoch ==
+                        vuurmuurlog_epoch) {
+                    vuurmuurlog_shmtable->reload_result =
+                            VRMR_RR_RESULT_ACK;
+                    vuurmuurlog_shmtable->reload_result_epoch =
+                            vuurmuurlog_epoch;
+                }
                 vrmr_unlock(vuurmuurlog_semid);
 
                 if (vuurmuurlog_result == VRMR_RR_SUCCES) {
@@ -1294,6 +1317,17 @@ static void mm_update_status_fields(struct mm_status_form *status)
     mm_set_status_field(vuurmuur_status.system, status->systemfld);
 }
 
+static void mm_apply_log_names(struct vrmr_ctx *vctx)
+{
+    /* only follow a config the daemons accepted: a rejected reload leaves
+       them on the old LOGDIR */
+    if (last_vuurmuur_result != 1 || last_vuurmuur_log_result != 1)
+        return;
+
+    if (vrmr_config_set_log_names(&vctx->conf) == 0)
+        vrmr_config_apply_log_names(&vctx->conf);
+}
+
 int vc_apply_changes(struct vrmr_ctx *vctx)
 {
     int reload_result = 0;
@@ -1320,7 +1354,7 @@ int vc_apply_changes(struct vrmr_ctx *vctx)
         /* update the vuurmuurlognames because the logs might
            have moved after applying the changes because of
            configuration changes made by the user */
-        (void)vrmr_config_set_log_names(&vctx->conf);
+        mm_apply_log_names(vctx);
     } else if (vuurmuur_status.vuurmuur != 1) {
         vrmr_error(-1, VR_ERR,
                 gettext("Vuurmuur daemon not running. Can't notify it of any "
@@ -1336,7 +1370,7 @@ int vc_apply_changes(struct vrmr_ctx *vctx)
             /* update the vuurmuurlognames because the logs might
                have moved after applying the changes because of
                configuration changes made by the user */
-            (void)vrmr_config_set_log_names(&vctx->conf);
+            mm_apply_log_names(vctx);
         }
     } else {
         vrmr_error(-1, VR_ERR,

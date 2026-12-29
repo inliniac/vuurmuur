@@ -472,6 +472,262 @@ static void test_validation_deactivation(void)
     vrmr_test_sandbox_teardown();
 }
 
+static void test_service_broadcast_change(void)
+{
+    struct vrmr_service *http;
+    int rc;
+
+    begin("service broadcast change");
+    if (load_context() < 0) {
+        vrmr_test_sandbox_teardown();
+        return;
+    }
+    http = find_service("http");
+    t_ok(http != NULL && http->broadcast == FALSE,
+            "service broadcast: starts with broadcast disabled");
+    t_ok(!render_has("10.1.0.255"),
+            "service broadcast: no broadcast rules at load");
+
+    replace_rel("state/services/http", "BROADCAST=\"\"",
+            "BROADCAST=\"Yes\"");
+    vrmr_test_effects_reset();
+    rc = apply_changes(&vctx, &vctx.reg);
+    t_ok(rc == 0, "service broadcast: enable reload succeeds (%d)", rc);
+    http = find_service("http");
+    t_ok(http != NULL && http->broadcast == TRUE &&
+                    http->status == VRMR_ST_CHANGED,
+            "service broadcast: enable is detected and stored");
+    t_ok(render_has("10.1.0.255"),
+            "service broadcast: broadcast rules are emitted after enable");
+
+    replace_rel("state/services/http", "BROADCAST=\"Yes\"",
+            "BROADCAST=\"\"");
+    vrmr_test_effects_reset();
+    rc = apply_changes(&vctx, &vctx.reg);
+    t_ok(rc == 0, "service broadcast: disable reload succeeds (%d)", rc);
+    http = find_service("http");
+    t_ok(http != NULL && http->broadcast == FALSE &&
+                    http->status == VRMR_ST_CHANGED,
+            "service broadcast: disable is detected and stored");
+    t_ok(!render_has("10.1.0.255"),
+            "service broadcast: broadcast rules are removed after disable");
+
+    unload_context();
+    vrmr_test_sandbox_teardown();
+}
+
+static void test_interface_shape_change(void)
+{
+    struct vrmr_interface *lan;
+    int rc;
+
+    begin("interface shape change");
+    append_rel("state/interfaces/lan.conf",
+            "SHAPE=\"Yes\"\n"
+            "BW_IN=\"80000\"\n"
+            "BW_IN_UNIT=\"kbit\"\n"
+            "BW_OUT=\"40000\"\n"
+            "BW_OUT_UNIT=\"kbit\"\n"
+            "TCPMSS=\"Yes\"\n");
+    if (load_context() < 0) {
+        vrmr_test_sandbox_teardown();
+        return;
+    }
+    lan = find_iface("lan");
+    t_ok(lan != NULL && lan->shape == TRUE && lan->bw_in == 80000 &&
+                    lan->bw_out == 40000 &&
+                    strcmp(lan->bw_in_unit, "kbit") == 0 &&
+                    strcmp(lan->bw_out_unit, "kbit") == 0 &&
+                    lan->tcpmss_clamp == TRUE,
+            "interface shape: initial shaping and tcpmss read");
+
+    replace_rel("state/interfaces/lan.conf", "SHAPE=\"Yes\"",
+            "SHAPE=\"No\"");
+    replace_rel("state/interfaces/lan.conf", "BW_IN=\"80000\"",
+            "BW_IN=\"90000\"");
+    replace_rel("state/interfaces/lan.conf", "BW_IN_UNIT=\"kbit\"",
+            "BW_IN_UNIT=\"mbit\"");
+    replace_rel("state/interfaces/lan.conf", "BW_OUT=\"40000\"",
+            "BW_OUT=\"60000\"");
+    replace_rel("state/interfaces/lan.conf", "BW_OUT_UNIT=\"kbit\"",
+            "BW_OUT_UNIT=\"mbit\"");
+    replace_rel("state/interfaces/lan.conf", "TCPMSS=\"Yes\"",
+            "TCPMSS=\"No\"");
+    vrmr_test_effects_reset();
+    rc = apply_changes(&vctx, &vctx.reg);
+    t_ok(rc == 0, "interface shape: reload succeeds (%d)", rc);
+    lan = find_iface("lan");
+    t_ok(lan != NULL && lan->status == VRMR_ST_CHANGED,
+            "interface shape: interface is marked changed");
+    t_ok(lan != NULL && lan->shape == FALSE && lan->bw_in == 90000 &&
+                    lan->bw_out == 60000 &&
+                    strcmp(lan->bw_in_unit, "mbit") == 0 &&
+                    strcmp(lan->bw_out_unit, "mbit") == 0 &&
+                    lan->tcpmss_clamp == FALSE,
+            "interface shape: all shaping and tcpmss fields are updated");
+    t_ok(!render_has("qdisc add dev eth0 root"),
+            "interface shape: disabled shaping emits no tc qdisc");
+    t_ok(!render_has("TCPMSS --clamp-mss-to-pmtu"),
+            "interface shape: disabled tcpmss emits no clamp rule");
+
+    unload_context();
+    vrmr_test_sandbox_teardown();
+}
+
+static void test_reload_refcounts(void)
+{
+    struct vrmr_zone *web;
+    struct vrmr_interface *lan;
+    struct vrmr_interface *dmz;
+    int rc;
+
+    begin("reload refcounts");
+    write_rel("state/zones/lan/networks/home/hosts/web.host",
+            "ACTIVE=\"Yes\"\n"
+            "IPADDRESS=\"10.0.0.10\"\n"
+            "MACADDRESS=\"\"\n"
+            "COMMENT=\"web\"\n");
+    write_rel("state/zones/lan/networks/home/groups/servers.group",
+            "ACTIVE=\"Yes\"\n"
+            "MEMBER=\"web\"\n"
+            "COMMENT=\"servers\"\n");
+    if (load_context() < 0) {
+        vrmr_test_sandbox_teardown();
+        return;
+    }
+    lan = find_iface("lan");
+    dmz = find_iface("dmz");
+    web = find_zone("web.home.lan");
+    t_ok(lan != NULL && lan->refcnt_network == 1,
+            "reload refcounts: lan starts attached once");
+    t_ok(dmz != NULL && dmz->refcnt_network == 1,
+            "reload refcounts: dmz starts attached once");
+    t_ok(web != NULL && web->refcnt_group == 1,
+            "reload refcounts: member host starts in one group");
+
+    rc = apply_changes(&vctx, &vctx.reg);
+    t_ok(rc == 0, "reload refcounts: first reload succeeds (%d)", rc);
+    lan = find_iface("lan");
+    dmz = find_iface("dmz");
+    web = find_zone("web.home.lan");
+    t_ok(lan != NULL && lan->refcnt_network == 1 && dmz != NULL &&
+                    dmz->refcnt_network == 1,
+            "reload refcounts: interface counts stay 1 after reload");
+    t_ok(web != NULL && web->refcnt_group == 1,
+            "reload refcounts: group member count stays 1 after reload");
+
+    rc = apply_changes(&vctx, &vctx.reg);
+    t_ok(rc == 0, "reload refcounts: second reload succeeds (%d)", rc);
+    lan = find_iface("lan");
+    web = find_zone("web.home.lan");
+    t_ok(lan != NULL && lan->refcnt_network == 1,
+            "reload refcounts: interface count does not grow on reload");
+    t_ok(web != NULL && web->refcnt_group == 1,
+            "reload refcounts: group count does not grow on reload");
+
+    /* a CHANGED host copy must preserve the live counters */
+    replace_rel("state/zones/lan/networks/home/hosts/web.host",
+            "IPADDRESS=\"10.0.0.10\"", "IPADDRESS=\"10.0.0.11\"");
+    rc = apply_changes(&vctx, &vctx.reg);
+    t_ok(rc == 0, "reload refcounts: host change reload succeeds (%d)", rc);
+    web = find_zone("web.home.lan");
+    t_ok(web != NULL && web->status == VRMR_ST_CHANGED &&
+                    web->refcnt_group == 1,
+            "reload refcounts: changed host keeps its group reference");
+
+    /* removing the interface from the network releases its reference */
+    write_rel("state/zones/lan/networks/home/network.config",
+            "ACTIVE=\"Yes\"\n"
+            "NETWORK=\"10.0.0.0\"\n"
+            "NETMASK=\"255.255.255.0\"\n"
+            "RULE=\"\"\n"
+            "COMMENT=\"home\"\n");
+    rc = apply_changes(&vctx, &vctx.reg);
+    t_ok(rc == 0, "reload refcounts: network change reload succeeds (%d)",
+            rc);
+    lan = find_iface("lan");
+    dmz = find_iface("dmz");
+    t_ok(lan != NULL && lan->refcnt_network == 0,
+            "reload refcounts: detached interface count drops to 0");
+    t_ok(dmz != NULL && dmz->refcnt_network == 1,
+            "reload refcounts: still attached interface keeps its count");
+
+    /* removing the group member releases its reference */
+    write_rel("state/zones/lan/networks/home/groups/servers.group",
+            "ACTIVE=\"Yes\"\n"
+            "COMMENT=\"servers\"\n");
+    rc = apply_changes(&vctx, &vctx.reg);
+    t_ok(rc == 0, "reload refcounts: group change reload succeeds (%d)", rc);
+    web = find_zone("web.home.lan");
+    t_ok(web != NULL && web->refcnt_group == 0,
+            "reload refcounts: removed group member count drops to 0");
+
+    unload_context();
+    vrmr_test_sandbox_teardown();
+}
+
+static void test_reload_blocklist_refcnts(void)
+{
+    struct vrmr_zone *web;
+    struct vrmr_zone *db;
+    int rc;
+
+    begin("reload blocklist refcounts");
+    write_rel("state/zones/lan/networks/home/hosts/web.host",
+            "ACTIVE=\"Yes\"\n"
+            "IPADDRESS=\"10.0.0.10\"\n"
+            "MACADDRESS=\"\"\n"
+            "COMMENT=\"web\"\n");
+    write_rel("state/rules/blocklist.conf",
+            "RULE=\"block web.home.lan\"\n");
+    if (load_context() < 0) {
+        vrmr_test_sandbox_teardown();
+        return;
+    }
+    web = find_zone("web.home.lan");
+    t_ok(web != NULL && web->refcnt_blocklist == 1,
+            "blocklist refcounts: starts with web counted once");
+
+    rc = apply_changes(&vctx, &vctx.reg);
+    t_ok(rc == 0, "blocklist refcounts: unchanged reload succeeds (%d)", rc);
+    web = find_zone("web.home.lan");
+    t_ok(web != NULL && web->refcnt_blocklist == 1,
+            "blocklist refcounts: unchanged reload keeps refcount");
+
+    /* add db, remove web, and change the host struct at the same time */
+    write_rel("state/zones/lan/networks/home/hosts/db.host",
+            "ACTIVE=\"Yes\"\n"
+            "IPADDRESS=\"10.0.0.12\"\n"
+            "MACADDRESS=\"\"\n"
+            "COMMENT=\"db\"\n");
+    write_rel("state/rules/blocklist.conf",
+            "RULE=\"block db.home.lan\"\n");
+    replace_rel("state/zones/lan/networks/home/hosts/web.host",
+            "IPADDRESS=\"10.0.0.10\"", "IPADDRESS=\"10.0.0.11\"");
+    rc = apply_changes(&vctx, &vctx.reg);
+    t_ok(rc == 0, "blocklist refcounts: changed reload succeeds (%d)", rc);
+    db = find_zone("db.home.lan");
+    web = find_zone("web.home.lan");
+    t_ok(db != NULL && db->refcnt_blocklist == 1,
+            "blocklist refcounts: added host is counted");
+    t_ok(web != NULL && web->refcnt_blocklist == 0,
+            "blocklist refcounts: removed host is no longer counted");
+
+    /* changing a still-blocklisted host keeps its count */
+    replace_rel("state/zones/lan/networks/home/hosts/db.host",
+            "IPADDRESS=\"10.0.0.12\"", "IPADDRESS=\"10.0.0.13\"");
+    rc = apply_changes(&vctx, &vctx.reg);
+    t_ok(rc == 0, "blocklist refcounts: host change reload succeeds (%d)",
+            rc);
+    db = find_zone("db.home.lan");
+    t_ok(db != NULL && db->status == VRMR_ST_CHANGED &&
+                    db->refcnt_blocklist == 1,
+            "blocklist refcounts: changed blocklisted host keeps its count");
+
+    unload_context();
+    vrmr_test_sandbox_teardown();
+}
+
 static void test_protect_rule_change(void)
 {
     struct vrmr_zone *net;
@@ -668,6 +924,10 @@ int main(void)
 {
     test_deleted_objects();
     test_validation_deactivation();
+    test_service_broadcast_change();
+    test_interface_shape_change();
+    test_reload_refcounts();
+    test_reload_blocklist_refcnts();
     test_protect_rule_change();
     test_failed_backend_reload();
     test_empty_rules_reload();

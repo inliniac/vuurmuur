@@ -37,25 +37,114 @@
 /* the real nflog.c code under test, with the nflog API and recv stubbed below */
 #include "../../vuurmuur_log/nflog.c"
 
-/* stubs for the nflog API readnflog() does not exercise */
+/* stubs for the nflog API, recording calls so subscribe_nflog()'s
+ * initial bind and reload rebind can be checked without netlink */
+struct fake_nflog_handle {
+    int id;
+};
+struct fake_nflog_g_handle {
+    struct fake_nflog_handle *h;
+    uint16_t group;
+};
+
+static struct fake_nflog_handle fake_h[8];
+static struct fake_nflog_g_handle fake_gh[8];
+static int fake_h_next;
+static int fake_gh_next;
+static int mock_fail_open;
+static int mock_fail_bind_pf;
+static int mock_fail_bind_group;
+static int mock_fail_set_mode;
+static int mock_open_calls;
+static int mock_bind_pf_calls;
+static int mock_unbind_pf_calls;
+static int mock_bind_group_calls;
+static int mock_unbind_group_calls;
+static int mock_close_calls;
+static int mock_set_mode_calls;
+static int mock_callback_calls;
+static uint16_t mock_bound_group;
+
+static void reset_subscribe_mock(void)
+{
+    memset(fake_h, 0, sizeof(fake_h));
+    memset(fake_gh, 0, sizeof(fake_gh));
+    fake_h_next = 0;
+    fake_gh_next = 0;
+    mock_fail_open = 0;
+    mock_fail_bind_pf = 0;
+    mock_fail_bind_group = 0;
+    mock_fail_set_mode = 0;
+    mock_open_calls = 0;
+    mock_bind_pf_calls = 0;
+    mock_unbind_pf_calls = 0;
+    mock_bind_group_calls = 0;
+    mock_unbind_group_calls = 0;
+    mock_close_calls = 0;
+    mock_set_mode_calls = 0;
+    mock_callback_calls = 0;
+    mock_bound_group = 0;
+    h = NULL;
+    qh = NULL;
+    fd = -1;
+    bound_nfgrp = 0;
+}
+
 struct nflog_handle *nflog_open(void)
 {
-    return NULL;
+    struct fake_nflog_handle *fh;
+
+    mock_open_calls++;
+    if (mock_fail_open || fake_h_next >= 8)
+        return NULL;
+    fh = &fake_h[fake_h_next++];
+    fh->id = fake_h_next;
+    return (struct nflog_handle *)fh;
 }
 
 int nflog_bind_pf(struct nflog_handle *handle, uint16_t pf)
 {
     (void)handle;
     (void)pf;
-    return -1;
+    mock_bind_pf_calls++;
+    return mock_fail_bind_pf ? -1 : 0;
+}
+
+int nflog_unbind_pf(struct nflog_handle *handle, uint16_t pf)
+{
+    (void)handle;
+    (void)pf;
+    mock_unbind_pf_calls++;
+    return 0;
+}
+
+int nflog_close(struct nflog_handle *handle)
+{
+    (void)handle;
+    mock_close_calls++;
+    return 0;
 }
 
 struct nflog_g_handle *nflog_bind_group(struct nflog_handle *handle,
         uint16_t num)
 {
-    (void)handle;
-    (void)num;
-    return NULL;
+    struct fake_nflog_g_handle *gh;
+
+    mock_bind_group_calls++;
+    if (mock_fail_bind_group || fake_gh_next >= 8)
+        return NULL;
+    gh = &fake_gh[fake_gh_next++];
+    gh->h = (struct fake_nflog_handle *)handle;
+    gh->group = num;
+    mock_bound_group = num;
+    return (struct nflog_g_handle *)gh;
+}
+
+int nflog_unbind_group(struct nflog_g_handle *gh)
+{
+    (void)gh;
+    mock_unbind_group_calls++;
+    return 0;
 }
 
 int nflog_set_mode(struct nflog_g_handle *gh, uint8_t mode, unsigned int len)
@@ -63,7 +152,8 @@ int nflog_set_mode(struct nflog_g_handle *gh, uint8_t mode, unsigned int len)
     (void)gh;
     (void)mode;
     (void)len;
-    return -1;
+    mock_set_mode_calls++;
+    return mock_fail_set_mode ? -1 : 0;
 }
 
 int nflog_callback_register(
@@ -72,13 +162,15 @@ int nflog_callback_register(
     (void)gh;
     (void)cb;
     (void)data;
-    return -1;
+    mock_callback_calls++;
+    return 0;
 }
 
 int nflog_fd(struct nflog_handle *handle)
 {
-    (void)handle;
-    return -1;
+    struct fake_nflog_handle *fh = (struct fake_nflog_handle *)handle;
+
+    return 40 + fh->id;
 }
 
 static int packet_ret;
@@ -323,6 +415,73 @@ static void test_parse_results(void)
     tap_int_eq("readnflog parser failure returns 2", rc, 2);
 }
 
+static void test_subscribe_rebinds_group(void)
+{
+    struct vrmr_config conf;
+    struct vrmr_log_record record;
+    int rc;
+    int fd_after_first;
+
+    memset(&conf, 0, sizeof(conf));
+    memset(&record, 0, sizeof(record));
+    reset_subscribe_mock();
+
+    conf.nfgrp = 8;
+    rc = subscribe_nflog(&conf, &record);
+    tap_int_eq("subscribe: initial bind succeeds", rc, 0);
+    tap_int_eq("subscribe: initial open", mock_open_calls, 1);
+    tap_int_eq("subscribe: initial bind_pf", mock_bind_pf_calls, 1);
+    tap_int_eq("subscribe: initial group", mock_bound_group, 8);
+    tap_int_eq("subscribe: initial callback", mock_callback_calls, 1);
+    fd_after_first = fd;
+    tap_ok(fd >= 0, "subscribe: file descriptor is recorded");
+
+    /* same group on reload: no new handle */
+    rc = subscribe_nflog(&conf, &record);
+    tap_int_eq("subscribe: unchanged group succeeds", rc, 0);
+    tap_int_eq("subscribe: unchanged group does not reopen", mock_open_calls,
+            1);
+    tap_int_eq("subscribe: unchanged group does not rebind",
+            mock_bind_group_calls, 1);
+
+    /* changed group: old handle is released, new group is bound */
+    conf.nfgrp = 9;
+    rc = subscribe_nflog(&conf, &record);
+    tap_int_eq("subscribe: changed group succeeds", rc, 0);
+    tap_int_eq("subscribe: changed group opens a new handle", mock_open_calls,
+            2);
+    tap_int_eq("subscribe: changed group binds the new group",
+            mock_bound_group, 9);
+    tap_int_eq("subscribe: changed group unbinds the old group",
+            mock_unbind_group_calls, 1);
+    tap_int_eq("subscribe: changed group unbinds the old pf",
+            mock_unbind_pf_calls, 1);
+    tap_int_eq("subscribe: changed group closes the old handle",
+            mock_close_calls, 1);
+    tap_ok(fd != fd_after_first,
+            "subscribe: changed group switches to the new descriptor");
+
+    /* a failed rebind must keep the old group serving */
+    fd_after_first = fd;
+    mock_fail_bind_group = 1;
+    conf.nfgrp = 10;
+    rc = subscribe_nflog(&conf, &record);
+    tap_int_eq("subscribe: failed rebind returns -1", rc, -1);
+    tap_int_eq("subscribe: failed rebind does not release old group",
+            mock_unbind_group_calls, 1);
+    tap_int_eq("subscribe: failed rebind keeps the old descriptor", fd,
+            fd_after_first);
+    mock_fail_bind_group = 0;
+
+    /* it is still bound to 9, so asking for 9 again is a no-op */
+    conf.nfgrp = 9;
+    rc = subscribe_nflog(&conf, &record);
+    tap_int_eq("subscribe: old group still active after failed rebind", rc,
+            0);
+    tap_int_eq("subscribe: old group still active without reopen",
+            mock_open_calls, 3);
+}
+
 int main(void)
 {
     if (vrmr_test_setup() != 0) {
@@ -335,6 +494,7 @@ int main(void)
     test_large_record();
     test_oversize_record_reported();
     test_parse_results();
+    test_subscribe_rebinds_group();
 
     vrmr_test_teardown();
 

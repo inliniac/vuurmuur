@@ -296,8 +296,10 @@ int vrmr_check_tc_command(
     return (1);
 }
 
-/* updates the logdirlocations in the cnf struct based on cnf->vuurmuur_log_dir,
- * also updates vrprint. */
+/* updates the logdirlocations in the cnf struct based on
+ * cnf->vuurmuur_logdir_location. The global vrprint paths are not touched:
+ * they only follow a config that has been accepted, see
+ * vrmr_config_apply_log_names(). */
 int vrmr_config_set_log_names(struct vrmr_config *cnf)
 {
     int retval = 0;
@@ -310,8 +312,6 @@ int vrmr_config_set_log_names(struct vrmr_config *cnf)
         vrmr_error(-1, "Error", "vuurmuur.log location was truncated");
         retval = -1;
     }
-    strlcpy(vrprint.infolog, cnf->vuurmuurlog_location,
-            sizeof(vrprint.infolog));
 
     if (snprintf(cnf->trafficlog_location, sizeof(cnf->trafficlog_location),
                 "%s/traffic.log", cnf->vuurmuur_logdir_location) >=
@@ -340,7 +340,6 @@ int vrmr_config_set_log_names(struct vrmr_config *cnf)
         vrmr_error(-1, "Error", "debug.log location was truncated");
         retval = -1;
     }
-    strlcpy(vrprint.debuglog, cnf->debuglog_location, sizeof(vrprint.debuglog));
 
     if (snprintf(cnf->errorlog_location, sizeof(cnf->errorlog_location),
                 "%s/error.log", cnf->vuurmuur_logdir_location) >=
@@ -348,7 +347,6 @@ int vrmr_config_set_log_names(struct vrmr_config *cnf)
         vrmr_error(-1, "Error", "error.log location was truncated");
         retval = -1;
     }
-    strlcpy(vrprint.errorlog, cnf->errorlog_location, sizeof(vrprint.errorlog));
 
     if (snprintf(cnf->auditlog_location, sizeof(cnf->auditlog_location),
                 "%s/audit.log", cnf->vuurmuur_logdir_location) >=
@@ -356,9 +354,20 @@ int vrmr_config_set_log_names(struct vrmr_config *cnf)
         vrmr_error(-1, "Error", "audit.log location was truncated");
         retval = -1;
     }
-    strlcpy(vrprint.auditlog, cnf->auditlog_location, sizeof(vrprint.auditlog));
 
     return (retval);
+}
+
+/* commits the accepted config's log paths to the global vrprint state */
+void vrmr_config_apply_log_names(const struct vrmr_config *cnf)
+{
+    assert(cnf);
+
+    strlcpy(vrprint.infolog, cnf->vuurmuurlog_location,
+            sizeof(vrprint.infolog));
+    strlcpy(vrprint.debuglog, cnf->debuglog_location, sizeof(vrprint.debuglog));
+    strlcpy(vrprint.errorlog, cnf->errorlog_location, sizeof(vrprint.errorlog));
+    strlcpy(vrprint.auditlog, cnf->auditlog_location, sizeof(vrprint.auditlog));
 }
 
 /**
@@ -375,6 +384,7 @@ int vrmr_init_config(struct vrmr_config *cnf)
     char answer[32] = "";
     FILE *fp = NULL;
     int debug_level = 0;
+    int logdir_missing = FALSE;
 
     assert(cnf);
 
@@ -1272,15 +1282,22 @@ int vrmr_init_config(struct vrmr_config *cnf)
                     "string overflow");
             return (VRMR_CNF_E_UNKNOWN_ERR);
         }
-
-        /* we return here because we don't want the logfile checks if we know
-           that this is wrong. */
-        return (VRMR_CNF_W_MISSING_VAR);
+        logdir_missing = TRUE;
     } else
         return (VRMR_CNF_E_UNKNOWN_ERR);
 
     vrmr_sanitize_path(cnf->vuurmuur_logdir_location,
             sizeof(cnf->vuurmuur_logdir_location));
+
+    /* populate the log paths even when LOGDIR was missing: running with
+       empty log paths loses every message. Do skip the filesystem checks in
+       that case, as before. */
+    if (logdir_missing) {
+        if (vrmr_config_set_log_names(cnf) < 0)
+            return (VRMR_CNF_E_UNKNOWN_ERR);
+        vrmr_config_apply_log_names(cnf);
+        return (VRMR_CNF_W_MISSING_VAR);
+    }
 
     /* check if we can open the logdir */
     if (vrmr_config_check_logdir(cnf->vuurmuur_logdir_location) < 0)
@@ -1341,6 +1358,10 @@ int vrmr_init_config(struct vrmr_config *cnf)
     if (check_logfile(cnf->connlog_location) < 0) {
         retval = VRMR_CNF_E_ILLEGAL_VAR;
     }
+
+    /* only an accepted config may redirect the process-wide log paths */
+    if (retval >= VRMR_CNF_OK)
+        vrmr_config_apply_log_names(cnf);
 
     return (retval);
 }

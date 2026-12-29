@@ -96,6 +96,35 @@ static int write_file(const char *path, const char *buf)
     return chmod(path, 0600);
 }
 
+/* returns a copy of orig with the LOGDIR line replaced, or removed when
+ * logdir is NULL */
+static char *config_with_logdir(const char *orig, const char *logdir)
+{
+    const char *at = strstr(orig, "LOGDIR=");
+    const char *line_end;
+    size_t prefix, suffix, n, need;
+    char *out;
+
+    if (at == NULL)
+        return NULL;
+    line_end = strchr(at, '\n');
+    if (line_end == NULL)
+        line_end = at + strlen(at);
+    else
+        line_end++;
+    prefix = (size_t)(at - orig);
+    suffix = strlen(line_end);
+    need = prefix + (logdir != NULL ? strlen(logdir) + 32 : 0) + suffix + 1;
+    if ((out = malloc(need)) == NULL)
+        return NULL;
+    memcpy(out, orig, prefix);
+    n = prefix;
+    if (logdir != NULL)
+        n += (size_t)snprintf(out + n, need - n, "LOGDIR=\"%s\"\n", logdir);
+    memcpy(out + n, line_end, suffix + 1);
+    return out;
+}
+
 static void test_dash_c_initial_load(void)
 {
     char root[PATH_MAX];
@@ -216,6 +245,182 @@ static void test_dash_c_initial_load(void)
     vrmr_test_sandbox_teardown();
 }
 
+static void test_missing_logdir_sets_log_paths(void)
+{
+    char root[PATH_MAX];
+    char default_path[PATH_MAX], missing_path[PATH_MAX];
+    char expected[PATH_MAX], expected_error[PATH_MAX];
+    char *orig = NULL, *mod = NULL;
+    struct vrmr_ctx ctx;
+    int r;
+
+    if (vrmr_test_sandbox_setup(cases_root(root, sizeof(root)), "simple") !=
+            0) {
+        t_ok(0, "missing-logdir: sandbox setup failed");
+        return;
+    }
+
+    const char *sb = getenv("VUURMUUR_SYSCONFDIR");
+    (void)snprintf(default_path, sizeof(default_path),
+            "%s/vuurmuur/config.conf", sb);
+    (void)snprintf(missing_path, sizeof(missing_path), "%s/missing-logs.conf",
+            sb);
+    orig = read_file(default_path);
+    mod = orig != NULL ? config_with_logdir(orig, NULL) : NULL;
+    if (mod == NULL || write_file(missing_path, mod) != 0) {
+        t_ok(0, "missing-logdir: cannot prepare config");
+        free(mod);
+        free(orig);
+        vrmr_test_sandbox_teardown();
+        return;
+    }
+
+    memset(&ctx, 0, sizeof(ctx));
+    if (vrmr_test_setup_ctx(&ctx, "vuurmuur") != 0) {
+        t_ok(0, "missing-logdir: context setup failed");
+        free(mod);
+        free(orig);
+        vrmr_test_sandbox_teardown();
+        return;
+    }
+    (void)strlcpy(ctx.conf.configfile, missing_path,
+            sizeof(ctx.conf.configfile));
+
+    r = vrmr_init_config(&ctx.conf);
+    t_ok(r == VRMR_CNF_W_MISSING_VAR,
+            "missing-logdir: warning result is preserved (%d)", r);
+    t_ok(strcmp(ctx.conf.vuurmuur_logdir_location,
+                       VRMR_DEFAULT_LOGDIR_LOCATION) == 0,
+            "missing-logdir: default logdir is selected (%s)",
+            ctx.conf.vuurmuur_logdir_location);
+    (void)snprintf(expected, sizeof(expected), "%s/vuurmuur.log",
+            VRMR_DEFAULT_LOGDIR_LOCATION);
+    (void)snprintf(expected_error, sizeof(expected_error), "%s/error.log",
+            VRMR_DEFAULT_LOGDIR_LOCATION);
+    t_ok(strcmp(ctx.conf.vuurmuurlog_location, expected) == 0,
+            "missing-logdir: vuurmuur.log path is set (%s)",
+            ctx.conf.vuurmuurlog_location);
+    t_ok(strcmp(ctx.conf.errorlog_location, expected_error) == 0,
+            "missing-logdir: error.log path is set (%s)",
+            ctx.conf.errorlog_location);
+    t_ok(strcmp(vrprint.infolog, expected) == 0,
+            "missing-logdir: global info path is set");
+    t_ok(strcmp(vrprint.errorlog, expected_error) == 0,
+            "missing-logdir: global error path is set");
+    t_ok(strcmp(vrprint.debuglog, ctx.conf.debuglog_location) == 0 &&
+                    strcmp(vrprint.auditlog, ctx.conf.auditlog_location) == 0,
+            "missing-logdir: global debug and audit paths are set");
+
+    vrmr_test_teardown_ctx(&ctx);
+    free(mod);
+    free(orig);
+    vrmr_test_sandbox_teardown();
+}
+
+static void test_reload_logdir_transaction(void)
+{
+    char root[PATH_MAX];
+    char default_path[PATH_MAX], config_path[PATH_MAX];
+    char oldlog[PATH_MAX], newlog[PATH_MAX];
+    char old_error[PATH_MAX + 32], old_info[PATH_MAX + 32],
+            old_debug[PATH_MAX + 32], old_audit[PATH_MAX + 32];
+    char linkpath[PATH_MAX + 32];
+    char *orig = NULL, *mod = NULL;
+    struct vrmr_ctx ctx;
+    int r;
+
+    if (vrmr_test_sandbox_setup(cases_root(root, sizeof(root)), "simple") !=
+            0) {
+        t_ok(0, "reload-logdir: sandbox setup failed");
+        return;
+    }
+
+    const char *sb = getenv("VUURMUUR_SYSCONFDIR");
+    (void)snprintf(default_path, sizeof(default_path),
+            "%s/vuurmuur/config.conf", sb);
+    (void)snprintf(config_path, sizeof(config_path), "%s/reload-logs.conf",
+            sb);
+    (void)snprintf(oldlog, sizeof(oldlog), "%s/logold", sb);
+    (void)snprintf(newlog, sizeof(newlog), "%s/lognew", sb);
+    if (mkdir(oldlog, 0700) != 0 || mkdir(newlog, 0700) != 0) {
+        t_ok(0, "reload-logdir: cannot create log directories");
+        vrmr_test_sandbox_teardown();
+        return;
+    }
+    /* a dangling symlink makes check_logfile() fail even as root: open()
+     * gets ENOENT and O_CREAT|O_EXCL gets EEXIST */
+    (void)snprintf(linkpath, sizeof(linkpath), "%s/vuurmuur.log", newlog);
+    if (symlink("missing-target", linkpath) != 0) {
+        t_ok(0, "reload-logdir: cannot create failing log symlink");
+        vrmr_test_sandbox_teardown();
+        return;
+    }
+
+    orig = read_file(default_path);
+    mod = orig != NULL ? config_with_logdir(orig, oldlog) : NULL;
+    if (mod == NULL || write_file(config_path, mod) != 0) {
+        t_ok(0, "reload-logdir: cannot prepare initial config");
+        free(mod);
+        free(orig);
+        vrmr_test_sandbox_teardown();
+        return;
+    }
+
+    memset(&ctx, 0, sizeof(ctx));
+    if (vrmr_test_setup_ctx(&ctx, "vuurmuur") != 0) {
+        t_ok(0, "reload-logdir: context setup failed");
+        free(mod);
+        free(orig);
+        vrmr_test_sandbox_teardown();
+        return;
+    }
+    (void)strlcpy(ctx.conf.configfile, config_path,
+            sizeof(ctx.conf.configfile));
+
+    r = vrmr_init_config(&ctx.conf);
+    t_ok(r >= VRMR_CNF_OK,
+            "reload-logdir: initial config load succeeds (%d)", r);
+    (void)snprintf(old_error, sizeof(old_error), "%s/error.log", oldlog);
+    (void)snprintf(old_info, sizeof(old_info), "%s/vuurmuur.log", oldlog);
+    (void)snprintf(old_debug, sizeof(old_debug), "%s/debug.log", oldlog);
+    (void)snprintf(old_audit, sizeof(old_audit), "%s/audit.log", oldlog);
+    t_ok(strcmp(vrprint.errorlog, old_error) == 0 &&
+                    strcmp(vrprint.infolog, old_info) == 0 &&
+                    strcmp(vrprint.debuglog, old_debug) == 0 &&
+                    strcmp(vrprint.auditlog, old_audit) == 0,
+            "reload-logdir: accepted config sets global log paths");
+
+    free(mod);
+    mod = config_with_logdir(orig, newlog);
+    if (mod == NULL || write_file(config_path, mod) != 0) {
+        t_ok(0, "reload-logdir: cannot prepare failing config");
+        vrmr_test_teardown_ctx(&ctx);
+        free(mod);
+        free(orig);
+        vrmr_test_sandbox_teardown();
+        return;
+    }
+
+    r = vrmr_reload_config(&ctx.conf);
+    t_ok(r < VRMR_CNF_OK,
+            "reload-logdir: unwritable-logfile reload is rejected (%d)", r);
+    t_ok(strcmp(ctx.conf.vuurmuur_logdir_location, oldlog) == 0,
+            "reload-logdir: rejected reload keeps the old config (%s)",
+            ctx.conf.vuurmuur_logdir_location);
+    t_ok(strcmp(ctx.conf.errorlog_location, old_error) == 0,
+            "reload-logdir: rejected reload keeps conf log paths");
+    t_ok(strcmp(vrprint.errorlog, old_error) == 0 &&
+                    strcmp(vrprint.infolog, old_info) == 0 &&
+                    strcmp(vrprint.debuglog, old_debug) == 0 &&
+                    strcmp(vrprint.auditlog, old_audit) == 0,
+            "reload-logdir: rejected reload keeps global log paths");
+
+    vrmr_test_teardown_ctx(&ctx);
+    free(mod);
+    free(orig);
+    vrmr_test_sandbox_teardown();
+}
+
 /* stub blocklist backend: asks return 1 for one entry then the scripted
  * value, simulating a read failure part way through the file */
 static int ask_answer[4] = {0};
@@ -301,6 +506,8 @@ static void test_blocklist_startup_failure(void)
 int main(void)
 {
     test_dash_c_initial_load();
+    test_missing_logdir_sets_log_paths();
+    test_reload_logdir_transaction();
     test_blocklist_startup_failure();
 
     return tap_finish();

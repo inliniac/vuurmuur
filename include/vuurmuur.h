@@ -398,6 +398,12 @@ struct vrmr_shm_table {
     int config_changed;
     int backend_changed;
 
+    /* request/result correlation: each apply request bumps the request epoch
+       and the daemon tags its result with it, so a stale result from an
+       aborted cycle is never taken as the answer to a new request */
+    unsigned int reload_request_epoch;
+    unsigned int reload_result_epoch;
+
     int reload_result;
     int reload_progress; /* in per cent */
 };
@@ -1753,6 +1759,9 @@ int vrmr_blocklist_rem_one(
         struct vrmr_zones *, struct vrmr_blocklist *, char *);
 int vrmr_blocklist_init_list(struct vrmr_ctx *, struct vrmr_config *cfg,
         struct vrmr_zones *, struct vrmr_blocklist *, char, char);
+int vrmr_blocklist_init_list_refs(struct vrmr_ctx *, struct vrmr_config *cfg,
+        struct vrmr_zones *, struct vrmr_blocklist *, char, char,
+        struct vrmr_list *referenced);
 int vrmr_blocklist_save_list(
         struct vrmr_ctx *, struct vrmr_config *cfg, struct vrmr_blocklist *);
 
@@ -1822,6 +1831,7 @@ void vrmr_sanitize_path(char *, size_t);
     config.c
 */
 int vrmr_config_set_log_names(struct vrmr_config *cnf);
+void vrmr_config_apply_log_names(const struct vrmr_config *cnf);
 int vrmr_config_check_logdir(const char *logdir);
 int vrmr_config_check_vuurmuurdir(
         const struct vrmr_config *, const char *logdir);

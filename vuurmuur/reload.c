@@ -355,6 +355,12 @@ int reload_vrmr_services_check(
         status = VRMR_ST_KEEP;
 
         if (ser_ptr->active == new_ser_ptr->active) {
+            if (ser_ptr->broadcast != new_ser_ptr->broadcast) {
+                vrmr_info("Info", "Service '%s': broadcast has been %s.",
+                        ser_ptr->name,
+                        new_ser_ptr->broadcast ? "enabled" : "disabled");
+                status = VRMR_ST_CHANGED;
+            }
             /* compare the protocol helpers */
             if (strcmp(ser_ptr->helper, new_ser_ptr->helper) == 0) {
                 if (ser_ptr->PortrangeList.len ==
@@ -588,6 +594,33 @@ int reload_zonedata(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
 
     // vrmr_zonedata_print_list(&ZonedataList);
     return (retval);
+}
+
+/* vrmr_read_zonedata() bumps refcnt_group/refcnt_network on the live members
+ * while filling a temporary zone. Drop those references before discarding a
+ * temporary list, or before replacing the old live list. */
+static void zonedata_release_member_refs(struct vrmr_zone *zone_ptr)
+{
+    struct vrmr_list_node *node = NULL;
+
+    if (zone_ptr == NULL)
+        return;
+
+    if (zone_ptr->type == VRMR_TYPE_GROUP) {
+        for (node = zone_ptr->GroupList.top; node; node = node->next) {
+            struct vrmr_zone *member = node->data;
+
+            if (member != NULL && member->refcnt_group > 0)
+                member->refcnt_group--;
+        }
+    } else if (zone_ptr->type == VRMR_TYPE_NETWORK) {
+        for (node = zone_ptr->InterfaceList.top; node; node = node->next) {
+            struct vrmr_interface *iface = node->data;
+
+            if (iface != NULL && iface->refcnt_network > 0)
+                iface->refcnt_network--;
+        }
+    }
 }
 
 /*  reload_zonedata_check
@@ -1085,16 +1118,29 @@ int reload_zonedata_check(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
             status == VRMR_ST_DEACTIVATED) {
         /* update the data */
 
-        /* first destroy the old lists */
-        if (zone_ptr->type == VRMR_TYPE_GROUP)
+        /* first destroy the old lists, releasing their live references */
+        if (zone_ptr->type == VRMR_TYPE_GROUP) {
+            zonedata_release_member_refs(zone_ptr);
             vrmr_list_cleanup(&zone_ptr->GroupList);
+        }
         if (zone_ptr->type == VRMR_TYPE_NETWORK) {
+            zonedata_release_member_refs(zone_ptr);
             vrmr_list_cleanup(&zone_ptr->InterfaceList);
             vrmr_list_cleanup(&zone_ptr->ProtectList);
         }
 
-        /* copy the zone */
-        *zone_ptr = *vrmr_new_zone_ptr;
+        /* copy the zone, keeping the reference counters that belong to the
+           live object and are not recomputed by the temporary read */
+        {
+            unsigned int refcnt_group = zone_ptr->refcnt_group;
+            unsigned int refcnt_rule = zone_ptr->refcnt_rule;
+            unsigned int refcnt_blocklist = zone_ptr->refcnt_blocklist;
+
+            *zone_ptr = *vrmr_new_zone_ptr;
+            zone_ptr->refcnt_group = refcnt_group;
+            zone_ptr->refcnt_rule = refcnt_rule;
+            zone_ptr->refcnt_blocklist = refcnt_blocklist;
+        }
 
         /* transfer the status */
         zone_ptr->status = status;
@@ -1103,9 +1149,12 @@ int reload_zonedata_check(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
         retval = 1;
     } else if (status == VRMR_ST_KEEP || status == VRMR_ST_REMOVED) {
         /* first destroy the new lists, the struct will be free'd later */
-        if (vrmr_new_zone_ptr->type == VRMR_TYPE_GROUP)
+        if (vrmr_new_zone_ptr->type == VRMR_TYPE_GROUP) {
+            zonedata_release_member_refs(vrmr_new_zone_ptr);
             vrmr_list_cleanup(&vrmr_new_zone_ptr->GroupList);
+        }
         if (vrmr_new_zone_ptr->type == VRMR_TYPE_NETWORK) {
+            zonedata_release_member_refs(vrmr_new_zone_ptr);
             vrmr_list_cleanup(&vrmr_new_zone_ptr->InterfaceList);
             vrmr_list_cleanup(&vrmr_new_zone_ptr->ProtectList);
         }
@@ -1281,6 +1330,20 @@ int reload_vrmr_interfaces_check(
         }
 
         if (iface_ptr->active == new_iface_ptr->active) {
+            if (iface_ptr->shape != new_iface_ptr->shape ||
+                    iface_ptr->bw_in != new_iface_ptr->bw_in ||
+                    iface_ptr->bw_out != new_iface_ptr->bw_out ||
+                    strcmp(iface_ptr->bw_in_unit,
+                            new_iface_ptr->bw_in_unit) != 0 ||
+                    strcmp(iface_ptr->bw_out_unit,
+                            new_iface_ptr->bw_out_unit) != 0 ||
+                    iface_ptr->tcpmss_clamp != new_iface_ptr->tcpmss_clamp) {
+                vrmr_info("Info",
+                        "Interface '%s': shaping or tcpmss settings have been "
+                        "changed.",
+                        iface_ptr->name);
+                status = VRMR_ST_CHANGED;
+            }
             /* compare device */
             if (strcmp(iface_ptr->device, new_iface_ptr->device) == 0) {
                 if (iface_ptr->dynamic == new_iface_ptr->dynamic) {
@@ -1430,8 +1493,13 @@ int reload_vrmr_interfaces_check(
             status == VRMR_ST_DEACTIVATED) {
         vrmr_list_cleanup(&iface_ptr->ProtectList);
 
-        /* copy the data */
-        *iface_ptr = *new_iface_ptr;
+        /* copy the data, keeping the live reference counter */
+        {
+            unsigned int refcnt_network = iface_ptr->refcnt_network;
+
+            *iface_ptr = *new_iface_ptr;
+            iface_ptr->refcnt_network = refcnt_network;
+        }
 
         /* inform the caller that there were changes */
         retval = 1;
@@ -1447,6 +1515,35 @@ int reload_vrmr_interfaces_check(
     iface_ptr->status = status;
 
     return (retval);
+}
+
+/* rebuild refcnt_blocklist from the names the temporary blocklist read
+ * tracked, so added entries get counted and removed entries do not keep a
+ * stale reference (including after a zone CHANGED copy). */
+static void blocklist_rebuild_refcnts(
+        struct vrmr_zones *zones, struct vrmr_list *referenced)
+{
+    struct vrmr_list_node *node = NULL;
+
+    for (node = zones->list.top; node; node = node->next) {
+        struct vrmr_zone *zone_ptr = node->data;
+
+        if (zone_ptr != NULL && (zone_ptr->type == VRMR_TYPE_HOST ||
+                                       zone_ptr->type == VRMR_TYPE_GROUP))
+            zone_ptr->refcnt_blocklist = 0;
+    }
+
+    for (node = referenced->top; node; node = node->next) {
+        const char *name = node->data;
+        struct vrmr_zone *zone_ptr = NULL;
+
+        if (name == NULL)
+            continue;
+        zone_ptr = vrmr_search_zonedata(zones, name);
+        if (zone_ptr != NULL && (zone_ptr->type == VRMR_TYPE_HOST ||
+                                       zone_ptr->type == VRMR_TYPE_GROUP))
+            zone_ptr->refcnt_blocklist++;
+    }
 }
 
 /*  reload_blocklist
@@ -1465,19 +1562,24 @@ int reload_blocklist(struct vrmr_ctx *vctx, struct vrmr_config *cfg,
     int status = 0;
     struct vrmr_list_node *new_node = NULL, *old_node = NULL;
     char *new_ip = NULL, *org_ip = NULL;
+    struct vrmr_list referenced;
 
     assert(blocklist);
 
+    vrmr_list_setup(&referenced, free);
+
     if (!(new_blocklist = malloc(sizeof(struct vrmr_blocklist)))) {
         vrmr_error(-1, "Error", "malloc failed: %s", strerror(errno));
+        vrmr_list_cleanup(&referenced);
         return (-1);
     }
 
-    /*  and reload it (with load_ips == TRUE and no_refcnt == TRUE because
-        we don't care about the refcnt now */
-    if (vrmr_blocklist_init_list(vctx, cfg, zones, new_blocklist,
-                /*load_ips*/ TRUE, /*no_refcnt*/ TRUE) < 0) {
+    /* read the list without touching the live referencers; the names of the
+       active host/group entries are tracked so the refcounts can be rebuilt */
+    if (vrmr_blocklist_init_list_refs(vctx, cfg, zones, new_blocklist,
+                /*load_ips*/ TRUE, /*no_refcnt*/ TRUE, &referenced) < 0) {
         vrmr_error(-1, "Error", "reading the blocklist failed");
+        vrmr_list_cleanup(&referenced);
         free(new_blocklist);
         return (-1);
     }
@@ -1525,6 +1627,9 @@ int reload_blocklist(struct vrmr_ctx *vctx, struct vrmr_config *cfg,
             }
         }
     }
+
+    blocklist_rebuild_refcnts(zones, &referenced);
+    vrmr_list_cleanup(&referenced);
 
     /* see if we need to swap the lists */
     if (status == 1) {
