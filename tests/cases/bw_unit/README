@@ -1,0 +1,5 @@
+Missing and case-variant interface bandwidth units.
+
+lan has BW_IN/BW_OUT without a unit: the rate must be kept and the unit
+default to kbit. dmz uses MBit/Kbit case variants: they must convert and no
+generated tc line may carry rate 0kbit.

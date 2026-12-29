@@ -1,0 +1,6 @@
+listenport and remoteport are positional mappings for the service port ranges.
+
+A single listenport or remoteport for the two-range service rtcp cannot map
+both ranges without reusing an entry; those rules are rejected at analysis and
+do not emit a shadowed DNAT. The two-entry controls still map 8080 to 80 and
+8443 to 443.

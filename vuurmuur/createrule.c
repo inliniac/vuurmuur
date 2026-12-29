@@ -879,7 +879,8 @@ int create_rule_input(struct vrmr_config *conf, struct rule_scratch *rule,
         }
 #endif
 
-        if (vrmr_is_shape_interface(rule->from_if_ptr) == 1) {
+        if (vrmr_is_shape_incoming_rule(&create->option) == 1 &&
+                vrmr_is_shape_interface(rule->from_if_ptr) == 1) {
             /* related, established */
             create_srcdst_string(SRCDST_SOURCE, rule->to_ip, rule->to_netmask,
                     rule->temp_src, sizeof(rule->temp_src));
@@ -926,7 +927,8 @@ int create_rule_input(struct vrmr_config *conf, struct rule_scratch *rule,
             }
 #endif
 
-            if (vrmr_is_shape_interface(rule->from_if_ptr) == 1) {
+            if (vrmr_is_shape_incoming_rule(&create->option) == 1 &&
+                    vrmr_is_shape_interface(rule->from_if_ptr) == 1) {
                 create_srcdst_string(SRCDST_SOURCE, rule->to_ip,
                         rule->to_netmask, rule->temp_src,
                         sizeof(rule->temp_src));
@@ -1324,7 +1326,8 @@ int create_rule_output(struct vrmr_config *conf, struct rule_scratch *rule,
         else
             (void)strlcpy(stripped_proto, rule->proto, sizeof(stripped_proto));
 
-        if (vrmr_is_shape_interface(rule->to_if_ptr) == 1) {
+        if (vrmr_is_shape_outgoing_rule(&create->option) == 1 &&
+                vrmr_is_shape_interface(rule->to_if_ptr) == 1) {
             /* new, related, established */
             create_srcdst_string(SRCDST_SOURCE, rule->from_ip,
                     rule->from_netmask, rule->temp_src, sizeof(rule->temp_src));
@@ -1374,7 +1377,8 @@ int create_rule_output(struct vrmr_config *conf, struct rule_scratch *rule,
                 }
             }
 
-            if (vrmr_is_shape_interface(rule->to_if_ptr) == 1) {
+            if (vrmr_is_shape_outgoing_rule(&create->option) == 1 &&
+                    vrmr_is_shape_interface(rule->to_if_ptr) == 1) {
                 /* RELATED,ESTABLISHED */
                 create_srcdst_string(SRCDST_SOURCE, rule->from_ip,
                         rule->from_netmask, rule->temp_src,
@@ -1826,7 +1830,8 @@ int create_rule_forward(struct vrmr_config *conf, struct rule_scratch *rule,
         else
             (void)strlcpy(stripped_proto, rule->proto, sizeof(stripped_proto));
 
-        if (vrmr_is_shape_interface(rule->to_if_ptr) == 1) {
+        if (vrmr_is_shape_outgoing_rule(&create->option) == 1 &&
+                vrmr_is_shape_interface(rule->to_if_ptr) == 1) {
             /* new,related,established */
             create_srcdst_string(SRCDST_SOURCE, rule->from_ip,
                     rule->from_netmask, rule->temp_src, sizeof(rule->temp_src));
@@ -1846,7 +1851,8 @@ int create_rule_forward(struct vrmr_config *conf, struct rule_scratch *rule,
                 return (-1);
         }
 
-        if (vrmr_is_shape_interface(rule->from_if_ptr) == 1) {
+        if (vrmr_is_shape_incoming_rule(&create->option) == 1 &&
+                vrmr_is_shape_interface(rule->from_if_ptr) == 1) {
             /* REVERSE! related,established */
             create_srcdst_string(SRCDST_SOURCE, rule->to_ip, rule->to_netmask,
                     rule->temp_src, sizeof(rule->temp_src));
@@ -1877,7 +1883,8 @@ int create_rule_forward(struct vrmr_config *conf, struct rule_scratch *rule,
                 }
             }
 
-            if (vrmr_is_shape_interface(rule->to_if_ptr) == 1) {
+            if (vrmr_is_shape_outgoing_rule(&create->option) == 1 &&
+                    vrmr_is_shape_interface(rule->to_if_ptr) == 1) {
                 /* RELATED & ESTABLISHED */
                 create_srcdst_string(SRCDST_SOURCE, rule->from_ip,
                         rule->from_netmask, rule->temp_src,
@@ -1899,7 +1906,8 @@ int create_rule_forward(struct vrmr_config *conf, struct rule_scratch *rule,
                     return (-1);
             }
 
-            if (vrmr_is_shape_interface(rule->from_if_ptr) == 1) {
+            if (vrmr_is_shape_incoming_rule(&create->option) == 1 &&
+                    vrmr_is_shape_interface(rule->from_if_ptr) == 1) {
                 /* REVERSE! */
                 create_srcdst_string(SRCDST_SOURCE, rule->to_ip,
                         rule->to_netmask, rule->temp_src,
@@ -5346,6 +5354,18 @@ int create_interface_rules(struct vrmr_config *conf,
                 return (-1);
             }
 
+            if (rule_ptr->active != TRUE) {
+                if (create->description != NULL) {
+                    free(create->description);
+                    create->description = NULL;
+                }
+                vrmr_warning("Warning",
+                        "not creating protect rule for interface '%s': "
+                        "danger '%s' is invalid for an interface.",
+                        iface_ptr->name, rule_ptr->danger);
+                continue;
+            }
+
             /* here we print the description if we are in bashmode */
             if (conf->bash_out && create->description != NULL) {
                 fprintf(stdout, "\n# %s\n", create->description);
@@ -5399,12 +5419,12 @@ int create_interface_rules(struct vrmr_config *conf,
                     }
                 }
             }
-            /* Whoops, this is serious. */
             else {
-                vrmr_error(-1, "Internal Error",
-                        "unknown protect danger type %d",
-                        create->danger.solution);
-                return (-1);
+                vrmr_warning("Warning",
+                        "not creating protect rule for interface '%s': "
+                        "danger type %d is not an interface protect rule.",
+                        iface_ptr->name, create->danger.solution);
+                continue;
             }
         }
     }
@@ -5974,6 +5994,17 @@ int create_network_protect_rules(struct vrmr_config *conf,
                     vrmr_error(-1, "Internal Error", "NULL pointer");
                     return (-1);
                 }
+                if (rule_ptr->active != TRUE) {
+                    if (create->description != NULL) {
+                        free(create->description);
+                        create->description = NULL;
+                    }
+                    vrmr_warning("Warning",
+                            "not creating protect rule for network '%s': "
+                            "danger '%s' is invalid.",
+                            zone_ptr->name, rule_ptr->danger);
+                    continue;
+                }
                 if (create->who == NULL) {
                     vrmr_error(-1, "Internal Error", "NULL pointer");
                     return (-1);
@@ -6044,12 +6075,12 @@ int create_network_protect_rules(struct vrmr_config *conf,
                         }
                     }
                 }
-                /* Whoops, this is serious. */
                 else {
-                    vrmr_error(-1, "Internal Error",
-                            "unknown protect danger type %d",
-                            create->danger.solution);
-                    return (-1);
+                    vrmr_warning("Warning",
+                            "not creating protect rule for network '%s': "
+                            "danger type %d is not supported.",
+                            zone_ptr->name, create->danger.solution);
+                    continue;
                 }
             }
         }

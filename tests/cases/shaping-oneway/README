@@ -1,0 +1,6 @@
+One-directional shaping rates must create the matching class only.
+
+The rule with only in_max must put 100kbit on the incoming class of the
+source interface and emit no CLASSIFY for the uncreated outgoing class; the
+rule with only out_max must put 50kbit on the outgoing class of the
+destination interface and emit no CLASSIFY for the uncreated incoming class.

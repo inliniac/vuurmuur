@@ -43,8 +43,17 @@ int vrmr_get_ip_info(struct vrmr_ctx *vctx, const char *name,
             }
 
             /* get the mac-address */
-            answer_ptr->has_mac = vrmr_get_mac_address(vctx, name,
-                    answer_ptr->mac, sizeof(answer_ptr->mac), reg->macaddr);
+            result = vrmr_get_mac_address(vctx, name, answer_ptr->mac,
+                    sizeof(answer_ptr->mac), reg->macaddr);
+            if (result < 0) {
+                /* invalid MAC: keep has_mac a boolean and deactivate the host
+                 * so no rule can be emitted with an invalid --mac-source */
+                answer_ptr->has_mac = 0;
+                answer_ptr->mac[0] = '\0';
+                answer_ptr->active = FALSE;
+            } else {
+                answer_ptr->has_mac = (result == 1) ? 1 : 0;
+            }
             vrmr_debug(MEDIUM, "has_mac: %d", answer_ptr->has_mac);
 
             /*  for iptables, the netmask of a single host is always
@@ -980,8 +989,9 @@ int vrmr_check_ipv6address(const char *network, const char *cidr,
     Gets the mac address of a host from the backend and checks it.
 
     Returncodes:
-         0: ok
-        -1: error
+         1: valid mac address found
+         0: no mac address configured
+        -1: invalid mac address or backend error
 */
 int vrmr_get_mac_address(struct vrmr_ctx *vctx, const char *hostname,
         char *answer_ptr, size_t size, regex_t *mac_rgx)

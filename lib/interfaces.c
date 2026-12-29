@@ -468,17 +468,24 @@ int vrmr_read_interface_info(
         vrmr_debug(HIGH, "raw bw_str (unit): %s.", iface_ptr->bw_in_unit);
 
         if (strcasecmp(iface_ptr->bw_in_unit, "kbit") == 0) {
-            /* okay do nothing */
+            (void)strlcpy(iface_ptr->bw_in_unit, "kbit",
+                    sizeof(iface_ptr->bw_in_unit));
         } else if (strcasecmp(iface_ptr->bw_in_unit, "mbit") == 0) {
-            /* okay do nothing */
+            (void)strlcpy(iface_ptr->bw_in_unit, "mbit",
+                    sizeof(iface_ptr->bw_in_unit));
         } else {
-            /* XXX default/error? */
+            vrmr_error(-1, "Error",
+                    "interface '%s' has an invalid BW_IN_UNIT '%s'",
+                    iface_ptr->name, iface_ptr->bw_in_unit);
+            return (-1);
         }
     } else if (result == 0) {
         vrmr_debug(LOW,
-                "no BW_IN_UNIT defined for interface '%s', setting to 0.",
+                "no BW_IN_UNIT defined for interface '%s', defaulting to "
+                "'kbit'.",
                 iface_ptr->name);
-        iface_ptr->bw_in = 0;
+        (void)strlcpy(iface_ptr->bw_in_unit, "kbit",
+                sizeof(iface_ptr->bw_in_unit));
     } else {
         vrmr_error(-1, "Internal Error", "vctx->af->ask() failed");
         return (-1);
@@ -507,15 +514,24 @@ int vrmr_read_interface_info(
         vrmr_debug(HIGH, "raw bw_str (unit): %s.", iface_ptr->bw_out_unit);
 
         if (strcasecmp(iface_ptr->bw_out_unit, "kbit") == 0) {
-            /* okay do nothing */
+            (void)strlcpy(iface_ptr->bw_out_unit, "kbit",
+                    sizeof(iface_ptr->bw_out_unit));
         } else if (strcasecmp(iface_ptr->bw_out_unit, "mbit") == 0) {
-            /* okay do nothing */
+            (void)strlcpy(iface_ptr->bw_out_unit, "mbit",
+                    sizeof(iface_ptr->bw_out_unit));
+        } else {
+            vrmr_error(-1, "Error",
+                    "interface '%s' has an invalid BW_OUT_UNIT '%s'",
+                    iface_ptr->name, iface_ptr->bw_out_unit);
+            return (-1);
         }
     } else if (result == 0) {
         vrmr_debug(LOW,
-                "no BW_OUT_UNIT defined for interface '%s', setting to 0.",
+                "no BW_OUT_UNIT defined for interface '%s', defaulting to "
+                "'kbit'.",
                 iface_ptr->name);
-        iface_ptr->bw_out = 0;
+        (void)strlcpy(iface_ptr->bw_out_unit, "kbit",
+                sizeof(iface_ptr->bw_out_unit));
     } else {
         vrmr_error(-1, "Internal Error", "vctx->af->ask() failed");
         return (-1);
@@ -1508,6 +1524,13 @@ int vrmr_interfaces_analyze_rule(struct vrmr_rule *rule_ptr,
             vrmr_debug(HIGH, "vrmr_get_danger_info successfull.");
         } else {
             vrmr_error(-1, "Error", "getting danger '%s' failed",
+                    rule_ptr->danger);
+            return (-1);
+        }
+
+        if (create->danger.solution != VRMR_PROT_PROC_INT) {
+            vrmr_error(-1, "Error",
+                    "danger '%s' is not an interface protect rule",
                     rule_ptr->danger);
             return (-1);
         }

@@ -566,6 +566,89 @@ int main(void)
             free_service(svcs[i]);
     }
 
+    /* Finding 166: ICMP type:code is indexed once by type, never as a port
+     * range, and ranged SCTP services expand their destination ports. */
+    {
+        struct vrmr_service *svc = NULL;
+        struct vrmr_service *found = NULL;
+        struct vrmr_hash_table hash;
+        struct vrmr_list list;
+
+        vrmr_list_setup(&list, NULL);
+        svc = make_service("icmp3c1", "RANGE", "1;3:1*0:0");
+        (void)tap_ok(svc != NULL, "hash 166: ICMP type 3 code 1 parses");
+        if (svc != NULL) {
+            (void)tap_ok(vrmr_list_append(&list, svc) != NULL,
+                    "hash 166: ICMP 3:1 listed");
+            (void)tap_int_eq("hash 166: ICMP 3:1 table builds",
+                    vrmr_init_services_hashtable(256, &list, vrmr_hash_port,
+                            vrmr_compare_ports, &hash),
+                    0);
+            (void)tap_int_eq("hash 166: ICMP 3:1 inserts once", hash.cells, 1);
+            (void)tap_ok(hash.table[3].len == 1,
+                    "hash 166: ICMP 3:1 sits under type row 3");
+            found = vrmr_search_service_in_hash(3, 1, 1, &hash);
+            (void)tap_str_eq("hash 166: ICMP 3:1 matches type and code",
+                    found ? found->name : "(not found)", "icmp3c1");
+            found = vrmr_search_service_in_hash(3, 0, 1, &hash);
+            (void)tap_ok(found == NULL,
+                    "hash 166: ICMP 3:1 rejects another code");
+            (void)vrmr_hash_cleanup(&hash);
+            (void)vrmr_list_cleanup(&list);
+            free_service(svc);
+        }
+
+        vrmr_list_setup(&list, NULL);
+        svc = make_service("icmp3c4", "RANGE", "1;3:4*0:0");
+        (void)tap_ok(svc != NULL, "hash 166: ICMP type 3 code 4 parses");
+        if (svc != NULL) {
+            (void)tap_ok(vrmr_list_append(&list, svc) != NULL,
+                    "hash 166: ICMP 3:4 listed");
+            (void)tap_int_eq("hash 166: ICMP 3:4 table builds",
+                    vrmr_init_services_hashtable(256, &list, vrmr_hash_port,
+                            vrmr_compare_ports, &hash),
+                    0);
+            (void)tap_int_eq("hash 166: ICMP 3:4 inserts once", hash.cells, 1);
+            (void)tap_ok(hash.table[3].len == 1 && hash.table[4].len == 0,
+                    "hash 166: ICMP 3:4 is not expanded over type 4");
+            found = vrmr_search_service_in_hash(3, 4, 1, &hash);
+            (void)tap_str_eq("hash 166: ICMP 3:4 matches type and code",
+                    found ? found->name : "(not found)", "icmp3c4");
+            found = vrmr_search_service_in_hash(4, 0, 1, &hash);
+            (void)tap_ok(found == NULL,
+                    "hash 166: ICMP 3:4 does not answer for type 4");
+            (void)vrmr_hash_cleanup(&hash);
+            (void)vrmr_list_cleanup(&list);
+            free_service(svc);
+        }
+
+        vrmr_list_setup(&list, NULL);
+        svc = make_service("sctp-range", "RANGE", "132;80:81*0:0");
+        (void)tap_ok(svc != NULL, "hash 166: SCTP range parses");
+        if (svc != NULL) {
+            (void)tap_ok(vrmr_list_append(&list, svc) != NULL,
+                    "hash 166: SCTP range listed");
+            (void)tap_int_eq("hash 166: SCTP range table builds",
+                    vrmr_init_services_hashtable(256, &list, vrmr_hash_port,
+                            vrmr_compare_ports, &hash),
+                    0);
+            (void)tap_int_eq("hash 166: SCTP range expands both ports",
+                    hash.cells, 2);
+            found = vrmr_search_service_in_hash(0, 80, 132, &hash);
+            (void)tap_str_eq("hash 166: SCTP range matches first dst port",
+                    found ? found->name : "(not found)", "sctp-range");
+            found = vrmr_search_service_in_hash(0, 81, 132, &hash);
+            (void)tap_str_eq("hash 166: SCTP range matches last dst port",
+                    found ? found->name : "(not found)", "sctp-range");
+            found = vrmr_search_service_in_hash(0, 82, 132, &hash);
+            (void)tap_ok(found == NULL,
+                    "hash 166: SCTP range rejects an outside dst port");
+            (void)vrmr_hash_cleanup(&hash);
+            (void)vrmr_list_cleanup(&list);
+            free_service(svc);
+        }
+    }
+
     /* saving a service keeps protocol-58 type/code instead of 0*0 */
     {
         struct vrmr_ctx vctx;

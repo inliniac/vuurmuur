@@ -1,0 +1,4 @@
+ACTIVE="Yes"
+IPADDRESS="10.0.0.60"
+MAC="not-a-mac"
+COMMENT="invalid mac"

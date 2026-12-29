@@ -671,6 +671,91 @@ static void test_redirect_dccp_sctp_generation(void)
     free(out);
 }
 
+/* Finding 147: an unknown interface bandwidth unit must be rejected at load
+ * instead of silently converting to a 0kbit tc rate later. */
+static void test_invalid_bw_unit(void)
+{
+    static const char *const what[] = {
+        "BW_IN_UNIT",
+        "BW_OUT_UNIT",
+    };
+    static const char *const bodies[] = {
+        "ACTIVE=\"Yes\"\nIPADDRESS=\"10.0.0.1\"\n"
+        "DEVICE=\"eth0\"\nVIRTUAL=\"No\"\nSHAPE=\"Yes\"\n"
+        "BW_IN=\"100000\"\nBW_IN_UNIT=\"xyz\"\n"
+        "BW_OUT=\"50000\"\nBW_OUT_UNIT=\"kbit\"\n"
+        "RULE=\"\"\nCOMMENT=\"lan\"\n",
+        "ACTIVE=\"Yes\"\nIPADDRESS=\"10.0.0.1\"\n"
+        "DEVICE=\"eth0\"\nVIRTUAL=\"No\"\nSHAPE=\"Yes\"\n"
+        "BW_IN=\"100000\"\nBW_IN_UNIT=\"kbit\"\n"
+        "BW_OUT=\"50000\"\nBW_OUT_UNIT=\"xyz\"\n"
+        "RULE=\"\"\nCOMMENT=\"lan\"\n",
+    };
+    char root[PATH_MAX];
+    size_t i = 0;
+
+    for (i = 0; i < sizeof(what) / sizeof(what[0]); i++) {
+        char path[PATH_MAX];
+        const char *sb = NULL;
+        FILE *fp = NULL;
+        int r = 0;
+
+        if (vrmr_test_sandbox_setup(cases_root(root, sizeof(root)),
+                    "simple") != 0) {
+            t_ok(0, "bw unit: sandbox setup failed");
+            continue;
+        }
+        sb = getenv("VUURMUUR_SYSCONFDIR");
+        if (sb == NULL) {
+            t_ok(0, "bw unit: sandbox root missing");
+            vrmr_test_sandbox_teardown();
+            continue;
+        }
+        (void)snprintf(path, sizeof(path), "%s/state/interfaces/lan.conf", sb);
+        fp = fopen(path, "w");
+        if (fp == NULL) {
+            t_ok(0, "bw unit: cannot write lan.conf");
+            vrmr_test_sandbox_teardown();
+            continue;
+        }
+        (void)fputs(bodies[i], fp);
+        (void)fclose(fp);
+        (void)chmod(path, 0600);
+
+        if (vrmr_test_setup_ctx(&vctx, "unit") != 0) {
+            t_ok(0, "bw unit: context setup failed");
+            vrmr_test_sandbox_teardown();
+            continue;
+        }
+        if (vrmr_init_config(&vctx.conf) < VRMR_CNF_OK) {
+            t_ok(0, "bw unit: config failed");
+            vrmr_test_teardown_ctx(&vctx);
+            vrmr_test_sandbox_teardown();
+            continue;
+        }
+        (void)strlcpy(version_string, VUURMUUR_VERSION,
+                sizeof(version_string));
+        vctx.conf.vrmr_check_iptcaps = FALSE;
+
+        if (vrmr_backends_load(&vctx.conf, &vctx) < 0 ||
+                vrmr_services_load(&vctx, &vctx.services, &vctx.reg) < 0) {
+            t_ok(0, "bw unit: backend or service load failed");
+            (void)vrmr_backends_unload(&vctx.conf, &vctx);
+            vrmr_test_teardown_ctx(&vctx);
+            vrmr_test_sandbox_teardown();
+            continue;
+        }
+        memset(&vctx.interfaces, 0, sizeof(vctx.interfaces));
+        r = vrmr_interfaces_load(&vctx, &vctx.interfaces);
+        t_ok(r < 0, "invalid %s is rejected at interface load", what[i]);
+        (void)vrmr_backends_unload(&vctx.conf, &vctx);
+        vrmr_destroy_interfaceslist(&vctx.interfaces);
+        vrmr_destroy_serviceslist(&vctx.services);
+        vrmr_test_teardown_ctx(&vctx);
+        vrmr_test_sandbox_teardown();
+    }
+}
+
 int main(void)
 {
     if (vrmr_test_setup() != 0) {
@@ -686,6 +771,7 @@ int main(void)
     test_icmp_type_only_generation();
     test_nfqueue_nflog_state_only_caps();
     test_redirect_dccp_sctp_generation();
+    test_invalid_bw_unit();
 
     return tap_finish();
 }

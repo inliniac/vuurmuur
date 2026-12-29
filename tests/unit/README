@@ -53,8 +53,9 @@ rules-read-stopped  the rules file reader, including a read that fails halfway:
                     a stopped read is an error, not a short ruleset
 rules-runtime    runtime properties of generation: load_ruleset() validates
                  both families before applying, bash output flushes no table
-                 and keeps PRE-VRMR chains, and a missing CONNMARK target
-                 falls back to plain state rules instead of dead mark guards
+                 and keeps PRE-VRMR chains, a missing CONNMARK target falls
+                 back to plain state rules instead of dead mark guards, and
+                 an unknown interface bandwidth unit is rejected at load
 rule-errors      invalid in_int/out_int/via_int options fail analysis and
                  rule build failures propagate out of create_normal_rules()
 textdir-tell     tell_textdir: a failed write returns -1, leaves the object file

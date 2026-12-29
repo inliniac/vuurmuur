@@ -1,0 +1,6 @@
+ACTIVE="Yes"
+RANGE="6;80:80*0:0"
+RANGE="6;443:443*0:0"
+BROADCAST=""
+HELPER=""
+COMMENT="TCP two ranges"

@@ -1463,7 +1463,7 @@ static int rulecreate_src_loop(struct vrmr_config *conf,
 #endif
         }
 
-        if (create->from->has_mac) {
+        if (create->from->has_mac == TRUE) {
             from_has_mac = TRUE;
             (void)strlcpy(from_mac, create->from->mac, sizeof(from_mac));
         }
@@ -1511,7 +1511,7 @@ static int rulecreate_src_loop(struct vrmr_config *conf,
 #endif
             }
 
-            if (host_ptr->has_mac) {
+            if (host_ptr->has_mac == TRUE) {
                 (void)strlcpy(from_mac, host_ptr->mac, sizeof(from_mac));
 
                 /* add mac-address if we happen to know it, only 'from' is
@@ -1619,6 +1619,32 @@ static int rulecreate_service_loop(struct vrmr_config *conf,
         return (0);
     }
 
+    /* listenport and remoteport map positionally onto the service port
+     * ranges; a list of another length would have to reuse or drop an
+     * entry, producing a rule for the wrong port. */
+    if (create->option.listenport == TRUE &&
+            create->option.ListenportList.len !=
+                    create->service->PortrangeList.len) {
+        vrmr_error(-1, "Error",
+                "service '%s' has %u port ranges, but 'listenport' has %u "
+                "entries.",
+                create->service->name,
+                create->service->PortrangeList.len,
+                create->option.ListenportList.len);
+        return (-1);
+    }
+    if (create->option.remoteport == TRUE &&
+            create->option.RemoteportList.len !=
+                    create->service->PortrangeList.len) {
+        vrmr_error(-1, "Error",
+                "service '%s' has %u port ranges, but 'remoteport' has %u "
+                "entries.",
+                create->service->name,
+                create->service->PortrangeList.len,
+                create->option.RemoteportList.len);
+        return (-1);
+    }
+
     /* listenport option */
     if (create->option.listenport == TRUE)
         listenport_d_node = create->option.ListenportList.top;
@@ -1690,15 +1716,12 @@ static int rulecreate_service_loop(struct vrmr_config *conf,
             return (retval);
         }
 
-        /* listenport and remoteport move to the next range */
-        if (create->option.listenport == TRUE) {
-            if (listenport_d_node != NULL && listenport_d_node->next != NULL)
-                listenport_d_node = listenport_d_node->next;
-        }
-        if (create->option.remoteport == TRUE) {
-            if (remoteport_d_node != NULL && remoteport_d_node->next != NULL)
-                remoteport_d_node = remoteport_d_node->next;
-        }
+        /* listenport and remoteport move to the next range; never reuse the
+         * tail entry for a different service port */
+        if (create->option.listenport == TRUE && listenport_d_node != NULL)
+            listenport_d_node = listenport_d_node->next;
+        if (create->option.remoteport == TRUE && remoteport_d_node != NULL)
+            remoteport_d_node = remoteport_d_node->next;
     }
 
     return (retval);
@@ -1763,9 +1786,10 @@ static int rulecreate_dst_iface_loop(struct vrmr_ctx *vctx,
                 /* at this point we can create the tc rules */
                 retval = shaping_shape_create_rule(&vctx->conf, rule,
                         rule->to_if_ptr, rule->from_if_ptr,
-                        rule->shape_class_out, create->option.bw_in_min,
-                        create->option.bw_in_min_unit, create->option.bw_in_max,
-                        create->option.bw_in_max_unit, create->option.prio);
+                        rule->shape_class_out, create->option.bw_out_min,
+                        create->option.bw_out_min_unit,
+                        create->option.bw_out_max,
+                        create->option.bw_out_max_unit, create->option.prio);
                 if (retval < 0) {
                     return (retval);
                 }
@@ -1774,10 +1798,9 @@ static int rulecreate_dst_iface_loop(struct vrmr_ctx *vctx,
                 /* at this point we can create the tc rules */
                 retval = shaping_shape_create_rule(&vctx->conf, rule,
                         rule->from_if_ptr, rule->to_if_ptr,
-                        rule->shape_class_in, create->option.bw_out_min,
-                        create->option.bw_out_min_unit,
-                        create->option.bw_out_max,
-                        create->option.bw_out_max_unit, create->option.prio);
+                        rule->shape_class_in, create->option.bw_in_min,
+                        create->option.bw_in_min_unit, create->option.bw_in_max,
+                        create->option.bw_in_max_unit, create->option.prio);
                 if (retval < 0) {
                     return (retval);
                 }
@@ -1837,9 +1860,10 @@ static int rulecreate_dst_iface_loop(struct vrmr_ctx *vctx,
                 /* at this point we can create the tc rules */
                 retval = shaping_shape_create_rule(&vctx->conf, rule,
                         rule->to_if_ptr, rule->from_if_ptr,
-                        rule->shape_class_out, create->option.bw_in_min,
-                        create->option.bw_in_min_unit, create->option.bw_in_max,
-                        create->option.bw_in_max_unit, create->option.prio);
+                        rule->shape_class_out, create->option.bw_out_min,
+                        create->option.bw_out_min_unit,
+                        create->option.bw_out_max,
+                        create->option.bw_out_max_unit, create->option.prio);
                 if (retval < 0) {
                     return (retval);
                 }
@@ -1848,10 +1872,9 @@ static int rulecreate_dst_iface_loop(struct vrmr_ctx *vctx,
                 /* at this point we can create the tc rules */
                 retval = shaping_shape_create_rule(&vctx->conf, rule,
                         rule->from_if_ptr, rule->to_if_ptr,
-                        rule->shape_class_in, create->option.bw_out_min,
-                        create->option.bw_out_min_unit,
-                        create->option.bw_out_max,
-                        create->option.bw_out_max_unit, create->option.prio);
+                        rule->shape_class_in, create->option.bw_in_min,
+                        create->option.bw_in_min_unit, create->option.bw_in_max,
+                        create->option.bw_in_max_unit, create->option.prio);
                 if (retval < 0) {
                     return (retval);
                 }
@@ -1976,10 +1999,10 @@ static int rulecreate_dst_iface_loop(struct vrmr_ctx *vctx,
                         /* at this point we can create the tc rules */
                         retval = shaping_shape_create_rule(&vctx->conf, rule,
                                 rule->to_if_ptr, rule->from_if_ptr,
-                                rule->shape_class_out, create->option.bw_in_min,
-                                create->option.bw_in_min_unit,
-                                create->option.bw_in_max,
-                                create->option.bw_in_max_unit,
+                                rule->shape_class_out, create->option.bw_out_min,
+                                create->option.bw_out_min_unit,
+                                create->option.bw_out_max,
+                                create->option.bw_out_max_unit,
                                 create->option.prio);
                         if (retval < 0) {
                             return (retval);
@@ -1989,10 +2012,10 @@ static int rulecreate_dst_iface_loop(struct vrmr_ctx *vctx,
                         /* at this point we can create the tc rules */
                         retval = shaping_shape_create_rule(&vctx->conf, rule,
                                 rule->from_if_ptr, rule->to_if_ptr,
-                                rule->shape_class_in, create->option.bw_out_min,
-                                create->option.bw_out_min_unit,
-                                create->option.bw_out_max,
-                                create->option.bw_out_max_unit,
+                                rule->shape_class_in, create->option.bw_in_min,
+                                create->option.bw_in_min_unit,
+                                create->option.bw_in_max,
+                                create->option.bw_in_max_unit,
                                 create->option.prio);
                         if (retval < 0) {
                             return (retval);

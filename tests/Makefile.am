@@ -429,6 +429,21 @@ EXTRA_DIST = DESIGN.md unit/README tui/README script/README gen/ruleset.sh gen/h
 	cases/shaping-helper/etc/state/interfaces/lan.conf \
 	cases/shaping-helper/etc/state/services/ftp \
 	cases/shaping-helper/etc/state/rules/rules.conf \
+	cases/shaping-oneway/etc/state/interfaces/lan.conf \
+	cases/shaping-oneway/etc/state/interfaces/dmz.conf \
+	cases/shaping-oneway/etc/state/rules/rules.conf \
+	cases/bw_unit/etc/state/interfaces/lan.conf \
+	cases/bw_unit/etc/state/interfaces/dmz.conf \
+	cases/bw_unit/etc/state/rules/rules.conf \
+	cases/nat_ports/etc/state/services/rtcp \
+	cases/nat_ports/etc/state/rules/rules.conf \
+	cases/nat_ports/etc/state/zones/lan/networks/home/hosts/h10.host \
+	cases/bad_mac/etc/state/rules/rules.conf \
+	cases/bad_mac/etc/state/zones/lan/networks/home/hosts/hbad.host \
+	cases/bad_mac/etc/state/zones/lan/networks/home/hosts/hgood.host \
+	cases/protect_invalid/etc/state/interfaces/lan.conf \
+	cases/protect_invalid/etc/state/rules/rules.conf \
+	cases/protect_invalid/etc/state/zones/lan/networks/home/network.config \
 	cases/baddevice/etc/state/interfaces/lan.conf \
 	cases/baddevice/etc/state/rules/rules.conf \
 	cases/badaddress/etc/state/interfaces/lan.conf \

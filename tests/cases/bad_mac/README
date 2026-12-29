@@ -1,0 +1,5 @@
+A host with an invalid MAC is deactivated, not emitted with --mac-source.
+
+vrmr_get_mac_address() returns -1 for a rejected MAC; has_mac must stay a
+boolean so the invalid string never reaches the ruleset. The valid host keeps
+its mac match.

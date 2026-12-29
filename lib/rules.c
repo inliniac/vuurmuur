@@ -509,6 +509,37 @@ int vrmr_rules_analyze_rule(struct vrmr_rule *rule_ptr,
             return (-1);
         }
 
+        /* listenport and remoteport map positionally onto the service port
+         * ranges; a list of another length would reuse an entry for a
+         * different service port or leave one unmapped. */
+        if ((create->ruletype == VRMR_RT_PORTFW ||
+                    create->ruletype == VRMR_RT_DNAT ||
+                    create->ruletype == VRMR_RT_BOUNCE) &&
+                create->service_any == FALSE && create->service != NULL) {
+            if (create->option.listenport == TRUE &&
+                    create->option.ListenportList.len !=
+                            create->service->PortrangeList.len) {
+                vrmr_error(-1, "Error",
+                        "service '%s' has %u port ranges, but 'listenport' has "
+                        "%u entries.",
+                        create->service->name,
+                        create->service->PortrangeList.len,
+                        create->option.ListenportList.len);
+                return (-1);
+            }
+            if (create->option.remoteport == TRUE &&
+                    create->option.RemoteportList.len !=
+                            create->service->PortrangeList.len) {
+                vrmr_error(-1, "Error",
+                        "service '%s' has %u port ranges, but 'remoteport' has "
+                        "%u entries.",
+                        create->service->name,
+                        create->service->PortrangeList.len,
+                        create->option.RemoteportList.len);
+                return (-1);
+            }
+        }
+
         if (rule_ptr->action == VRMR_AT_CHAIN) {
             if (rule_ptr->opt == NULL || rule_ptr->opt->chain[0] == '\0') {
                 vrmr_error(-1, "Error",

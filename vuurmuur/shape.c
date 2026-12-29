@@ -28,13 +28,13 @@ static uint32_t shaping_convert_rate(uint32_t rate, char *unit)
 
     vrmr_debug(NONE, "rate %u, unit %s", rate, unit);
 
-    if (strcmp(unit, "kbit") == 0) {
+    if (strcasecmp(unit, "kbit") == 0) {
         kbit_rate = rate;
-    } else if (strcmp(unit, "mbit") == 0) {
+    } else if (strcasecmp(unit, "mbit") == 0) {
         kbit_rate = rate * 1024;
-    } else if (strcmp(unit, "kbps") == 0) {
+    } else if (strcasecmp(unit, "kbps") == 0) {
         kbit_rate = rate * 8;
-    } else if (strcmp(unit, "mbps") == 0) {
+    } else if (strcasecmp(unit, "mbps") == 0) {
         kbit_rate = rate * 1024 * 8;
     }
 
@@ -301,9 +301,12 @@ int shaping_setup_roots(struct vrmr_config *cnf,
 
         if (vrmr_is_shape_interface(iface_ptr) == 1) {
             /* htb classes need a positive rate; without a configured
-             * bandwidth the tc script would fail with rate 0kbit and
-             * the whole ruleset apply would fail */
-            if (iface_ptr->bw_in == 0 || iface_ptr->bw_out == 0) {
+             * bandwidth or a unit that converts it, the tc script would fail
+             * with rate 0kbit and the whole ruleset apply would fail */
+            if (shaping_convert_rate(iface_ptr->bw_in,
+                        iface_ptr->bw_in_unit) == 0 ||
+                    shaping_convert_rate(iface_ptr->bw_out,
+                            iface_ptr->bw_out_unit) == 0) {
                 vrmr_error(-1, "Error",
                         "interface '%s' is shaped but has no "
                         "in/out bandwidth configured.",

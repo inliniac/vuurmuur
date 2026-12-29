@@ -1,0 +1,6 @@
+Invalid protect rules are skipped instead of aborting ruleset generation.
+
+lan has the system-only danger syn-flood, which is not an interface protect
+rule. The home network has an unknown spoofing source and an unknown DHCP
+service. All three are rejected at analysis and skipped, while the valid
+interface and network protect rules and the normal rule still load.
