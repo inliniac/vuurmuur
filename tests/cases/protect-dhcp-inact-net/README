@@ -1,0 +1,5 @@
+DHCP protect rules for an inactive network.
+
+The `dmznet` network is deactivated by its own ACTIVE="No". Its DHCP server
+and client rules must not be generated, while the anti-spoofing rule for the
+still-active interface remains. Finding 301.

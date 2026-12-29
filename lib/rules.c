@@ -1876,8 +1876,7 @@ static int assemble_options_string(struct vrmr_rule_options *opt,
         return (-1);
     }
 
-    if (action_type == VRMR_AT_CHAIN && opt->chain[0] != '\0' &&
-            vrmr_validate_chainname(opt->chain) < 0) {
+    if (opt->chain[0] != '\0' && vrmr_validate_chainname(opt->chain) < 0) {
         vrmr_error(-1, "Error", "invalid chain name '%s'", opt->chain);
         return (-1);
     }
@@ -1885,7 +1884,7 @@ static int assemble_options_string(struct vrmr_rule_options *opt,
     OPT_APPEND("options ");
 
     /* this one comes first so it's clearly visible in vuurmuur_conf */
-    if (opt->via_int[0] != '\0' && action_type == VRMR_AT_BOUNCE) {
+    if (opt->via_int[0] != '\0') {
         if (opt_buf_appendf(&buf, "via_int=\"%s\",", opt->via_int) < 0)
             goto fail;
     }
@@ -1900,85 +1899,76 @@ static int assemble_options_string(struct vrmr_rule_options *opt,
             goto fail;
     }
 
-    if (action_type == VRMR_AT_NFQUEUE) {
+    /* the options are emitted whenever they are set, whatever the rule's
+     * action is: action-mismatched options are kept on a save/reload round
+     * trip instead of silently disappearing, and only gate on the value being
+     * present so an unset queue/group number is not invented */
+    if (opt->nfqueue_num > 0) {
         if (opt_buf_appendf(&buf, "nfqueuenum=\"%u\",", opt->nfqueue_num) < 0)
             goto fail;
     }
 
-    if (action_type == VRMR_AT_NFLOG) {
+    if (opt->nflog_num > 0) {
         if (opt_buf_appendf(&buf, "nflognum=\"%u\",", opt->nflog_num) < 0)
             goto fail;
     }
 
-    if (opt->chain[0] != '\0' && action_type == VRMR_AT_CHAIN) {
+    if (opt->chain[0] != '\0') {
         if (opt_buf_appendf(&buf, "chain=\"%s\",", opt->chain) < 0)
             goto fail;
     }
 
-    /* the log options are also valid for the action LOG */
-    if ((opt->rule_log == TRUE || action_type == VRMR_AT_LOG) &&
+    /* log option is only valid when action is not LOG */
+    if (opt->rule_log == TRUE && action_type != VRMR_AT_LOG &&
             action_type != VRMR_AT_SEPARATOR) {
-        /* log option is only valid when action is not LOG */
-        if (opt->rule_log == TRUE && action_type != VRMR_AT_LOG) {
-            OPT_APPEND("log,");
-        }
+        OPT_APPEND("log,");
+    }
 
-        /* loglimit */
-        if (opt->loglimit > 0) {
-            if (opt_buf_appendf(&buf, "loglimit=\"%u\",", opt->loglimit) < 0)
-                goto fail;
-        }
+    /* loglimit */
+    if (opt->loglimit > 0) {
+        if (opt_buf_appendf(&buf, "loglimit=\"%u\",", opt->loglimit) < 0)
+            goto fail;
+    }
 
-        /* log prefix */
-        if (opt->rule_logprefix == 1 && strcmp(opt->logprefix, "") != 0) {
-            if (opt_buf_appendf(&buf, "logprefix=\"%s\",", opt->logprefix) < 0)
-                goto fail;
-        }
+    /* log prefix */
+    if (opt->rule_logprefix == 1 && strcmp(opt->logprefix, "") != 0) {
+        if (opt_buf_appendf(&buf, "logprefix=\"%s\",", opt->logprefix) < 0)
+            goto fail;
     }
 
     /* listenport and remoteport */
-    if (action_type == VRMR_AT_PORTFW || action_type == VRMR_AT_DNAT ||
-            action_type == VRMR_AT_BOUNCE) {
-        if (opt->listenport == 1) {
-            ports_ptr =
-                    vrmr_list_to_portopts(&opt->ListenportList, "listenport");
-            if (ports_ptr != NULL) {
-                if (opt_buf_append(&buf, ports_ptr) < 0)
-                    goto fail;
-                free(ports_ptr);
-                ports_ptr = NULL;
+    if (opt->listenport == 1) {
+        ports_ptr = vrmr_list_to_portopts(&opt->ListenportList, "listenport");
+        if (ports_ptr != NULL) {
+            if (opt_buf_append(&buf, ports_ptr) < 0)
+                goto fail;
+            free(ports_ptr);
+            ports_ptr = NULL;
 
-                OPT_APPEND(",");
-            }
+            OPT_APPEND(",");
         }
-        if (opt->remoteport == 1) {
-            ports_ptr =
-                    vrmr_list_to_portopts(&opt->RemoteportList, "remoteport");
-            if (ports_ptr != NULL) {
-                if (opt_buf_append(&buf, ports_ptr) < 0)
-                    goto fail;
-                free(ports_ptr);
-                ports_ptr = NULL;
+    }
+    if (opt->remoteport == 1) {
+        ports_ptr = vrmr_list_to_portopts(&opt->RemoteportList, "remoteport");
+        if (ports_ptr != NULL) {
+            if (opt_buf_append(&buf, ports_ptr) < 0)
+                goto fail;
+            free(ports_ptr);
+            ports_ptr = NULL;
 
-                OPT_APPEND(",");
-            }
+            OPT_APPEND(",");
         }
     }
 
     if (opt->reject_option == 1) {
-        if (action_type == VRMR_AT_REJECT) {
-            if (opt_buf_appendf(&buf, "rejecttype=\"%s\",",
-                        opt->reject_type) < 0)
-                goto fail;
-        }
+        if (opt_buf_appendf(&buf, "rejecttype=\"%s\",", opt->reject_type) < 0)
+            goto fail;
     }
 
     if (opt->redirectport > 0 && opt->redirectport <= 65535) {
-        if (action_type == VRMR_AT_REDIRECT) {
-            if (opt_buf_appendf(&buf, "redirectport=\"%d\",",
-                        opt->redirectport) < 0)
-                goto fail;
-        }
+        if (opt_buf_appendf(&buf, "redirectport=\"%d\",",
+                    opt->redirectport) < 0)
+            goto fail;
     }
 
     if (opt->nfmark > 0) {
@@ -2316,6 +2306,10 @@ static int parse_option(const char *curopt, struct vrmr_rule_options *op)
                     (unsigned int)UINT_MAX);
             return (-1);
         }
+        if (value == 0) {
+            vrmr_error(-1, "Error", "loglimit must be greater than 0.");
+            return (-1);
+        }
 
         op->loglimit = (unsigned int)value;
         op->logburst = op->loglimit * 2;
@@ -2336,7 +2330,9 @@ static int parse_option(const char *curopt, struct vrmr_rule_options *op)
 
         slash = strchr(value, '/');
         if (slash == NULL) {
-            strlcpy(op->limit_unit, "sec", sizeof(op->limit_unit));
+            /* a duplicate limit without a unit keeps the unit already set */
+            if (op->limit_unit[0] == '\0')
+                strlcpy(op->limit_unit, "sec", sizeof(op->limit_unit));
         } else {
             *slash = '\0';
             if (strcasecmp(slash + 1, "sec") != 0 &&
@@ -2364,6 +2360,10 @@ static int parse_option(const char *curopt, struct vrmr_rule_options *op)
                     (unsigned int)UINT_MAX);
             return (-1);
         }
+        if (parsed == 0) {
+            vrmr_error(-1, "Error", "limit must be greater than 0.");
+            return (-1);
+        }
 
         op->limit = (unsigned int)parsed;
 
@@ -2377,6 +2377,10 @@ static int parse_option(const char *curopt, struct vrmr_rule_options *op)
                 0) {
             vrmr_error(-1, "Error", "burst must be a number of at most %u.",
                     (unsigned int)UINT_MAX);
+            return (-1);
+        }
+        if (value == 0) {
+            vrmr_error(-1, "Error", "burst must be greater than 0.");
             return (-1);
         }
 
@@ -2906,6 +2910,13 @@ int vrmr_rules_read_options(const char *optstr, struct vrmr_rule_options *op)
             if (retval != 0)
                 break;
         }
+    }
+
+    /* an orphan burst is dropped by the assembler and lost on save */
+    if (retval == 0 && op->burst > 0 && op->limit == 0) {
+        op->burst = 0;
+        vrmr_error(-1, "Error", "burst requires a limit.");
+        retval = -1;
     }
 
     vrmr_debug(HIGH, "** end **, return = %d", retval);

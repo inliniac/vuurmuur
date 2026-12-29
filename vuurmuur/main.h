@@ -102,6 +102,15 @@ static inline int vrmr_action_is_reject(const char *action)
            strcmp(action, "TCPRESET") == 0;
 }
 
+/* Only DROP and REJECT take the packet out of the chain. Shaping classes and
+ * CLASSIFY rules for such a rule would reserve bandwidth for traffic that is
+ * discarded anyway. */
+static inline int vrmr_action_passes(const char *action)
+{
+    return !vrmr_action_is_target(action, "DROP") &&
+           !vrmr_action_is_reject(action);
+}
+
 /* define these here so converting to gettext will be easier */
 #define VR_ERR "Error"
 #define VR_INTERR "Internal Error"

@@ -855,7 +855,8 @@ int create_rule_input(struct vrmr_config *conf, struct rule_scratch *rule,
 #endif
 
     /*  setup iptables shaping rules */
-    if (vrmr_is_shape_rule(&create->option) == 1) {
+    if (vrmr_is_shape_rule(&create->option) == 1 &&
+            vrmr_action_passes(create->action) == 1) {
         /* check cap */
         if (conf->vrmr_check_iptcaps == TRUE) {
             if (VR_CAP(rule->ipv, iptcap->target_classify, iptcap->target_ip6_classify) == FALSE) {
@@ -1316,7 +1317,8 @@ int create_rule_output(struct vrmr_config *conf, struct rule_scratch *rule,
 #endif
 
     /*  setup iptables shaping rules */
-    if (vrmr_is_shape_rule(&create->option) == 1) {
+    if (vrmr_is_shape_rule(&create->option) == 1 &&
+            vrmr_action_passes(create->action) == 1) {
         /* check cap */
         if (conf->vrmr_check_iptcaps == TRUE) {
             if (VR_CAP(rule->ipv, iptcap->target_classify, iptcap->target_ip6_classify) == FALSE) {
@@ -1809,7 +1811,8 @@ int create_rule_forward(struct vrmr_config *conf, struct rule_scratch *rule,
 #endif
 
     /*  setup iptables shaping rules */
-    if (vrmr_is_shape_rule(&create->option) == 1) {
+    if (vrmr_is_shape_rule(&create->option) == 1 &&
+            vrmr_action_passes(create->action) == 1) {
         /* check cap */
         if (conf->vrmr_check_iptcaps == TRUE) {
             if (VR_CAP(rule->ipv, iptcap->target_classify, iptcap->target_ip6_classify) == FALSE) {
@@ -6131,6 +6134,14 @@ int create_network_protect_rules(struct vrmr_config *conf,
             continue;
 
         if (zone_ptr->type == VRMR_TYPE_NETWORK) {
+            /* anti-spoofing stays on for an inactive network (an inactive
+             * network can still be reached by spoofed traffic), but the DHCP
+             * accept rules represent a service of that network and follow
+             * the active state like every other object rule */
+            const int network_active = zone_ptr->active == TRUE &&
+                    (zone_ptr->zone_parent == NULL ||
+                            zone_ptr->zone_parent->active == TRUE);
+
             /* now loop through the ruleslist */
             for (net_d_node = zone_ptr->ProtectList.top; net_d_node;
                     net_d_node = net_d_node->next) {
@@ -6193,6 +6204,8 @@ int create_network_protect_rules(struct vrmr_config *conf,
                         }
                     } else if (strcasecmp(rule_ptr->service, "dhcp-client") ==
                                0) {
+                        if (network_active == FALSE)
+                            continue;
                         for (from_if_node = create->who->InterfaceList.top;
                                 from_if_node;
                                 from_if_node = from_if_node->next) {
@@ -6208,6 +6221,8 @@ int create_network_protect_rules(struct vrmr_config *conf,
                         }
                     } else if (strcasecmp(rule_ptr->service, "dhcp-server") ==
                                0) {
+                        if (network_active == FALSE)
+                            continue;
                         for (from_if_node = create->who->InterfaceList.top;
                                 from_if_node;
                                 from_if_node = from_if_node->next) {

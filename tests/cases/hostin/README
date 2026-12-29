@@ -1,0 +1,5 @@
+Rules from a host, group or network to the firewall on a two-interface network.
+
+`home.lan` is attached to both `lan` (eth0) and `dmz` (eth1). The `in_int`
+option must select the single interface, and the firewall destination address
+must be the one on that interface. Finding 327.

@@ -350,8 +350,9 @@ static void check_filter_order(const char *name, const char *artifact)
 
 /* Properties that must hold for every generated ruleset regardless of the
  * golden: a prerule cannot whitelist all of a protocol before the operator's
- * rules, an IPv6 address cannot carry an IPv4 /32 netmask, and portfw
- * from=any must not turn into an unscoped FORWARD accept. */
+ * rules, an IPv6 address cannot carry an IPv4 /32 netmask, portfw from=any
+ * must not turn into an unscoped FORWARD accept, and no tc class may be
+ * emitted with a zero rate. */
 static void check_generation_invariants(const char *name, const char *artifact)
 {
     const char *p = artifact;
@@ -359,6 +360,12 @@ static void check_generation_invariants(const char *name, const char *artifact)
     int unscoped_pf = 0;
     int v6_block_s = 0, v6_block_d = 0;
     int dynamic_addr = 0;
+    int zero_rate = 0;
+    int fw_bad_out = 0, fw_accepts = 0;
+    int host_bad_in = 0, host_accepts = 0;
+    int dhcp_rule = 0, antispoof_inact = 0;
+    int ipv6only_v4 = 0, ipv6only_v6 = 0;
+    int drop_classify = 0, drop_filter = 0;
     char detail[256] = "";
 
     while (*p != '\0') {
@@ -403,6 +410,88 @@ static void check_generation_invariants(const char *name, const char *artifact)
             v6_block_s = 1;
         if (line_contains(p, len, "-d 2001:db8::1/128 -j BLOCK"))
             v6_block_d = 1;
+        if (line_contains(p, len, "htb rate 0kbit"))
+            zero_rate = 1;
+
+        /* Finding 326: the firewall source address and device must belong to
+         * the same interface, and only the interfaces selected by out_int may
+         * get a rule */
+        if (strcmp(name, "fwoutint") == 0 && len > 10 &&
+                memcmp(p, "-A OUTPUT ", 10) == 0 &&
+                line_contains(p, len, "--dport 80") &&
+                line_contains(p, len, "-j NEWACCEPT")) {
+            fw_accepts++;
+            if ((line_contains(p, len, " -o eth0") &&
+                        !line_contains(
+                                p, len, " -s 10.0.0.1/255.255.255.255")) ||
+                    (line_contains(p, len, " -o eth1") &&
+                        !line_contains(
+                                p, len, " -s 10.1.0.1/255.255.255.255")))
+                fw_bad_out = 1;
+        }
+
+        /* Finding 327: only the interface selected by in_int may get a rule,
+         * with the firewall address of that same interface */
+        if (strcmp(name, "hostin") == 0 && len > 9 &&
+                memcmp(p, "-A INPUT ", 9) == 0 &&
+                line_contains(p, len, "--dport 80") &&
+                line_contains(p, len, "-j NEWACCEPT")) {
+            host_accepts++;
+            if ((line_contains(p, len, " -i eth0") &&
+                        line_contains(
+                                p, len, " -s 10.0.0.10/255.255.255.255") &&
+                        !line_contains(
+                                p, len, " -d 10.0.0.1/255.255.255.255")) ||
+                    (line_contains(p, len, " -i eth1") &&
+                        line_contains(
+                                p, len, " -s 10.0.0.10/255.255.255.255") &&
+                        !line_contains(
+                                p, len, " -d 10.1.0.1/255.255.255.255")))
+                host_bad_in = 1;
+        }
+
+        /* Finding 301: an inactive network or zone gets no DHCP rules; the
+         * antispoofing rule of an inactive network stays */
+        if ((strcmp(name, "protect-dhcp-inact-net") == 0 ||
+                    strcmp(name, "protect-dhcp-inact-zone") == 0) &&
+                (line_contains(p, len, "--dport 67") ||
+                        line_contains(p, len, "--dport 68") ||
+                        line_contains(p, len, "--sport 67") ||
+                        line_contains(p, len, "--sport 68")))
+            dhcp_rule = 1;
+        if (strcmp(name, "protect-dhcp-inact-net") == 0 &&
+                memcmp(p, "-A ANTISPOOF ", 13) == 0 &&
+                line_contains(p, len, "-i eth1") &&
+                line_contains(p, len, "-j DROP"))
+            antispoof_inact = 1;
+
+        /* Finding 302: an IPv6-only object emits no IPv4 rule, and its IPv6
+         * rule is really there */
+        if ((strcmp(name, "ipv6only-host") == 0 ||
+                    strcmp(name, "ipv6only-net") == 0) &&
+                line_contains(p, len, "--dport 80")) {
+            if (line_contains(p, len, "10.0.0.0/255.255.255.0") ||
+                    line_contains(p, len, "10.1.0.0/255.255.255.0") ||
+                    line_contains(p, len, "10.0.0.10/"))
+                ipv6only_v4 = 1;
+            if (strcmp(name, "ipv6only-host") == 0 &&
+                    line_contains(p, len, "2001:db8:1::16/128"))
+                ipv6only_v6 = 1;
+            if (strcmp(name, "ipv6only-net") == 0 &&
+                    line_contains(p, len, "2001:db8:9::/64"))
+                ipv6only_v6 = 1;
+        }
+
+        /* Finding 347: a drop rule with shaping options creates neither a
+         * CLASSIFY rule nor a class, while its DROP rule is still emitted */
+        if (strcmp(name, "shaping-drop") == 0) {
+            if (line_contains(p, len, "CLASSIFY") &&
+                    line_contains(p, len, "--dport 80"))
+                drop_classify = 1;
+            if (line_contains(p, len, "--dport 80") &&
+                    line_contains(p, len, " -j DROP"))
+                drop_filter = 1;
+        }
         p = next;
     }
 
@@ -420,6 +509,46 @@ static void check_generation_invariants(const char *name, const char *artifact)
     if (strcmp(name, "blocklist6") == 0) {
         t_ok(v6_block_s && v6_block_d,
                 "%s: IPv6 blocklist entries emit source and destination rules",
+                name);
+    }
+    t_ok(!zero_rate, "%s: no tc class is created with a 0kbit rate", name);
+    if (strcmp(name, "fwoutint") == 0) {
+        t_ok(!fw_bad_out,
+                "%s: every OUTPUT rule uses the firewall address of its "
+                "interface",
+                name);
+        t_ok(fw_accepts == 4,
+                "%s: out_int emits the selected interfaces only", name);
+    }
+    if (strcmp(name, "hostin") == 0) {
+        t_ok(!host_bad_in,
+                "%s: every INPUT rule uses the firewall address of its "
+                "interface",
+                name);
+        t_ok(host_accepts == 6,
+                "%s: in_int emits the selected interfaces only", name);
+    }
+    if (strcmp(name, "protect-dhcp-inact-net") == 0 ||
+            strcmp(name, "protect-dhcp-inact-zone") == 0) {
+        t_ok(!dhcp_rule, "%s: inactive network or zone gets no DHCP rules",
+                name);
+    }
+    if (strcmp(name, "protect-dhcp-inact-net") == 0) {
+        t_ok(antispoof_inact,
+                "%s: anti-spoofing stays for an inactive network", name);
+    }
+    if (strcmp(name, "ipv6only-host") == 0 ||
+            strcmp(name, "ipv6only-net") == 0) {
+        t_ok(!ipv6only_v4,
+                "%s: an IPv6-only object emits no IPv4 rule", name);
+        t_ok(ipv6only_v6,
+                "%s: an IPv6-only object emits its IPv6 rule", name);
+    }
+    if (strcmp(name, "shaping-drop") == 0) {
+        t_ok(!drop_classify,
+                "%s: a drop rule with shaping options emits no CLASSIFY",
+                name);
+        t_ok(drop_filter, "%s: the drop rule is still in the filter table",
                 name);
     }
 }

@@ -1881,8 +1881,15 @@ int vrmr_zones_active(struct vrmr_zone *zone_ptr)
 int vrmr_zones_check_network(struct vrmr_zone *zone_ptr)
 {
     int retval = 1, result = 0;
+    int has_ipv4 = 0, has_ipv6 = 0;
 
     assert(zone_ptr);
+
+    has_ipv4 = zone_ptr->ipv4.network[0] != '\0' ||
+               zone_ptr->ipv4.netmask[0] != '\0' ||
+               zone_ptr->ipv4.broadcast[0] != '\0';
+    has_ipv6 = zone_ptr->ipv6.net6[0] != '\0' ||
+               zone_ptr->ipv6.cidr6 != -1;
 
     if (zone_ptr->InterfaceList.len == 0) {
         vrmr_warning("Warning",
@@ -1891,46 +1898,60 @@ int vrmr_zones_check_network(struct vrmr_zone *zone_ptr)
         retval = 0;
     }
 
-    if (zone_ptr->ipv4.network[0] == '\0') {
+    /* a network may be IPv6-only: the IPv4 fields are only mandatory when
+     * there is no IPv6 configuration at all */
+    if (has_ipv4) {
+        if (zone_ptr->ipv4.network[0] == '\0') {
+            vrmr_warning("Warning",
+                    "network address for network '%s' is missing.",
+                    zone_ptr->name);
+            retval = 0;
+        } else {
+            /* check the ip */
+            result =
+                    vrmr_check_ipv4address(NULL, NULL, zone_ptr->ipv4.network, 1);
+            if (result < 0) {
+                vrmr_warning("Warning",
+                        "network address '%s' of network '%s' is invalid.",
+                        zone_ptr->ipv4.network, zone_ptr->name);
+                retval = 0;
+            }
+        }
+
+        if (zone_ptr->ipv4.netmask[0] == '\0') {
+            vrmr_warning("Warning", "netmask for network '%s' is missing.",
+                    zone_ptr->name);
+            retval = 0;
+        } else {
+            /* check the ip */
+            result =
+                    vrmr_check_ipv4address(NULL, NULL, zone_ptr->ipv4.netmask, 1);
+            if (result < 0) {
+                vrmr_warning("Warning",
+                        "netmask '%s' of network '%s' is invalid.",
+                        zone_ptr->ipv4.netmask, zone_ptr->name);
+                retval = 0;
+            }
+        }
+
+        /* only check if any of the previous checks didn't fail */
+        if (retval == 1) {
+            /* check the ip */
+            result = vrmr_check_ipv4address(
+                    NULL, NULL, zone_ptr->ipv4.broadcast, 1);
+            if (result < 0) {
+                vrmr_warning("Warning",
+                        "broadcast address '%s' of network '%s' is invalid.",
+                        zone_ptr->ipv4.broadcast, zone_ptr->name);
+                retval = 0;
+            }
+        }
+    } else if (!has_ipv6) {
         vrmr_warning("Warning", "network address for network '%s' is missing.",
                 zone_ptr->name);
+        vrmr_warning(
+                "Warning", "netmask for network '%s' is missing.", zone_ptr->name);
         retval = 0;
-    } else {
-        /* check the ip */
-        result = vrmr_check_ipv4address(NULL, NULL, zone_ptr->ipv4.network, 1);
-        if (result < 0) {
-            vrmr_warning("Warning",
-                    "network address '%s' of network '%s' is invalid.",
-                    zone_ptr->ipv4.network, zone_ptr->name);
-            retval = 0;
-        }
-    }
-
-    if (zone_ptr->ipv4.netmask[0] == '\0') {
-        vrmr_warning("Warning", "netmask for network '%s' is missing.",
-                zone_ptr->name);
-        retval = 0;
-    } else {
-        /* check the ip */
-        result = vrmr_check_ipv4address(NULL, NULL, zone_ptr->ipv4.netmask, 1);
-        if (result < 0) {
-            vrmr_warning("Warning", "netmask '%s' of network '%s' is invalid.",
-                    zone_ptr->ipv4.netmask, zone_ptr->name);
-            retval = 0;
-        }
-    }
-
-    /* only check if any of the previous checks didn't fail */
-    if (retval == 1) {
-        /* check the ip */
-        result =
-                vrmr_check_ipv4address(NULL, NULL, zone_ptr->ipv4.broadcast, 1);
-        if (result < 0) {
-            vrmr_warning("Warning",
-                    "broadcast address '%s' of network '%s' is invalid.",
-                    zone_ptr->ipv4.broadcast, zone_ptr->name);
-            retval = 0;
-        }
     }
 
     if (zone_ptr->ipv6.net6[0] != '\0' || zone_ptr->ipv6.cidr6 != -1) {
@@ -1971,15 +1992,21 @@ int vrmr_zones_check_network(struct vrmr_zone *zone_ptr)
 int vrmr_zones_check_host(struct vrmr_zone *zone_ptr)
 {
     int retval = 1, result = 0;
+    int has_ipv4 = 0, has_ipv6 = 0;
 
     assert(zone_ptr);
 
-    /* check the ip */
-    if (zone_ptr->ipv4.ipaddress[0] == '\0') {
+    has_ipv4 = zone_ptr->ipv4.ipaddress[0] != '\0';
+    has_ipv6 = zone_ptr->ipv6.ip6[0] != '\0' ||
+               zone_ptr->ipv6.cidr6 != -1;
+
+    /* a host may be IPv6-only: the IPv4 address is only mandatory when there
+     * is no IPv6 address either */
+    if (!has_ipv4 && !has_ipv6) {
         vrmr_warning("Warning", "the host '%s' does not have an IPAddress.",
                 zone_ptr->name);
         retval = 0;
-    } else {
+    } else if (has_ipv4) {
         result = vrmr_check_ipv4address(zone_ptr->network_parent->ipv4.network,
                 zone_ptr->network_parent->ipv4.netmask,
                 zone_ptr->ipv4.ipaddress, 1);

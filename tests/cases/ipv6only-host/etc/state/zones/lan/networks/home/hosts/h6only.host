@@ -1,0 +1,3 @@
+ACTIVE="Yes"
+IPV6ADDRESS="2001:db8:1::16"
+COMMENT="IPv6-only host"

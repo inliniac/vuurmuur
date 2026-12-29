@@ -1,0 +1,4 @@
+DHCP protect rules for a network whose parent zone is inactive.
+
+The `dmz` zone is ACTIVE="No", so `dmznet` is deactivated on load. Its DHCP
+server and client rules must not be generated. Finding 301.

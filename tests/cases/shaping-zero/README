@@ -1,0 +1,4 @@
+A shaped interface whose committed rates use up the whole link.
+
+The first rule commits all 50000kbit of lan; the second uses the default rate.
+The default rate must not round down to a 0kbit tc class. Finding 328.

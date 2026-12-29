@@ -908,6 +908,91 @@ static void test_assemble_bounce_ports(void)
     vrmr_test_rule_free(rule);
 }
 
+/* Finding 352: the parser keeps options that only apply to another action, so
+ * assembling has to emit them instead of dropping them on save. */
+static void test_assemble_action_mismatched_options(void)
+{
+    char *line1 = NULL, *line2 = NULL;
+    struct vrmr_rule *again = NULL;
+    struct vrmr_rule *rule = vrmr_test_rule_parse(
+            "accept service http from lan to dmz options "
+            "via_int=\"eth0\",chain=\"cust\",nfqueuenum=\"5\","
+            "nflognum=\"2\",rejecttype=\"tcp-reset\","
+            "redirectport=\"8080\",listenport=\"80\",remoteport=\"443\","
+            "loglimit=25,logprefix=\"WEB\"\n");
+
+    tap_non_null("assemble: mismatched options line parses", rule);
+    if (rule == NULL)
+        return;
+
+    line1 = vrmr_rules_assemble_rule(rule);
+    tap_non_null("assemble: mismatched options assemble", line1);
+
+    again = line1 != NULL ? vrmr_test_rule_parse(line1) : NULL;
+    tap_non_null("assemble: mismatched options output parses again", again);
+    if (again != NULL && again->opt != NULL) {
+        (void)tap_str_eq("assemble: mismatched via_int survives",
+                again->opt->via_int, "eth0");
+        (void)tap_str_eq(
+                "assemble: mismatched chain survives", again->opt->chain, "cust");
+        (void)tap_int_eq("assemble: mismatched nfqueuenum survives",
+                again->opt->nfqueue_num, 5);
+        (void)tap_int_eq("assemble: mismatched nflognum survives",
+                again->opt->nflog_num, 2);
+        (void)tap_int_eq("assemble: mismatched rejecttype flag survives",
+                again->opt->reject_option, 1);
+        (void)tap_str_eq("assemble: mismatched rejecttype value survives",
+                again->opt->reject_type, "tcp-reset");
+        (void)tap_int_eq("assemble: mismatched redirectport survives",
+                again->opt->redirectport, 8080);
+        (void)tap_int_eq("assemble: mismatched listenport survives",
+                again->opt->listenport, 1);
+        (void)tap_int_eq("assemble: mismatched remoteport survives",
+                again->opt->remoteport, 1);
+        (void)tap_int_eq("assemble: mismatched loglimit survives",
+                again->opt->loglimit, 25);
+        (void)tap_str_eq("assemble: mismatched logprefix survives",
+                again->opt->logprefix, "WEB");
+
+        line2 = vrmr_rules_assemble_rule(again);
+        (void)tap_str_eq("assemble: mismatched assembling is stable", line2,
+                line1);
+        free(line2);
+    }
+    vrmr_test_rule_free(again);
+    free(line1);
+    vrmr_test_rule_free(rule);
+}
+
+/* Finding 352: an NFQUEUE rule without a queue number must not gain an
+ * nfqueuenum="0" option on save. */
+static void test_assemble_nfqueue_default_options(void)
+{
+    struct vrmr_rule *rule =
+            vrmr_test_rule_parse("nfqueue service http from lan to dmz\n");
+    struct vrmr_rule *again = NULL;
+    char *line1 = NULL;
+
+    tap_non_null("assemble: nfqueue without options parses", rule);
+    if (rule == NULL)
+        return;
+
+    line1 = vrmr_rules_assemble_rule(rule);
+    tap_non_null("assemble: nfqueue without options assembles", line1);
+    if (line1 != NULL) {
+        (void)tap_ok(strstr(line1, "nfqueuenum") == NULL,
+                "assemble: nfqueue without a number invents none");
+        again = vrmr_test_rule_parse(line1);
+        tap_non_null("assemble: nfqueue output parses again", again);
+        if (again != NULL)
+            tap_is_null("assemble: nfqueue output stays without options",
+                    again->opt);
+        vrmr_test_rule_free(again);
+        free(line1);
+    }
+    vrmr_test_rule_free(rule);
+}
+
 /*
  * Finding 124: the parser accepts up to 255 option bytes, but the canonical
  * options string adds quotes and separators and can therefore be longer. It
@@ -1005,6 +1090,8 @@ int main(void)
     test_encode_decode();
     test_assemble_roundtrip();
     test_assemble_bounce_ports();
+    test_assemble_action_mismatched_options();
+    test_assemble_nfqueue_default_options();
     test_assemble_long_options();
 
     vrmr_test_teardown();

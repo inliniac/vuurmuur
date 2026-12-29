@@ -1,0 +1,5 @@
+An IPv6-only host in a dual-stack network.
+
+`h6only.home.lan` has only IPV6ADDRESS configured. It must stay active, emit
+IPv6 rules with its /128 address as source or destination, and emit no IPv4
+rule with an empty/wildcard match. Finding 302.

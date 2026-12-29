@@ -440,6 +440,11 @@ int vrmr_portopts_to_list(const char *opt, struct vrmr_list *dlist)
 
     if (dlist == NULL)
         return (-1);
+
+    /* each port option replaces the previous list: a duplicate token takes
+     * the same last-wins semantics as every other scalar option instead of
+     * accumulating into a wider rule */
+    portopts_rollback(dlist, 0);
     orig_len = dlist->len;
 
     /* a leading whitespace is not a valid port option and returning success

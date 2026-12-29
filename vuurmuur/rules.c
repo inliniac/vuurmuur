@@ -1152,9 +1152,12 @@ static int rulecreate_dst_loop(struct vrmr_config *conf,
     else if (create->to_firewall == TRUE) {
         if (create->to_firewall_any == TRUE || create->from_any == TRUE) {
             /* clear */
-        } else if (create->from->type == VRMR_TYPE_ZONE) {
-            vrmr_debug(NONE, "source firewall, dest zone");
+        } else {
+            vrmr_debug(NONE, "dest firewall");
 
+            /* the firewall address and incoming interface are the ones of
+             * the interface the source interface loop selected (the in_int
+             * filter), whether the source is a zone or a host/network/group */
             if (rule->ipv == VRMR_IPV4) {
                 /* set addresses */
                 (void)strlcpy(rule->ipv4_to.ipaddress,
@@ -1173,25 +1176,6 @@ static int rulecreate_dst_loop(struct vrmr_config *conf,
             /* set interface */
             rulecreate_set_device(rule->from_int, sizeof(rule->from_int),
                     rule->from_if_ptr);
-        } else {
-            if (rule->ipv == VRMR_IPV4) {
-                /* set addresses */
-                (void)strlcpy(rule->ipv4_to.ipaddress,
-                        rule->to_if_ptr->ipv4.ipaddress,
-                        sizeof(rule->ipv4_to.ipaddress));
-                (void)strlcpy(rule->ipv4_to.netmask, "255.255.255.255",
-                        sizeof(rule->ipv4_to.netmask));
-#ifdef IPV6_ENABLED
-            } else {
-                (void)strlcpy(rule->ipv6_to.ip6, rule->to_if_ptr->ipv6.ip6,
-                        sizeof(rule->ipv6_to.ip6));
-                rule->ipv6_to.cidr6 = rule->to_if_ptr->ipv6.cidr6;
-#endif
-            }
-
-            /* set interface */
-            rulecreate_set_device(rule->from_int, sizeof(rule->from_int),
-                    rule->to_if_ptr);
         }
 
         /*  if dst is firewall and src is any _and_
@@ -1229,6 +1213,10 @@ static int rulecreate_dst_loop(struct vrmr_config *conf,
     else if (create->to->type == VRMR_TYPE_HOST) {
         if (rule->ipv == VRMR_IPV6 &&
                 !vrmr_zones_host_ipv6_enabled(create->to)) {
+            return (retval);
+        }
+        if (rule->ipv == VRMR_IPV4 &&
+                create->to->ipv4.ipaddress[0] == '\0') {
             return (retval);
         }
         if (rule->ipv == VRMR_IPV4) {
@@ -1269,6 +1257,10 @@ static int rulecreate_dst_loop(struct vrmr_config *conf,
                         !vrmr_zones_host_ipv6_enabled(host_ptr)) {
                     continue;
                 }
+                if (rule->ipv == VRMR_IPV4 &&
+                        host_ptr->ipv4.ipaddress[0] == '\0') {
+                    continue;
+                }
                 if (rule->ipv == VRMR_IPV4) {
                     (void)strlcpy(rule->ipv4_to.ipaddress,
                             host_ptr->ipv4.ipaddress,
@@ -1306,6 +1298,9 @@ static int rulecreate_dst_loop(struct vrmr_config *conf,
                 !vrmr_zones_network_ipv6_enabled(create->to)) {
             return (retval);
         }
+        if (rule->ipv == VRMR_IPV4 && create->to->ipv4.network[0] == '\0') {
+            return (retval);
+        }
         if (rule->ipv == VRMR_IPV4) {
             (void)strlcpy(rule->ipv4_to.ipaddress, create->to->ipv4.network,
                     sizeof(rule->ipv4_to.ipaddress));
@@ -1330,7 +1325,8 @@ static int rulecreate_dst_loop(struct vrmr_config *conf,
     /* network broadcast address (ipv4 only) */
     else if (create->to->type == VRMR_TYPE_NETWORK &&
              create->to_broadcast == TRUE) {
-        if (rule->ipv == VRMR_IPV4) {
+        if (rule->ipv == VRMR_IPV4 &&
+                create->to->ipv4.broadcast[0] != '\0') {
             (void)strlcpy(rule->ipv4_to.ipaddress, create->to->ipv4.broadcast,
                     sizeof(rule->ipv4_to.ipaddress));
             (void)strlcpy(rule->ipv4_to.netmask, "255.255.255.255",
@@ -1347,6 +1343,10 @@ static int rulecreate_dst_loop(struct vrmr_config *conf,
     } else if (create->to->type == VRMR_TYPE_ZONE) {
         if (rule->ipv == VRMR_IPV6 &&
                 !vrmr_zones_network_ipv6_enabled(rule->to_network)) {
+            return (retval);
+        }
+        if (rule->ipv == VRMR_IPV4 &&
+                rule->to_network->ipv4.network[0] == '\0') {
             return (retval);
         }
         if (rule->ipv == VRMR_IPV4) {
@@ -1476,6 +1476,10 @@ static int rulecreate_src_loop(struct vrmr_config *conf,
                 !vrmr_zones_host_ipv6_enabled(create->from)) {
             return (retval);
         }
+        if (rule->ipv == VRMR_IPV4 &&
+                create->from->ipv4.ipaddress[0] == '\0') {
+            return (retval);
+        }
         if (rule->ipv == VRMR_IPV4) {
             (void)strlcpy(rule->ipv4_from.ipaddress,
                     create->from->ipv4.ipaddress,
@@ -1522,6 +1526,10 @@ static int rulecreate_src_loop(struct vrmr_config *conf,
 
             if (rule->ipv == VRMR_IPV6 &&
                     !vrmr_zones_host_ipv6_enabled(host_ptr)) {
+                continue;
+            }
+            if (rule->ipv == VRMR_IPV4 &&
+                    host_ptr->ipv4.ipaddress[0] == '\0') {
                 continue;
             }
             if (rule->ipv == VRMR_IPV4) {
@@ -1571,6 +1579,9 @@ static int rulecreate_src_loop(struct vrmr_config *conf,
                 !vrmr_zones_network_ipv6_enabled(create->from)) {
             return (retval);
         }
+        if (rule->ipv == VRMR_IPV4 && create->from->ipv4.network[0] == '\0') {
+            return (retval);
+        }
         if (rule->ipv == VRMR_IPV4) {
             (void)strlcpy(rule->ipv4_from.ipaddress, create->from->ipv4.network,
                     sizeof(rule->ipv4_from.ipaddress));
@@ -1590,6 +1601,10 @@ static int rulecreate_src_loop(struct vrmr_config *conf,
     } else if (create->from->type == VRMR_TYPE_ZONE) {
         if (rule->ipv == VRMR_IPV6 &&
                 !vrmr_zones_network_ipv6_enabled(rule->from_network)) {
+            return (retval);
+        }
+        if (rule->ipv == VRMR_IPV4 &&
+                rule->from_network->ipv4.network[0] == '\0') {
             return (retval);
         }
         if (rule->ipv == VRMR_IPV4) {
@@ -1818,7 +1833,8 @@ static int rulecreate_dst_iface_loop(struct vrmr_ctx *vctx,
                     &vctx->conf, rule, create, &vctx->iptcaps);
 
             /* shaping rules */
-            if (vrmr_is_shape_outgoing_rule(&create->option) == 1) {
+            if (vrmr_is_shape_outgoing_rule(&create->option) == 1 &&
+                    vrmr_action_passes(create->action) == 1) {
                 /* at this point we can create the tc rules */
                 retval = shaping_shape_create_rule(&vctx->conf, rule,
                         rule->to_if_ptr, rule->from_if_ptr,
@@ -1830,7 +1846,8 @@ static int rulecreate_dst_iface_loop(struct vrmr_ctx *vctx,
                     return (retval);
                 }
             }
-            if (vrmr_is_shape_incoming_rule(&create->option) == 1) {
+            if (vrmr_is_shape_incoming_rule(&create->option) == 1 &&
+                    vrmr_action_passes(create->action) == 1) {
                 /* at this point we can create the tc rules */
                 retval = shaping_shape_create_rule(&vctx->conf, rule,
                         rule->from_if_ptr, rule->to_if_ptr,
@@ -1892,7 +1909,8 @@ static int rulecreate_dst_iface_loop(struct vrmr_ctx *vctx,
                     &vctx->conf, rule, create, &vctx->iptcaps);
 
             /* shaping rules */
-            if (vrmr_is_shape_outgoing_rule(&create->option) == 1) {
+            if (vrmr_is_shape_outgoing_rule(&create->option) == 1 &&
+                    vrmr_action_passes(create->action) == 1) {
                 /* at this point we can create the tc rules */
                 retval = shaping_shape_create_rule(&vctx->conf, rule,
                         rule->to_if_ptr, rule->from_if_ptr,
@@ -1904,7 +1922,8 @@ static int rulecreate_dst_iface_loop(struct vrmr_ctx *vctx,
                     return (retval);
                 }
             }
-            if (vrmr_is_shape_incoming_rule(&create->option) == 1) {
+            if (vrmr_is_shape_incoming_rule(&create->option) == 1 &&
+                    vrmr_action_passes(create->action) == 1) {
                 /* at this point we can create the tc rules */
                 retval = shaping_shape_create_rule(&vctx->conf, rule,
                         rule->from_if_ptr, rule->to_if_ptr,
@@ -1915,6 +1934,49 @@ static int rulecreate_dst_iface_loop(struct vrmr_ctx *vctx,
                     return (retval);
                 }
             }
+        }
+        return (retval);
+    }
+
+    /* host/network/group -> firewall: the synthetic 'to' network is the
+     * source's parent network, and the source interface loop already selected
+     * the interface(s) with the in_int filter. Don't iterate that parent
+     * network again; the firewall address is the address of that same
+     * interface, so keep the source loop's selection. */
+    if (create->to_firewall == TRUE && create->to_firewall_any == FALSE &&
+            create->from_any == FALSE && create->from != NULL &&
+            create->from->type != VRMR_TYPE_ZONE) {
+        rule->to_if_ptr = rule->from_if_ptr;
+
+        vrmr_debug(NONE, "dst interface %s (firewall)",
+                rule->from_if_ptr ? rule->from_if_ptr->name : "any");
+
+        retval = rulecreate_service_loop(
+                &vctx->conf, rule, create, &vctx->iptcaps);
+        if (retval < 0)
+            return (retval);
+
+        /* shaping rules */
+        if (vrmr_is_shape_outgoing_rule(&create->option) == 1 &&
+                vrmr_action_passes(create->action) == 1) {
+            retval = shaping_shape_create_rule(&vctx->conf, rule,
+                    rule->to_if_ptr, rule->from_if_ptr,
+                    rule->shape_class_out, create->option.bw_out_min,
+                    create->option.bw_out_min_unit,
+                    create->option.bw_out_max,
+                    create->option.bw_out_max_unit, create->option.prio);
+            if (retval < 0)
+                return (retval);
+        }
+        if (vrmr_is_shape_incoming_rule(&create->option) == 1 &&
+                vrmr_action_passes(create->action) == 1) {
+            retval = shaping_shape_create_rule(&vctx->conf, rule,
+                    rule->from_if_ptr, rule->to_if_ptr,
+                    rule->shape_class_in, create->option.bw_in_min,
+                    create->option.bw_in_min_unit, create->option.bw_in_max,
+                    create->option.bw_in_max_unit, create->option.prio);
+            if (retval < 0)
+                return (retval);
         }
         return (retval);
     }
@@ -2023,6 +2085,16 @@ static int rulecreate_dst_iface_loop(struct vrmr_ctx *vctx,
                 ) {
                     vrmr_debug(NONE, "dst interface %s", rule->to_if_ptr->name);
 
+                    /* firewall -> host/network/group: the firewall source
+                     * address and interface come from the destination
+                     * interface selected by out_int here */
+                    if (create->from_firewall == TRUE &&
+                            create->from_firewall_any == FALSE &&
+                            create->from != NULL &&
+                            create->from->type != VRMR_TYPE_ZONE) {
+                        rule->from_if_ptr = rule->to_if_ptr;
+                    }
+
                     /* ok, continue */
                     retval = rulecreate_service_loop(
                             &vctx->conf, rule, create, &vctx->iptcaps);
@@ -2031,7 +2103,8 @@ static int rulecreate_dst_iface_loop(struct vrmr_ctx *vctx,
                     }
 
                     /* shaping rules */
-                    if (vrmr_is_shape_outgoing_rule(&create->option) == 1) {
+                    if (vrmr_is_shape_outgoing_rule(&create->option) == 1 &&
+                            vrmr_action_passes(create->action) == 1) {
                         /* at this point we can create the tc rules */
                         retval = shaping_shape_create_rule(&vctx->conf, rule,
                                 rule->to_if_ptr, rule->from_if_ptr,
@@ -2044,7 +2117,8 @@ static int rulecreate_dst_iface_loop(struct vrmr_ctx *vctx,
                             return (retval);
                         }
                     }
-                    if (vrmr_is_shape_incoming_rule(&create->option) == 1) {
+                    if (vrmr_is_shape_incoming_rule(&create->option) == 1 &&
+                            vrmr_action_passes(create->action) == 1) {
                         /* at this point we can create the tc rules */
                         retval = shaping_shape_create_rule(&vctx->conf, rule,
                                 rule->from_if_ptr, rule->to_if_ptr,
@@ -2190,6 +2264,18 @@ static int rulecreate_src_iface_loop(struct vrmr_ctx *vctx,
         }
 
         return (retval);
+    }
+
+    /* firewall -> host/network/group: the synthetic 'from' network is the
+     * destination's parent network. The destination interface loop selects
+     * the firewall interface with the out_int filter, so don't iterate the
+     * parent network's interfaces as source interfaces here. */
+    if (create->from_firewall == TRUE && create->from_firewall_any == FALSE &&
+            create->from_any == FALSE && create->from != NULL &&
+            create->from->type != VRMR_TYPE_ZONE) {
+        vrmr_debug(NONE, "src interface firewall");
+
+        return (rulecreate_dst_iface_loop(vctx, rule, create));
     }
 
     int iterations = 0;
@@ -2418,7 +2504,8 @@ int create_rule(struct vrmr_ctx *vctx,
                 rule->helper, create->service->helper, sizeof(rule->helper));
 
     /* SHAPING PREPARATION */
-    if (vrmr_is_shape_rule(&create->option) == 1) {
+    if (vrmr_is_shape_rule(&create->option) == 1 &&
+            vrmr_action_passes(create->action) == 1) {
         rule->shape_class_out = vctx->interfaces.shape_handle;
         vctx->interfaces.shape_handle++;
         rule->shape_class_in = vctx->interfaces.shape_handle;

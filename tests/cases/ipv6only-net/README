@@ -1,0 +1,5 @@
+An IPv6-only network attached to a dual-stack interface.
+
+`v6net.v6` has only IPV6NETWORK/IPV6CIDR configured. It must stay active, emit
+IPv6 rules with its /64 network as source or destination, and emit no IPv4
+rule with an empty/wildcard match. Finding 302.

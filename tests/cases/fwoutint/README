@@ -1,0 +1,5 @@
+Firewall-originated rules to a host or network on a two-interface network.
+
+`home.lan` is attached to both `lan` (eth0) and `dmz` (eth1). With
+`out_int="dmz"` the rule must only use eth1 and the firewall address on eth1;
+without `out_int` there is exactly one rule per interface. Finding 326.

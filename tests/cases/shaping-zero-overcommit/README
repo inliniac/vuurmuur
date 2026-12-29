@@ -1,0 +1,5 @@
+An over-committed shaped interface with a small link rate.
+
+Two rules commit 1kbit each on a 1kbit interface. The default rate division
+(`rate / total_shape_rules`) rounds down to 0 and must be clamped to a
+positive rate instead of emitting a 0kbit tc class. Finding 328.

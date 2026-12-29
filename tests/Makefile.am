@@ -610,6 +610,39 @@ EXTRA_DIST = DESIGN.md unit/README tui/README script/README gen/ruleset.sh gen/h
 	cases/shaping-host-group/etc/state/interfaces/dmz.conf \
 	cases/shaping-host-group/etc/state/zones/lan/networks/home/hosts/h10.host \
 	cases/shaping-host-group/etc/state/zones/lan/networks/home/groups/grp.group \
+	cases/fwoutint/etc/state/rules/rules.conf \
+	cases/fwoutint/etc/state/zones/lan/networks/home/network.config \
+	cases/fwoutint/etc/state/zones/lan/networks/home/hosts/h10.host \
+	cases/hostin/etc/state/rules/rules.conf \
+	cases/hostin/etc/state/zones/lan/networks/home/network.config \
+	cases/hostin/etc/state/zones/lan/networks/home/hosts/h10.host \
+	cases/hostin/etc/state/zones/lan/networks/home/groups/hgrp.group \
+	cases/protect-dhcp-inact-net/etc/state/rules/rules.conf \
+	cases/protect-dhcp-inact-net/etc/state/interfaces/dmz.conf \
+	cases/protect-dhcp-inact-net/etc/state/zones/dmz/networks/dmznet/network.config \
+	cases/protect-dhcp-inact-zone/etc/state/rules/rules.conf \
+	cases/protect-dhcp-inact-zone/etc/state/interfaces/dmz.conf \
+	cases/protect-dhcp-inact-zone/etc/state/zones/dmz/zone.config \
+	cases/protect-dhcp-inact-zone/etc/state/zones/dmz/networks/dmznet/network.config \
+	cases/ipv6only-host/etc/state/interfaces/dmz.conf \
+	cases/ipv6only-host/etc/state/interfaces/lan.conf \
+	cases/ipv6only-host/etc/state/rules/rules.conf \
+	cases/ipv6only-host/etc/state/zones/dmz/networks/dmznet/network.config \
+	cases/ipv6only-host/etc/state/zones/lan/networks/home/network.config \
+	cases/ipv6only-host/etc/state/zones/lan/networks/home/hosts/h6only.host \
+	cases/ipv6only-net/etc/state/interfaces/dmz.conf \
+	cases/ipv6only-net/etc/state/interfaces/lan.conf \
+	cases/ipv6only-net/etc/state/rules/rules.conf \
+	cases/ipv6only-net/etc/state/zones/dmz/networks/dmznet/network.config \
+	cases/ipv6only-net/etc/state/zones/lan/networks/home/network.config \
+	cases/ipv6only-net/etc/state/zones/v6/zone.config \
+	cases/ipv6only-net/etc/state/zones/v6/networks/v6net/network.config \
+	cases/shaping-drop/etc/state/interfaces/lan.conf \
+	cases/shaping-drop/etc/state/rules/rules.conf \
+	cases/shaping-zero/etc/state/interfaces/lan.conf \
+	cases/shaping-zero/etc/state/rules/rules.conf \
+	cases/shaping-zero-overcommit/etc/state/interfaces/lan.conf \
+	cases/shaping-zero-overcommit/etc/state/rules/rules.conf \
 	$(wildcard $(srcdir)/cases/*/README) \
 	$(wildcard $(srcdir)/golden/*.txt) \
 	tui/cases/common/etc/vuurmuur/config.conf \

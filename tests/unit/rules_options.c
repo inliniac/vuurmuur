@@ -367,6 +367,49 @@ static void check_listenport_single(struct vrmr_rule_options *opt,
     }
 }
 
+/* a duplicate port option replaces the earlier list, like every other
+ * scalar option */
+static void check_remoteport_replaced(struct vrmr_rule_options *opt,
+        const char *what)
+{
+    struct vrmr_portdata *port = NULL;
+
+    (void)what;
+    (void)tap_int_eq("options: duplicate remoteport keeps one entry",
+            opt->RemoteportList.len, 1);
+    port = vrmr_test_port_first(&opt->RemoteportList);
+    (void)tap_non_null("options: duplicate remoteport entry", port);
+    if (port != NULL)
+        (void)tap_int_eq("options: duplicate remoteport keeps the last value",
+                port->dst_low, 443);
+}
+
+static void check_listenport_replaced(struct vrmr_rule_options *opt,
+        const char *what)
+{
+    struct vrmr_portdata *port = NULL;
+
+    (void)what;
+    (void)tap_int_eq("options: duplicate listenport keeps one entry",
+            opt->ListenportList.len, 1);
+    port = vrmr_test_port_first(&opt->ListenportList);
+    (void)tap_non_null("options: duplicate listenport entry", port);
+    if (port != NULL)
+        (void)tap_int_eq("options: duplicate listenport keeps the last value",
+                port->dst_low, 8080);
+}
+
+/* a duplicate limit without a unit keeps the unit parsed before it */
+static void check_limit_kept_unit(struct vrmr_rule_options *opt,
+        const char *what)
+{
+    (void)what;
+    (void)tap_int_eq("options: duplicate limit takes the last value",
+            opt->limit, 2);
+    (void)tap_str_eq("options: duplicate limit keeps the earlier unit",
+            opt->limit_unit, "hour");
+}
+
 static void check_multiple(struct vrmr_rule_options *opt, const char *what)
 {
     (void)what;
@@ -431,6 +474,8 @@ static const struct {
                 "options via_int=\"eth0\""},
         {"via_int=\"eth0\"", "bounce", STRING_OPT_VIA_INT, "eth0",
                 "options via_int=\"eth0\""},
+        {"via_int=\"eth0\"", "accept", STRING_OPT_VIA_INT, "eth0",
+                "options via_int=\"eth0\""},
         {"comment=hello world", "accept", STRING_OPT_COMMENT,
                 "hello world", "options comment=\"hello world\""},
         {"comment=\"hello world\"", "accept", STRING_OPT_COMMENT,
@@ -445,9 +490,13 @@ static const struct {
                 "options logprefix=\"test\""},
         {"logprefix=\"test\"", "log", STRING_OPT_LOGPREFIX, "test",
                 "options logprefix=\"test\""},
+        {"logprefix=\"test\"", "accept", STRING_OPT_LOGPREFIX, "test",
+                "options logprefix=\"test\""},
         {"chain=custom1", "chain", STRING_OPT_CHAIN, "custom1",
                 "options chain=\"custom1\""},
         {"chain=\"custom1\"", "chain", STRING_OPT_CHAIN, "custom1",
+                "options chain=\"custom1\""},
+        {"chain=\"custom1\"", "accept", STRING_OPT_CHAIN, "custom1",
                 "options chain=\"custom1\""},
 };
 
@@ -671,7 +720,26 @@ static void test_options(void)
             "options: limit without a unit parses");
     with_options("limit=3/wobble", -1, check_none,
             "options: unknown limit unit is refused");
-    with_options("burst=30", 0, check_burst, "options: burst parses");
+    with_options("limit=10/sec,burst=30", 0, check_burst,
+            "options: burst parses");
+    with_options("burst=30,limit=10/sec", 0, check_burst,
+            "options: burst before limit parses");
+    with_options("burst=30", -1, check_numeric_unset,
+            "options: burst without a limit is refused");
+    with_options("burst=0", -1, check_numeric_unset,
+            "options: burst 0 is refused");
+    with_options("limit=0", -1, check_numeric_unset,
+            "options: limit 0 is refused");
+    with_options("limit=0/sec", -1, check_numeric_unset,
+            "options: limit 0/sec is refused");
+    with_options("limit=", -1, check_numeric_unset,
+            "options: empty limit is refused");
+    with_options("limit=\"\"", -1, check_numeric_unset,
+            "options: empty quoted limit is refused");
+    with_options("loglimit=0", -1, check_numeric_unset,
+            "options: loglimit 0 is refused");
+    with_options("loglimit=", -1, check_numeric_unset,
+            "options: empty loglimit is refused");
     with_options("in_int=\"eth0\"", 0, check_in_int, "options: in_int parses");
     with_options("in_int=eth0", 0, check_in_int,
             "options: unquoted in_int parses");
@@ -744,6 +812,14 @@ static void test_options(void)
             "options: single port after a range is accepted");
     with_options("log,limit=10/sec,in_int=\"eth0\"", 0, check_multiple,
             "options: mixed list parses");
+    with_options("remoteport=\"80\",remoteport=\"443\"", 0,
+            check_remoteport_replaced,
+            "options: duplicate remoteport replaces the list");
+    with_options("listenport=\"80\",listenport=\"8080\"", 0,
+            check_listenport_replaced,
+            "options: duplicate listenport replaces the list");
+    with_options("limit=\"5/hour\",limit=\"2\"", 0, check_limit_kept_unit,
+            "options: duplicate limit without a unit keeps the unit");
 
     /* obsolete and unsupported input must not fail the load */
     with_options("markiptstate", 0, check_none,

@@ -496,7 +496,10 @@ int shaping_determine_minimal_default_rates(
     for (d_node = rules->list.top; d_node != NULL; d_node = d_node->next) {
         rule_ptr = d_node->data;
 
-        if (rule_ptr->active == TRUE) {
+        /* a rule that drops or rejects the traffic cannot shape it, so its
+         * committed rate must not reduce the budget of the passing rules */
+        if (rule_ptr->active == TRUE && rule_ptr->action != VRMR_AT_DROP &&
+                rule_ptr->action != VRMR_AT_REJECT) {
             /* look at src */
             if (rule_ptr->opt != NULL && (rule_ptr->opt->bw_in_min > 0 ||
                                                  rule_ptr->opt->bw_in_max > 0 ||
@@ -567,7 +570,9 @@ int shaping_determine_minimal_default_rates(
                 /* the default rate will be the max interface rate / number of
                  * total rules */
                 iface_ptr->shape_default_rate =
-                        rate / iface_ptr->total_shape_rules;
+                        iface_ptr->total_shape_rules > 0
+                                ? rate / iface_ptr->total_shape_rules
+                                : 0;
             }
             /* no shaping rules at all: use a simple default */
             else if (iface_ptr->total_default_shape_rules == 0) {
@@ -579,6 +584,17 @@ int shaping_determine_minimal_default_rates(
                 iface_ptr->shape_default_rate =
                         (rate - iface_ptr->total_shape_rate) /
                         iface_ptr->total_default_shape_rules;
+            }
+
+            /* tc rejects an htb class with rate 0kbit, and a class without an
+             * explicit rate uses this value: never let the division round
+             * down to a rate that cannot be installed */
+            if (iface_ptr->shape_default_rate == 0) {
+                vrmr_warning(VR_WARN,
+                        "default shaping rate for interface %s would be 0kbit, "
+                        "using 1kbit.",
+                        iface_ptr->name);
+                iface_ptr->shape_default_rate = 1;
             }
 
             vrmr_debug(NONE, "default rate on %s is %ukbit", iface_ptr->name,

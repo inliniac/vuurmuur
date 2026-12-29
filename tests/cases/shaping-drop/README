@@ -1,0 +1,6 @@
+Shaping options on a DROP rule do not reserve bandwidth.
+
+The `lan` interface is shaped. The accept rule gets its tc class and CLASSIFY
+rules, while the drop rule with shaping options must create no tc class, no
+sfq qdisc and no CLASSIFY rule, and must not consume the default-rate budget.
+Finding 347.
