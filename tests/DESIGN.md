@@ -561,8 +561,11 @@ part of the PR that changes it.
 5. **Query-vs-fire commands.** Some `iptables` invocations exist only to read kernel state
    (D5b). If they are not modelled, tests silently assert against an empty chain list and
    the `PRE-VRMR-*` / custom-chain logic goes untested. First-class in S1.
-6. **IPv6 in CI.** `--disable-ipv6` and `check_ipv6` must both be exercised; pick one
-   canonical configure flag set for goldens (`IPV6_ENABLED` changes emitted output).
+6. **IPv6 in CI.** `--disable-ipv6` and `check_ipv6` must both be exercised. The
+   canonical goldens and TUI screens are the IPv6-enabled set; `gen/ruleset`
+   derives the IPv4-only expectation from the same goldens, and
+   `tui/conf-windows` picks a `.noipv6` screen variant where the hidden IPv6
+   fields change the window. `unit/rules-runtime` guards its IPv6-only checks.
 7. **Bootstrap deps.** See §10 - the build works locally, and `--enable-werror` is clean
    with gcc 15, gcc 16 and clang 21; clang 22 fails only at the link step on a toolchain
    notice, which is a host property rather than a code one. NLS handling is still a hard

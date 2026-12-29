@@ -490,10 +490,12 @@ TESTS = unit/rules-parse unit/rules-options unit/firewall-name unit/lineread \
 	unit/iptcap unit/conntrack-drain \
 	tui/conf-smoke tui/conf-windows tui/conf-modals tui/conf-resize \
 	tui/pty-resize script/script-cli gen/ruleset.sh gen/help-coverage.sh \
-	gen/docs-consistency.sh gen/build-manifest.sh
+	gen/docs-consistency.sh gen/build-manifest.sh gen/installer-cli.sh \
+	gen/help-encoding.sh gen/package-slackbuild.sh
 
 EXTRA_DIST = DESIGN.md unit/README tui/README script/README gen/ruleset.sh gen/help-coverage.sh \
-	gen/docs-consistency.sh gen/build-manifest.sh \
+	gen/docs-consistency.sh gen/build-manifest.sh gen/installer-cli.sh \
+	gen/help-encoding.sh gen/package-slackbuild.sh \
 	cases/common/etc/state/interfaces/dmz.conf \
 	cases/common/etc/state/interfaces/lan.conf \
 	cases/common/etc/state/services/http \
@@ -512,6 +514,8 @@ EXTRA_DIST = DESIGN.md unit/README tui/README script/README gen/ruleset.sh gen/h
 	cases/portproto/etc/state/services/sctp80 \
 	cases/dynamic/etc/state/interfaces/lan.conf \
 	cases/dynamic/etc/state/rules/rules.conf \
+	cases/dynamic-case/etc/state/interfaces/lan.conf \
+	cases/dynamic-case/etc/state/rules/rules.conf \
 	cases/dyndown/etc/state/interfaces/lan.conf \
 	cases/dyndown/etc/state/rules/rules.conf \
 	cases/icmp6ds/etc/state/interfaces/dmz.conf \

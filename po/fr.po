@@ -630,7 +630,7 @@ msgstr "vuurmuur-fr.hlp"
 
 #: vuurmuur_conf/help.c:253
 msgid "vuurmuur.UTF-8.hlp"
-msgstr "vuurmuur-fr.hlp"
+msgstr "vuurmuur-fr.UTF-8.hlp"
 
 #: vuurmuur_conf/help.c:614 vuurmuur_conf/help.c:616
 msgid "Press <F10> to close this window."

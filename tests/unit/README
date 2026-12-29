@@ -155,13 +155,13 @@ rules-lock       vrmr_rules_file_open: a failed rules-file open removes the
 
 The list above is the unit check_PROGRAMs; TESTS also runs the five TUI programs
 (tui/conf-smoke, tui/conf-windows, tui/conf-modals, tui/conf-resize,
-tui/pty-resize), the script CLI program (script/script-cli) and the four gen
+tui/pty-resize), the script CLI program (script/script-cli) and the seven gen
 shell drivers (gen/ruleset.sh over the gen/ruleset check_PROGRAM,
 gen/help-coverage.sh, gen/docs-consistency.sh, gen/build-manifest.sh,
 gen/installer-cli.sh, gen/help-encoding.sh and gen/package-slackbuild.sh). With
 58 unit programs, five TUI programs, one script CLI program and seven drivers,
 `# TOTAL: 71` is not program-count evidence in either direction.
->>>>>>> 3c19cd2 (tests: reconcile mismatched chain option expectations)
+
 Each is a check_PROGRAM and runs under `make check` with no root, no
 iptables, no /etc/vuurmuur and no network. They link libvuurmuur directly, so
 they exercise the same objects the daemons do.

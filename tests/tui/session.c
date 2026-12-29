@@ -351,8 +351,10 @@ static void report_snapshot_diff(const char *want, const char *got)
 int tui_session_expect_snapshot(struct tui_session *s, const char *tests_dir,
         const char *name, int update)
 {
-    char path[PATH_MAX];
+    char base_path[PATH_MAX];
+    char variant_path[PATH_MAX];
     char msg[160] = "";
+    const char *path = base_path;
     char *snap = tui_screen_snapshot(&s->scr);
     char *got = normalize_snapshot(snap, s->fx.root);
     char *want = NULL;
@@ -363,12 +365,21 @@ int tui_session_expect_snapshot(struct tui_session *s, const char *tests_dir,
         (void)tap_ok(0, "snapshot allocation failed");
         return 0;
     }
-    if (snprintf(path, sizeof(path), "%s/tui/screens/%s-%dx%d.screen",
-                tests_dir, name, s->cols, s->rows) >= (int)sizeof(path)) {
+    if (snprintf(base_path, sizeof(base_path), "%s/tui/screens/%s-%dx%d.screen",
+                tests_dir, name, s->cols, s->rows) >= (int)sizeof(base_path) ||
+            snprintf(variant_path, sizeof(variant_path),
+                    "%s/tui/screens/%s-%dx%d.noipv6.screen", tests_dir, name,
+                    s->cols, s->rows) >= (int)sizeof(variant_path)) {
         (void)tap_ok(0, "snapshot path too long");
         free(got);
         return 0;
     }
+#ifndef IPV6_ENABLED
+    /* An IPv4-only build hides the IPv6 fields, so the canonical screen can
+     * differ. Where a .noipv6 variant exists it is the golden for this build. */
+    if (access(variant_path, R_OK) == 0)
+        path = variant_path;
+#endif
     if (update) {
         char dir[PATH_MAX] = "";
         FILE *fp = NULL;
@@ -378,6 +389,24 @@ int tui_session_expect_snapshot(struct tui_session *s, const char *tests_dir,
             free(got);
             return 0;
         }
+#ifndef IPV6_ENABLED
+        /* Keep the canonical IPv6-enabled screens as the base corpus: only a
+         * screen that actually differs in this build gets a .noipv6 variant. */
+        {
+            char *base = NULL;
+            size_t base_len = 0;
+            int differs = 1;
+
+            if (read_file(base_path, &base, &base_len) == 0) {
+                differs = strcmp(base, got) != 0;
+                free(base);
+            }
+            path = differs ? variant_path : base_path;
+            if (!differs)
+                (void)remove(variant_path);
+            (void)base_len;
+        }
+#endif
         fp = fopen(path, "wb");
         if (fp == NULL) {
             (void)tap_ok(0, "cannot write snapshot golden");

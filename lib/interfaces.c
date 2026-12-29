@@ -401,8 +401,9 @@ int vrmr_read_interface_info(
     if (result == 1) {
         vrmr_debug(HIGH, "ipaddress: %s.", iface_ptr->ipv4.ipaddress);
 
-        /* check if ip is dynamic */
-        if (strcmp(iface_ptr->ipv4.ipaddress, "dynamic") == 0) {
+        /* check if ip is dynamic; any case is accepted, matching
+         * backend_check_interface_ipaddress() and the man page */
+        if (strcasecmp(iface_ptr->ipv4.ipaddress, "dynamic") == 0) {
             iface_ptr->dynamic = TRUE;
         } else if (vrmr_check_ipv4address(
                            NULL, NULL, iface_ptr->ipv4.ipaddress, 0) != 1) {
@@ -436,9 +437,9 @@ int vrmr_read_interface_info(
         /* IPv6 has no dynamic address refresh: the runtime probe only
          * updates ipv4.ipaddress, and sharing iface_ptr->dynamic with the v4
          * address would mark a static v4 interface down (or overwrite it).
-         * Treat the literal as invalid and deactivate the interface, matching
-         * the invalid-address path below. */
-        if (strcmp(iface_ptr->ipv6.ip6, "dynamic") == 0) {
+         * Treat any spelling of the literal as invalid and deactivate the
+         * interface, matching the invalid-address path below. */
+        if (strcasecmp(iface_ptr->ipv6.ip6, "dynamic") == 0) {
             vrmr_error(-1, "Error",
                     "interface '%s' has IPV6ADDRESS=\"dynamic\", which is "
                     "not supported, deactivating it",

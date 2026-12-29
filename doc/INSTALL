@@ -120,7 +120,9 @@ configure options worth knowing:
                                       is auto, which uses whichever is
                                       installed. installer/install.sh passes
                                       yes or no, never auto.
-    --with-localedir=DIR              where the translations go
+    --localedir=DIR                   where the translations go (default
+                                      $prefix/share/locale); the runtime
+                                      lookup path uses the same value
     --with-shareddir=DIR              defaults to $prefix/share/vuurmuur
     --with-libmnl-includes=DIR            \
     --with-libmnl-libraries=DIR            |  for each of the three netfilter

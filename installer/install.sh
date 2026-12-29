@@ -142,14 +142,15 @@ function PrintHelp
     echo
     echo " Action:"
     echo
-    echo "  --dryrun        don't install anything"
     echo "  --install       install and setup up the config"
     echo "  --upgrade       install without touching the config"
     echo "  --uninstall     uninstall but leave the config alone"
     echo
     echo " Sub options:"
     echo
+    echo "  --dryrun        don't install anything (requires an action)"
     echo "  --defaults      use the default values for all questions"
+    echo "  --prefix DIR    install into an alternate root directory"
     echo "  --debug         print some extra info for debugging the install script"
     echo "                      (Use early on the commandline)"
     echo "  --widec         use widec support in vuurmuur_conf (utf-8)"
@@ -345,6 +346,10 @@ function CheckDir
 
 function MkDir
 {
+    if [ "$DRYRUN" = "1" ]; then
+        PrintL "DRYRUN: would create directory '$1'."
+        return 0
+    fi
     mkdir -p $1 &> /dev/null
     RESULT="$?"
     if [ "$RESULT" != "0" -a "$2" != "mayfail" ]; then
@@ -460,9 +465,13 @@ do
             shift 1
         ;;
         --prefix)
+            if [ "$#" -lt 2 ] || [ -z "$2" ] || [ "${2#-}" != "$2" ]; then
+                echo "Error: option '--prefix' requires a directory argument."
+                exit 1
+            fi
             echo  "Commandline option '$1'='$2'."
             PREFIX=$2
-            shift 2
+            shift 2 || exit 1
         ;;
         *)
             PrintHelp
@@ -472,15 +481,18 @@ do
 done
 
 # if none of the main options is selected, print help and exit.
-if  [ "$DRYRUN" = "0" ] && 
-    [ "$INSTALL" = "0" ] && 
-    [ "$UPGRADE" = "0" ] && 
+if  [ "$INSTALL" = "0" ] &&
+    [ "$UPGRADE" = "0" ] &&
     [ "$UNINSTALL" = "0" ]; then
+    if [ "$DRYRUN" = "1" ]; then
+        echo "Error: --dryrun needs --install, --upgrade or --uninstall."
+        exit 1
+    fi
     PrintHelp
 fi
 
 # check that only one major option is selected.
-TOTAL=$((DRYRUN + INSTALL + UPGRADE + UNINSTALL))
+TOTAL=$((INSTALL + UPGRADE + UNINSTALL))
 if [ "$TOTAL" -gt "1" ]; then
     echo "Error: please select only one main option."
     exit 1
@@ -533,6 +545,7 @@ fi
 
 # A temp file, where we store output from some commands
 TMP_LOG=`mktemp ${CURPATH}/vm_tmplog.XXXXXXXX`
+trap 'rm -f "${TMP_LOG}"' EXIT
 
 # installdir
 if [ "$INSTALL" = "1" ] || [ "$UPGRADE" = "1" ]; then
@@ -547,6 +560,7 @@ if [ "$INSTALL" = "1" ] || [ "$UPGRADE" = "1" ]; then
         fi
     fi
     INSTALLDIR=${PREFIX}${INSTALLDIR}
+    SHAREDDIR=${PREFIX}${SHAREDDIR}
     PrintL "Installdir: $INSTALLDIR ..."
     
     MkDir ${INSTALLDIR} mayfail
@@ -587,6 +601,9 @@ if [ "$INSTALL" = "1" ] || [ "$UPGRADE" = "1" ]; then
 
     # try to backup the etc dir
     if [ "$UPGRADE" = "1" ]; then
+        if [ "$DRYRUN" = "1" ]; then
+            PrintL "DRYRUN: would back up $ETCDIR/vuurmuur to /root/backups/vuurmuur."
+        else
         echo
         echo "Backing up your current Vuurmuur configuration..."
 
@@ -617,6 +634,7 @@ if [ "$INSTALL" = "1" ] || [ "$UPGRADE" = "1" ]; then
 
         echo "Backing up your current Vuurmuur configuration complete."
         echo
+        fi
     elif [ "$INSTALL" = "1" ]; then
         if [ -f "$ETCDIR/vuurmuur/config.conf" ]; then
             ExitMessage "vuurmuur config found in $ETCDIR/vuurmuur, did you mean --upgrade?"
@@ -629,7 +647,9 @@ if [ "$INSTALL" = "1" ] || [ "$UPGRADE" = "1" ]; then
     if [ "$UPGRADE" = "1" ]; then
         CheckDir "$ETCDIR/vuurmuur"
     elif [ "$INSTALL" = "1" ]; then
-        mkdir -p -m 0700 "$ETCDIR/vuurmuur/plugins"
+        if [ "$DRYRUN" != "1" ]; then
+            mkdir -p -m 0700 "$ETCDIR/vuurmuur/plugins"
+        fi
     fi
 fi
 
@@ -649,7 +669,9 @@ if [ "$INSTALL" = "1" ]; then
     PrintL "Using Logdir: '$LOGDIR'."
 
     MkDir $LOGDIR mayfail
-    chmod 0700 $LOGDIR
+    if [ "$DRYRUN" != "1" ]; then
+        chmod 0700 $LOGDIR
+    fi
 fi
 
 if [ "$INSTALL" = "1" ] || [ "$UPGRADE" = "1" ]; then
@@ -664,10 +686,6 @@ if [ "$INSTALL" = "1" ] || [ "$UPGRADE" = "1" ]; then
     VM_SAMPLE="`pwd`/config/config.conf.sample"
     VMC_SAMPLE="`pwd`/config/vuurmuur_conf.conf.sample"
 
-    if [ "$BUILDUPDATE" = "1" ]; then
-        PrintL "* build system update"
-        ./autogen.sh &>> ${LOG}
-    fi
     if [ "$WIDEC" = "1" ]; then
         WIDESTR="yes"
     else
@@ -680,12 +698,22 @@ if [ "$INSTALL" = "1" ] || [ "$UPGRADE" = "1" ]; then
     if [ "${DISABLE_IPV6}" = "1" ]; then
         CONFIG_OPTS="${CONFIG_OPTS} --disable-ipv6"
     fi
-    PrintL "* configure"
-    Configure ${CONFIG_OPTS}
-    Make clean
-    PrintL "* make"
-    Make
-    if [ "$DRYRUN" != "1" ]; then
+
+    if [ "$DRYRUN" = "1" ]; then
+        PrintL "DRYRUN: would run ./configure $CONFIG_OPTS"
+        PrintL "DRYRUN: would run make"
+        PrintL "DRYRUN: would run make install"
+    else
+        if [ "$BUILDUPDATE" = "1" ]; then
+            PrintL "* build system update"
+            ./autogen.sh &>> ${LOG}
+        fi
+
+        PrintL "* configure"
+        Configure ${CONFIG_OPTS}
+        Make clean
+        PrintL "* make"
+        Make
         PrintL "* make install"
         Make install
 
@@ -697,20 +725,33 @@ if [ "$INSTALL" = "1" ] || [ "$UPGRADE" = "1" ]; then
             chmod 0700 $ETCDIR/vuurmuur
             chmod 0700 $ETCDIR/vuurmuur/plugins
         fi
+        if [ "${FROM_GIT}" = "0" ]; then
+            Make clean
+        fi
+        PrintL "Building and installing vuurmuur finished."
     fi
-    if [ "${FROM_GIT}" = "0" ]; then
-        Make clean
-    fi
-    PrintL "Building and installing vuurmuur finished."
 
 elif [ "$UNINSTALL" = "1" ]; then
 
-    PrintL "Going to uninstall vuurmuur..."
-    Make uninstall
-    PrintL "Un-installing vuurmuur finished."
+    if [ "$DRYRUN" = "1" ]; then
+        PrintL "DRYRUN: would run make uninstall"
+    else
+        PrintL "Going to uninstall vuurmuur..."
+        Make uninstall
+        PrintL "Un-installing vuurmuur finished."
+    fi
 fi
 
 if [ "$INSTALL" = "1" ]; then
+
+    if [ "$DRYRUN" = "1" ]; then
+        PrintL "DRYRUN: would set up the Vuurmuur configuration in $ETCDIR/vuurmuur."
+        PrintL "DRYRUN: would copy service definitions from $SHAREDDIR/vuurmuur/services."
+        echo
+        echo "Dry run complete; no changes were made."
+        echo
+        exit 0
+    fi
 
     echo
     echo "Setting up the Vuurmuur config for first-time use."
@@ -724,7 +765,9 @@ if [ "$INSTALL" = "1" ]; then
     if [ ! -d "$ETCDIR/vuurmuur/services" ]; then
         mkdir -p -m 0700 $ETCDIR/vuurmuur/services
     
-        cp $SHAREDDIR/vuurmuur/services/* $ETCDIR/vuurmuur/services/
+        if ! cp $SHAREDDIR/vuurmuur/services/* $ETCDIR/vuurmuur/services/ >> ${LOG} 2>&1; then
+            ExitMessage "Error: copying service definitions from '$SHAREDDIR/vuurmuur/services' failed."
+        fi
         chown -R root:root $ETCDIR/vuurmuur/services
         chmod 0700 $ETCDIR/vuurmuur/services
     fi
@@ -875,13 +918,19 @@ if [ "$INSTALL" = "1" ]; then
 
 elif [ "$UPGRADE" = "1" ]; then
 
-    echo
-    echo "Upgrading Complete"
-    echo "=================="
-    echo
-    echo "Upgrading to version $VERSION completed successfully. Please run"
-    echo "'vuurmuur_conf' and check the configuration for new or changed options."
-    echo
+    if [ "$DRYRUN" = "1" ]; then
+        echo
+        echo "Dry run complete; no changes were made."
+        echo
+    else
+        echo
+        echo "Upgrading Complete"
+        echo "=================="
+        echo
+        echo "Upgrading to version $VERSION completed successfully. Please run"
+        echo "'vuurmuur_conf' and check the configuration for new or changed options."
+        echo
+    fi
 fi
 
 exit 0

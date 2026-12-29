@@ -45,18 +45,10 @@ if test "x${ac_build_ipv6}" = "xyes"; then
     AC_DEFINE(IPV6_ENABLED, 1, [build with IPv6 support])
 fi
 
-# locale dir option for rpm building
-# switch to VRMR_LOCALEDIR because LOCALEDIR conflicts with intl/ in
-# make distcheck
-AC_ARG_WITH(tmplocaledir,
-       [  --with-localedir=DIR  vuurmuur locale dir (default $prefix/locale)],
-       [tmplocaledir="$withval"],[tmplocaledir=no])
-
-if test "$tmplocaledir" != "no"; then
-    CPPFLAGS="${CPPFLAGS} -DVRMR_LOCALEDIR=\"${tmplocaledir}\""
-else
-    CPPFLAGS="${CPPFLAGS} -DVRMR_LOCALEDIR=\"${datadir}/locale\""
-fi
+# The standard --localedir drives both the catalog install path and the
+# compiled-in lookup path, so the two cannot diverge. The define is named
+# VRMR_LOCALEDIR because LOCALEDIR conflicts with intl/ in make distcheck.
+CPPFLAGS="${CPPFLAGS} -DVRMR_LOCALEDIR=\"${localedir}\""
 
 # shared dir option for rpm building
 AC_ARG_WITH(shareddir,
@@ -164,7 +156,7 @@ if test "$widec" = "auto"; then
 		echo
 		echo "   ERROR!  ncurses.h header not found!"
 		echo "   Please install the development package of Ncurses."
-		exit
+		exit 1
 	fi
 	if test "$WCURS" != "no"; then
 		CPPFLAGS="${CPPFLAGS} -DHAVE_NC_WIDE_HEADERS"
@@ -178,7 +170,7 @@ if test "$widec" = "auto"; then
 		echo
 		echo "   ERROR!  panel.h header not found!"
 		echo "   Please install the development package of Ncurses."
-		exit
+		exit 1
 	fi
 
 	LCURS=""
@@ -189,7 +181,7 @@ if test "$widec" = "auto"; then
 		echo
 		echo "   ERROR!  menu.h header not found!"
 		echo "   Please install the development package of Ncurses."
-		exit
+		exit 1
 	fi
 
 	NCURS=""
@@ -200,7 +192,7 @@ if test "$widec" = "auto"; then
 		if test "$NCURS" = "no" && test "$NCURSW" = "no"; then
 			echo
 			echo "   ERROR!  Ncurses library not found!"
-	        	exit
+			exit 1
 		fi
 	else
 		CPPFLAGS="${CPPFLAGS} -DUSE_WIDEC"
@@ -214,7 +206,7 @@ if test "$widec" = "auto"; then
 		if test "$NCURS" = "no"; then
 			echo
 			echo "   ERROR!  Ncurses/menu library not found!"
-			exit
+			exit 1
 		fi
 	fi
 
@@ -226,7 +218,7 @@ if test "$widec" = "auto"; then
 		if test "$NCURS" = "no"; then
 			echo
 			echo "   ERROR!  Ncurses/form library not found!"
-			exit
+			exit 1
 		fi
 	fi
 
@@ -238,7 +230,7 @@ if test "$widec" = "auto"; then
 		if test "$NCURS" = "no"; then
 			echo
 			echo "   ERROR!  Ncurses/panel library not found!"
-			exit
+			exit 1
 		fi
 	fi
 elif test "$widec" = "yes"; then
@@ -255,7 +247,7 @@ elif test "$widec" = "yes"; then
 		echo
 		echo "   ERROR!  ncurses.h header not found!"
 		echo "   Please install the development package of Ncurses."
-		exit
+		exit 1
 	fi
 	if test "$WCURS" != "no"; then
 		CPPFLAGS="${CPPFLAGS} -DHAVE_NC_WIDE_HEADERS"
@@ -269,7 +261,7 @@ elif test "$widec" = "yes"; then
 		echo
 		echo "   ERROR!  panel.h header not found!"
 		echo "   Please install the development package of Ncurses."
-		exit
+		exit 1
 	fi
 
 	LCURS=""
@@ -280,7 +272,7 @@ elif test "$widec" = "yes"; then
 		echo
 		echo "   ERROR!  menu.h header not found!"
 		echo "   Please install the development package of Ncurses."
-		exit
+		exit 1
 	fi
 
 	NCURSW=""
@@ -288,7 +280,7 @@ elif test "$widec" = "yes"; then
 	if test "$NCURSW" = "no"; then
 		echo
 		echo "   ERROR!  Ncursesw library not found!"
-        	exit
+		exit 1
 	fi
 
 	NCURSW=""
@@ -296,7 +288,7 @@ elif test "$widec" = "yes"; then
 	if test "$NCURSW" = "no"; then
 		echo
 		echo "   ERROR!  Ncursesw/menuw library not found!"
-		exit
+		exit 1
 	fi
 
 	NCURSW=""
@@ -304,7 +296,7 @@ elif test "$widec" = "yes"; then
 	if test "$NCURSW" = "no"; then
 		echo
 		echo "   ERROR!  Ncursesw/formw library not found!"
-		exit
+		exit 1
 	fi
 
 	NCURSW=""
@@ -312,7 +304,7 @@ elif test "$widec" = "yes"; then
 	if test "$NCURSW" = "no"; then
 		echo
 		echo "   ERROR!  Ncursesw/panelw library not found!"
-		exit
+		exit 1
 	fi
 else
 	# No ncursesw. Just check for normal ncurses
@@ -325,7 +317,7 @@ else
 		echo
 		echo "   ERROR!  ncurses.h header not found!"
 		echo "   Please install the development package of Ncurses."
-		exit
+		exit 1
 	fi
 
 	LCURS=""
@@ -334,7 +326,7 @@ else
 		echo
 		echo "   ERROR!  panel.h header not found!"
 		echo "   Please install the development package of Ncurses."
-		exit
+		exit 1
 	fi
 
 	LCURS=""
@@ -343,7 +335,7 @@ else
 		echo
 		echo "   ERROR!  menu.h header not found!"
 		echo "   Please install the development package of Ncurses."
-		exit
+		exit 1
 	fi
 
 	NCURS=""
@@ -351,7 +343,7 @@ else
 	if test "$NCURS" = "no"; then
 		echo
 		echo "   ERROR!  Ncurses library not found!"
-        	exit
+		exit 1
 	fi
 
 	NCURS=""
@@ -359,7 +351,7 @@ else
 	if test "$NCURS" = "no"; then
 		echo
 		echo "   ERROR!  Ncurses/menu library not found!"
-		exit
+		exit 1
 	fi
 
 	NCURS=""
@@ -367,7 +359,7 @@ else
 	if test "$NCURS" = "no"; then
 		echo
 		echo "   ERROR!  Ncurses/form library not found!"
-		exit
+		exit 1
 	fi
 
 	NCURS=""
@@ -375,7 +367,7 @@ else
 	if test "$NCURS" = "no"; then
 		echo
 		echo "   ERROR!  Ncurses/panel library not found!"
-		exit
+		exit 1
 	fi
 fi
 

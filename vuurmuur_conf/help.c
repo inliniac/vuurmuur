@@ -229,78 +229,21 @@ static int read_helpfile(struct vrmr_list *help_list, const char *part)
 }
 
 #ifdef USE_WIDEC
-int read_wide_helpfile(struct vrmr_list *help_list, wchar_t *part)
+/* Read one wide-character help file into help_list. A conversion error part
+ * way through (fgetws stops at an invalid multibyte sequence, errno=EILSEQ)
+ * must not look like a complete file: report -1 so the caller can try the
+ * next candidate instead of showing an empty help window. */
+static int read_wide_helpfile_path(struct vrmr_list *help_list, wchar_t *part,
+        const char *path)
 {
     wchar_t line[128] = L"";
     FILE *fp = NULL;
     char inrange = 0;
-    char helpfile[256] = "";
 
-    /* safety */
-    vrmr_fatal_if_null(help_list);
-    vrmr_fatal_if_null(part);
-
-    /* setup the list */
-    vrmr_list_setup(help_list, free_helpword);
-
-    if (utf8_mode == 1) {
-        /* TRANSLATORS: translate this to you language code: so for
-          'ru' use 'vuurmuur-ru.UTF-8.hlp', for 'pt_BR' use
-          'vuurmuur-pt_BR.UTF-8.hlp'
-        */
-        if (snprintf(helpfile, sizeof(helpfile), "%s/%s",
-                    vccnf.helpfile_location,
-                    gettext("vuurmuur.UTF-8.hlp")) >= (int)sizeof(helpfile)) {
-            return (-1);
-        }
-        vrmr_sanitize_path(helpfile, sizeof(helpfile));
-
-        /* open the file */
-        fp = fopen(helpfile, "r");
-    }
-
+    fp = fopen(path, "r");
     if (fp == NULL) {
-        if (utf8_mode == 1)
-            vrmr_debug(NONE,
-                    "opening '%s' failed: "
-                    "%s, falling back to non UTF-8 language file.",
-                    helpfile, strerror(errno));
-
-        /* UTF-8 language helpfile does not exist,
-           try to fall back to default */
-
-        /* TRANSLATORS: translate this to you language code: so for
-           'ru' use 'vuurmuur-ru.hlp', for 'pt_BR' use
-           'vuurmuur-pt_BR.hlp'
-         */
-        if (snprintf(helpfile, sizeof(helpfile), "%s/%s",
-                    vccnf.helpfile_location,
-                    gettext("vuurmuur.hlp")) >= (int)sizeof(helpfile)) {
-            return (-1);
-        }
-        vrmr_sanitize_path(helpfile, sizeof(helpfile));
-
-        /* open the file */
-        fp = fopen(helpfile, "r");
-        if (fp == NULL) {
-            vrmr_debug(NONE,
-                    "opening '%s' failed: %s, "
-                    "falling back to default.",
-                    helpfile, strerror(errno));
-
-            /* language helpfile does not exist, try to fall back to default */
-            if (snprintf(helpfile, sizeof(helpfile), "%s/vuurmuur.hlp",
-                        vccnf.helpfile_location) >= (int)sizeof(helpfile)) {
-                return (-1);
-            }
-            vrmr_sanitize_path(helpfile, sizeof(helpfile));
-
-            if (!(fp = fopen(helpfile, "r"))) {
-                vrmr_error(-1, VR_ERR, "%s %s: %s", STR_OPENING_FILE_FAILED,
-                        helpfile, strerror(errno));
-                return (-1);
-            }
-        }
+        vrmr_debug(NONE, "opening '%s' failed: %s", path, strerror(errno));
+        return (-1);
     }
 
     while (fgetws(line, wsizeof(line), fp) != NULL) {
@@ -322,8 +265,72 @@ int read_wide_helpfile(struct vrmr_list *help_list, wchar_t *part)
         }
     }
 
+    if (ferror(fp)) {
+        int saved_errno = errno;
+
+        vrmr_debug(NONE, "reading '%s' failed: %s", path, strerror(saved_errno));
+        fclose(fp);
+        errno = saved_errno;
+        return (-1);
+    }
+
     fclose(fp);
     return (0);
+}
+
+int read_wide_helpfile(struct vrmr_list *help_list, wchar_t *part)
+{
+    const char *names[3] = {NULL, NULL, NULL};
+    int n = 0, i = 0;
+    char helpfile[PATH_MAX] = "";
+
+    /* safety */
+    vrmr_fatal_if_null(help_list);
+    vrmr_fatal_if_null(part);
+
+    /* setup the list */
+    vrmr_list_setup(help_list, free_helpword);
+
+    if (utf8_mode == 1) {
+        /* TRANSLATORS: translate this to you language code: so for
+          'ru' use 'vuurmuur-ru.UTF-8.hlp', for 'pt_BR' use
+          'vuurmuur-pt_BR.UTF-8.hlp'
+        */
+        names[n++] = gettext("vuurmuur.UTF-8.hlp");
+    }
+
+    /* TRANSLATORS: translate this to you language code: so for
+       'ru' use 'vuurmuur-ru.hlp', for 'pt_BR' use
+       'vuurmuur-pt_BR.hlp'
+     */
+    names[n++] = gettext("vuurmuur.hlp");
+    if (strcmp(names[n - 1], "vuurmuur.hlp") != 0)
+        names[n++] = "vuurmuur.hlp";
+
+    for (i = 0; i < n; i++) {
+        if (snprintf(helpfile, sizeof(helpfile), "%s/%s",
+                    vccnf.helpfile_location, names[i]) >=
+                (int)sizeof(helpfile)) {
+            return (-1);
+        }
+        vrmr_sanitize_path(helpfile, sizeof(helpfile));
+
+        if (i > 0) {
+            (void)vrmr_list_cleanup(help_list);
+            vrmr_list_setup(help_list, free_helpword);
+        }
+
+        if (read_wide_helpfile_path(help_list, part, helpfile) == 0)
+            return (0);
+
+        if (i + 1 < n)
+            vrmr_debug(NONE, "'%s' unusable, trying the next help file.",
+                    helpfile);
+    }
+
+    vrmr_error(-1, VR_ERR, "%s %s: %s", STR_OPENING_FILE_FAILED, helpfile,
+            strerror(errno));
+    return (-1);
 }
 #endif /* USE_WIDEC */
 

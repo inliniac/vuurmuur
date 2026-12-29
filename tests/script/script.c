@@ -548,6 +548,70 @@ static void test_crud(void)
             "list-blocked no longer shows the unblocked address");
 }
 
+/* --block and --unblock synthesize -r blocklist -V RULE -S "block <ip>" while
+ * getopt is still walking argv. A later -r/-V/-S or object type option used to
+ * overwrite those fields, so the block rule landed in rules.conf (or failed on
+ * an invalid variable) and the address was never blocked. */
+static void test_block_option_conflicts(void)
+{
+    char out[OUT_SIZE];
+    char *argv_block_rule[] = {(char *)"vuurmuur_script", (char *)"--block",
+            (char *)"198.51.100.8", (char *)"-r", (char *)"rules",
+            (char *)"--no-apply", NULL};
+    char *argv_rule_block[] = {(char *)"vuurmuur_script", (char *)"-r",
+            (char *)"rules", (char *)"--block", (char *)"198.51.100.9",
+            (char *)"--no-apply", NULL};
+    char *argv_block_var[] = {(char *)"vuurmuur_script", (char *)"--block",
+            (char *)"198.51.100.10", (char *)"-V", (char *)"COMMENT",
+            (char *)"-S", (char *)"evil", (char *)"--no-apply", NULL};
+    char *argv_unblock_set[] = {(char *)"vuurmuur_script", (char *)"--unblock",
+            (char *)"192.0.2.1", (char *)"-S", (char *)"198.51.100.11",
+            (char *)"--no-apply", NULL};
+    char *argv_block[] = {(char *)"vuurmuur_script", (char *)"--block",
+            (char *)"198.51.100.12", (char *)"--no-apply", NULL};
+    int rc;
+
+    rc = run_script(argv_block_rule, out, sizeof(out));
+    (void)tap_int_eq("block followed by -r is rejected", rc, 1);
+    (void)tap_ok(out_has(out, "cannot be combined"),
+            "block with -r explains the conflicting options");
+    (void)tap_ok(fixture_file_lacks("state/rules/blocklist.conf",
+                        "198.51.100.8"),
+            "rejected block with -r leaves blocklist alone");
+    (void)tap_ok(fixture_file_lacks("state/rules/rules.conf",
+                        "198.51.100.8"),
+            "rejected block with -r does not write rules.conf");
+
+    rc = run_script(argv_rule_block, out, sizeof(out));
+    (void)tap_int_eq("-r followed by block is rejected", rc, 1);
+    (void)tap_ok(fixture_file_lacks("state/rules/blocklist.conf",
+                        "198.51.100.9"),
+            "rejected -r then block leaves blocklist alone");
+    (void)tap_ok(fixture_file_lacks("state/rules/rules.conf",
+                        "198.51.100.9"),
+            "rejected -r then block does not write rules.conf");
+
+    rc = run_script(argv_block_var, out, sizeof(out));
+    (void)tap_int_eq("block followed by -V/-S is rejected", rc, 1);
+    (void)tap_ok(out_has(out, "cannot be combined"),
+            "block with -V/-S explains the conflicting options");
+    (void)tap_ok(fixture_file_lacks("state/rules/blocklist.conf",
+                        "198.51.100.10"),
+            "rejected block with -V/-S leaves blocklist alone");
+
+    rc = run_script(argv_unblock_set, out, sizeof(out));
+    (void)tap_int_eq("unblock followed by -S is rejected", rc, 1);
+    (void)tap_ok(fixture_file_has("state/rules/blocklist.conf",
+                        "RULE=\"block 192.0.2.1\""),
+            "rejected unblock with -S keeps the fixture entry");
+
+    rc = run_script(argv_block, out, sizeof(out));
+    (void)tap_int_eq("block without conflicts still exits 0", rc, 0);
+    (void)tap_ok(fixture_file_has("state/rules/blocklist.conf",
+                        "RULE=\"block 198.51.100.12\""),
+            "plain block still appends to blocklist.conf");
+}
+
 /* A freshly created object is seeded with empty placeholders such as RULE=""
  * and TCP="". Appending to those keys must replace the placeholder or write
  * after a real value, not after the placeholder, or every multi-value reader
@@ -1491,6 +1555,13 @@ int main(void)
         return EXIT_FAILURE;
     }
     test_crud();
+    fixture_close();
+
+    if (fixture_open() != 0) {
+        (void)fprintf(stderr, "fixture setup failed\n");
+        return EXIT_FAILURE;
+    }
+    test_block_option_conflicts();
     fixture_close();
 
     if (fixture_open() != 0) {

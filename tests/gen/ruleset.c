@@ -218,6 +218,70 @@ static int fixture_problems(const char *artifact)
     return n;
 }
 
+#ifndef IPV6_ENABLED
+/* A --disable-ipv6 build emits only the IPv4 phase. The canonical golden was
+ * generated with IPv6 enabled, so derive the expected artifact by removing
+ * exactly the lines the compiled-out IPv6 phase contributes: the IPv6 sysctl
+ * and restore side effects, the repeated conntrack sysctl, and the whole
+ * # RULESET-2 section. The IPv4 output is still byte-compared. */
+static char *golden_without_ipv6(
+        const char *golden, size_t len, size_t *out_len)
+{
+    static const char v6_forward[] =
+            "exec: /sbin/sysctl -w net.ipv6.conf.all.forwarding=";
+    static const char v6_pipe[] = "pipe: /sbin/ip6tables-restore";
+    static const char acct[] =
+            "exec: /sbin/sysctl -w net.netfilter.nf_conntrack_acct=1";
+    char *out = malloc(len + 1);
+    const char *p = golden;
+    size_t o = 0;
+    int in_v6 = 0, acct_seen = 0;
+
+    if (out == NULL)
+        return NULL;
+
+    while (*p != '\0') {
+        const char *nl = strchr(p, '\n');
+        size_t l = (nl != NULL) ? (size_t)(nl - p) + 1 : strlen(p);
+
+        if (l >= 11 && memcmp(p, "# RULESET-2", 11) == 0) {
+            in_v6 = 1;
+            p += l;
+            continue;
+        }
+        if (in_v6) {
+            if (l >= 11 && memcmp(p, "# Completed", 11) == 0)
+                in_v6 = 0;
+            p += l;
+            continue;
+        }
+        if (l >= sizeof(v6_forward) - 1 &&
+                memcmp(p, v6_forward, sizeof(v6_forward) - 1) == 0) {
+            p += l;
+            continue;
+        }
+        if (l >= sizeof(v6_pipe) - 1 &&
+                memcmp(p, v6_pipe, sizeof(v6_pipe) - 1) == 0) {
+            p += l;
+            continue;
+        }
+        if (l >= sizeof(acct) - 1 &&
+                memcmp(p, acct, sizeof(acct) - 1) == 0) {
+            if (acct_seen++) {
+                p += l;
+                continue;
+            }
+        }
+        memcpy(out + o, p, l);
+        o += l;
+        p += l;
+    }
+    out[o] = '\0';
+    *out_len = o;
+    return out;
+}
+#endif /* !IPV6_ENABLED */
+
 /* The pre-rule order is a control-flow property, not just a line order in a
  * golden: a blocklist or antispoof jump after the conntrack state accepts lets
  * an established flow bypass the chain. Check the generated chains directly,
@@ -337,11 +401,19 @@ static void check_filter_order(const char *name, const char *artifact)
         p = next;
     }
 
+#ifdef IPV6_ENABLED
     if (ok && sections < 2) {
         ok = 0;
         snprintf(detail, sizeof(detail),
                 "expected IPv4 and IPv6 filter tables, found %d", sections);
     }
+#else
+    if (ok && sections < 1) {
+        ok = 0;
+        snprintf(detail, sizeof(detail),
+                "expected an IPv4 filter table, found %d", sections);
+    }
+#endif
 
     t_ok(ok, "%s: blocklist/antispoof jumps precede stateful accepts", name);
     if (!ok)
@@ -356,15 +428,23 @@ static void check_filter_order(const char *name, const char *artifact)
 static void check_generation_invariants(const char *name, const char *artifact)
 {
     const char *p = artifact;
+
+    if (name == NULL)
+        name = "";
     int bare_icmpv6 = 0, bad_mask = 0;
     int unscoped_pf = 0;
+#ifdef IPV6_ENABLED
     int v6_block_s = 0, v6_block_d = 0;
+#endif
     int dynamic_addr = 0;
     int zero_rate = 0;
     int fw_bad_out = 0, fw_accepts = 0;
     int host_bad_in = 0, host_accepts = 0;
     int dhcp_rule = 0, antispoof_inact = 0;
-    int ipv6only_v4 = 0, ipv6only_v6 = 0;
+    int ipv6only_v4 = 0;
+#ifdef IPV6_ENABLED
+    int ipv6only_v6 = 0;
+#endif
     int drop_classify = 0, drop_filter = 0;
     char detail[256] = "";
 
@@ -406,10 +486,12 @@ static void check_generation_invariants(const char *name, const char *artifact)
                 line_contains(p, len, " -j NEWACCEPT") &&
                 !line_contains(p, len, " -i "))
             unscoped_pf = 1;
+#ifdef IPV6_ENABLED
         if (line_contains(p, len, "-s 2001:db8::1/128 -j BLOCK"))
             v6_block_s = 1;
         if (line_contains(p, len, "-d 2001:db8::1/128 -j BLOCK"))
             v6_block_d = 1;
+#endif
         if (line_contains(p, len, "htb rate 0kbit"))
             zero_rate = 1;
 
@@ -474,12 +556,14 @@ static void check_generation_invariants(const char *name, const char *artifact)
                     line_contains(p, len, "10.1.0.0/255.255.255.0") ||
                     line_contains(p, len, "10.0.0.10/"))
                 ipv6only_v4 = 1;
+#ifdef IPV6_ENABLED
             if (strcmp(name, "ipv6only-host") == 0 &&
                     line_contains(p, len, "2001:db8:1::16/128"))
                 ipv6only_v6 = 1;
             if (strcmp(name, "ipv6only-net") == 0 &&
                     line_contains(p, len, "2001:db8:9::/64"))
                 ipv6only_v6 = 1;
+#endif
         }
 
         /* Finding 347: a drop rule with shaping options creates neither a
@@ -506,11 +590,13 @@ static void check_generation_invariants(const char *name, const char *artifact)
                 "%s: portfw from=any emits no unscoped FORWARD NEWACCEPT",
                 name);
     }
+#ifdef IPV6_ENABLED
     if (strcmp(name, "blocklist6") == 0) {
         t_ok(v6_block_s && v6_block_d,
                 "%s: IPv6 blocklist entries emit source and destination rules",
                 name);
     }
+#endif
     t_ok(!zero_rate, "%s: no tc class is created with a 0kbit rate", name);
     if (strcmp(name, "fwoutint") == 0) {
         t_ok(!fw_bad_out,
@@ -541,8 +627,10 @@ static void check_generation_invariants(const char *name, const char *artifact)
             strcmp(name, "ipv6only-net") == 0) {
         t_ok(!ipv6only_v4,
                 "%s: an IPv6-only object emits no IPv4 rule", name);
+#ifdef IPV6_ENABLED
         t_ok(ipv6only_v6,
                 "%s: an IPv6-only object emits its IPv6 rule", name);
+#endif
     }
     if (strcmp(name, "shaping-drop") == 0) {
         t_ok(!drop_classify,
@@ -632,6 +720,12 @@ static int run_case(const char *cases_dir, const char *golden_dir,
 
     check_filter_order(name, actual);
     check_generation_invariants(name, actual);
+#ifndef IPV6_ENABLED
+    t_ok(strstr(actual, "# RULESET-2") == NULL &&
+                    strstr(actual, "/sbin/ip6tables-restore") == NULL &&
+                    strstr(actual, "net.ipv6.conf.all.forwarding") == NULL,
+            "%s: IPv4-only build omits the IPv6 ruleset and restore", name);
+#endif
 
     if (len > 0)
         keep_artifact(name, first, len);
@@ -650,6 +744,21 @@ static int run_case(const char *cases_dir, const char *golden_dir,
         t_ok(0, "%s: no golden in %s", name, golden_path);
         goto out;
     }
+
+#ifndef IPV6_ENABLED
+    {
+        size_t filtered_len = 0;
+        char *filtered = golden_without_ipv6(golden, golden_len, &filtered_len);
+
+        if (filtered == NULL) {
+            t_ok(0, "%s: out of memory", name);
+            goto out;
+        }
+        free(golden);
+        golden = filtered;
+        golden_len = filtered_len;
+    }
+#endif
 
     if (golden_len == (size_t)len && memcmp(golden, actual, (size_t)len) == 0) {
         t_ok(1, "%s: matches golden", name);

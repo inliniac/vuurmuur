@@ -55,6 +55,10 @@ int main(int argc, char *argv[])
     static int print_linenum_flag = 0;
     char tmp_set[sizeof(vr_script.set)] = "";
     char *str = NULL;
+    int block_opt = 0;
+    int type_opt = 0;
+    int var_opt = 0;
+    int set_opt = 0;
 
     static struct option long_options[] = {/* commands */
             {"create", 0, NULL, 'C'}, {"delete", 0, NULL, 'D'},
@@ -164,6 +168,7 @@ int main(int argc, char *argv[])
                      */
                     vr_script.cmd =
                             CMD_BLK; /* we will change this to -M later */
+                    block_opt = 1;
 
                     /* -V RULE */
                     if (strlcpy(vr_script.var, "RULE", sizeof(vr_script.var)) >=
@@ -216,6 +221,7 @@ int main(int argc, char *argv[])
                      * script_unblock.c!
                      */
                     vr_script.cmd = CMD_UBL;
+                    block_opt = 1;
 
                     if (strlcpy(vr_script.set, optarg, sizeof(vr_script.set)) >=
                             sizeof(vr_script.set)) {
@@ -409,6 +415,7 @@ int main(int argc, char *argv[])
             case 'o': /* host */
 
                 vr_script.type = VRMR_TYPE_HOST;
+                type_opt = 1;
 
                 if (strlcpy(vr_script.name, optarg, sizeof(vr_script.name)) >=
                         sizeof(vr_script.name)) {
@@ -422,6 +429,7 @@ int main(int argc, char *argv[])
             case 'g': /* group */
 
                 vr_script.type = VRMR_TYPE_GROUP;
+                type_opt = 1;
 
                 if (strlcpy(vr_script.name, optarg, sizeof(vr_script.name)) >=
                         sizeof(vr_script.name)) {
@@ -435,6 +443,7 @@ int main(int argc, char *argv[])
             case 'n': /* network */
 
                 vr_script.type = VRMR_TYPE_NETWORK;
+                type_opt = 1;
 
                 if (strlcpy(vr_script.name, optarg, sizeof(vr_script.name)) >=
                         sizeof(vr_script.name)) {
@@ -449,6 +458,7 @@ int main(int argc, char *argv[])
             case 'z': /* zone */
 
                 vr_script.type = VRMR_TYPE_ZONE;
+                type_opt = 1;
 
                 if (strlcpy(vr_script.name, optarg, sizeof(vr_script.name)) >=
                         sizeof(vr_script.name)) {
@@ -462,6 +472,7 @@ int main(int argc, char *argv[])
             case 's': /* service */
 
                 vr_script.type = VRMR_TYPE_SERVICE;
+                type_opt = 1;
 
                 if (strlcpy(vr_script.name, optarg, sizeof(vr_script.name)) >=
                         sizeof(vr_script.name)) {
@@ -476,6 +487,7 @@ int main(int argc, char *argv[])
             case 'i': /* interface */
 
                 vr_script.type = VRMR_TYPE_INTERFACE;
+                type_opt = 1;
 
                 if (strlcpy(vr_script.name, optarg, sizeof(vr_script.name)) >=
                         sizeof(vr_script.name)) {
@@ -490,6 +502,7 @@ int main(int argc, char *argv[])
             case 'r': /* rule */
 
                 vr_script.type = VRMR_TYPE_RULE;
+                type_opt = 1;
 
                 if (strlcpy(vr_script.name, optarg, sizeof(vr_script.name)) >=
                         sizeof(vr_script.name)) {
@@ -502,6 +515,7 @@ int main(int argc, char *argv[])
 
             case 'S':
 
+                set_opt = 1;
                 if (strlcpy(vr_script.set, optarg, sizeof(vr_script.set)) >=
                         sizeof(vr_script.set)) {
                     vrmr_error(VRS_ERR_COMMANDLINE, VR_ERR,
@@ -513,6 +527,7 @@ int main(int argc, char *argv[])
 
             case 'V':
 
+                var_opt = 1;
                 if (strlcpy(vr_script.var, optarg, sizeof(vr_script.var)) >=
                         sizeof(vr_script.var)) {
                     vrmr_error(VRS_ERR_COMMANDLINE, VR_ERR,
@@ -545,6 +560,17 @@ int main(int argc, char *argv[])
         fprintf(stdout, "Vuurmuur_script %s\n", version_string);
         fprintf(stdout, "%s\n", VUURMUUR_COPYRIGHT);
         exit(VRS_SUCCESS);
+    }
+
+    /* --block and --unblock synthesize the variable, value and ruleset while
+     * getopt is still walking argv. A later -r/-V/-S or object type option
+     * would silently overwrite them, so treat the combination as conflicting
+     * instead of writing the block rule into the wrong ruleset. */
+    if (block_opt && (type_opt || var_opt || set_opt)) {
+        vrmr_error(VRS_ERR_COMMANDLINE, VR_ERR,
+                "the --block and --unblock options cannot be combined with "
+                "object type, -r, -V or -S options.");
+        exit(VRS_ERR_COMMANDLINE);
     }
 
     if (vr_script.vctx.conf.verbose_out == TRUE) {

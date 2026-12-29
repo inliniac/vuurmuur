@@ -31,7 +31,7 @@ check() {
     fi
 }
 
-echo "1..11"
+echo "1..14"
 
 # 106: all shipped service definitions are in services_DATA.
 services_listed=$(awk '
@@ -81,8 +81,23 @@ check "obsolete po/remove-potcdate.sin is gone" \
 check "po support files are not listed in .gitignore when it is present" \
     sh -c '[ ! -f "$TOP/.gitignore" ] || ! grep -q "^po/Rules-quot$" "$TOP/.gitignore"'
 
-if [ "${n}" -ne 11 ]; then
-    echo "# internal error: ran ${n} checks, plan said 11" >&2
+# 193: a failed ncurses probe must not fall through a bare exit that reports
+# configure's own success.
+check "configure.ac has no bare exit statements" \
+    sh -c '! grep -Eq "^[[:space:]]*exit[[:space:]]*$" "$TOP/configure.ac"'
+
+# 194: the documented option is the standard --localedir, driving both po
+# install and the compiled-in lookup path.
+check "configure.ac drives VRMR_LOCALEDIR from the standard localedir" \
+    sh -c 'grep -Eq "VRMR_LOCALEDIR=.*localedir" "$TOP/configure.ac" &&
+           ! grep -q "tmplocaledir" "$TOP/configure.ac"'
+check "configure --help exposes --localedir and no legacy --with-localedir" \
+    sh -c 'test -x "$TOP/configure" &&
+           "$TOP/configure" --help | grep -q -- "--localedir=" &&
+           ! "$TOP/configure" --help | grep -Eq -- "--with-(tmp)?localedir"'
+
+if [ "${n}" -ne 14 ]; then
+    echo "# internal error: ran ${n} checks, plan said 14" >&2
     exit 1
 fi
 if [ "${fails}" -gt 0 ]; then

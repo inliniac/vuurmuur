@@ -1,0 +1,184 @@
+#!/bin/sh
+# Installer command line and path handling.
+#
+# installer/install.sh runs against a scratch source tree with stub id, gcc,
+# configure and make binaries. No root, no build and no files outside the
+# scratch tree are used: the stubs record which commands the installer would
+# run, and the fake make install stages the services the way automake does.
+
+set -e
+
+if [ -z "${abs_srcdir}" ]; then
+    echo "1..1"
+    echo "not ok 1 - abs_srcdir not set: run this through 'make check'"
+    exit 1
+fi
+
+LC_ALL=C
+export LC_ALL
+
+TOP="${abs_srcdir}/.."
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/vrmr-installer.XXXXXX")
+cleanup() {
+    chmod -R u+w "${WORK}" 2>/dev/null || true
+    rm -rf "${WORK}"
+}
+trap cleanup EXIT
+
+TREE="${WORK}/tree"
+BIN="${WORK}/bin"
+OUT="${WORK}/out"
+CMD_LOG="${WORK}/cmds.log"
+MAKE_STAGE=1
+
+mkdir -p "${TREE}/installer" "${TREE}/config" "${TREE}/scripts" "${BIN}"
+cp "${TOP}/installer/install.sh" "${TREE}/installer/install.sh"
+cp -a "${TOP}/installer/zones" "${TREE}/installer/zones"
+chmod -R u+w "${TREE}/installer/zones"
+cp "${TOP}/config/config.conf.sample" "${TREE}/config/config.conf.sample"
+cp "${TOP}/config/vuurmuur_conf.conf.sample" \
+    "${TREE}/config/vuurmuur_conf.conf.sample"
+cp -a "${TOP}/services" "${TREE}/services"
+chmod -R u+w "${TREE}/services"
+cp "${TOP}/scripts/vuurmuur-wizard.sh" "${TREE}/scripts/vuurmuur-wizard.sh"
+
+cat > "${BIN}/id" <<'EOF'
+#!/bin/sh
+if [ "$1" = "-g" ]; then echo 0; else exec /usr/bin/id "$@"; fi
+EOF
+cat > "${BIN}/gcc" <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+cat > "${BIN}/make" <<'EOF'
+#!/bin/sh
+echo "make $*" >> "${VRMR_CMD_LOG}"
+if [ "$1" = "install" ] && [ "${VRMR_MAKE_STAGE}" = "1" ]; then
+    prefix=$(cat "${VRMR_CONFIGURE_LOG}")
+    mkdir -p "${prefix}/share/vuurmuur/services" \
+        "${prefix}/share/vuurmuur/scripts"
+    cp "${VRMR_SRC}/services/"* "${prefix}/share/vuurmuur/services/"
+    cp "${VRMR_SRC}/scripts/vuurmuur-wizard.sh" \
+        "${prefix}/share/vuurmuur/scripts/"
+fi
+exit 0
+EOF
+cat > "${TREE}/configure" <<'EOF'
+#!/bin/sh
+echo "configure $*" >> "${VRMR_CMD_LOG}"
+for arg in "$@"; do
+    case "${arg}" in
+        --prefix=*) printf '%s\n' "${arg#--prefix=}" > "${VRMR_CONFIGURE_LOG}" ;;
+    esac
+done
+exit 0
+EOF
+chmod +x "${BIN}/id" "${BIN}/gcc" "${BIN}/make" "${TREE}/configure"
+
+n=0
+fails=0
+pass() { n=$((n + 1)); echo "ok ${n} - $1"; }
+fail() { n=$((n + 1)); fails=$((fails + 1)); echo "not ok ${n} - $1"; }
+check() {
+    desc=$1
+    shift
+    if "$@"; then pass "${desc}"; else fail "${desc}"; fi
+}
+
+# Run the installer from the scratch source tree. RC is the installer's exit
+# status; stdout and stderr land in ${OUT}.
+run_installer() {
+    : > "${CMD_LOG}"
+    if (cd "${TREE}" && env PATH="${BIN}:${PATH}" GIT=/bin/true \
+            VRMR_CMD_LOG="${CMD_LOG}" VRMR_CONFIGURE_LOG="${WORK}/prefix" \
+            VRMR_SRC="${TREE}" VRMR_MAKE_STAGE="${MAKE_STAGE}" \
+            timeout 10 bash installer/install.sh "$@") > "${OUT}" 2>&1; then
+        RC=0
+    else
+        RC=$?
+    fi
+}
+
+echo "1..27"
+
+# The only value-taking option must be documented.
+run_installer
+check "no action prints help" test "${RC}" -eq 0
+check "help documents --prefix DIR" grep -Fq -- "--prefix DIR" "${OUT}"
+
+# --prefix without a value used to spin forever printing the option.
+run_installer --prefix
+check "--prefix without a value exits non-zero" test "${RC}" -ne 0
+check "--prefix without a value does not time out" test "${RC}" -ne 124
+check "--prefix without a value reports the missing argument" \
+    grep -Fq "requires a directory argument" "${OUT}"
+
+# --prefix used to swallow the following option as its value.
+run_installer --prefix --install
+check "--prefix followed by an option exits non-zero" test "${RC}" -ne 0
+check "--prefix followed by an option is not treated as help success" \
+    sh -c '! grep -Fq "Help for Vuurmuur-installer." "$1"' sh "${OUT}"
+
+# --dryrun is a modifier now, not a standalone action.
+run_installer --dryrun
+check "--dryrun alone exits non-zero" test "${RC}" -ne 0
+check "--dryrun alone explains that an action is required" \
+    grep -Fq -- "--dryrun needs --install, --upgrade or --uninstall." "${OUT}"
+
+run_installer --dryrun --install --upgrade
+check "--dryrun with two actions still exits non-zero" test "${RC}" -ne 0
+check "--dryrun with two actions reports the conflict" \
+    grep -Fq "please select only one main option" "${OUT}"
+
+# A dry install reports the plan without invoking configure or make.
+DRY_ROOT="${WORK}/dry"
+run_installer --dryrun --install --defaults --prefix "${DRY_ROOT}"
+check "--dryrun --install --prefix exits 0" test "${RC}" -eq 0
+check "--dryrun reports the parsed prefix" \
+    grep -Fq "installed into ${DRY_ROOT}/usr." "${OUT}"
+check "--dryrun reports make install" \
+    grep -Fq "DRYRUN: would run make install" "${OUT}"
+check "--dryrun runs no configure or make" test ! -s "${CMD_LOG}"
+check "--dryrun creates no config tree" \
+    test ! -d "${DRY_ROOT}/etc/vuurmuur"
+
+# Real install: SHAREDDIR has to follow the prefix or the service copy and the
+# completion message point at host paths while make install staged elsewhere.
+INST_ROOT="${WORK}/root"
+MAKE_STAGE=1
+run_installer --install --defaults --prefix "${INST_ROOT}"
+check "--install --prefix exits 0" test "${RC}" -eq 0
+check "configure receives the prefixed install dir" \
+    grep -Fq -- "configure --prefix=${INST_ROOT}/usr" "${CMD_LOG}"
+check "services are copied from the prefixed share dir" \
+    test -f "${INST_ROOT}/etc/vuurmuur/services/http"
+check "the ssh service is copied too" \
+    test -f "${INST_ROOT}/etc/vuurmuur/services/ssh"
+check "no service copy error is reported" \
+    sh -c '! grep -Fq "cannot stat" "$1"' sh "${OUT}"
+check "completion message names the prefixed scripts dir" \
+    grep -Fq "'${INST_ROOT}/usr/share/vuurmuur/scripts'" "${OUT}"
+check "completion message drops the unprefixed scripts dir" \
+    sh -c '! grep -Fq "'"'"'/usr/share/vuurmuur/scripts'"'"'" "$1"' sh "${OUT}"
+check "the temp log is cleaned up on exit" \
+    sh -c '! ls "$1"/vm_tmplog.* >/dev/null 2>&1' sh "${TREE}"
+
+# A failed service copy must stop the install instead of reporting success.
+FAIL_ROOT="${WORK}/fail"
+MAKE_STAGE=0
+run_installer --install --defaults --prefix "${FAIL_ROOT}"
+check "a failed service copy exits non-zero" test "${RC}" -ne 0
+check "a failed service copy does not report Installation Complete" \
+    sh -c '! grep -Fq "Installation Complete" "$1"' sh "${OUT}"
+check "a failed service copy reports the copy failure" \
+    grep -Fq "copying service definitions" "${OUT}"
+
+if [ "${n}" -ne 27 ]; then
+    echo "# internal error: ran ${n} checks, plan said 27" >&2
+    exit 1
+fi
+if [ "${fails}" -gt 0 ]; then
+    echo "# failed ${fails} of ${n}" >&2
+    exit 1
+fi
+exit 0

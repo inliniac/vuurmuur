@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -796,9 +797,16 @@ static void dyn_fixtures(const char *cases_dir, const char *name)
 
                 memcpy(device, v, n);
                 device[n] = '\0';
-            } else if (strncmp(line, "IPADDRESS=\"dynamic\"",
-                        strlen("IPADDRESS=\"dynamic\"")) == 0)
-                dynamic = 1;
+            } else if (strncmp(line, "IPADDRESS=\"", 11) == 0) {
+                /* any case of dynamic is accepted by the loader */
+                char *v = line + 11;
+                char *end = strchr(v, '"');
+                size_t n = end != NULL ? (size_t)(end - v) : 0;
+
+                if (n == strlen("dynamic") &&
+                        strncasecmp(v, "dynamic", n) == 0)
+                    dynamic = 1;
+            }
         }
         (void)fclose(fp);
 

@@ -311,10 +311,13 @@ static void test_load_ruleset_atomic(void)
 
     {
         int v4_test = first_cmd("/sbin/iptables-restore", 0);
+#ifdef IPV6_ENABLED
         int v6_test = first_cmd("/sbin/ip6tables-restore", 0);
+#endif
         int state = first_state_command();
         int shape = first_cmd("/bin/bash ", 1);
         int v4_apply = first_cmd("/sbin/iptables-restore", 1);
+#ifdef IPV6_ENABLED
         int v6_apply = first_cmd("/sbin/ip6tables-restore", 1);
 
         t_ok(v4_test >= 0 && v6_test >= 0,
@@ -325,9 +328,18 @@ static void test_load_ruleset_atomic(void)
         t_ok(shape >= 0 && v4_apply >= 0 && v6_apply >= 0 &&
                         shape > v4_apply && shape > v6_apply,
                 "shape script runs only after both restores applied");
+#else
+        t_ok(v4_test >= 0,
+                "the IPv4 restore file is passed to --test before applying");
+        t_ok(state >= 0 && v4_test >= 0 && state > v4_test,
+                "the IPv4 check precedes the first state-changing command");
+        t_ok(shape >= 0 && v4_apply >= 0 && shape > v4_apply,
+                "shape script runs only after the IPv4 restore applied");
+#endif
     }
     teardown_case();
 
+#ifdef IPV6_ENABLED
     /* failing IPv6 validation leaves IPv4 and shaping untouched */
     if (setup_case("simple") != 0)
         return;
@@ -341,6 +353,7 @@ static void test_load_ruleset_atomic(void)
     t_ok(first_state_command() < 0,
             "IPv6 failure applies neither IPv4 nor the shape script");
     teardown_case();
+#endif
 
     /* failing IPv4 validation leaves IPv6 and shaping untouched */
     if (setup_case("simple") != 0)
@@ -937,6 +950,7 @@ static void test_bash_custom_chains_ipv6(void)
     t_ok(len > 0, "bash mode custom chain commands render");
 
     v4_create = artifact_line_with(out, "/sbin/iptables -N MYCHAIN", NULL);
+#ifdef IPV6_ENABLED
     v6_create = artifact_line_with(out, "/sbin/ip6tables -N MYCHAIN", NULL);
     v6_jump = artifact_line_with(out, "/sbin/ip6tables", "-j MYCHAIN");
 
@@ -944,6 +958,14 @@ static void test_bash_custom_chains_ipv6(void)
     t_ok(v6_create != NULL, "bash output creates the IPv6 custom chain");
     t_ok(v6_create != NULL && v6_jump != NULL && v6_create < v6_jump,
             "bash output creates the IPv6 custom chain before its jump");
+#else
+    v6_create = artifact_line_with(out, "/sbin/ip6tables -N MYCHAIN", NULL);
+    v6_jump = artifact_line_with(out, "/sbin/ip6tables", "-j MYCHAIN");
+
+    t_ok(v4_create != NULL, "bash output creates the IPv4 custom chain");
+    t_ok(v6_create == NULL && v6_jump == NULL,
+            "IPv4-only bash output omits the IPv6 custom chain");
+#endif
 
     teardown_case();
     free(out);
