@@ -651,6 +651,13 @@ int vrmr_process_portrange(
                 return (-1);
             }
 
+            /* ICMP/ICMPv6: an omitted code means every code, not code 0.
+             * Keep -1 (the no-code sentinel) distinct from an explicit 0. */
+            if ((portrange_ptr->protocol == 1 ||
+                        portrange_ptr->protocol == 58) &&
+                    strchr(dst_portrange, ':') == NULL)
+                portrange_ptr->dst_high = -1;
+
             if (portrange_take(src_portrange, sizeof(src_portrange),
                         current_portrange, &range, '\0') < 0) {
                 vrmr_error(-1, "Error",

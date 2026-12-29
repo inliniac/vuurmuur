@@ -861,6 +861,43 @@ static int rulecreate_call_create_funcs(struct vrmr_config *conf,
     return (retval);
 }
 
+/* Build the -m limit match shared by the log passes and the LOG/NFLOG target.
+ * loglimit/logburst take precedence over limit/burst, as they do for the log
+ * option on non-LOG actions. */
+static void rulecreate_build_limit_string(struct vrmr_config *conf, int ipv,
+        struct vrmr_iptcaps *iptcap, const struct vrmr_rule_options *option,
+        char *dst, size_t size)
+{
+    unsigned int limit = 0, burst = 0;
+    const char *unit = NULL;
+
+    assert(dst != NULL && size > 0);
+    memset(dst, 0, size);
+
+    if (conf->vrmr_check_iptcaps == TRUE &&
+            VR_CAP(ipv, iptcap->match_limit, iptcap->match_ip6_limit) == FALSE)
+        return;
+
+    if (option->loglimit > 0) {
+        limit = option->loglimit;
+        unit = "sec";
+    } else {
+        limit = option->limit;
+        unit = option->limit_unit;
+    }
+
+    if (option->logburst > 0)
+        burst = option->logburst;
+    else
+        burst = option->burst;
+
+    if (limit > 0 && burst > 0)
+        snprintf(dst, size, "-m limit --limit %u/%s --limit-burst %u", limit,
+                unit, burst);
+    else if (limit > 0)
+        snprintf(dst, size, "-m limit --limit %u/%s", limit, unit);
+}
+
 static int rulecreate_create_rule_and_options(struct vrmr_config *conf,
         struct rule_scratch *rule, struct vrmr_rule_cache *create,
         struct vrmr_iptcaps *iptcap)
@@ -900,29 +937,8 @@ static int rulecreate_create_rule_and_options(struct vrmr_config *conf,
     /* if we want to log a rule, but havent done it yet: */
     if (create->option.rule_log == TRUE) {
         /* create the limitstring */
-        if (conf->vrmr_check_iptcaps == FALSE || VR_CAP(rule->ipv, iptcap->match_limit, iptcap->match_ip6_limit) == TRUE) {
-            if (create->option.loglimit > 0) {
-                limit = create->option.loglimit;
-                unit = "sec";
-            } else {
-                limit = create->option.limit;
-                unit = create->option.limit_unit;
-            }
-
-            if (create->option.logburst > 0)
-                burst = create->option.logburst;
-            else
-                burst = create->option.burst;
-
-            /* set the limit */
-            if (limit > 0 && burst > 0)
-                snprintf(rule->limit, sizeof(rule->limit),
-                        "-m limit --limit %u/%s --limit-burst %u", limit, unit,
-                        burst);
-            else if (limit > 0 && burst == 0)
-                snprintf(rule->limit, sizeof(rule->limit),
-                        "-m limit --limit %u/%s", limit, unit);
-        }
+        rulecreate_build_limit_string(conf, rule->ipv, iptcap,
+                &create->option, rule->limit, sizeof(rule->limit));
 
         /* create the logprefix string */
         create_logprefix_string(conf, logprefix, sizeof(logprefix),
@@ -969,29 +985,8 @@ static int rulecreate_create_rule_and_options(struct vrmr_config *conf,
                 rule->ipv4_to.broadcast[0] != '\0') {
             vrmr_debug(HIGH, "create the log rule for broadcast.");
 
-            if (conf->vrmr_check_iptcaps == 0 || VR_CAP(rule->ipv, iptcap->match_limit, iptcap->match_ip6_limit) == 1) {
-                if (create->option.loglimit > 0) {
-                    limit = create->option.loglimit;
-                    unit = "sec";
-                } else {
-                    limit = create->option.limit;
-                    unit = create->option.limit_unit;
-                }
-
-                if (create->option.logburst > 0)
-                    burst = create->option.logburst;
-                else
-                    burst = create->option.burst;
-
-                /* set the limit */
-                if (limit > 0 && burst > 0)
-                    snprintf(rule->limit, sizeof(rule->limit),
-                            "-m limit --limit %u/%s --limit-burst %u", limit,
-                            unit, burst);
-                else if (limit > 0 && burst == 0)
-                    snprintf(rule->limit, sizeof(rule->limit),
-                            "-m limit --limit %u/%s", limit, unit);
-            }
+            rulecreate_build_limit_string(conf, rule->ipv, iptcap,
+                    &create->option, rule->limit, sizeof(rule->limit));
 
             /* create the logprefix string */
             create_logprefix_string(conf, logprefix, sizeof(logprefix),
@@ -1048,20 +1043,8 @@ static int rulecreate_create_rule_and_options(struct vrmr_config *conf,
 
     /* action LOG requires some extra attention */
     if (vrmr_action_is_log_target(create->action)) {
-        if (conf->vrmr_check_iptcaps == 0 || VR_CAP(rule->ipv, iptcap->match_limit, iptcap->match_ip6_limit) == 1) {
-            limit = create->option.limit;
-            burst = create->option.burst;
-            unit = create->option.limit_unit;
-
-            /* set the limit */
-            if (limit > 0 && burst > 0)
-                snprintf(rule->limit, sizeof(rule->limit),
-                        "-m limit --limit %u/%s --limit-burst %u", limit, unit,
-                        burst);
-            else if (limit > 0 && burst == 0)
-                snprintf(rule->limit, sizeof(rule->limit),
-                        "-m limit --limit %u/%s", limit, unit);
-        }
+        rulecreate_build_limit_string(conf, rule->ipv, iptcap,
+                &create->option, rule->limit, sizeof(rule->limit));
         int s = snprintf(rule->action, sizeof(rule->action), "%s %s",
                 create->action, logprefix);
         if (s >= (int)sizeof(rule->action)) {

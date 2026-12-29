@@ -243,11 +243,14 @@ int vrmr_compare_ports(const void *serv_hash, const void *serv_req)
         if (table_port_ptr->protocol != search_port_ptr->protocol)
             continue;
 
-        /* icmp and icmpv6 use type and code */
+        /* icmp and icmpv6 use type and code; a missing code (dst_high -1)
+         * matches any code of that type */
         if (table_port_ptr->protocol == 1 ||
                 table_port_ptr->protocol == 58) {
             if (table_port_ptr->dst_low == search_port_ptr->dst_low &&
-                    table_port_ptr->dst_high == search_port_ptr->dst_high) {
+                    (table_port_ptr->dst_high == -1 ||
+                            table_port_ptr->dst_high ==
+                                    search_port_ptr->dst_high)) {
                 return (1);
             }
             continue;

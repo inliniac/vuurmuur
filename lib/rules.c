@@ -175,6 +175,59 @@ static int determine_action(struct vrmr_config *cfg, char *query, char *action,
     return (0);
 }
 
+/*  service_supports_port_rewrite
+
+    True when every portrange of the service carries ports the iptables port
+    matches can express (TCP, UDP, DCCP, SCTP, UDP-Lite).
+*/
+static int service_supports_port_rewrite(const struct vrmr_service *service)
+{
+    struct vrmr_list_node *node = NULL;
+
+    if (service == NULL || service->PortrangeList.top == NULL)
+        return (0);
+
+    for (node = service->PortrangeList.top; node != NULL; node = node->next) {
+        const struct vrmr_portdata *portrange = node->data;
+
+        if (portrange == NULL ||
+                !vrmr_protocol_has_ports(portrange->protocol))
+            return (0);
+    }
+    return (1);
+}
+
+/*  service_supports_redirect
+
+    REDIRECT --to-ports rewrites TCP/UDP ports; ICMP type/code and the other
+    portless protocols cannot be redirected this way.
+*/
+static int service_supports_redirect(const struct vrmr_service *service)
+{
+    struct vrmr_list_node *node = NULL;
+
+    if (service == NULL || service->PortrangeList.top == NULL)
+        return (0);
+
+    for (node = service->PortrangeList.top; node != NULL; node = node->next) {
+        const struct vrmr_portdata *portrange = node->data;
+
+        if (portrange == NULL ||
+                (portrange->protocol != 6 && portrange->protocol != 17))
+            return (0);
+    }
+    return (1);
+}
+
+static const char *port_option_name(const struct vrmr_rule_options *opt)
+{
+    if (opt->listenport == 1 && opt->remoteport == 1)
+        return "listenport/remoteport";
+    if (opt->listenport == 1)
+        return "listenport";
+    return "remoteport";
+}
+
 /*  rules_analyse_rule
 
     Function for gathering the info for creation of the rule
@@ -500,6 +553,15 @@ int vrmr_rules_analyze_rule(struct vrmr_rule *rule_ptr,
                         rule_ptr->service, rule_ptr->from, rule_ptr->to);
                 return (-1);
             }
+
+            if (!service_supports_redirect(create->service)) {
+                vrmr_error(-1, "Error",
+                        "redirect requires a TCP or UDP service (%s service "
+                        "%s from %s to %s).",
+                        vrmr_rules_itoaction(rule_ptr->action),
+                        rule_ptr->service, rule_ptr->from, rule_ptr->to);
+                return (-1);
+            }
         }
 
         /* don't snat to 'Any' */
@@ -601,6 +663,34 @@ int vrmr_rules_analyze_rule(struct vrmr_rule *rule_ptr,
                         "bounce "
                         "is only allowed to a host (%s service "
                         "%s from %s to %s).",
+                        vrmr_rules_itoaction(rule_ptr->action),
+                        rule_ptr->service, rule_ptr->from, rule_ptr->to);
+                return (-1);
+            }
+        }
+
+        /* listenport/remoteport rewrite ports, so they need a service with
+         * TCP/UDP-style ports; service any has no protocol to match with */
+        if (rule_ptr->opt != NULL &&
+                (rule_ptr->opt->listenport == 1 ||
+                        rule_ptr->opt->remoteport == 1) &&
+                (create->ruletype == VRMR_RT_PORTFW ||
+                        create->ruletype == VRMR_RT_DNAT ||
+                        create->ruletype == VRMR_RT_BOUNCE)) {
+            if (create->service_any == TRUE || create->service == NULL) {
+                vrmr_error(-1, "Error",
+                        "option '%s' requires a TCP or UDP service, not "
+                        "service 'any' (%s service %s from %s to %s).",
+                        port_option_name(rule_ptr->opt),
+                        vrmr_rules_itoaction(rule_ptr->action),
+                        rule_ptr->service, rule_ptr->from, rule_ptr->to);
+                return (-1);
+            }
+            if (!service_supports_port_rewrite(create->service)) {
+                vrmr_error(-1, "Error",
+                        "option '%s' requires a service with TCP or UDP "
+                        "ports (%s service %s from %s to %s).",
+                        port_option_name(rule_ptr->opt),
                         vrmr_rules_itoaction(rule_ptr->action),
                         rule_ptr->service, rule_ptr->from, rule_ptr->to);
                 return (-1);
@@ -1740,7 +1830,8 @@ static int assemble_options_string(struct vrmr_rule_options *opt,
     }
 
     /* listenport and remoteport */
-    if (action_type == VRMR_AT_PORTFW || action_type == VRMR_AT_DNAT) {
+    if (action_type == VRMR_AT_PORTFW || action_type == VRMR_AT_DNAT ||
+            action_type == VRMR_AT_BOUNCE) {
         if (opt->listenport == 1) {
             ports_ptr =
                     vrmr_list_to_portopts(&opt->ListenportList, "listenport");

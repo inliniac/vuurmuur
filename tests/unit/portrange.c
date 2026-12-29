@@ -303,6 +303,22 @@ int main(void)
     (void)tap_int_eq("portrange: ICMP protocol is 1", pd.protocol, 1);
     (void)tap_int_eq("portrange: ICMP type 3 code 0 is accepted",
             parse("ICMP", "3:0*0:0", &count), 0);
+    parse_first("ICMP", "3:0*0:0", &pd);
+    (void)tap_int_eq("portrange: explicit ICMP code 0 stays 0", pd.dst_high, 0);
+
+    /* Finding 134: an omitted code is not code 0 */
+    (void)tap_int_eq("portrange: ICMP type without code is accepted",
+            parse("ICMP", "3", &count), 0);
+    parse_first("ICMP", "3", &pd);
+    (void)tap_int_eq("portrange: ICMP type without code keeps low", pd.dst_low,
+            3);
+    (void)tap_int_eq("portrange: ICMP type without code uses -1 sentinel",
+            pd.dst_high, -1);
+    parse_first("ICMP", "3*0", &pd);
+    (void)tap_int_eq("portrange: ICMP type without code and source half",
+            pd.dst_high, -1);
+    (void)tap_int_eq("portrange: explicit empty code is refused",
+            parse("ICMP", "3:", &count), -1);
     (void)tap_int_eq(
             "portrange: RANGE ICMPv6 type 128 code 0 is accepted",
             parse("RANGE", "58;128:0*0", &count), 0);
@@ -362,6 +378,7 @@ int main(void)
             make_service("icmp4reply", "ICMP", "0:0*0:0"),
             make_service("icmp4dest", "RANGE", "1;3:3*0:0"),
             make_service("icmp4echo", "RANGE", "1;8:0*0:0"),
+            make_service("icmp4wild", "ICMP", "5"),
         };
         struct vrmr_list svc_list;
         struct vrmr_hash_table hash;
@@ -489,6 +506,19 @@ int main(void)
         (void)tap_ok(found == NULL,
                 "hash: protocol 1 service rejects another code 5");
 
+        /* Finding 134: a type-only ICMP service matches every code */
+        found = vrmr_search_service_in_hash(5, 4, 1, &hash);
+        (void)tap_str_eq("hash: type-only ICMP service matches any code",
+                found ? found->name : "(not found)", "icmp4wild");
+
+        found = vrmr_search_service_in_hash(5, 0, 1, &hash);
+        (void)tap_str_eq("hash: type-only ICMP service matches code 0",
+                found ? found->name : "(not found)", "icmp4wild");
+
+        found = vrmr_search_service_in_hash(6, 0, 1, &hash);
+        (void)tap_ok(found == NULL,
+                "hash: type-only ICMP service rejects another type");
+
         (void)vrmr_hash_cleanup(&hash);
         (void)vrmr_list_cleanup(&svc_list);
         for (i = 0; i < sizeof(svcs) / sizeof(svcs[0]); i++)
@@ -525,6 +555,16 @@ int main(void)
                 0);
         (void)tap_str_eq("save: protocol 1 type/code is unchanged",
                 saved_answer, "1;8:0*0:0");
+        free_service(svc);
+
+        /* Finding 134: type-only service saves without a code */
+        svc = make_service("icmp4type3", "ICMP", "3");
+        reset_saved_calls();
+        (void)tap_int_eq("save: type-only ICMP service saves",
+                svc != NULL ? vrmr_services_save_portranges(&vctx, svc) : -1,
+                0);
+        (void)tap_str_eq("save: type-only ICMP drops the code",
+                saved_answer, "1;3*0:0");
         free_service(svc);
 
         svc = make_service("sctp80", "RANGE", "132;80:80*0:0");

@@ -141,6 +141,38 @@ static void check_invalid_option(const char *cases, const char *line,
     fixture_unload();
 }
 
+/* An invalid rule must be dropped by analysis; a valid one must survive. */
+static void check_analysis_verdict(const char *cases, const char *fixture,
+        const char *line, int keep, const char *what)
+{
+    char msg[256] = "";
+    unsigned int before = 0;
+    int result = 0;
+
+    if (fixture_load(cases, fixture) != 0) {
+        (void)snprintf(msg, sizeof(msg), "%s: fixture load failed", what);
+        (void)tap_ok(0, msg);
+        return;
+    }
+
+    before = vctx.rules.list.len;
+    if (append_rule(line) < 0) {
+        (void)snprintf(msg, sizeof(msg), "%s: appending the rule failed", what);
+        (void)tap_ok(0, msg);
+        fixture_unload();
+        return;
+    }
+
+    result = analyze_all_rules(&vctx, &vctx.rules);
+    (void)snprintf(msg, sizeof(msg), "analysis %s %s",
+            keep ? "keeps" : "drops", what);
+    (void)tap_ok(result == 0 && vctx.rules.list.len ==
+            before + (unsigned int)(keep ? 1 : 0),
+            msg);
+
+    fixture_unload();
+}
+
 static void check_valid_option(const char *cases)
 {
     int result = 0;
@@ -213,6 +245,54 @@ int main(void)
             "options via_int=\"nosuch\"\n", "invalid via_int");
     check_valid_option(cases);
     check_create_failure_propagates(cases);
+
+    /* Finding 145: NAT port options need a concrete port-bearing service */
+    check_analysis_verdict(cases, "portfw_any",
+            "portfw service any from dmz to h10.home.lan "
+            "options remoteport=\"8080\"\n",
+            0, "portfw remoteport on service any");
+    check_analysis_verdict(cases, "portfw_any",
+            "dnat service any from dmz to h10.home.lan "
+            "options listenport=\"8080\"\n",
+            0, "dnat listenport on service any");
+    check_analysis_verdict(cases, "portfw_any",
+            "bounce service any from lan to h10.home.lan "
+            "options via_int=\"dmz\",remoteport=\"8080\"\n",
+            0, "bounce remoteport on service any");
+
+    /* Finding 146: listenport/remoteport cannot be applied to ICMP */
+    check_analysis_verdict(cases, "portfw_any",
+            "portfw service icmp8 from dmz to h10.home.lan "
+            "options listenport=\"8080\"\n",
+            0, "portfw listenport on ICMP service");
+    check_analysis_verdict(cases, "portfw_any",
+            "dnat service icmp8 from dmz to h10.home.lan "
+            "options remoteport=\"8080\"\n",
+            0, "dnat remoteport on ICMP service");
+    check_analysis_verdict(cases, "portfw_any",
+            "bounce service icmp8 from lan to h10.home.lan "
+            "options via_int=\"dmz\",listenport=\"8080\"\n",
+            0, "bounce listenport on ICMP service");
+
+    /* Finding 104: redirect port rewriting only applies to TCP/UDP */
+    check_analysis_verdict(cases, "portfw_any",
+            "redirect service any from lan to firewall "
+            "options redirectport=8080\n",
+            0, "redirect on service any");
+    check_analysis_verdict(cases, "portfw_any",
+            "redirect service icmp8 from lan to firewall "
+            "options redirectport=8080\n",
+            0, "redirect on ICMP service");
+
+    /* controls: the TCP versions of the same options stay valid */
+    check_analysis_verdict(cases, "portfw_any",
+            "portfw service http from dmz to h10.home.lan "
+            "options listenport=\"8080\"\n",
+            1, "portfw listenport on TCP service");
+    check_analysis_verdict(cases, "portfw_any",
+            "redirect service http from lan to firewall "
+            "options redirectport=8080\n",
+            1, "redirect on TCP service");
 
     vrmr_test_teardown();
 

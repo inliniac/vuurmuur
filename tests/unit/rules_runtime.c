@@ -118,6 +118,31 @@ static void teardown_case(void)
     vrmr_test_sandbox_teardown();
 }
 
+static int append_rule(const char *text)
+{
+    struct vrmr_rule *rule = NULL;
+    char line[VRMR_MAX_RULE_LENGTH + 2] = "";
+
+    if (strlcpy(line, text, sizeof(line)) >= sizeof(line))
+        return -1;
+
+    if ((rule = vrmr_rule_malloc()) == NULL)
+        return -1;
+
+    if (vrmr_rules_parse_line(line, rule, &vctx.reg) < 0) {
+        free(rule);
+        return -1;
+    }
+
+    if (vrmr_list_append(&vctx.rules.list, rule) == NULL) {
+        vrmr_rules_free_options(rule->opt);
+        free(rule);
+        return -1;
+    }
+
+    return 0;
+}
+
 /* Redirect stdout around calls that emit the bash script comments. */
 static int quiet_stdout_begin(FILE **tmp, int *saved)
 {
@@ -441,6 +466,154 @@ static void test_connmark_without_target(void)
     free(out);
 }
 
+/* Finding 07: IPV6ADDRESS="dynamic" is not a supported IPv6 address; it
+ * must not set the shared dynamic flag, keep the literal, or derive /128. */
+static void test_ipv6_dynamic_rejected(void)
+{
+    struct vrmr_interface *lan = NULL, *dmz = NULL;
+
+    if (setup_case("ipv6dyn") != 0)
+        return;
+
+    lan = vrmr_search_interface(&vctx.interfaces, "lan");
+    t_ok(lan != NULL, "ipv6 dynamic: lan interface loaded");
+    if (lan != NULL) {
+        t_ok(lan->dynamic == FALSE,
+                "ipv6 dynamic: v6 does not set the shared dynamic flag");
+        t_ok(strcmp(lan->ipv4.ipaddress, "10.0.0.1") == 0,
+                "ipv6 dynamic: static IPv4 address is kept");
+        t_ok(lan->ipv6.ip6[0] == '\0' && lan->ipv6.cidr6 == -1,
+                "ipv6 dynamic: literal is cleared and cidr6 stays -1");
+        t_ok(lan->active == FALSE,
+                "ipv6 dynamic: interface is explicitly deactivated");
+    }
+
+    dmz = vrmr_search_interface(&vctx.interfaces, "dmz");
+    t_ok(dmz != NULL, "ipv6 dynamic: dmz interface loaded");
+    if (dmz != NULL) {
+        t_ok(dmz->ipv6.ip6[0] == '\0' && dmz->ipv6.cidr6 == -1,
+                "ipv6 dynamic: dynamic v4 interface clears the v6 literal");
+        t_ok(dmz->active == FALSE,
+                "ipv6 dynamic: dynamic v4/v6 interface is deactivated");
+    }
+
+    teardown_case();
+}
+
+/* Finding 134: a type-only ICMP service emits --icmp-type 3 (all codes)
+ * while an explicit code 0 stays --icmp-type 3/0. */
+static void test_icmp_type_only_generation(void)
+{
+    char *out = malloc(1024 * 1024);
+    FILE *tmp = NULL;
+    int saved = -1, len, ar, lr;
+
+    if (out == NULL) {
+        t_ok(0, "icmp type-only test out of memory");
+        return;
+    }
+    if (setup_case("empty") != 0) {
+        free(out);
+        return;
+    }
+
+    if (append_rule("accept service icmp3 from lan to dmz\n") < 0 ||
+            append_rule("accept service icmp3code0 from lan to dmz\n") < 0) {
+        t_ok(0, "icmp type-only rules parse");
+        teardown_case();
+        free(out);
+        return;
+    }
+
+    if (quiet_stdout_begin(&tmp, &saved) != 0) {
+        t_ok(0, "icmp type-only stdout capture failed");
+        teardown_case();
+        free(out);
+        return;
+    }
+    vrmr_test_effects_reset();
+    ar = analyze_all_rules(&vctx, &vctx.rules);
+    lr = load_ruleset(&vctx);
+    quiet_stdout_end(tmp, saved);
+    t_ok(ar == 0 && lr == 0, "icmp type-only ruleset generates");
+
+    len = render_artifact(out, 1024 * 1024);
+    t_ok(len > 0, "icmp type-only ruleset renders");
+    t_ok(strstr(out, "--icmp-type 3 ") != NULL,
+            "icmp type-only service emits --icmp-type 3");
+    t_ok(strstr(out, "--icmp-type 3/0") != NULL,
+            "explicit ICMP code 0 keeps --icmp-type 3/0");
+
+    teardown_case();
+    free(out);
+}
+
+/* Finding 09: on a state-only capability profile the NFQUEUE/NFLOG chain
+ * builders must not be skipped just because match_conntrack is absent. */
+static void test_nfqueue_nflog_state_only_caps(void)
+{
+    char *out = malloc(1024 * 1024);
+    FILE *tmp = NULL;
+    int saved = -1, len, ar, lr;
+
+    if (out == NULL) {
+        t_ok(0, "nfqueue state-only test out of memory");
+        return;
+    }
+    if (setup_case("nflogaction") != 0) {
+        free(out);
+        return;
+    }
+    if (append_rule("nfqueue service http from lan to dmz\n") < 0) {
+        t_ok(0, "nfqueue state-only rule parses");
+        teardown_case();
+        free(out);
+        return;
+    }
+
+    set_caps_all_true();
+    vctx.iptcaps.match_conntrack = FALSE;
+    vctx.iptcaps.match_ip6_conntrack = FALSE;
+    vctx.iptcaps.match_state = TRUE;
+    vctx.iptcaps.match_ip6_state = TRUE;
+
+    if (quiet_stdout_begin(&tmp, &saved) != 0) {
+        t_ok(0, "nfqueue state-only stdout capture failed");
+        teardown_case();
+        free(out);
+        return;
+    }
+    vrmr_test_effects_reset();
+    ar = analyze_all_rules(&vctx, &vctx.rules);
+    lr = load_ruleset(&vctx);
+    quiet_stdout_end(tmp, saved);
+    t_ok(ar == 0 && lr == 0, "state-only capability ruleset generates");
+
+    len = render_artifact(out, 1024 * 1024);
+    t_ok(len > 0, "state-only capability ruleset renders");
+    t_ok(strstr(out, "-m conntrack") == NULL,
+            "state-only profile emits no conntrack match");
+    t_ok(strstr(out,
+                  "-m state --state NEW,RELATED -j NFQUEUE --queue-num 0") !=
+                    NULL,
+            "state-only profile emits the NFQUEUE dispatch rule");
+    t_ok(strstr(out,
+                  "-m state --state ESTABLISHED -j NFQUEUE --queue-num 0") !=
+                    NULL,
+            "state-only profile emits the ESTRELNFQUEUE rule");
+    t_ok(strstr(out,
+                  "-m state --state NEW,RELATED -j NFLOG --nflog-group 0") !=
+                    NULL,
+            "state-only profile emits the NFLOG dispatch rule");
+    t_ok(strstr(out,
+                  "-m state --state ESTABLISHED -j NFLOG --nflog-group 0") !=
+                    NULL,
+            "state-only profile emits the ESTRELNFLOG rule");
+
+    teardown_case();
+    free(out);
+}
+
 int main(void)
 {
     if (vrmr_test_setup() != 0) {
@@ -452,6 +625,9 @@ int main(void)
     test_load_ruleset_atomic();
     test_bash_flush_preserves_chains();
     test_connmark_without_target();
+    test_ipv6_dynamic_rejected();
+    test_icmp_type_only_generation();
+    test_nfqueue_nflog_state_only_caps();
 
     return tap_finish();
 }

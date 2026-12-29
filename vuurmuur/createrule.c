@@ -86,6 +86,19 @@ static char *create_state_string(
     }
 }
 
+/* Whether the state match create_state_string() emits is available for this
+ * address family: conntrack is preferred, state is the fallback. */
+static bool state_match_usable(struct vrmr_config *conf,
+        struct vrmr_iptcaps *iptcap, int ipv)
+{
+    if (conf->vrmr_check_iptcaps == FALSE)
+        return true;
+    if (VR_CAP(ipv, iptcap->match_conntrack, iptcap->match_ip6_conntrack) ==
+            TRUE)
+        return true;
+    return VR_CAP(ipv, iptcap->match_state, iptcap->match_ip6_state) == TRUE;
+}
+
 /* Whether the connmark state scheme can work for this address family:
  * setting mark 1 needs the mangle table and the CONNMARK target, while
  * matching it needs the connmark match. Emitting mark-guarded rules without
@@ -145,6 +158,15 @@ static int rule_proto_is_icmp(const struct rule_scratch *rule)
            strcmp(rule->proto, "-p icmpv6 -m icmpv6") == 0;
 }
 
+/* The service protocol carries TCP/UDP-style ports (not ICMP type/code). */
+static bool rule_has_port_protocol(const struct rule_scratch *rule)
+{
+    assert(rule);
+
+    return rule->portrange_ptr != NULL &&
+           vrmr_protocol_has_ports(rule->portrange_ptr->protocol);
+}
+
 static void create_icmp_reverse_type(
         const struct rule_scratch *rule, char *dst, size_t size)
 {
@@ -153,9 +175,15 @@ static void create_icmp_reverse_type(
     if (strcmp(rule->proto, "-p icmp -m icmp") == 0 &&
             strcmp(rule->temp_dst_port, "--icmp-type 8/0") == 0) {
         (void)strlcpy(dst, "--icmp-type 0/0", size);
+    } else if (strcmp(rule->proto, "-p icmp -m icmp") == 0 &&
+            strcmp(rule->temp_dst_port, "--icmp-type 8") == 0) {
+        (void)strlcpy(dst, "--icmp-type 0", size);
     } else if (strcmp(rule->proto, "-p icmpv6 -m icmpv6") == 0 &&
             strcmp(rule->temp_dst_port, "--icmpv6-type 128/0") == 0) {
         (void)strlcpy(dst, "--icmpv6-type 129/0", size);
+    } else if (strcmp(rule->proto, "-p icmpv6 -m icmpv6") == 0 &&
+            strcmp(rule->temp_dst_port, "--icmpv6-type 128") == 0) {
+        (void)strlcpy(dst, "--icmpv6-type 129", size);
     } else {
         (void)strlcpy(dst, rule->temp_dst_port, size);
     }
@@ -1932,10 +1960,13 @@ int create_rule_masq(struct vrmr_config *conf, struct rule_scratch *rule,
     create_srcdst_string(SRCDST_DESTINATION, rule->to_ip, rule->to_netmask,
             rule->temp_dst, sizeof(rule->temp_dst));
 
-    /* assemble the string */
+    /* assemble the string: --random belongs to the MASQUERADE target, not to
+     * the NFLOG rule created for the log pass of the same rule */
     snprintf(cmd, sizeof(cmd), "%s %s %s %s %s %s %s -j %s %s", output_device,
             rule->proto, rule->temp_src, rule->temp_src_port, rule->temp_dst,
-            rule->temp_dst_port, rule->limit, rule->action, rule->random);
+            rule->temp_dst_port, rule->limit, rule->action,
+            vrmr_action_is_target(rule->action, "MASQUERADE") ? rule->random
+                                                               : "");
 
     if (queue_rule(rule, TB_NAT, CH_POSTROUTING, cmd, 0, 0) < 0)
         return (-1);
@@ -2061,7 +2092,8 @@ int create_rule_portfw(struct vrmr_config *conf, struct rule_scratch *rule,
 
     /* for remote port use, thats easy we want to use the given remoteport as
      * --to-destination ports */
-    if (create->option.remoteport == 1 && rule->remoteport_ptr != NULL) {
+    if (rule_has_port_protocol(rule) && create->option.remoteport == 1 &&
+            rule->remoteport_ptr != NULL) {
         if (rule->remoteport_ptr->dst_high == -1)
             snprintf(rule->remoteip, sizeof(rule->remoteip), "%s:%d",
                     create->to->ipv4.ipaddress, rule->remoteport_ptr->dst_low);
@@ -2072,7 +2104,8 @@ int create_rule_portfw(struct vrmr_config *conf, struct rule_scratch *rule,
     }
     /* if we use listenport, we want --to-destination to be the original port(s)
        of the service. */
-    else if (create->option.listenport == 1 && rule->portrange_ptr != NULL) {
+    else if (rule_has_port_protocol(rule) && create->option.listenport == 1 &&
+            rule->portrange_ptr != NULL) {
         if (rule->portrange_ptr->dst_high <= 0)
             snprintf(rule->remoteip, sizeof(rule->remoteip), "%s:%d",
                     create->to->ipv4.ipaddress, rule->portrange_ptr->dst_low);
@@ -2094,7 +2127,8 @@ int create_rule_portfw(struct vrmr_config *conf, struct rule_scratch *rule,
     }
 
     /* set --dport here, but only if we need to change it. */
-    if (create->option.listenport == 1 && rule->listenport_ptr != NULL) {
+    if (rule_has_port_protocol(rule) && create->option.listenport == 1 &&
+            rule->listenport_ptr != NULL) {
         if (rule->listenport_ptr->dst_high == -1)
             snprintf(rule->temp_dst_port, sizeof(rule->temp_dst_port),
                     "--dport %d", rule->listenport_ptr->dst_low);
@@ -2148,7 +2182,8 @@ int create_rule_portfw(struct vrmr_config *conf, struct rule_scratch *rule,
     (void)strlcpy(tmp_dst_prt, rule->temp_dst_port, sizeof(tmp_dst_prt));
 
     /* if we use remoteport, it will be our destination */
-    if (create->option.remoteport == 1 && rule->remoteport_ptr != NULL) {
+    if (rule_has_port_protocol(rule) && create->option.remoteport == 1 &&
+            rule->remoteport_ptr != NULL) {
         if (rule->remoteport_ptr->dst_high <= 0)
             snprintf(rule->temp_dst_port, sizeof(rule->temp_dst_port),
                     "--dport %d", rule->remoteport_ptr->dst_low);
@@ -2162,8 +2197,8 @@ int create_rule_portfw(struct vrmr_config *conf, struct rule_scratch *rule,
        different from the FORWARD rule, so we fix that here we only do this if
        remoteport == 0, otherwise we use the remoteport
     */
-    if (create->option.listenport == 1 && create->option.remoteport == 0 &&
-            rule->portrange_ptr != NULL) {
+    if (rule_has_port_protocol(rule) && create->option.listenport == 1 &&
+            create->option.remoteport == 0 && rule->portrange_ptr != NULL) {
         if (rule->portrange_ptr->dst_high <= 0)
             snprintf(rule->temp_dst_port, sizeof(rule->temp_dst_port),
                     "--dport %d", rule->portrange_ptr->dst_low);
@@ -2221,6 +2256,17 @@ int create_rule_redirect(struct vrmr_config *conf, struct rule_scratch *rule,
                     "by this system");
             return (0); /* this is not an error */
         }
+    }
+
+    /* REDIRECT --to-ports rewrites TCP/UDP ports: overwriting the service
+     * match with --dport/--sport on any other protocol would produce an
+     * invalid rule (and lose the ICMP type match) */
+    if (rule->portrange_ptr == NULL ||
+            (rule->portrange_ptr->protocol != 6 &&
+                    rule->portrange_ptr->protocol != 17)) {
+        vrmr_warning("Warning",
+                "redirect rule not created: requires a TCP or UDP service.");
+        return (0);
     }
 
     /* handle empty device (virtual) */
@@ -2353,7 +2399,8 @@ int create_rule_dnat(struct vrmr_config *conf, struct rule_scratch *rule,
 
     /* for remote port use, thats easy we want to use the given remoteport as
      * --to-destination ports */
-    if (create->option.remoteport == 1 && rule->remoteport_ptr != NULL) {
+    if (rule_has_port_protocol(rule) && create->option.remoteport == 1 &&
+            rule->remoteport_ptr != NULL) {
         if (rule->remoteport_ptr->dst_high == -1)
             snprintf(rule->remoteip, sizeof(rule->remoteip), "%s:%d",
                     create->to->ipv4.ipaddress, rule->remoteport_ptr->dst_low);
@@ -2364,7 +2411,8 @@ int create_rule_dnat(struct vrmr_config *conf, struct rule_scratch *rule,
     }
     /* if we use listenport, we want --to-destination to be the original port(s)
        of the service. */
-    else if (create->option.listenport == 1 && rule->portrange_ptr != NULL) {
+    else if (rule_has_port_protocol(rule) && create->option.listenport == 1 &&
+            rule->portrange_ptr != NULL) {
         if (rule->portrange_ptr->dst_high <= 0)
             snprintf(rule->remoteip, sizeof(rule->remoteip), "%s:%d",
                     create->to->ipv4.ipaddress, rule->portrange_ptr->dst_low);
@@ -2386,7 +2434,8 @@ int create_rule_dnat(struct vrmr_config *conf, struct rule_scratch *rule,
     }
 
     /* set --dport here, but only if we need to change it. */
-    if (create->option.listenport == 1 && rule->listenport_ptr != NULL) {
+    if (rule_has_port_protocol(rule) && create->option.listenport == 1 &&
+            rule->listenport_ptr != NULL) {
         if (rule->listenport_ptr->dst_high == -1)
             snprintf(rule->temp_dst_port, sizeof(rule->temp_dst_port),
                     "--dport %d", rule->listenport_ptr->dst_low);
@@ -2438,7 +2487,8 @@ int create_rule_bounce(struct vrmr_config *conf, struct rule_scratch *rule,
     char cmd[VRMR_MAX_PIPE_COMMAND] = "";
     char input_device[sizeof(rule->from_int) + 3] = "";
     char output_device[sizeof(rule->to_int) + 3] = "";
-    char tmp_dst_prt[32] = "";
+    char tmp_dst_prt[sizeof(rule->temp_dst_port)] = "";
+    bool has_ports = rule_has_port_protocol(rule);
 
     assert(rule && create && iptcap);
 
@@ -2468,8 +2518,13 @@ int create_rule_bounce(struct vrmr_config *conf, struct rule_scratch *rule,
         }
     }
 
-    /* set --dport here, but only if we need to change it. */
-    if (create->option.listenport == 1 && rule->listenport_ptr != NULL) {
+    /* remember the incoming service port match for the caller */
+    (void)strlcpy(tmp_dst_prt, rule->temp_dst_port, sizeof(tmp_dst_prt));
+
+    /* set --dport for the PREROUTING match: listenport when given, else the
+     * service port already in temp_dst_port */
+    if (has_ports && create->option.listenport == 1 &&
+            rule->listenport_ptr != NULL) {
         if (rule->listenport_ptr->dst_high == -1)
             snprintf(rule->temp_dst_port, sizeof(rule->temp_dst_port),
                     "--dport %d", rule->listenport_ptr->dst_low);
@@ -2486,9 +2541,35 @@ int create_rule_bounce(struct vrmr_config *conf, struct rule_scratch *rule,
     /* here we pipe the rule, but only if its not a log rule, because we only
      * log the forward rule for portfw */
     if (!vrmr_action_is_logging(rule->action)) {
-        /* see pp 278 linux firewall 2nd edition for portforwarding */
-        snprintf(rule->remoteip, sizeof(rule->remoteip), "%s",
-                create->to->ipv4.ipaddress);
+        /* assemble the DNAT target: remoteport when set, listenport translates
+         * back to the service port, otherwise just the address */
+        if (has_ports && create->option.remoteport == 1 &&
+                rule->remoteport_ptr != NULL) {
+            if (rule->remoteport_ptr->dst_high == -1)
+                snprintf(rule->remoteip, sizeof(rule->remoteip), "%s:%d",
+                        create->to->ipv4.ipaddress,
+                        rule->remoteport_ptr->dst_low);
+            else
+                snprintf(rule->remoteip, sizeof(rule->remoteip), "%s:%d-%d",
+                        create->to->ipv4.ipaddress,
+                        rule->remoteport_ptr->dst_low,
+                        rule->remoteport_ptr->dst_high);
+        } else if (has_ports && create->option.listenport == 1 &&
+                rule->portrange_ptr != NULL) {
+            if (rule->portrange_ptr->dst_high <= 0)
+                snprintf(rule->remoteip, sizeof(rule->remoteip), "%s:%d",
+                        create->to->ipv4.ipaddress,
+                        rule->portrange_ptr->dst_low);
+            else
+                snprintf(rule->remoteip, sizeof(rule->remoteip), "%s:%d-%d",
+                        create->to->ipv4.ipaddress,
+                        rule->portrange_ptr->dst_low,
+                        rule->portrange_ptr->dst_high);
+        } else {
+            snprintf(rule->remoteip, sizeof(rule->remoteip), "%s",
+                    create->to->ipv4.ipaddress);
+        }
+
         /* we set this here because we need remoteip */
         if (vrmr_action_is_target(rule->action, "DNAT")) {
             snprintf(rule->action, sizeof(rule->action),
@@ -2514,10 +2595,29 @@ int create_rule_bounce(struct vrmr_config *conf, struct rule_scratch *rule,
 
         create->iptcount.preroute++;
 
+        /* post-NAT destination port: remoteport when set, else the service
+         * port that listenport translated back to */
+        if (has_ports && create->option.remoteport == 1 &&
+                rule->remoteport_ptr != NULL) {
+            if (rule->remoteport_ptr->dst_high <= 0)
+                snprintf(rule->temp_dst_port, sizeof(rule->temp_dst_port),
+                        "--dport %d", rule->remoteport_ptr->dst_low);
+            else
+                snprintf(rule->temp_dst_port, sizeof(rule->temp_dst_port),
+                        "--dport %d:%d", rule->remoteport_ptr->dst_low,
+                        rule->remoteport_ptr->dst_high);
+        } else if (has_ports && create->option.listenport == 1 &&
+                create->option.remoteport == 0 && rule->portrange_ptr != NULL) {
+            if (rule->portrange_ptr->dst_high <= 0)
+                snprintf(rule->temp_dst_port, sizeof(rule->temp_dst_port),
+                        "--dport %d", rule->portrange_ptr->dst_low);
+            else
+                snprintf(rule->temp_dst_port, sizeof(rule->temp_dst_port),
+                        "--dport %d:%d", rule->portrange_ptr->dst_low,
+                        rule->portrange_ptr->dst_high);
+        }
+
         /* see pp 278 linux firewall 2nd edition for portforwarding */
-        // snprintf(rule->remoteip, sizeof(rule->remoteip), "%s",
-        // create->to->ipv4.ipaddress);
-        /* we set this here because we need remoteip */
         snprintf(rule->action, sizeof(rule->action), "SNAT --to-source %s",
                 create->via_int->ipv4.ipaddress);
 
@@ -2541,38 +2641,30 @@ int create_rule_bounce(struct vrmr_config *conf, struct rule_scratch *rule,
             return (-1);
 
         create->iptcount.postroute++;
+    } else {
+        /* log pass: the forward log rule uses the post-NAT port */
+        if (has_ports && create->option.remoteport == 1 &&
+                rule->remoteport_ptr != NULL) {
+            if (rule->remoteport_ptr->dst_high <= 0)
+                snprintf(rule->temp_dst_port, sizeof(rule->temp_dst_port),
+                        "--dport %d", rule->remoteport_ptr->dst_low);
+            else
+                snprintf(rule->temp_dst_port, sizeof(rule->temp_dst_port),
+                        "--dport %d:%d", rule->remoteport_ptr->dst_low,
+                        rule->remoteport_ptr->dst_high);
+        } else if (has_ports && create->option.listenport == 1 &&
+                create->option.remoteport == 0 && rule->portrange_ptr != NULL) {
+            if (rule->portrange_ptr->dst_high <= 0)
+                snprintf(rule->temp_dst_port, sizeof(rule->temp_dst_port),
+                        "--dport %d", rule->portrange_ptr->dst_low);
+            else
+                snprintf(rule->temp_dst_port, sizeof(rule->temp_dst_port),
+                        "--dport %d:%d", rule->portrange_ptr->dst_low,
+                        rule->portrange_ptr->dst_high);
+        }
     }
 
     /* the forward rule */
-
-    /* store temp_dst_port */
-    (void)strlcpy(tmp_dst_prt, rule->temp_dst_port, sizeof(tmp_dst_prt));
-
-    /* if we use remoteport, it will be our destination */
-    if (create->option.remoteport == 1 && rule->remoteport_ptr != NULL) {
-        if (rule->remoteport_ptr->dst_high <= 0)
-            snprintf(rule->temp_dst_port, sizeof(rule->temp_dst_port),
-                    "--dport %d", rule->remoteport_ptr->dst_low);
-        else
-            snprintf(rule->temp_dst_port, sizeof(rule->temp_dst_port),
-                    "--dport %d:%d", rule->remoteport_ptr->dst_low,
-                    rule->remoteport_ptr->dst_high);
-    }
-
-    /*  if we have a listenport option temp_dst_port for the DNAT rule is
-       different from the FORWARD rule, so we fix that here we only do this if
-       remoteport == 0, otherwise we use the remoteport
-    */
-    if (create->option.listenport == 1 && create->option.remoteport == 0 &&
-            rule->portrange_ptr != NULL) {
-        if (rule->portrange_ptr->dst_high <= 0)
-            snprintf(rule->temp_dst_port, sizeof(rule->temp_dst_port),
-                    "--dport %d", rule->portrange_ptr->dst_low);
-        else
-            snprintf(rule->temp_dst_port, sizeof(rule->temp_dst_port),
-                    "--dport %d:%d", rule->portrange_ptr->dst_low,
-                    rule->portrange_ptr->dst_high);
-    }
 
     /* set the action */
     if (vrmr_action_is_target(rule->action, "DNAT") ||
@@ -2581,7 +2673,7 @@ int create_rule_bounce(struct vrmr_config *conf, struct rule_scratch *rule,
     }
 
     if (create_rule_forward(conf, rule, create, iptcap) < 0) {
-        vrmr_error(-1, "Error", "creating forward rule for portfw failed");
+        vrmr_error(-1, "Error", "creating forward rule for bounce failed");
         retval = -1;
     }
 
@@ -6051,10 +6143,10 @@ int create_estrelnfqueue_rules(struct vrmr_config *conf,
         vrmr_debug(HIGH, "no items in ruleslist.");
         return (0);
     }
-    /* the mangle table, conntrack, connmark and NFQUEUE target are needed for the ESTABLISHED/RELATED NFQUEUE state rules
+    /* the mangle table, state match, connmark and NFQUEUE target are needed for the ESTABLISHED/RELATED NFQUEUE state rules
      */
     if (conf->vrmr_check_iptcaps == TRUE &&
-            (VR_CAP(ipv, iptcap->match_conntrack, iptcap->match_ip6_conntrack) == FALSE
+            (!state_match_usable(conf, iptcap, ipv)
             || VR_CAP(ipv, iptcap->target_nfqueue, iptcap->target_ip6_nfqueue) == FALSE
             || !connmark_usable(conf, iptcap, ipv))) {
         vrmr_warning("Warning", "ESTABLISHED/RELATED NFQUEUE state rules not created: not all needed iptables functionality is supported for this address family.");
@@ -6147,10 +6239,10 @@ int create_newnfqueue_rules(struct vrmr_config *conf,
         vrmr_debug(HIGH, "no items in ruleslist.");
         return (0);
     }
-    /* the mangle table, conntrack, connmark and NFQUEUE target are
+    /* the mangle table, state match, connmark and NFQUEUE target are
      * needed for the NEW NFQUEUE state rules */
     if (conf->vrmr_check_iptcaps == TRUE &&
-            (VR_CAP(ipv, iptcap->match_conntrack, iptcap->match_ip6_conntrack) == FALSE
+            (!state_match_usable(conf, iptcap, ipv)
             || VR_CAP(ipv, iptcap->target_nfqueue, iptcap->target_ip6_nfqueue) == FALSE
             || !connmark_usable(conf, iptcap, ipv))) {
         vrmr_warning("Warning", "NEW NFQUEUE state rules not created: not all needed iptables functionality is supported for this address family.");
@@ -6222,10 +6314,10 @@ int create_estrelnflog_rules(struct vrmr_config *conf,
         vrmr_debug(HIGH, "no items in ruleslist.");
         return (0);
     }
-    /* the mangle table, conntrack, connmark and NFLOG target are needed for the ESTABLISHED/RELATED NFLOG state rules
+    /* the mangle table, state match, connmark and NFLOG target are needed for the ESTABLISHED/RELATED NFLOG state rules
      */
     if (conf->vrmr_check_iptcaps == TRUE &&
-            (VR_CAP(ipv, iptcap->match_conntrack, iptcap->match_ip6_conntrack) == FALSE
+            (!state_match_usable(conf, iptcap, ipv)
             || VR_CAP(ipv, iptcap->target_nflog, iptcap->target_ip6_nflog) == FALSE
             || !connmark_usable(conf, iptcap, ipv))) {
         vrmr_warning("Warning", "ESTABLISHED/RELATED NFLOG state rules not created: not all needed iptables functionality is supported for this address family.");
@@ -6338,10 +6430,10 @@ int create_newnflog_rules(struct vrmr_config *conf,
         vrmr_debug(HIGH, "no items in ruleslist.");
         return (0);
     }
-    /* the mangle table, conntrack, connmark and NFLOG target are
+    /* the mangle table, state match, connmark and NFLOG target are
      * needed for the NEW NFLOG state rules */
     if (conf->vrmr_check_iptcaps == TRUE &&
-            (VR_CAP(ipv, iptcap->match_conntrack, iptcap->match_ip6_conntrack) == FALSE
+            (!state_match_usable(conf, iptcap, ipv)
             || VR_CAP(ipv, iptcap->target_nflog, iptcap->target_ip6_nflog) == FALSE
             || !connmark_usable(conf, iptcap, ipv))) {
         vrmr_warning("Warning", "NEW NFLOG state rules not created: not all needed iptables functionality is supported for this address family.");

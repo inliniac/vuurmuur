@@ -358,6 +358,7 @@ static void check_generation_invariants(const char *name, const char *artifact)
     int bare_icmpv6 = 0, bad_mask = 0;
     int unscoped_pf = 0;
     int v6_block_s = 0, v6_block_d = 0;
+    int dynamic_addr = 0;
     char detail[256] = "";
 
     while (*p != '\0') {
@@ -370,6 +371,10 @@ static void check_generation_invariants(const char *name, const char *artifact)
             bare_icmpv6 = 1;
             snprintf(detail, sizeof(detail), "%.*s", (int)len, p);
         }
+        if (len > 3 && memcmp(p, "-A ", 3) == 0 &&
+                (line_contains(p, len, "-s dynamic") ||
+                        line_contains(p, len, "-d dynamic")))
+            dynamic_addr = 1;
         if (len > 3 && memcmp(p, "-A ", 3) == 0) {
             const char *a = strstr(p, " -s ");
             const char *b = strstr(p, " -d ");
@@ -404,6 +409,8 @@ static void check_generation_invariants(const char *name, const char *artifact)
     t_ok(!bare_icmpv6, "%s: no unrestricted ICMPv6 accept prerule", name);
     if (bare_icmpv6)
         tap_note("%s", detail);
+    t_ok(!dynamic_addr,
+            "%s: no rule matches the literal dynamic address", name);
     t_ok(!bad_mask, "%s: IPv6 blocklist addresses use IPv6 prefix masks", name);
     if (strcmp(name, "portfw_any") == 0) {
         t_ok(!unscoped_pf,

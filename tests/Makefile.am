@@ -360,6 +360,8 @@ EXTRA_DIST = DESIGN.md unit/README tui/README script/README gen/ruleset.sh gen/h
 	cases/common/etc/vuurmuur/config.conf \
 	cases/common/etc/vuurmuur/plugins/textdir.conf \
 	cases/empty/etc/state/rules/rules.conf \
+	cases/empty/etc/state/services/icmp3 \
+	cases/empty/etc/state/services/icmp3code0 \
 	cases/counters/etc/state/rules/rules.conf \
 	cases/customchain/etc/state/rules/rules.conf \
 	cases/portproto/etc/state/rules/rules.conf \
@@ -389,6 +391,9 @@ EXTRA_DIST = DESIGN.md unit/README tui/README script/README gen/ruleset.sh gen/h
 	cases/ipv6badaddr/etc/state/interfaces/lan.conf \
 	cases/ipv6badaddr/etc/state/interfaces/dmz.conf \
 	cases/ipv6badaddr/etc/state/rules/rules.conf \
+	cases/ipv6dyn/etc/state/interfaces/lan.conf \
+	cases/ipv6dyn/etc/state/interfaces/dmz.conf \
+	cases/ipv6dyn/etc/state/rules/rules.conf \
 	cases/ipv6badaddr/etc/state/zones/lan/networks/home/network.config \
 	cases/ipv6badaddr/etc/state/zones/lan/networks/home/hosts/bad.host \
 	cases/ipv6badaddr/etc/state/zones/lan/networks/home/hosts/outside.host \
@@ -422,6 +427,7 @@ EXTRA_DIST = DESIGN.md unit/README tui/README script/README gen/ruleset.sh gen/h
 	cases/blocklist6/etc/state/rules/blocklist.conf \
 	cases/blocklist6/etc/state/rules/rules.conf \
 	cases/portfw_any/etc/state/rules/rules.conf \
+	cases/portfw_any/etc/state/services/icmp8 \
 	cases/portfw_any/etc/state/zones/lan/networks/home/hosts/h10.host \
 	cases/virtspoof/etc/state/interfaces/lan0.conf \
 	cases/virtspoof/etc/state/interfaces/lan1.conf \

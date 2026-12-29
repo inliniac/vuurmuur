@@ -253,6 +253,18 @@ static int parse_port_field(FIELD *fld, int allow_zero, int *out)
     return (0);
 }
 
+/* True when the form field holds only padding, i.e. no number was typed. */
+static int port_field_is_blank(FIELD *fld)
+{
+    const char *raw = field_buffer(fld, 0);
+
+    if (raw == NULL)
+        return (1);
+    while (*raw == ' ')
+        raw++;
+    return (*raw == '\0');
+}
+
 static int validate_portdata_fields(const struct vrmr_portdata *p)
 {
     if (p->protocol < 1 || p->protocol > 255) {
@@ -284,7 +296,7 @@ static int validate_portdata_fields(const struct vrmr_portdata *p)
             return (-1);
         }
     } else if (p->protocol == 1) {
-        if (p->dst_low < 0 || p->dst_low > 255 || p->dst_high < 0 ||
+        if (p->dst_low < 0 || p->dst_low > 255 || p->dst_high < -1 ||
                 p->dst_high > 16) {
             vrmr_error(-1, VR_ERR,
                     gettext("one of the values is too high. Valid icmp-types "
@@ -1285,6 +1297,9 @@ static void icmp_edit_accept(struct icmp_edit_ctx *ctx)
                 gettext("type/code must be valid numbers."));
         ctx->retval = -1;
     } else {
+        /* an empty code field means any code, not code 0 */
+        if (port_field_is_blank(ctx->codefld))
+            tmp.dst_high = -1;
         tmp.src_low = 0;
         tmp.src_high = 0;
         if (validate_portdata_fields(&tmp) < 0) {
@@ -1460,18 +1475,27 @@ static int edit_icmp(struct vrmr_portdata *port_ptr)
 static void create_portrange_string(
         struct vrmr_portdata *portrange_ptr, char *buf, size_t size)
 {
-    char proto[5] = "", src[12] = "", dst[12] = "", icmp_name[32] = "";
+    char proto[5] = "", src[12] = "", dst[24] = "", icmp_name[32] = "";
 
     if (portrange_ptr->protocol == 1) {
         strcpy(proto, "ICMP");
         snprintf(src, sizeof(src), "TYPE=%2d", portrange_ptr->dst_low);
-        snprintf(dst, sizeof(dst), "CODE=%2d", portrange_ptr->dst_high);
+        if (portrange_ptr->dst_high < 0) {
+            snprintf(dst, sizeof(dst), "CODE= -");
+        } else {
+            snprintf(dst, sizeof(dst), "CODE=%2d", portrange_ptr->dst_high);
+        }
 
         vrmr_get_icmp_name_short(portrange_ptr->protocol,
                 portrange_ptr->dst_low, portrange_ptr->dst_high, icmp_name,
                 sizeof(icmp_name), 0);
-        snprintf(buf, size, "ICMP: T:%d, C:%d (%s)", portrange_ptr->dst_low,
-                portrange_ptr->dst_high, icmp_name);
+        if (portrange_ptr->dst_high < 0)
+            snprintf(buf, size, "ICMP: T:%d, C:any (%s)",
+                    portrange_ptr->dst_low, icmp_name);
+        else
+            snprintf(buf, size, "ICMP: T:%d, C:%d (%s)",
+                    portrange_ptr->dst_low, portrange_ptr->dst_high,
+                    icmp_name);
     } else if (portrange_ptr->protocol == 6)
         strcpy(proto, "TCP");
     else if (portrange_ptr->protocol == 17)
@@ -1859,7 +1883,7 @@ static void portrange_build(struct portrange_ctx *ctx)
             startx = 5, starty = 5, max_height = 0;
     struct vrmr_portdata *portrange_ptr = NULL;
     char *port_string_ptr = NULL, *item_number_ptr = NULL, proto[5] = "",
-         src[12] = "", dst[12] = "", icmp_name[32] = "";
+         src[12] = "", dst[24] = "", icmp_name[32] = "";
     size_t rangestr_size = 57; /* max length of the string */
     size_t itemnr_size = 16;   /* max length of the itemnr str */
     int sub_h = 0;
@@ -1905,13 +1929,24 @@ static void portrange_build(struct portrange_ctx *ctx)
         if (portrange_ptr->protocol == 1) {
             strcpy(proto, "ICMP");
             snprintf(src, sizeof(src), "TYPE=%2d", portrange_ptr->dst_low);
-            snprintf(dst, sizeof(dst), "CODE=%2d", portrange_ptr->dst_high);
+            if (portrange_ptr->dst_high < 0) {
+                snprintf(dst, sizeof(dst), "CODE= -");
+            } else {
+                snprintf(dst, sizeof(dst), "CODE=%2d",
+                        portrange_ptr->dst_high);
+            }
 
             vrmr_get_icmp_name_short(portrange_ptr->protocol,
                     portrange_ptr->dst_low, portrange_ptr->dst_high, icmp_name,
                     sizeof(icmp_name), 0);
-            snprintf(port_string_ptr, rangestr_size, "ICMP: T:%2d, C:%2d (%s)",
-                    portrange_ptr->dst_low, portrange_ptr->dst_high, icmp_name);
+            if (portrange_ptr->dst_high < 0)
+                snprintf(port_string_ptr, rangestr_size,
+                        "ICMP: T:%2d, C:any (%s)", portrange_ptr->dst_low,
+                        icmp_name);
+            else
+                snprintf(port_string_ptr, rangestr_size,
+                        "ICMP: T:%2d, C:%2d (%s)", portrange_ptr->dst_low,
+                        portrange_ptr->dst_high, icmp_name);
         } else if (portrange_ptr->protocol == 6) {
             strcpy(proto, "TCP");
         } else if (portrange_ptr->protocol == 17) {
@@ -2466,8 +2501,12 @@ static void edit_service_update_portrangesfld(struct service_edit_ctx *ctx)
             strlcat(line, range, size);
         } else if (portrange_ptr->protocol == 1) {
             char range[64];
-            snprintf(range, sizeof(range), "type: %d, code: %d.",
-                    portrange_ptr->dst_low, portrange_ptr->dst_high);
+            if (portrange_ptr->dst_high < 0)
+                snprintf(range, sizeof(range), "type: %d, code: any.",
+                        portrange_ptr->dst_low);
+            else
+                snprintf(range, sizeof(range), "type: %d, code: %d.",
+                        portrange_ptr->dst_low, portrange_ptr->dst_high);
             strlcat(line, range, size);
         } else {
             strlcat(line, gettext("uses no ports."), size);

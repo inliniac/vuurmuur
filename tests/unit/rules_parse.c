@@ -544,6 +544,62 @@ static void test_assemble_roundtrip(void)
     vrmr_test_rule_free(rule);
 }
 
+/* Finding 168: bounce consumes listenport/remoteport, so assembling a bounce
+ * rule has to keep them. */
+static void test_assemble_bounce_ports(void)
+{
+    char *line1 = NULL, *line2 = NULL;
+    struct vrmr_rule *rule = vrmr_test_rule_parse(
+            "bounce service http from lan to dmz options "
+            "via_int=\"dmz\",listenport=\"8080\",remoteport=\"80\"\n");
+    struct vrmr_portdata *port = NULL;
+
+    tap_non_null("assemble: bounce with ports parses", rule);
+    if (rule == NULL)
+        return;
+
+    line1 = vrmr_rules_assemble_rule(rule);
+    tap_non_null("assemble: bounce produces a line", line1);
+
+    struct vrmr_rule *again =
+            line1 != NULL ? vrmr_test_rule_parse(line1) : NULL;
+    tap_non_null("assemble: bounce output parses again", again);
+    if (again != NULL && again->opt != NULL) {
+        (void)tap_str_eq(
+                "assemble: bounce via survives", again->opt->via_int, "dmz");
+        (void)tap_int_eq(
+                "assemble: bounce listenport survives", again->opt->listenport,
+                1);
+        (void)tap_int_eq(
+                "assemble: bounce remoteport survives", again->opt->remoteport,
+                1);
+        (void)tap_int_eq("assemble: bounce keeps one listenport",
+                again->opt->ListenportList.len, 1);
+        (void)tap_int_eq("assemble: bounce keeps one remoteport",
+                again->opt->RemoteportList.len, 1);
+
+        port = vrmr_test_port_first(&again->opt->ListenportList);
+        tap_non_null("assemble: bounce listenport entry", port);
+        if (port != NULL)
+            (void)tap_int_eq(
+                    "assemble: bounce listenport value", port->dst_low, 8080);
+
+        port = vrmr_test_port_first(&again->opt->RemoteportList);
+        tap_non_null("assemble: bounce remoteport entry", port);
+        if (port != NULL)
+            (void)tap_int_eq(
+                    "assemble: bounce remoteport value", port->dst_low, 80);
+
+        line2 = vrmr_rules_assemble_rule(again);
+        (void)tap_str_eq("assemble: bounce assembling is stable", line2, line1);
+        free(line2);
+        vrmr_test_rule_free(again);
+    }
+
+    free(line1);
+    vrmr_test_rule_free(rule);
+}
+
 /*
  * Finding 124: the parser accepts up to 255 option bytes, but the canonical
  * options string adds quotes and separators and can therefore be longer. It
@@ -636,6 +692,7 @@ int main(void)
     test_overlong_tokens();
     test_encode_decode();
     test_assemble_roundtrip();
+    test_assemble_bounce_ports();
     test_assemble_long_options();
 
     vrmr_test_teardown();
