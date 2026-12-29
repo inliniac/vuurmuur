@@ -24,6 +24,17 @@ Without
 vuurmuur loads the ruleset once and then exits. This is the mode
 .B \-b
 and the init scripts use for a single (re)load.
+.SH "CUSTOM CHAINS"
+The
+.B chain
+action sends matching traffic to a user-defined chain named by the rule's
+\fBchain=\fR option. Vuurmuur creates that chain with \fB\-\-new\fR when it
+is missing, but never populates, flushes or deletes it: the rules in the chain
+must be supplied by other means, for example from the
+\fBPRE\-VRMR\-\fR chains or a separate firewall script. A chain that already
+exists in the kernel is left untouched, so its contents survive reloads. When
+Vuurmuur has to create a missing chain it logs a warning that the chain is
+empty.
 .SH OPTIONS
 .TP
 \fB\-b\fR, \fB\-\-bash\fR

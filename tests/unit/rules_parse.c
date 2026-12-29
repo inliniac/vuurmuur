@@ -152,6 +152,8 @@ static void test_action_names(void)
             VRMR_AT_ERROR);
     tap_int_eq("actiontoi: unknown action", vrmr_rules_actiontoi("frobnicate"),
             VRMR_AT_ERROR);
+    tap_int_eq("actiontoi: legacy NEWNFLOG maps to nflog",
+            vrmr_rules_actiontoi("NEWNFLOG"), VRMR_AT_NFLOG);
     tap_int_eq(
             "itoaction: negative index", vrmr_rules_itoaction(-1) == NULL, 1);
 }
@@ -916,7 +918,7 @@ static void test_assemble_action_mismatched_options(void)
     struct vrmr_rule *again = NULL;
     struct vrmr_rule *rule = vrmr_test_rule_parse(
             "accept service http from lan to dmz options "
-            "via_int=\"eth0\",chain=\"cust\",nfqueuenum=\"5\","
+            "via_int=\"eth0\",nfqueuenum=\"5\","
             "nflognum=\"2\",rejecttype=\"tcp-reset\","
             "redirectport=\"8080\",listenport=\"80\",remoteport=\"443\","
             "loglimit=25,logprefix=\"WEB\"\n");
@@ -933,8 +935,6 @@ static void test_assemble_action_mismatched_options(void)
     if (again != NULL && again->opt != NULL) {
         (void)tap_str_eq("assemble: mismatched via_int survives",
                 again->opt->via_int, "eth0");
-        (void)tap_str_eq(
-                "assemble: mismatched chain survives", again->opt->chain, "cust");
         (void)tap_int_eq("assemble: mismatched nfqueuenum survives",
                 again->opt->nfqueue_num, 5);
         (void)tap_int_eq("assemble: mismatched nflognum survives",

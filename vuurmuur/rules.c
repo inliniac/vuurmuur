@@ -109,6 +109,8 @@ void create_logprefix_string(struct vrmr_config *conf ATTR_UNUSED,
         (void)strlcat(str, "QUEUE", LOGPREFIX_LOG_MAXLEN);
     else if (strcmp(action, "NEWNFQUEUE") == 0)
         (void)strlcat(str, "NFQUEUE", LOGPREFIX_LOG_MAXLEN);
+    else if (strcmp(action, "NEWNFLOG") == 0)
+        (void)strlcat(str, "NFLOG", LOGPREFIX_LOG_MAXLEN);
     else if (vrmr_action_is_target(action, "DNAT")) {
         if (ruletype == VRMR_RT_PORTFW)
             (void)strlcat(str, "PORTFW", LOGPREFIX_LOG_MAXLEN);
@@ -165,6 +167,10 @@ static int oldrules_create_custom_chains_family(
         }
 
         if (vrmr_rules_chain_in_list(&rules->system_chain_filter, chain) == 0) {
+            vrmr_warning("Warning",
+                    "custom chain '%s' is created empty; its rules must be "
+                    "supplied outside Vuurmuur.",
+                    chain);
             snprintf(cmd, sizeof(cmd), "%s -N %s", location, chain);
             (void)vrmr_pipe_command(cnf, cmd, VRMR_PIPE_QUIET);
         }

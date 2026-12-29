@@ -659,7 +659,8 @@ PORTFW	portforward a localport to a remote box (aka DNAT).
 REDIRECT redirect traffic to a local port to another local port.
 SNAT	NAT outgoing traffic to the interface of the firewall.
 MASQ	same as SNAT, only MASQ determines outgoing ip itself.
-CHAIN	send traffic to a custom chain which needs to be supplied.
+CHAIN	send traffic to a custom chain you must create and populate
+	yourself. Vuurmuur creates it empty when it is missing.
 DNAT	Same as PORTFW with only nat rules, no ACCEPT.
 NFLog	log the traffic with NFLOG (log number 0-65535).
 BOUNCE	Bounce traffic to server on your lan that is called by its external ip.

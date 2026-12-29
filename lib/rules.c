@@ -26,6 +26,10 @@
 #include "vrmr_exec_priv.h"
 #include <ctype.h>
 
+/* Longest user log prefix accepted from rules.conf; the warning below
+ * documents the same limit and must stay in step with it. */
+#define VRMR_RULES_LOGPREFIX_MAXLEN 14
+
 /* Only the literal pseudo-zone names refer to the firewall itself. Any other
  * name, such as firewall2.home.lan, is an ordinary object. */
 static int is_firewall_pseudo_zone(const char *name)
@@ -1444,6 +1448,18 @@ int vrmr_rules_parse_line(
 
                 return (-1);
             }
+
+            /* chain= is only meaningful on a CHAIN rule; ignore it elsewhere
+             * instead of creating an unreferenced chain and dropping the
+             * option silently on the next save. */
+            if (rule_ptr->action != VRMR_AT_CHAIN &&
+                    rule_ptr->opt->chain[0] != '\0') {
+                vrmr_warning("Warning",
+                        "option 'chain=%s' is only valid with the chain "
+                        "action; ignoring it.",
+                        rule_ptr->opt->chain);
+                rule_ptr->opt->chain[0] = '\0';
+            }
         }
         /* no options */
         else {
@@ -2228,6 +2244,52 @@ static int parse_unsigned_option_value(
     return (0);
 }
 
+/* Parse a shaping rate such as `in_max="10mbit"`. The numeric part must fit
+ * the uint32_t option fields and the unit must be one of the four known ones;
+ * anything else is rejected instead of being wrapped or truncated. */
+static int parse_shaping_option_value(
+        const char *curopt, const char *name, uint32_t *rate, char *unit,
+        size_t unit_size)
+{
+    char value[512] = "";
+    char *end = NULL;
+    unsigned long parsed = 0;
+
+    if (copy_exact_option_value(curopt, name, value, sizeof(value)) < 0) {
+        vrmr_error(-1, "Error", "invalid %s option.", name);
+        return (-1);
+    }
+
+    if (value[0] == '\0' || !isdigit((unsigned char)value[0])) {
+        vrmr_error(-1, "Error", "%s is not a valid rate for shaping.",
+                value);
+        return (-1);
+    }
+
+    errno = 0;
+    parsed = strtoul(value, &end, 10);
+    if (errno != 0 || end == value || parsed > UINT32_MAX) {
+        vrmr_error(-1, "Error", "%s is not a valid rate for shaping.",
+                value);
+        return (-1);
+    }
+
+    if (strcmp(end, "kbit") != 0 && strcmp(end, "mbit") != 0 &&
+            strcmp(end, "kbps") != 0 && strcmp(end, "mbps") != 0) {
+        vrmr_error(-1, "Error", "%s is not a valid unit for shaping.", end);
+        return (-1);
+    }
+
+    if (strlen(end) >= unit_size) {
+        vrmr_error(-1, "Error", "%s is not a valid unit for shaping.", end);
+        return (-1);
+    }
+
+    *rate = (uint32_t)parsed;
+    (void)strlcpy(unit, end, unit_size);
+    return (0);
+}
+
 /*
     Copy the value of an exact `name=value` or `name="value"` string option.
     Quotes inside the value are kept only in balanced pairs: everything is
@@ -2283,8 +2345,6 @@ static int parse_option(const char *curopt, struct vrmr_rule_options *op)
 {
     const size_t curopt_len = strlen(curopt);
     char portstring[512];
-    size_t o = 0;
-    size_t p = 0;
 
     /* log - log the rule? */
     if (strcmp(curopt, "log") == 0) {
@@ -2512,20 +2572,20 @@ static int parse_option(const char *curopt, struct vrmr_rule_options *op)
         }
         op->rule_comment = 1;
     }
-    /* logprefix, max 29 characters long. */
+    /* logprefix, bounded by the accepted limit below */
     else if (strncmp(curopt, "logprefix=", strlen("logprefix=")) == 0) {
         vrmr_debug(MEDIUM, "logprefix.");
 
         if (copy_option_string_value(curopt, "logprefix", op->logprefix,
-                    sizeof(op->logprefix), 12) < 0) {
+                    sizeof(op->logprefix), sizeof(op->logprefix) - 1) < 0) {
             vrmr_error(-1, "Error", "invalid logprefix option.");
             return (-1);
         }
 
-        if (strlen(op->logprefix) > 14) {
-            // TODO: not disable, but truncate */
+        if (strlen(op->logprefix) > VRMR_RULES_LOGPREFIX_MAXLEN) {
             vrmr_warning("Warning",
-                    "logprefix is too long. Maximum length is 14 characters.");
+                    "logprefix is too long. Maximum length is %d characters.",
+                    VRMR_RULES_LOGPREFIX_MAXLEN);
             op->rule_logprefix = 0;
             op->logprefix[0] = '\0';
         } else {
@@ -2651,186 +2711,40 @@ static int parse_option(const char *curopt, struct vrmr_rule_options *op)
         vrmr_debug(MEDIUM, "prio: %u", op->prio);
     }
     /* in_max */
-    else if (strncmp(curopt, "in_max", strlen("in_max")) == 0) {
-        char bw_string[24] = "", value_string[12] = "", unit_string[5] = "";
-        size_t i = 0;
-
-        for (p = 0, o = strlen("in_max") + 1;
-                o < curopt_len && p < sizeof(bw_string) - 1; o++) {
-            if (curopt[o] != '\"') {
-                bw_string[p] = curopt[o];
-                p++;
-            }
-        }
-        bw_string[p] = '\0';
-
-        /* split the value and the unit */
-        for (p = 0, i = 0; p < sizeof(value_string) - 1 &&
-                           i < strlen(bw_string) && isdigit(bw_string[i]);
-                i++, p++) {
-            value_string[p] = bw_string[i];
-        }
-        value_string[p] = '\0';
-
-        for (p = 0, i = strlen(value_string);
-                p < sizeof(unit_string) - 1 && i < strlen(bw_string) &&
-                isalpha(bw_string[i]);
-                i++, p++) {
-            unit_string[p] = bw_string[i];
-        }
-        unit_string[p] = '\0';
-
-        if (strcmp(unit_string, "kbit") == 0 ||
-                strcmp(unit_string, "mbit") == 0 ||
-                strcmp(unit_string, "kbps") == 0 ||
-                strcmp(unit_string, "mbps") == 0) {
-            op->bw_in_max = atoi(value_string);
-            strlcpy(op->bw_in_max_unit, unit_string,
-                    sizeof(op->bw_in_max_unit));
-
-            vrmr_debug(MEDIUM, "value_string %s unit_string %s", value_string,
-                    unit_string);
-        } else {
-            vrmr_error(-1, "Error", "%s is not a valid unit for shaping.",
-                    unit_string);
+    else if (strncmp(curopt, "in_max=", 7) == 0) {
+        if (parse_shaping_option_value(curopt, "in_max", &op->bw_in_max,
+                    op->bw_in_max_unit, sizeof(op->bw_in_max_unit)) < 0)
             return (-1);
-        }
+
+        vrmr_debug(MEDIUM, "bw_in_max: %" PRIu32 "%s.", op->bw_in_max,
+                op->bw_in_max_unit);
     }
     /* in_min */
-    else if (strncmp(curopt, "in_min", strlen("in_min")) == 0) {
-        char bw_string[24] = "", value_string[12] = "", unit_string[5] = "";
-        size_t i = 0;
-
-        for (p = 0, o = strlen("in_min") + 1;
-                o < curopt_len && p < sizeof(bw_string) - 1; o++) {
-            if (curopt[o] != '\"') {
-                bw_string[p] = curopt[o];
-                p++;
-            }
-        }
-        bw_string[p] = '\0';
-
-        /* split the value and the unit */
-        for (p = 0, i = 0; p < sizeof(value_string) - 1 &&
-                           i < strlen(bw_string) && isdigit(bw_string[i]);
-                i++, p++) {
-            value_string[p] = bw_string[i];
-        }
-        value_string[p] = '\0';
-
-        for (p = 0, i = strlen(value_string);
-                p < sizeof(unit_string) - 1 && i < strlen(bw_string) &&
-                isalpha(bw_string[i]);
-                i++, p++) {
-            unit_string[p] = bw_string[i];
-        }
-        unit_string[p] = '\0';
-
-        if (strcmp(unit_string, "kbit") == 0 ||
-                strcmp(unit_string, "mbit") == 0 ||
-                strcmp(unit_string, "kbps") == 0 ||
-                strcmp(unit_string, "mbps") == 0) {
-            op->bw_in_min = atoi(value_string);
-            strlcpy(op->bw_in_min_unit, unit_string,
-                    sizeof(op->bw_in_min_unit));
-
-            vrmr_debug(MEDIUM, "value_string %s unit_string %s", value_string,
-                    unit_string);
-        } else {
-            vrmr_error(-1, "Error", "%s is not a valid unit for shaping.",
-                    unit_string);
+    else if (strncmp(curopt, "in_min=", 7) == 0) {
+        if (parse_shaping_option_value(curopt, "in_min", &op->bw_in_min,
+                    op->bw_in_min_unit, sizeof(op->bw_in_min_unit)) < 0)
             return (-1);
-        }
+
+        vrmr_debug(MEDIUM, "bw_in_min: %" PRIu32 "%s.", op->bw_in_min,
+                op->bw_in_min_unit);
     }
     /* out_max */
     else if (strncmp(curopt, "out_max=", 8) == 0) {
-        char bw_string[24] = "", value_string[12] = "", unit_string[5] = "";
-        size_t i = 0;
-
-        for (p = 0, o = 8; o < curopt_len && p < sizeof(bw_string) - 1; o++) {
-            if (curopt[o] != '\"') {
-                bw_string[p] = curopt[o];
-                p++;
-            }
-        }
-        bw_string[p] = '\0';
-
-        /* split the value and the unit */
-        for (p = 0, i = 0; p < sizeof(value_string) - 1 &&
-                           i < strlen(bw_string) && isdigit(bw_string[i]);
-                i++, p++) {
-            value_string[p] = bw_string[i];
-        }
-        value_string[p] = '\0';
-
-        for (p = 0, i = strlen(value_string);
-                p < sizeof(unit_string) - 1 && i < strlen(bw_string) &&
-                isalpha(bw_string[i]);
-                i++, p++) {
-            unit_string[p] = bw_string[i];
-        }
-        unit_string[p] = '\0';
-
-        if (strcmp(unit_string, "kbit") == 0 ||
-                strcmp(unit_string, "mbit") == 0 ||
-                strcmp(unit_string, "kbps") == 0 ||
-                strcmp(unit_string, "mbps") == 0) {
-            op->bw_out_max = atoi(value_string);
-            strlcpy(op->bw_out_max_unit, unit_string,
-                    sizeof(op->bw_out_max_unit));
-
-            vrmr_debug(MEDIUM, "value_string %s unit_string %s", value_string,
-                    unit_string);
-        } else {
-            vrmr_error(-1, "Error", "%s is not a valid unit for shaping.",
-                    unit_string);
+        if (parse_shaping_option_value(curopt, "out_max", &op->bw_out_max,
+                    op->bw_out_max_unit, sizeof(op->bw_out_max_unit)) < 0)
             return (-1);
-        }
+
+        vrmr_debug(MEDIUM, "bw_out_max: %" PRIu32 "%s.", op->bw_out_max,
+                op->bw_out_max_unit);
     }
     /* out_min */
     else if (strncmp(curopt, "out_min=", 8) == 0) {
-        char bw_string[24] = "", value_string[11] = "", unit_string[5] = "";
-        size_t i = 0;
-
-        for (p = 0, o = 8; o < curopt_len && p < sizeof(bw_string) - 1; o++) {
-            if (curopt[o] != '\"') {
-                bw_string[p] = curopt[o];
-                p++;
-            }
-        }
-        bw_string[p] = '\0';
-
-        /* split the value and the unit */
-        for (p = 0, i = 0; p < sizeof(value_string) - 1 &&
-                           i < strlen(bw_string) && isdigit(bw_string[i]);
-                i++, p++) {
-            value_string[p] = bw_string[i];
-        }
-        value_string[p] = '\0';
-
-        for (p = 0, i = strlen(value_string);
-                p < sizeof(unit_string) - 1 && i < strlen(bw_string) &&
-                isalpha(bw_string[i]);
-                i++, p++) {
-            unit_string[p] = bw_string[i];
-        }
-        unit_string[p] = '\0';
-
-        if (strcmp(unit_string, "kbit") == 0 ||
-                strcmp(unit_string, "mbit") == 0 ||
-                strcmp(unit_string, "kbps") == 0 ||
-                strcmp(unit_string, "mbps") == 0) {
-            op->bw_out_min = atoi(value_string);
-            strlcpy(op->bw_out_min_unit, unit_string,
-                    sizeof(op->bw_out_min_unit));
-
-            vrmr_debug(MEDIUM, "value_string %s unit_string %s", value_string,
-                    unit_string);
-        } else {
-            vrmr_error(-1, "Error", "%s is not a valid unit for shaping.",
-                    unit_string);
+        if (parse_shaping_option_value(curopt, "out_min", &op->bw_out_min,
+                    op->bw_out_min_unit, sizeof(op->bw_out_min_unit)) < 0)
             return (-1);
-        }
+
+        vrmr_debug(MEDIUM, "bw_out_min: %" PRIu32 "%s.", op->bw_out_min,
+                op->bw_out_min_unit);
     }
     /* unknown option */
     else {
@@ -2870,10 +2784,14 @@ int vrmr_rules_read_options(const char *optstr, struct vrmr_rule_options *op)
         curopt[cur_pos] = optstr[x];
         cur_pos++;
 
-        /* between the trema's (") don't use the comma as a separator. */
+        /* Between the trema's (") don't use the comma as a separator. Only a
+         * quote that opens an option value (immediately after '=') starts a
+         * quoted run: a stray quote in an unquoted token must not swallow the
+         * comma and the options that follow it. */
         if ((optstr[x] == '"') && (trema == 1)) {
             trema = 2;
-        } else if ((optstr[x] == '"') && (trema == 0)) {
+        } else if ((optstr[x] == '"') && (trema == 0) && cur_pos >= 2 &&
+                curopt[cur_pos - 2] == '=') {
             trema = 1;
         }
 
@@ -3033,7 +2951,8 @@ int vrmr_rules_actiontoi(const char *action)
         return (VRMR_AT_BOUNCE);
     else if (strcasecmp(action, "nfqueue") == 0)
         return (VRMR_AT_NFQUEUE);
-    else if (strcasecmp(action, "nflog") == 0)
+    else if (strcasecmp(action, "nflog") == 0 ||
+             strcasecmp(action, "newnflog") == 0)
         return (VRMR_AT_NFLOG);
     else if (strcasecmp(action, "sepparator") == 0 ||
              strcasecmp(action, "separator") == 0)
@@ -3135,7 +3054,7 @@ int vrmr_rules_get_custom_chains(struct vrmr_rules *rules)
             return (-1);
         }
 
-        if (rule_ptr->opt != NULL) {
+        if (rule_ptr->opt != NULL && rule_ptr->action == VRMR_AT_CHAIN) {
             if (rule_ptr->opt->chain[0] != '\0') {
                 if (vrmr_validate_chainname(rule_ptr->opt->chain) < 0) {
                     vrmr_error(-1, "Error", "invalid chain name '%s'",

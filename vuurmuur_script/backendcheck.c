@@ -319,27 +319,28 @@ int backend_check_interface_shape(char *value, struct vrmr_regex *reg)
 */
 int backend_check_interface_bw(char *value, struct vrmr_regex *reg)
 {
+    char *end = NULL;
+    unsigned long parsed = 0;
+
     assert(value && reg);
 
     /* empty is also possible for clearing */
     if (value[0] == '\0')
         return (0);
 
-    /* check */
-    for (size_t i = 0; i < strlen(value); i++) {
-        if (!isdigit(value[i])) {
-            /* at most 10 digits, see the length check below */
-            vrmr_error(VRS_ERR_COMMANDLINE, VR_ERR,
-                    "'%.10s' is not a valid value for variable 'BW_IN' or "
-                    "'BW_OUT' ",
-                    value);
-            return (VRS_ERR_COMMANDLINE);
-        }
+    /* digits only, and the value has to fit the uint32_t BW fields */
+    if (!isdigit((unsigned char)value[0])) {
+        vrmr_error(VRS_ERR_COMMANDLINE, VR_ERR,
+                "'%.10s' is not a valid value for variable 'BW_IN' or "
+                "'BW_OUT'",
+                value);
+        return (VRS_ERR_COMMANDLINE);
     }
 
-    /* check */
-    if (strlen(value) >= 11) { /* max len of 32 bit int */
-        /* the value here is necessarily longer than 10 digits */
+    errno = 0;
+    parsed = strtoul(value, &end, 10);
+    if (errno != 0 || end == value || *end != '\0' ||
+            parsed > UINT32_MAX) {
         vrmr_error(VRS_ERR_COMMANDLINE, VR_ERR,
                 "'%.10s' is not a valid value for variable 'BW_IN' or 'BW_OUT'",
                 value);

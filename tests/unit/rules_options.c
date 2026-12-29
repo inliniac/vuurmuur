@@ -222,16 +222,24 @@ static void check_logprefix(struct vrmr_rule_options *opt, const char *what)
     (void)tap_int_eq("options: logprefix flag", opt->rule_logprefix, 1);
 }
 
-static void check_logprefix_truncated(
+static void check_logprefix_max(
         struct vrmr_rule_options *opt, const char *what)
 {
     (void)what;
-    /* the copy caps at 12 characters, so the "too long" branch below it can
-     * never see more than 14: long prefixes are truncated in silence */
-    (void)tap_str_eq("options: long logprefix is cut at 12", opt->logprefix,
-            "012345678901");
-    (void)tap_int_eq("options: truncated logprefix stays enabled",
+    (void)tap_str_eq("options: maximum logprefix is kept", opt->logprefix,
+            "01234567890123");
+    (void)tap_int_eq("options: maximum logprefix stays enabled",
             opt->rule_logprefix, 1);
+}
+
+static void check_logprefix_overlong(
+        struct vrmr_rule_options *opt, const char *what)
+{
+    (void)what;
+    (void)tap_str_eq("options: overlong logprefix is cleared", opt->logprefix,
+            "");
+    (void)tap_int_eq("options: overlong logprefix stays disabled",
+            opt->rule_logprefix, 0);
 }
 
 static void check_nums(struct vrmr_rule_options *opt, const char *what)
@@ -274,6 +282,44 @@ static void check_bw(struct vrmr_rule_options *opt, const char *what)
     (void)tap_str_eq("options: out_max unit", opt->bw_out_max_unit, "kbps");
     (void)tap_int_eq("options: out_min rate", opt->bw_out_min, 1);
     (void)tap_str_eq("options: out_min unit", opt->bw_out_min_unit, "mbps");
+}
+
+static void check_bw_max(struct vrmr_rule_options *opt, const char *what)
+{
+    (void)what;
+    (void)tap_int_eq("options: in_max max rate", (long)opt->bw_in_max,
+            4294967295L);
+    (void)tap_str_eq("options: in_max max unit", opt->bw_in_max_unit, "kbit");
+    (void)tap_int_eq("options: in_min max rate", (long)opt->bw_in_min,
+            4294967295L);
+    (void)tap_str_eq("options: in_min max unit", opt->bw_in_min_unit, "mbit");
+    (void)tap_int_eq("options: out_max max rate", (long)opt->bw_out_max,
+            4294967295L);
+    (void)tap_str_eq(
+            "options: out_max max unit", opt->bw_out_max_unit, "kbps");
+    (void)tap_int_eq("options: out_min max rate", (long)opt->bw_out_min,
+            4294967295L);
+    (void)tap_str_eq(
+            "options: out_min max unit", opt->bw_out_min_unit, "mbps");
+}
+
+static void check_bw_unset(struct vrmr_rule_options *opt, const char *what)
+{
+    (void)what;
+    (void)tap_int_eq("options: rejected in_max stays unset", opt->bw_in_max, 0);
+    (void)tap_str_eq("options: rejected in_max unit stays empty",
+            opt->bw_in_max_unit, "");
+    (void)tap_int_eq("options: rejected in_min stays unset", opt->bw_in_min, 0);
+    (void)tap_str_eq("options: rejected in_min unit stays empty",
+            opt->bw_in_min_unit, "");
+    (void)tap_int_eq(
+            "options: rejected out_max stays unset", opt->bw_out_max, 0);
+    (void)tap_str_eq("options: rejected out_max unit stays empty",
+            opt->bw_out_max_unit, "");
+    (void)tap_int_eq(
+            "options: rejected out_min stays unset", opt->bw_out_min, 0);
+    (void)tap_str_eq("options: rejected out_min unit stays empty",
+            opt->bw_out_min_unit, "");
 }
 
 static void check_ports(struct vrmr_rule_options *opt, const char *what)
@@ -496,8 +542,6 @@ static const struct {
                 "options chain=\"custom1\""},
         {"chain=\"custom1\"", "chain", STRING_OPT_CHAIN, "custom1",
                 "options chain=\"custom1\""},
-        {"chain=\"custom1\"", "accept", STRING_OPT_CHAIN, "custom1",
-                "options chain=\"custom1\""},
 };
 
 static void test_string_option_roundtrip(void)
@@ -683,6 +727,62 @@ static void test_numeric_bounds(void)
             "numeric bounds: nfmark 4294967295 parses");
 }
 
+static void test_shaping_bounds(void)
+{
+    static const char *const bad[] = {
+            "in_max=\"4294967296kbit\"",
+            "in_max=\"9999999999kbit\"",
+            "in_min=\"9999999999kbit\"",
+            "out_max=\"4294967296kbit\"",
+            "out_max=\"9999999999kbit\"",
+            "out_min=\"9999999999kbit\"",
+            "in_max=\"kbit\"",
+            "in_max=\"12kbitx\"",
+    };
+    size_t i = 0;
+
+    with_options("in_max=\"4294967295kbit\",in_min=\"4294967295mbit\","
+                 "out_max=\"4294967295kbps\",out_min=\"4294967295mbps\"",
+            0, check_bw_max, "shaping bounds: uint32 maximum is accepted");
+
+    for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        char what[128] = "";
+
+        (void)snprintf(what, sizeof(what), "shaping bounds: %s is refused",
+                bad[i]);
+        with_options(bad[i], -1, check_bw_unset, what);
+    }
+}
+
+static void check_loglimit_comment(
+        struct vrmr_rule_options *opt, const char *what)
+{
+    (void)what;
+    (void)tap_int_eq("options: loglimit with quoted comment", opt->loglimit,
+            5);
+    (void)tap_str_eq("options: comment with quoted loglimit", opt->comment,
+            "hi");
+}
+
+static void test_stray_quote_tokens(void)
+{
+    /* A stray quote must not turn the following commas into part of a quoted
+     * string and swallow the options after it. */
+    with_options("loglimit=5\",comment=\"hi", -1, check_none,
+            "stray quote after loglimit is refused");
+    with_options("in_int=\"eth0\",loglimit=5\",comment=\"hi", -1, check_none,
+            "stray quote after loglimit keeps the earlier option checked");
+    with_options("in_int=eth0\",comment=\"hi", -1, check_none,
+            "stray quote after unquoted in_int is refused");
+    with_options("comment=a\"b,limit=5\"", -1, check_none,
+            "stray quotes around a comma in a string option are refused");
+    with_options("comment=\"abc", -1, check_none,
+            "unterminated comment quote is refused");
+    with_options("loglimit=\"5\",comment=\"hi\"", 0,
+            check_loglimit_comment,
+            "properly quoted options still parse together");
+}
+
 static void test_rejecttype_bounds(void)
 {
     with_options("rejecttype=\"icmp-proto-unreachable\"", 0,
@@ -751,8 +851,11 @@ static void test_options(void)
             "options: quoted comma does not split");
     with_options("logprefix=\"WEB\"", 0, check_logprefix,
             "options: logprefix parses");
-    with_options("logprefix=\"01234567890123456789\"", 0,
-            check_logprefix_truncated, "options: oversized logprefix parses");
+    with_options("logprefix=\"01234567890123\"", 0, check_logprefix_max,
+            "options: maximum logprefix parses");
+    with_options("logprefix=\"012345678901234\"", 0,
+            check_logprefix_overlong,
+            "options: oversized logprefix is rejected with a warning");
     with_options("nfmark=42,nfqueuenum=3,nflognum=5,prio=5", 0, check_nums,
             "options: numeric fields parse");
     with_options("chain=\"MYCHAIN\"", 0, check_chain, "options: chain parses");
@@ -868,6 +971,9 @@ static void test_chain_validation(void)
             {"chain=\"\"", -1, ""},
             {"chain=\"BADCHAIN X\"", -1, ""},
             {"chain=\"BAD!CHAIN\"", -1, ""},
+            {"chain=\"A\"B\"", -1, ""},
+            {"chain=\"A\"\"B\"", -1, ""},
+            {"chain=A\"B", -1, ""},
             {"chain=\"12345678901234567890123456789\"", -1, ""},
             {"chain=\"ACCEPT\"", -1, ""},
             {"chain=\"DROP\"", -1, ""},
@@ -911,6 +1017,80 @@ static void test_chain_validation(void)
     }
 }
 
+/* A chain value carrying a quote must be refused by the assembler too: the
+ * old writer pasted it verbatim and made the next load reject the whole rule. */
+static void test_chain_quote_assemble(void)
+{
+    struct vrmr_rule_options *opt = vrmr_test_opt_new();
+    char *assembled = NULL;
+
+    if (opt == NULL)
+        return;
+
+    (void)strlcpy(opt->chain, "A\"B", sizeof(opt->chain));
+    assembled = vrmr_rules_assemble_options_string(opt, "chain");
+    tap_is_null("chain assemble: quote in chain value is refused", assembled);
+    free(assembled);
+
+    (void)strlcpy(opt->chain, "A\\B", sizeof(opt->chain));
+    assembled = vrmr_rules_assemble_options_string(opt, "chain");
+    tap_is_null("chain assemble: backslash in chain value is refused",
+            assembled);
+    free(assembled);
+
+    vrmr_rules_free_options(opt);
+}
+
+/* Only rules with the CHAIN action own a custom chain, whatever chain= option
+ * was attached to another action. */
+static void test_custom_chain_collection_action(void)
+{
+    struct vrmr_rules rules;
+    struct vrmr_rule *chain_rule = NULL, *accept_rule = NULL;
+
+    memset(&rules, 0, sizeof(rules));
+    vrmr_list_setup(&rules.list, NULL);
+
+    chain_rule = vrmr_test_rule_parse(
+            "chain service http from lan to dmz options chain=\"REALCHAIN\"");
+    accept_rule = vrmr_test_rule_parse(
+            "accept service http from lan to dmz options chain=\"GHOSTCHAIN\"");
+    tap_non_null("collector: chain rule parses", chain_rule);
+    tap_non_null("collector: accept rule parses", accept_rule);
+    if (chain_rule == NULL || accept_rule == NULL) {
+        vrmr_test_rule_free(chain_rule);
+        vrmr_test_rule_free(accept_rule);
+        return;
+    }
+    if (accept_rule->opt != NULL)
+        (void)tap_str_eq("collector: parser clears chain on non-CHAIN action",
+                accept_rule->opt->chain, "");
+
+    /* force the wrong action past the parser's chain= filter */
+    (void)strlcpy(accept_rule->opt->chain, "GHOSTCHAIN",
+            sizeof(accept_rule->opt->chain));
+    accept_rule->action = VRMR_AT_ACCEPT;
+
+    tap_non_null("collector: chain rule appended",
+            vrmr_list_append(&rules.list, chain_rule));
+    tap_non_null("collector: accept rule appended",
+            vrmr_list_append(&rules.list, accept_rule));
+
+    (void)tap_int_eq("collector: custom chain scan succeeds",
+            vrmr_rules_get_custom_chains(&rules), 0);
+    (void)tap_int_eq("collector: CHAIN action chain is collected",
+            vrmr_rules_chain_in_list(&rules.custom_chain_list, "REALCHAIN"),
+            1);
+    (void)tap_int_eq("collector: non-CHAIN action chain is ignored",
+            vrmr_rules_chain_in_list(&rules.custom_chain_list, "GHOSTCHAIN"),
+            0);
+
+    vrmr_list_cleanup(&rules.custom_chain_list);
+    vrmr_list_cleanup(&rules.list);
+    vrmr_test_rule_free(chain_rule);
+    vrmr_test_rule_free(accept_rule);
+}
+
 int main(void)
 {
     if (vrmr_test_setup() < 0) {
@@ -920,12 +1100,16 @@ int main(void)
 
     test_options();
     test_numeric_bounds();
+    test_shaping_bounds();
+    test_stray_quote_tokens();
     test_rejecttype_bounds();
     test_comment_quote_bounds();
     test_partial_failure();
     test_string_option_roundtrip();
     test_string_option_rule_roundtrip();
     test_chain_validation();
+    test_chain_quote_assemble();
+    test_custom_chain_collection_action();
 
     vrmr_test_teardown();
 

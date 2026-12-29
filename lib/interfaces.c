@@ -241,6 +241,25 @@ static int parse_yesno_answer(const char *value)
     return (-1);
 }
 
+/* Parse a raw bandwidth value (kbit) into the uint32_t interface field. */
+static int parse_interface_bw(const char *str, uint32_t *out)
+{
+    char *end = NULL;
+    unsigned long parsed = 0;
+
+    if (str == NULL || str[0] == '\0' ||
+            !isdigit((unsigned char)str[0]))
+        return (-1);
+
+    errno = 0;
+    parsed = strtoul(str, &end, 10);
+    if (errno != 0 || end == str || *end != '\0' || parsed > UINT32_MAX)
+        return (-1);
+
+    *out = (uint32_t)parsed;
+    return (0);
+}
+
 /*  vrmr_read_interface_info
 
     Gets the info from the backend:
@@ -261,7 +280,7 @@ int vrmr_read_interface_info(
     int result = 0;
     char yesno[32] = "";
     char devbuf[64] = "";
-    char bw_str[11] = ""; /* 32 bit string, so max 4294967296 */
+    char bw_str[32] = ""; /* up to UINT32_MAX (4294967295) in decimal */
 
     assert(iface_ptr);
 
@@ -491,7 +510,11 @@ int vrmr_read_interface_info(
     if (result == 1) {
         vrmr_debug(HIGH, "raw bw_str: %s.", bw_str);
 
-        iface_ptr->bw_in = atoi(bw_str);
+        if (parse_interface_bw(bw_str, &iface_ptr->bw_in) < 0) {
+            vrmr_error(-1, "Error", "interface '%s' has an invalid BW_IN '%s'",
+                    iface_ptr->name, bw_str);
+            return (-1);
+        }
     } else if (result == 0) {
         vrmr_debug(LOW, "no BW_IN defined for interface '%s', setting to 0.",
                 iface_ptr->name);
@@ -537,7 +560,11 @@ int vrmr_read_interface_info(
             bw_str, sizeof(bw_str), VRMR_TYPE_INTERFACE, 0);
     if (result == 1) {
         vrmr_debug(HIGH, "raw bw_str: %s.", bw_str);
-        iface_ptr->bw_out = atoi(bw_str);
+        if (parse_interface_bw(bw_str, &iface_ptr->bw_out) < 0) {
+            vrmr_error(-1, "Error", "interface '%s' has an invalid BW_OUT '%s'",
+                    iface_ptr->name, bw_str);
+            return (-1);
+        }
     } else if (result == 0) {
         vrmr_debug(LOW, "no BW_OUT defined for interface '%s', setting to 0.",
                 iface_ptr->name);

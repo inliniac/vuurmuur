@@ -653,6 +653,17 @@ static void test_errors_and_gate(void)
     char *argv_bad_portrange[] = {(char *)"vuurmuur_script", (char *)"-v",
             (char *)"-M", (char *)"-s", (char *)"http", (char *)"-V",
             (char *)"TCP", (char *)"-S", (char *)"80,99999", NULL};
+    char *argv_bw_ok[] = {(char *)"vuurmuur_script", (char *)"-M",
+            (char *)"-i", (char *)"lan", (char *)"-V", (char *)"BW_OUT",
+            (char *)"-S", (char *)"4294967295", (char *)"--no-apply", NULL};
+    char *argv_bw_big[] = {(char *)"vuurmuur_script", (char *)"-v",
+            (char *)"-M", (char *)"-i", (char *)"lan", (char *)"-V",
+            (char *)"BW_OUT", (char *)"-S", (char *)"4294967296",
+            (char *)"--no-apply", NULL};
+    char *argv_bw_big2[] = {(char *)"vuurmuur_script", (char *)"-v",
+            (char *)"-M", (char *)"-i", (char *)"lan", (char *)"-V",
+            (char *)"BW_IN", (char *)"-S", (char *)"9999999999",
+            (char *)"--no-apply", NULL};
     char *argv_devices[] = {(char *)"vuurmuur_script",
             (char *)"--list-devices", NULL};
     int rc;
@@ -728,6 +739,26 @@ static void test_errors_and_gate(void)
             "the bad portrange is reported");
     (void)tap_ok(fixture_file_has("state/services/http", "TCP=\"80\""),
             "the rejected portrange leaves the service unchanged");
+
+    rc = run_script(argv_bw_ok, out, sizeof(out));
+    (void)tap_int_eq("modifying interface BW_OUT to UINT32_MAX exits 0", rc, 0);
+    (void)tap_ok(fixture_file_has(
+                        "state/interfaces/lan.conf", "BW_OUT=\"4294967295\""),
+            "the maximum BW_OUT value is written");
+
+    rc = run_script(argv_bw_big, out, sizeof(out));
+    (void)tap_int_eq("a BW_OUT above UINT32_MAX exits 1", rc, 1);
+    (void)tap_ok(out_has(out, "not a valid value for variable 'BW_IN'"),
+            "an overflowing BW_OUT is reported");
+    (void)tap_ok(fixture_file_has(
+                        "state/interfaces/lan.conf", "BW_OUT=\"4294967295\""),
+            "the rejected BW_OUT leaves the interface unchanged");
+
+    rc = run_script(argv_bw_big2, out, sizeof(out));
+    (void)tap_int_eq("a BW_IN above UINT32_MAX exits 1", rc, 1);
+    (void)tap_ok(fixture_file_lacks(
+                        "state/interfaces/lan.conf", "9999999999"),
+            "the rejected BW_IN is not written");
 
     rc = run_script(argv_devices, out, sizeof(out));
     (void)tap_int_eq("list-devices exits 0", rc, 0);

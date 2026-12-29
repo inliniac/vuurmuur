@@ -161,7 +161,6 @@ static void ruleset_cleanup(struct rule_set *ruleset)
 
     returncodes:
          1: ok, create
-         0: ok, don't create the acc rule
         -1: error
 */
 static int ruleset_check_accounting(char *chain)
@@ -229,14 +228,6 @@ static int ruleset_check_accounting(char *chain)
                 vrmr_error(
                         -1, "Internal Error", "appending rule to list failed");
                 return (-1);
-            }
-        } else {
-            if (chainref_ptr->refcnt > 1) {
-                vrmr_debug(HIGH, "already 2 rules created in '%s'.",
-                        chainref_ptr->chain);
-                return (0);
-            } else {
-                chainref_ptr->refcnt++;
             }
         }
     }
@@ -771,6 +762,10 @@ static int ruleset_fill_file(struct vrmr_ctx *vctx, struct rule_set *ruleset,
 
             if (!vrmr_rules_chain_in_list(
                         &vctx->rules.system_chain_filter, cname)) {
+                vrmr_warning("Warning",
+                        "custom chain '%s' is created empty; its rules must "
+                        "be supplied outside Vuurmuur.",
+                        cname);
                 snprintf(cmd, sizeof(cmd), "--new %s\n", cname);
                 ruleset_writeprint(ruleset_fd, cmd);
             }

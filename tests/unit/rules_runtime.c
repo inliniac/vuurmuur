@@ -53,6 +53,24 @@ static void t_ok(int cond, const char *fmt, ...)
     tap_ok(cond, msg);
 }
 
+static int warning_calls;
+static char warning_last[512];
+
+static int capture_warning(const char *head, char *fmt, ...)
+        ATTR_FMT_PRINTF(2, 3);
+static int capture_warning(const char *head, char *fmt, ...)
+{
+    va_list ap;
+
+    warning_calls++;
+    va_start(ap, fmt);
+    (void)vsnprintf(warning_last, sizeof(warning_last), fmt, ap);
+    va_end(ap);
+    (void)fprintf(stderr, "# lib %s: %s\n",
+            head == NULL ? "Warning" : head, warning_last);
+    return 0;
+}
+
 static const char *cases_root(char *buf, size_t size)
 {
     const char *src = getenv("abs_srcdir");
@@ -942,6 +960,133 @@ static void test_shaping_rate_overflow(void)
     }
 }
 
+/* Finding 183: a raw bandwidth value above UINT32_MAX must be rejected at
+ * interface load instead of wrapping through atoi(). */
+static void test_bw_overflow_load(void)
+{
+    static const char *const values[] = {
+            "4294967296",
+            "9999999999",
+            "-1",
+            "12abc",
+    };
+    static const char *const keys[] = {"BW_IN", "BW_OUT"};
+    size_t k = 0, v = 0;
+
+    for (k = 0; k < sizeof(keys) / sizeof(keys[0]); k++) {
+        for (v = 0; v < sizeof(values) / sizeof(values[0]); v++) {
+            char root[PATH_MAX], path[PATH_MAX];
+            char body[512] = "";
+            const char *sb = NULL;
+            FILE *fp = NULL;
+            int r = 0;
+
+            if (vrmr_test_sandbox_setup(
+                        cases_root(root, sizeof(root)), "simple") != 0) {
+                t_ok(0, "bw overflow: sandbox setup failed");
+                continue;
+            }
+            sb = getenv("VUURMUUR_SYSCONFDIR");
+            if (sb == NULL) {
+                t_ok(0, "bw overflow: sandbox root missing");
+                vrmr_test_sandbox_teardown();
+                continue;
+            }
+            (void)snprintf(path, sizeof(path),
+                    "%s/state/interfaces/lan.conf", sb);
+            (void)snprintf(body, sizeof(body),
+                    "ACTIVE=\"Yes\"\nIPADDRESS=\"10.0.0.1\"\n"
+                    "DEVICE=\"eth0\"\nVIRTUAL=\"No\"\nSHAPE=\"Yes\"\n"
+                    "%s=\"%s\"\n%s_UNIT=\"kbit\"\nRULE=\"\"\n"
+                    "COMMENT=\"lan\"\n",
+                    keys[k], values[v], keys[k]);
+            fp = fopen(path, "w");
+            if (fp == NULL) {
+                t_ok(0, "bw overflow: cannot write lan.conf");
+                vrmr_test_sandbox_teardown();
+                continue;
+            }
+            (void)fputs(body, fp);
+            (void)fclose(fp);
+            (void)chmod(path, 0600);
+
+            if (vrmr_test_setup_ctx(&vctx, "unit") != 0) {
+                t_ok(0, "bw overflow: context setup failed");
+                vrmr_test_sandbox_teardown();
+                continue;
+            }
+            if (vrmr_init_config(&vctx.conf) < VRMR_CNF_OK) {
+                t_ok(0, "bw overflow: config failed");
+                vrmr_test_teardown_ctx(&vctx);
+                vrmr_test_sandbox_teardown();
+                continue;
+            }
+            (void)strlcpy(version_string, VUURMUUR_VERSION,
+                    sizeof(version_string));
+            vctx.conf.vrmr_check_iptcaps = FALSE;
+
+            if (vrmr_backends_load(&vctx.conf, &vctx) < 0 ||
+                    vrmr_services_load(&vctx, &vctx.services, &vctx.reg) < 0) {
+                t_ok(0, "bw overflow: backend or service load failed");
+                (void)vrmr_backends_unload(&vctx.conf, &vctx);
+                vrmr_test_teardown_ctx(&vctx);
+                vrmr_test_sandbox_teardown();
+                continue;
+            }
+            memset(&vctx.interfaces, 0, sizeof(vctx.interfaces));
+            r = vrmr_interfaces_load(&vctx, &vctx.interfaces);
+            {
+                char what[128] = "";
+
+                (void)snprintf(what, sizeof(what),
+                        "bw overflow: %s=%s is rejected at load", keys[k],
+                        values[v]);
+                t_ok(r < 0, "%s", what);
+            }
+            (void)vrmr_backends_unload(&vctx.conf, &vctx);
+            vrmr_destroy_interfaceslist(&vctx.interfaces);
+            vrmr_destroy_serviceslist(&vctx.services);
+            vrmr_test_teardown_ctx(&vctx);
+            vrmr_test_sandbox_teardown();
+        }
+    }
+}
+
+/* Finding 382: creating an empty custom chain for a CHAIN rule must be
+ * reported instead of being a silent no-op. */
+static void test_empty_custom_chain_warning(void)
+{
+    int (*saved_warning)(const char *head, char *fmt, ...) = NULL;
+
+    if (setup_case("simple") != 0)
+        return;
+    if (append_rule("chain service http from lan to dmz "
+                    "options chain=\"MYCHAIN\"\n") < 0) {
+        t_ok(0, "empty chain warning: chain rule could not be appended");
+        teardown_case();
+        return;
+    }
+
+    warning_calls = 0;
+    warning_last[0] = '\0';
+    saved_warning = vrprint.warning;
+    vrprint.warning = capture_warning;
+    (void)analyze_all_rules(&vctx, &vctx.rules);
+    vrmr_test_effects_reset();
+    record_reset(NULL);
+    vrmr_set_exec_ops(&runtime_ops);
+    (void)load_ruleset(&vctx);
+    vrmr_set_exec_ops(NULL);
+    vrprint.warning = saved_warning;
+
+    t_ok(warning_calls > 0 &&
+                    strstr(warning_last, "MYCHAIN") != NULL &&
+                    strstr(warning_last, "created empty") != NULL,
+            "loading an empty custom chain warns about it (%d calls: %s)",
+            warning_calls, warning_last);
+    teardown_case();
+}
+
 int main(void)
 {
     if (vrmr_test_setup() != 0) {
@@ -961,6 +1106,8 @@ int main(void)
     test_nfqueue_nflog_state_only_caps();
     test_redirect_dccp_sctp_generation();
     test_invalid_bw_unit();
+    test_bw_overflow_load();
+    test_empty_custom_chain_warning();
 
     return tap_finish();
 }
