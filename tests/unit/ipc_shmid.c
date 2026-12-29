@@ -87,6 +87,14 @@ int __wrap_shmctl(int shmid, int cmd, struct shmid_ds *buf)
     return -1;
 }
 
+/* On 32-bit targets with 64-bit time_t, sys/shm.h redirects shmctl to
+ * __shmctl64, so the linker wrap must intercept that symbol as well. */
+int __real___shmctl64(int shmid, int cmd, struct shmid_ds *buf);
+int __wrap___shmctl64(int shmid, int cmd, struct shmid_ds *buf)
+{
+    return __wrap_shmctl(shmid, cmd, buf);
+}
+
 static long elapsed_ms(const struct timeval *start, const struct timeval *end)
 {
     return (long)(end->tv_sec - start->tv_sec) * 1000L +

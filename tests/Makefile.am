@@ -291,7 +291,8 @@ unit_ipc_shmid_SOURCES = unit/ipc_shmid.c \
 	$(top_srcdir)/vuurmuur_log/vuurmuur_ipc.c \
 	lib/tap.c lib/tap.h lib/vrmr_test.c lib/vrmr_test.h
 unit_ipc_shmid_LDADD = $(LIBVUURMUUR_LDADD)
-unit_ipc_shmid_LDFLAGS = -Wl,--wrap=shmget -Wl,--wrap=shmat -Wl,--wrap=shmctl
+unit_ipc_shmid_LDFLAGS = -Wl,--wrap=shmget -Wl,--wrap=shmat -Wl,--wrap=shmctl \
+	-Wl,--wrap=__shmctl64
 
 check_PROGRAMS += unit/ipc-shmid
 
