@@ -3143,16 +3143,30 @@ static int vrmr_rules_get_system_chains_per_table(char *tablename,
     return (0);
 }
 
-/*  vrmr_rules_get_system_chains
+/* whether a table has to be queried: with capability checking on, an optional
+ * table the kernel reported as absent is omitted from the generated ruleset,
+ * so listing it must be skipped instead of aborting the whole load */
+static bool iptcap_table_enabled(struct vrmr_config *cnf,
+        const struct vrmr_iptcaps *iptcaps, bool present)
+{
+    if (cnf->vrmr_check_iptcaps == FALSE || iptcaps == NULL)
+        return true;
 
-    Gets all chain currently in the filter table on the system.
+    return present;
+}
+
+/*  vrmr_rules_get_system_chains_caps
+
+    Gets all chains currently in the system's tables. The filter table is
+    required; optional tables are only queried when the capability set says
+    they exist (or capability checking is off).
 
     Returncodes:
         -1: error
          0: ok
 */
-int vrmr_rules_get_system_chains(
-        struct vrmr_rules *rules, struct vrmr_config *cnf, int ipv)
+int vrmr_rules_get_system_chains_caps(struct vrmr_rules *rules,
+        struct vrmr_config *cnf, int ipv, const struct vrmr_iptcaps *iptcaps)
 {
     assert(cnf && rules);
 
@@ -3174,22 +3188,42 @@ int vrmr_rules_get_system_chains(
     if (vrmr_rules_get_system_chains_per_table(
                 "filter", &rules->system_chain_filter, cnf, ipv) < 0)
         return (-1);
-    if (vrmr_rules_get_system_chains_per_table(
-                "mangle", &rules->system_chain_mangle, cnf, ipv) < 0)
-        return (-1);
 
-    if (ipv == VRMR_IPV4) {
+    if (iptcap_table_enabled(cnf, iptcaps,
+                iptcaps != NULL &&
+                        (ipv == VRMR_IPV6 ? iptcaps->table_ip6_mangle
+                                          : iptcaps->table_mangle))) {
+        if (vrmr_rules_get_system_chains_per_table(
+                    "mangle", &rules->system_chain_mangle, cnf, ipv) < 0)
+            return (-1);
+    }
+
+    if (ipv == VRMR_IPV4 &&
+            iptcap_table_enabled(cnf, iptcaps,
+                    iptcaps != NULL && iptcaps->table_nat)) {
         if (vrmr_rules_get_system_chains_per_table(
                     "nat", &rules->system_chain_nat, cnf, ipv) < 0)
             return (-1);
     }
-    /* no table is fatal only if the command itself runs: a missing raw table
-     * leaves the list empty, which the clear paths tolerate */
-    if (vrmr_rules_get_system_chains_per_table(
-                "raw", &rules->system_chain_raw, cnf, ipv) < 0)
-        return (-1);
+
+    /* a disabled raw table leaves the list empty: the ruleset generator
+       skips its section, so there is nothing to flush or create there */
+    if (iptcap_table_enabled(cnf, iptcaps,
+                iptcaps != NULL &&
+                        (ipv == VRMR_IPV6 ? iptcaps->table_ip6_raw
+                                          : iptcaps->table_raw))) {
+        if (vrmr_rules_get_system_chains_per_table(
+                    "raw", &rules->system_chain_raw, cnf, ipv) < 0)
+            return (-1);
+    }
 
     return (0);
+}
+
+int vrmr_rules_get_system_chains(
+        struct vrmr_rules *rules, struct vrmr_config *cnf, int ipv)
+{
+    return vrmr_rules_get_system_chains_caps(rules, cnf, ipv, NULL);
 }
 
 /*  vrmr_rules_encode_rule

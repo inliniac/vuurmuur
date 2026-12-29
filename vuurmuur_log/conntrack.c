@@ -293,25 +293,47 @@ int conntrack_disconnect(void)
 
 int conntrack_read(struct vrmr_log_record *lr)
 {
+    int processed = 0;
+    int failed = 0;
+
     assert(nl);
     assert(lr);
 
-    errno = 0;
-    char buf[MNL_SOCKET_BUFFER_SIZE];
-    int ret = mnl_socket_recvfrom(nl, buf, sizeof(buf));
-    if (ret == -1) {
-        if (errno == EAGAIN) {
-            return 0;
+    /* Drain a bounded batch of datagrams instead of one per main-loop pass:
+     * the conntrack subscription sees every NEW/DESTROY event on the host and
+     * a single datagram per iteration lets the kernel receive queue overflow. */
+    while (processed < CONNTRACK_READ_BATCH_MAX) {
+        char buf[MNL_SOCKET_BUFFER_SIZE];
+        int ret;
+
+        errno = 0;
+        ret = mnl_socket_recvfrom(nl, buf, sizeof(buf));
+        if (ret == -1) {
+            if (errno == EAGAIN || errno == EWOULDBLOCK)
+                break;
+
+            vrmr_warning(
+                    "Warning", "mnl_socket_recvfrom failed: %s",
+                    strerror(errno));
+            failed = 1;
+            /* ENOBUFS reports events the kernel already dropped; the socket
+             * can still hold more, so keep draining up to the batch limit */
+            if (errno == ENOBUFS)
+                continue;
+            break;
         }
-        vrmr_warning(
-                "Warning", "mnl_socket_recvfrom failed: %s", strerror(errno));
-        return -1;
+
+        ret = mnl_cb_run(
+                buf, ret, 0, 0, vrmr_log_conntrack_record_cb, (void *)lr);
+        if (ret == -1) {
+            vrmr_warning("Warning", "mnl_cb_run failed: %s", strerror(errno));
+            failed = 1;
+            continue;
+        }
+        processed++;
     }
 
-    ret = mnl_cb_run(buf, ret, 0, 0, vrmr_log_conntrack_record_cb, (void *)lr);
-    if (ret == -1) {
-        vrmr_warning("Warning", "mnl_cb_run failed: %s", strerror(errno));
-        return -1;
-    }
-    return 0;
+    if (failed)
+        return CONNTRACK_READ_ERROR;
+    return processed > 0 ? CONNTRACK_READ_DATA : CONNTRACK_READ_IDLE;
 }

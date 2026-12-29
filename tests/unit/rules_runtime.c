@@ -198,6 +198,7 @@ static int render_artifact(char *buf, size_t size)
 static char recorded[MAX_CMDS][CMD_LEN];
 static int n_recorded;
 static const char *fail_pipe_substr;
+static const char *fail_read_substr;
 
 static void record_cmd(const char *prefix, const char *command)
 {
@@ -233,8 +234,12 @@ static int runtime_exec(struct vrmr_config *cnf ATTR_UNUSED,
 }
 
 static int runtime_read(struct vrmr_config *cnf ATTR_UNUSED,
-        const char *command ATTR_UNUSED, char *buf, size_t size)
+        const char *command, char *buf, size_t size)
 {
+    record_cmd("read: ", command);
+    if (fail_read_substr != NULL &&
+            strstr(command, fail_read_substr) != NULL)
+        return -1;
     if (size > 0)
         buf[0] = '\0';
     return 0;
@@ -250,6 +255,16 @@ static void record_reset(const char *fail_substr)
 {
     n_recorded = 0;
     fail_pipe_substr = fail_substr;
+    fail_read_substr = NULL;
+}
+
+static int recorded_has(const char *needle)
+{
+    for (int i = 0; i < n_recorded; i++) {
+        if (strstr(recorded[i], needle) != NULL)
+            return 1;
+    }
+    return 0;
 }
 
 static int first_cmd(const char *needle, int skip_test)
@@ -339,6 +354,68 @@ static void test_load_ruleset_atomic(void)
     t_ok(r == -1, "load_ruleset reports an IPv4 validation failure");
     t_ok(first_state_command() < 0,
             "IPv4 failure applies neither IPv6 nor the shape script");
+    teardown_case();
+}
+
+static void set_caps_all_true(void);
+
+/* Finding 329: with capability checking on, a missing optional table must not
+ * abort chain collection; the ruleset generator skips that table. A failed
+ * read of a present table (and of the required filter table) still fails. */
+static void test_missing_optional_table_chains(void)
+{
+    int ar, lr;
+
+    /* nat is absent on IPv4 and raw is absent on IPv6: neither may be listed */
+    if (setup_case("simple") != 0)
+        return;
+    ar = analyze_all_rules(&vctx, &vctx.rules);
+    set_caps_all_true();
+    vctx.iptcaps.table_nat = FALSE;
+    vctx.iptcaps.table_ip6_raw = FALSE;
+    vrmr_test_effects_reset();
+    record_reset(NULL);
+    fail_read_substr = " -t nat -nL";
+    vrmr_set_exec_ops(&runtime_ops);
+    lr = load_ruleset(&vctx);
+    vrmr_set_exec_ops(NULL);
+    t_ok(ar == 0 && lr == 0,
+            "missing optional table: ruleset generation succeeds (%d)", lr);
+    t_ok(!recorded_has("ip6tables -t raw -nL"),
+            "missing optional table: disabled IPv6 raw table is not listed");
+    t_ok(!recorded_has("iptables -t nat -nL"),
+            "missing optional table: disabled IPv4 nat table is not listed");
+    teardown_case();
+
+    /* a present nat table whose listing fails is still an error */
+    if (setup_case("simple") != 0)
+        return;
+    ar = analyze_all_rules(&vctx, &vctx.rules);
+    set_caps_all_true();
+    vctx.iptcaps.table_nat = TRUE;
+    vrmr_test_effects_reset();
+    record_reset(NULL);
+    fail_read_substr = " -t nat -nL";
+    vrmr_set_exec_ops(&runtime_ops);
+    lr = load_ruleset(&vctx);
+    vrmr_set_exec_ops(NULL);
+    t_ok(ar == 0 && lr == -1,
+            "present optional table: listing failure still fails (%d)", lr);
+    teardown_case();
+
+    /* the filter table stays required even when caps name it present */
+    if (setup_case("simple") != 0)
+        return;
+    ar = analyze_all_rules(&vctx, &vctx.rules);
+    set_caps_all_true();
+    vrmr_test_effects_reset();
+    record_reset(NULL);
+    fail_read_substr = " -t filter -nL";
+    vrmr_set_exec_ops(&runtime_ops);
+    lr = load_ruleset(&vctx);
+    vrmr_set_exec_ops(NULL);
+    t_ok(ar == 0 && lr == -1,
+            "filter table: listing failure fails the load (%d)", lr);
     teardown_case();
 }
 
@@ -1096,6 +1173,7 @@ int main(void)
     vrmr_test_teardown();
 
     test_load_ruleset_atomic();
+    test_missing_optional_table_chains();
     test_bash_flush_preserves_chains();
     test_connmark_without_target();
     test_bash_custom_chains_ipv6();

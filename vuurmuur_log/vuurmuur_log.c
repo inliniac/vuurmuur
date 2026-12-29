@@ -53,6 +53,45 @@ static FILE *g_traffic_log = NULL;
 FILE *g_conn_new_log_fp = NULL;
 FILE *g_connections_log_fp = NULL;
 
+/* cleanup state used by every exit after ipc_setup() / pidfile creation */
+static int cleanup_shm_id = -1;
+static int cleanup_pidfile = 0;
+
+static void vuurmuur_log_cleanup(void)
+{
+    if (cleanup_shm_id >= 0) {
+        if (ipc_destroy(cleanup_shm_id) == -1) {
+            vrmr_error(-1, "Error", "Detach from VM IPC failed.");
+        }
+        cleanup_shm_id = -1;
+    }
+
+    if (cleanup_pidfile) {
+        if (vrmr_remove_pidfile(PIDFILE) < 0) {
+            vrmr_error(-1, "Error", "unable to remove pidfile: %s.",
+                    strerror(errno));
+        }
+        cleanup_pidfile = 0;
+    }
+}
+
+struct log_drain_ctx {
+    struct vrmr_log_record *logconn;
+    int nflog_failed;
+};
+
+/* Keep the netlink sockets moving while ipc_sync() waits for the caller's
+ * ACK: the log daemon is single-threaded and would otherwise stop draining
+ * both streams for the whole wait. */
+static void log_drain_netlink(void *arg)
+{
+    struct log_drain_ctx *ctx = arg;
+
+    (void)conntrack_read(ctx->logconn);
+    if (readnflog() == -1)
+        ctx->nflog_failed = 1;
+}
+
 /*
     we put this here, because we only use it here in main.
 */
@@ -397,8 +436,13 @@ int main(int argc, char *argv[])
     if (ipc_setup(&shm_id, &shm_table) == -1)
         exit(EXIT_FAILURE);
 
+    cleanup_shm_id = shm_id;
+    if (atexit(vuurmuur_log_cleanup) != 0)
+        vrmr_warning("Warning", "registering IPC cleanup failed");
+
     if (vrmr_create_pidfile(PIDFILE, shm_id) < 0)
         exit(EXIT_FAILURE);
+    cleanup_pidfile = 1;
 
     if (sigint_count || sigterm_count)
         quit = 1;
@@ -407,11 +451,11 @@ int main(int argc, char *argv[])
     while (quit == 0) {
         reload = ipc_check_reload(shm_table, &reload_epoch);
         if (reload == 0) {
-            switch (conntrack_read(&logconn)) {
-                case 0:
-                    break;
-                case -1:
-                    break;
+            int ct_result = conntrack_read(&logconn);
+            if (ct_result == CONNTRACK_READ_ERROR) {
+                vrmr_error(-1, "Error",
+                        "reading conntrack events failed; connection log "
+                        "records may have been lost");
             }
             switch (readnflog()) {
                 case -1:
@@ -419,7 +463,9 @@ int main(int argc, char *argv[])
                     exit(EXIT_FAILURE);
                     break;
                 case 0:
-                    usleep(100000);
+                    /* only idle when both event streams had nothing to do */
+                    if (ct_result == CONNTRACK_READ_IDLE)
+                        usleep(100000);
                     break;
                 case 2:
                     vrmr_debug(NONE, "invalid or truncated nflog record");
@@ -549,9 +595,20 @@ int main(int argc, char *argv[])
             }
 
             /* if we are reloading because of an IPC command, we need to
-             * communicate with the caller */
-            if (reload == 1)
-                ipc_sync(30, &result, shm_table, &reload, reload_epoch);
+             * communicate with the caller; keep draining nflog/conntrack
+             * while waiting for the ACK */
+            if (reload == 1) {
+                struct log_drain_ctx drain;
+
+                drain.logconn = &logconn;
+                drain.nflog_failed = 0;
+                ipc_sync_drain(30, &result, shm_table, &reload, reload_epoch,
+                        log_drain_netlink, &drain);
+                if (drain.nflog_failed) {
+                    vrmr_error(-1, "Error", "could not read from nflog");
+                    exit(EXIT_FAILURE);
+                }
+            }
         }
 
         /* check for a signal */
@@ -566,6 +623,7 @@ int main(int argc, char *argv[])
         vrmr_error(-1, "Error", "Detach from VM IPC failed.");
         /* fall through */
     }
+    cleanup_shm_id = -1;
 
     /* free the sscanf parser string */
     free(sscanf_str);
@@ -605,6 +663,7 @@ int main(int argc, char *argv[])
         vrmr_error(
                 -1, "Error", "unable to remove pidfile: %s.", strerror(errno));
     }
+    cleanup_pidfile = 0;
 
     exit(EXIT_SUCCESS);
 }

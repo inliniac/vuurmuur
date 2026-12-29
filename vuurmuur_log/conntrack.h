@@ -21,6 +21,14 @@
 #ifndef __CONNTRACK_H__
 #define __CONNTRACK_H__
 
+#define CONNTRACK_READ_BATCH_MAX 64
+
+/* conntrack_read() status: events were written to the connection log, the
+ * socket had nothing pending, or a datagram could not be read/decoded */
+#define CONNTRACK_READ_IDLE 0
+#define CONNTRACK_READ_DATA 1
+#define CONNTRACK_READ_ERROR (-1)
+
 int conntrack_subscribe(struct vrmr_log_record *);
 int conntrack_disconnect(void);
 int conntrack_read(struct vrmr_log_record *);

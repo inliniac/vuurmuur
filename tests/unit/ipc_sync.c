@@ -67,6 +67,23 @@ static void ack_alarm(int sig ATTR_UNUSED)
     }
 }
 
+struct drain_ctx {
+    struct vrmr_shm_table *shm;
+    unsigned int epoch;
+    int calls;
+};
+
+static void drain_sets_ack(void *arg)
+{
+    struct drain_ctx *ctx = arg;
+
+    ctx->calls++;
+    if (ctx->calls == 2) {
+        ctx->shm->reload_result = VRMR_RR_RESULT_ACK;
+        ctx->shm->reload_result_epoch = ctx->epoch;
+    }
+}
+
 static long elapsed_ms(const struct timeval *start, const struct timeval *end)
 {
     return (long)(end->tv_sec - start->tv_sec) * 1000L +
@@ -248,6 +265,35 @@ int main(void)
                 shm.reload_result, VRMR_RR_READY);
         (void)tap_int_eq("ipc_sync: timeout invalidates result epoch",
                 shm.reload_result_epoch, 0);
+    }
+
+    /* ipc_sync_drain() keeps draining the event streams while it waits */
+    memset(&shm, 0, sizeof(shm));
+    shm.sem_id = sem_id;
+    {
+        struct drain_ctx dctx;
+        struct timeval start, end;
+
+        dctx.shm = &shm;
+        dctx.epoch = 7;
+        dctx.calls = 0;
+        result = 0;
+        reload = 1;
+        (void)gettimeofday(&start, NULL);
+        rc = ipc_sync_drain(2, &result, &shm, &reload, 7, drain_sets_ack,
+                &dctx);
+        (void)gettimeofday(&end, NULL);
+
+        (void)tap_int_eq("ipc_sync_drain: ACK set from the drain ends the wait",
+                rc, 1);
+        (void)tap_int_eq("ipc_sync_drain: drain runs on each wait tick",
+                dctx.calls, 2);
+        (void)tap_int_eq("ipc_sync_drain: matching ACK resets result",
+                shm.reload_result, VRMR_RR_READY);
+        (void)tap_int_eq("ipc_sync_drain: matching ACK resets progress",
+                shm.reload_progress, 0);
+        (void)tap_ok(elapsed_ms(&start, &end) < 1500,
+                "ipc_sync_drain: acknowledged wait returns promptly");
     }
 
     arg.val = 0;

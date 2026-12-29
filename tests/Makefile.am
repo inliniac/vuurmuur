@@ -292,9 +292,25 @@ unit_ipc_shmid_SOURCES = unit/ipc_shmid.c \
 	lib/tap.c lib/tap.h lib/vrmr_test.c lib/vrmr_test.h
 unit_ipc_shmid_LDADD = $(LIBVUURMUUR_LDADD)
 unit_ipc_shmid_LDFLAGS = -Wl,--wrap=shmget -Wl,--wrap=shmat -Wl,--wrap=shmctl \
-	-Wl,--wrap=__shmctl64
+	-Wl,--wrap=__shmctl64 -Wl,--wrap=shmdt -Wl,--wrap=semget
 
 check_PROGRAMS += unit/ipc-shmid
+
+# iptables capability probing: exec path vs argv[0], /proc precedence,
+# the assume-yes fallback and missing-raw diagnostics
+unit_iptcap_SOURCES = unit/iptcap.c lib/tap.c lib/tap.h lib/vrmr_test.c \
+	lib/vrmr_test.h
+unit_iptcap_LDADD = $(LIBVUURMUUR_LDADD)
+
+check_PROGRAMS += unit/iptcap
+
+# conntrack_read() drains a bounded batch instead of one datagram per pass
+unit_conntrack_drain_SOURCES = unit/conntrack_drain.c lib/tap.c lib/tap.h \
+	lib/vrmr_test.c lib/vrmr_test.h
+unit_conntrack_drain_LDADD = $(LIBVUURMUUR_LDADD) \
+	$(LIBNETFILTER_CONNTRACK_LIBS)
+
+check_PROGRAMS += unit/conntrack-drain
 
 # daemon signal helpers: SIGHUP is consumed before reload work so a later
 # SIGHUP stays pending; SIGTERM/SIGINT set the shared stop flag
@@ -471,6 +487,7 @@ TESTS = unit/rules-parse unit/rules-options unit/firewall-name unit/lineread \
 	unit/startup unit/rules-runtime \
 	unit/config-init unit/config-write unit/ipc-shmid unit/network-rule \
 	unit/vrmr-load unit/config-robustness unit/rules-lock \
+	unit/iptcap unit/conntrack-drain \
 	tui/conf-smoke tui/conf-windows tui/conf-modals tui/conf-resize \
 	tui/pty-resize script/script-cli gen/ruleset.sh gen/help-coverage.sh \
 	gen/docs-consistency.sh gen/build-manifest.sh

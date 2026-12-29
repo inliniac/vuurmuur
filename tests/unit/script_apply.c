@@ -41,7 +41,6 @@
 
 enum scenario {
     SCEN_SUCCESS = 0,
-    SCEN_NOCHANGES,
     SCEN_ERROR,
     SCEN_NO_CONNECTION,
 };
@@ -116,8 +115,6 @@ static void advance(struct vrmr_shm_table *table, enum scenario scenario,
         table->reload_progress = 100;
         if (scenario == SCEN_SUCCESS)
             table->reload_result = VRMR_RR_SUCCES;
-        else if (scenario == SCEN_NOCHANGES)
-            table->reload_result = VRMR_RR_NOCHANGES;
         else if (scenario == SCEN_ERROR)
             table->reload_result = VRMR_RR_ERROR;
         table->reload_result_epoch = table->reload_request_epoch;
@@ -187,10 +184,6 @@ int main(void)
             vuurmuur_table.reload_progress, 100);
     (void)tap_int_eq("vuurmuur_log progress reached 100",
             log_table.reload_progress, 100);
-
-    setup(&vr, SCEN_NOCHANGES, SCEN_NOCHANGES);
-    rc = script_apply(&vr);
-    (void)tap_int_eq("reload with no changes returns 0", rc, VRS_SUCCESS);
 
     setup(&vr, SCEN_ERROR, SCEN_SUCCESS);
     rc = script_apply(&vr);

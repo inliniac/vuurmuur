@@ -104,9 +104,9 @@ shm-lock         vrmr_shm_lock: SEM_UNDO restores the count when a holder is
                  killed, unlock balances it, and SIGTERM interrupts a waiter
                  instead of spinning on EINTR forever
 script-apply     script_apply()'s wait for vuurmuur and vuurmuur_log: a first
-                 poll below 100% does not fail the reload, success and no
-                 changes are acknowledged, a daemon error fails, and a missing
-                 vuurmuur_log does not fail while a missing vuurmuur does
+                 poll below 100% does not fail the reload, success is
+                 acknowledged, a daemon error fails, and a missing vuurmuur_log
+                 does not fail while a missing vuurmuur does
 ipc-sync         vuurmuur_log ipc_sync: a pending or delivered stop signal
                  breaks the ACK wait instead of sleeping out 30 seconds
 signals          daemon signal helpers: SIGHUP is consumed before reload work
@@ -132,7 +132,17 @@ config-write     the vuurmuur.conf and vuurmuur_conf.conf writers: a failed
                  write returns -1 and keeps the old file, symlinks are refused,
                  and new files stay within MAX_PERMISSION
 ipc-shmid        vuurmuur_log ipc_setup: shared-memory id 0 is valid, is not
-                 retried, and a shmget/shmat failure returns -1
+                 retried, a shmget/shmat/semget failure returns -1 and removes
+                 the resources created so far, and ipc_destroy removes the
+                 semaphore even when shmctl fails
+iptcap           iptables capability probing: the IPv6 fallback probe runs
+                 ip6tables for both exec path and argv[0], a /proc match is not
+                 overwritten by a failing probe, the assume-yes fallback marks
+                 conntrack/NFLOG/TCPMSS/NAT-random/IPv6-CT true, and a missing
+                 raw table is reported
+conntrack-drain  conntrack_read() drains a bounded batch of netlink datagrams
+                 per call, reports idle vs data vs error, and surfaces ENOBUFS
+                 while continuing to drain
 network-rule     the network RULE parser and analyzer accept only protect and
                  accept; invalid rules are skipped rather than aborting the load
 vrmr-load        exported vrmr_load: an interface load failure is propagated

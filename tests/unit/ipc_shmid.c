@@ -31,9 +31,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/sem.h>
 #include <sys/shm.h>
 #include <sys/time.h>
 
+#include "../../vuurmuur_log/vuurmuur_log.h"
 #include "../../vuurmuur_log/vuurmuur_ipc.h"
 #include "../lib/tap.h"
 #include "../lib/vrmr_test.h"
@@ -41,50 +43,79 @@
 static struct vrmr_shm_table fake_table;
 static int shmget_calls;
 static int shmat_calls;
+static int shmdt_calls;
 static int shmctl_rmid_calls;
+static int semget_calls;
 static int shmget_fail;
 static int shmat_fail;
+static int semget_fail;
+static int fake_zero_mode;
 
 int __real_shmget(key_t key, size_t size, int shmflg);
 int __wrap_shmget(key_t key, size_t size, int shmflg)
 {
-    (void)key;
-    (void)size;
-    (void)shmflg;
-
     shmget_calls++;
     if (shmget_fail) {
         errno = ENOMEM;
         return -1;
     }
-    return 0;
+    if (fake_zero_mode)
+        return 0;
+    return __real_shmget(key, size, shmflg);
 }
 
 void *__real_shmat(int shmid, const void *shmaddr, int shmflg);
 void *__wrap_shmat(int shmid, const void *shmaddr, int shmflg)
 {
-    (void)shmaddr;
-    (void)shmflg;
-
     shmat_calls++;
-    if (shmat_fail || shmid != 0) {
+    if (shmat_fail) {
         errno = EINVAL;
         return (void *)-1;
     }
-    return &fake_table;
+    if (fake_zero_mode) {
+        if (shmid != 0) {
+            errno = EINVAL;
+            return (void *)-1;
+        }
+        return &fake_table;
+    }
+    return __real_shmat(shmid, shmaddr, shmflg);
 }
 
 int __real_shmctl(int shmid, int cmd, struct shmid_ds *buf);
 int __wrap_shmctl(int shmid, int cmd, struct shmid_ds *buf)
 {
-    (void)buf;
-
-    if (cmd == IPC_RMID && shmid == 0) {
+    if (cmd == IPC_RMID && fake_zero_mode && shmid == 0) {
         shmctl_rmid_calls++;
         return 0;
     }
-    errno = EINVAL;
-    return -1;
+    if (fake_zero_mode) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (cmd == IPC_RMID)
+        shmctl_rmid_calls++;
+    return __real_shmctl(shmid, cmd, buf);
+}
+
+int __real_shmdt(const void *shmaddr);
+int __wrap_shmdt(const void *shmaddr)
+{
+    shmdt_calls++;
+    if (fake_zero_mode && shmaddr == (const void *)&fake_table)
+        return 0;
+    return __real_shmdt(shmaddr);
+}
+
+int __real_semget(key_t key, int nsems, int semflg);
+int __wrap_semget(key_t key, int nsems, int semflg)
+{
+    semget_calls++;
+    if (semget_fail) {
+        errno = ENOSPC;
+        return -1;
+    }
+    return __real_semget(key, nsems, semflg);
 }
 
 /* On 32-bit targets with 64-bit time_t, sys/shm.h redirects shmctl to
@@ -106,9 +137,13 @@ static void reset_state(void)
     memset(&fake_table, 0, sizeof(fake_table));
     shmget_calls = 0;
     shmat_calls = 0;
+    shmdt_calls = 0;
     shmctl_rmid_calls = 0;
+    semget_calls = 0;
     shmget_fail = 0;
     shmat_fail = 0;
+    semget_fail = 0;
+    fake_zero_mode = 1;
 }
 
 static void test_shmid_zero_is_valid(void)
@@ -181,6 +216,58 @@ static void test_shmat_failure_cleans_up(void)
             shmctl_rmid_calls, 1);
 }
 
+static void test_semget_failure_cleans_up(void)
+{
+    struct vrmr_shm_table *table = (struct vrmr_shm_table *)&fake_table;
+    int shmid = -1;
+    int rc = 0;
+
+    reset_state();
+    semget_fail = 1;
+
+    rc = ipc_setup(&shmid, &table);
+    (void)tap_int_eq("ipc-shmid: a failed semget returns -1", rc, -1);
+    (void)tap_ok(table == NULL,
+            "ipc-shmid: a failed semget leaves no shared table");
+    (void)tap_int_eq("ipc-shmid: a failed semget removes the segment",
+            shmctl_rmid_calls, 1);
+    (void)tap_int_eq("ipc-shmid: a failed semget detaches the segment",
+            shmdt_calls, 1);
+    (void)tap_int_eq("ipc-shmid: a failed semget resets the id", shmid, -1);
+}
+
+static void test_destroy_removes_sem_when_shm_fails(void)
+{
+    struct vrmr_shm_table *table = NULL;
+    union semun arg;
+    int shmid = -1;
+    int rc = 0;
+    int sem;
+
+    reset_state();
+    fake_zero_mode = 0;
+
+    rc = ipc_setup(&shmid, &table);
+    (void)tap_int_eq("ipc-shmid: real setup succeeds", rc, 0);
+    sem = sem_id;
+    if (rc != 0 || shmid < 0 || table == NULL) {
+        (void)tap_ok(0, "ipc-shmid: skipping destroy test without resources");
+        return;
+    }
+
+    /* an invalid shm id makes shmctl() fail; the semaphore must still go */
+    rc = ipc_destroy(0x7fffffff);
+    (void)tap_int_eq("ipc-shmid: destroy reports the shm failure", rc, -1);
+
+    memset(&arg, 0, sizeof(arg));
+    errno = 0;
+    (void)tap_ok(semctl(sem, 0, GETVAL, arg) == -1 && errno == EINVAL,
+            "ipc-shmid: semaphore removed despite shmctl failure");
+
+    (void)shmdt(table);
+    (void)shmctl(shmid, IPC_RMID, NULL);
+}
+
 int main(void)
 {
     if (vrmr_test_setup() < 0) {
@@ -191,6 +278,8 @@ int main(void)
     test_shmid_zero_is_valid();
     test_shmget_failure();
     test_shmat_failure_cleans_up();
+    test_semget_failure_cleans_up();
+    test_destroy_removes_sem_when_shm_fails();
 
     vrmr_test_teardown();
     return tap_finish();

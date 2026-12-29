@@ -37,6 +37,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/sem.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -1347,6 +1348,57 @@ static void test_malformed_service_range_reload(void)
     vrmr_test_sandbox_teardown();
 }
 
+/* Finding 335: SIGHUP/dynamic-IP reloads do not go through the SHM reload
+ * ACK path, so the progress ladder must not stay at 90 in the shm slot. */
+static void test_reload_progress_reset(void)
+{
+    union semun arg;
+    unsigned short init[2] = {1, 0};
+    int sem;
+    int rc;
+
+    begin("reload progress reset");
+    if (load_context() < 0) {
+        vrmr_test_sandbox_teardown();
+        return;
+    }
+
+    sem = semget(IPC_PRIVATE, 2, 0600);
+    if (sem < 0) {
+        t_ok(0, "progress reset: semget failed");
+        unload_context();
+        vrmr_test_sandbox_teardown();
+        return;
+    }
+    arg.array = init;
+    if (semctl(sem, 0, SETALL, arg) == -1) {
+        arg.val = 0;
+        (void)semctl(sem, 0, IPC_RMID, arg);
+        t_ok(0, "progress reset: semctl failed");
+        unload_context();
+        vrmr_test_sandbox_teardown();
+        return;
+    }
+
+    sem_id = sem;
+    dummy_shm.reload_progress = 90;
+    dummy_shm.reload_result = VRMR_RR_READY;
+    rc = apply_changes(&vctx, &vctx.reg);
+    t_ok(rc == 0, "progress reset: reload succeeds (%d)", rc);
+    t_ok(dummy_shm.reload_progress == 0,
+            "progress reset: stale 90 is cleared after reload (%d)",
+            dummy_shm.reload_progress);
+    t_ok(dummy_shm.reload_result == VRMR_RR_READY,
+            "progress reset: reload result stays ready");
+
+    arg.val = 0;
+    (void)semctl(sem, 0, IPC_RMID, arg);
+    sem_id = -1;
+    dummy_shm.reload_progress = 0;
+    unload_context();
+    vrmr_test_sandbox_teardown();
+}
+
 int main(void)
 {
     test_deleted_objects();
@@ -1364,6 +1416,7 @@ int main(void)
     test_read_error_releases_member_refs();
     test_interface_proc_cleanup();
     test_malformed_service_range_reload();
+    test_reload_progress_reset();
 
     return tap_finish();
 }

@@ -990,7 +990,6 @@ static int mm_reload_shm(struct vrmr_ctx *vctx)
 {
 #define SHM_REL_NOT_CONN gettext("Not connected")
 #define SHM_REL_SUCCESS gettext("Success")
-#define SHM_REL_NO_CHANGES gettext("No changes")
 #define SHM_REL_ERROR gettext("Error")
 #define SHM_REL_TIMEOUT gettext("Timed out")
     WINDOW *wait_win = NULL;
@@ -1128,8 +1127,6 @@ static int mm_reload_shm(struct vrmr_ctx *vctx)
                     wattron(wait_win, vccnf.color_win_green);
                     mvwprintw(wait_win, 4, 29, SHM_REL_SUCCESS);
                     wattroff(wait_win, vccnf.color_win_green);
-                } else if (vuurmuur_result == VRMR_RR_NOCHANGES) {
-                    mvwprintw(wait_win, 4, 29, SHM_REL_NO_CHANGES);
                 } else {
                     wattron(wait_win, vccnf.color_win_red);
                     mvwprintw(wait_win, 4, 29, SHM_REL_ERROR);
@@ -1180,8 +1177,6 @@ static int mm_reload_shm(struct vrmr_ctx *vctx)
                     wattron(wait_win, vccnf.color_win_green);
                     mvwprintw(wait_win, 5, 29, SHM_REL_SUCCESS);
                     wattroff(wait_win, vccnf.color_win_green);
-                } else if (vuurmuurlog_result == VRMR_RR_NOCHANGES) {
-                    mvwprintw(wait_win, 5, 29, SHM_REL_NO_CHANGES);
                 } else {
                     wattron(wait_win, vccnf.color_win_red);
                     mvwprintw(wait_win, 5, 29, SHM_REL_ERROR);

@@ -323,6 +323,8 @@ void create_logprefix_string(struct vrmr_config *conf, char *, size_t, int,
         char *, char *, ...) ATTR_FMT_PRINTF(6, 7);
 
 int oldrules_create_custom_chains(struct vrmr_rules *, struct vrmr_config *);
+int oldrules_create_custom_chains_caps(struct vrmr_rules *, struct vrmr_config *,
+        const struct vrmr_iptcaps *);
 
 int analyze_interface_rules(struct vrmr_config *conf, struct vrmr_rules *,
         struct vrmr_zones *, struct vrmr_services *, struct vrmr_interfaces *);

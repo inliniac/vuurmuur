@@ -420,7 +420,6 @@ enum vrmr_reload_result
     VRMR_RR_NO_RESULT_YET = 0,
     VRMR_RR_READY,
     VRMR_RR_SUCCES,
-    VRMR_RR_NOCHANGES,
     VRMR_RR_RESULT_ACK,
 };
 
@@ -1761,6 +1760,8 @@ int vrmr_validate_chainname(const char *);
 int vrmr_rules_chain_in_list(struct vrmr_list *, const char *);
 int vrmr_rules_get_system_chains(
         struct vrmr_rules *, struct vrmr_config *, int);
+int vrmr_rules_get_system_chains_caps(struct vrmr_rules *, struct vrmr_config *,
+        int, const struct vrmr_iptcaps *);
 int vrmr_rules_encode_rule(char *, size_t);
 int vrmr_rules_decode_rule(char *, size_t);
 int vrmr_rules_determine_ruletype(struct vrmr_rule *);

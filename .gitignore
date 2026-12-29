@@ -171,6 +171,12 @@ tests/unit/vrmr-load.trs
 tests/unit/log-reload
 tests/unit/log-reload.log
 tests/unit/log-reload.trs
+tests/unit/iptcap
+tests/unit/iptcap.log
+tests/unit/iptcap.trs
+tests/unit/conntrack-drain
+tests/unit/conntrack-drain.log
+tests/unit/conntrack-drain.trs
 
 # TUI log fixtures are tracked despite the *.log rule
 !tests/tui/cases/common/log/*.log

@@ -141,8 +141,9 @@ void create_logprefix_string(struct vrmr_config *conf ATTR_UNUSED,
 
 /* create the custom chains for one address family, mirroring the per-family
  * handling of ruleset_fill_file() */
-static int oldrules_create_custom_chains_family(
-        struct vrmr_rules *rules, struct vrmr_config *cnf, int ipv)
+static int oldrules_create_custom_chains_family(struct vrmr_rules *rules,
+        struct vrmr_config *cnf, int ipv,
+        const struct vrmr_iptcaps *iptcaps)
 {
     const char *chain = NULL;
     const char *location = NULL;
@@ -152,7 +153,7 @@ static int oldrules_create_custom_chains_family(
     assert(rules && cnf);
 
     /* get the current chains */
-    if (vrmr_rules_get_system_chains(rules, cnf, ipv) < 0) {
+    if (vrmr_rules_get_system_chains_caps(rules, cnf, ipv, iptcaps) < 0) {
         vrmr_error(-1, "Error", "getting the current chains failed");
         return (-1);
     }
@@ -185,8 +186,8 @@ static int oldrules_create_custom_chains_family(
     return (0);
 }
 
-int oldrules_create_custom_chains(
-        struct vrmr_rules *rules, struct vrmr_config *cnf)
+int oldrules_create_custom_chains_caps(struct vrmr_rules *rules,
+        struct vrmr_config *cnf, const struct vrmr_iptcaps *iptcaps)
 {
     assert(rules && cnf);
 
@@ -196,12 +197,14 @@ int oldrules_create_custom_chains(
         return (-1);
     }
 
-    if (oldrules_create_custom_chains_family(rules, cnf, VRMR_IPV4) < 0) {
+    if (oldrules_create_custom_chains_family(
+                rules, cnf, VRMR_IPV4, iptcaps) < 0) {
         vrmr_list_cleanup(&rules->custom_chain_list);
         return (-1);
     }
 #ifdef IPV6_ENABLED
-    if (oldrules_create_custom_chains_family(rules, cnf, VRMR_IPV6) < 0) {
+    if (oldrules_create_custom_chains_family(
+                rules, cnf, VRMR_IPV6, iptcaps) < 0) {
         vrmr_list_cleanup(&rules->custom_chain_list);
         return (-1);
     }
@@ -211,6 +214,12 @@ int oldrules_create_custom_chains(
     vrmr_list_cleanup(&rules->custom_chain_list);
 
     return (0);
+}
+
+int oldrules_create_custom_chains(
+        struct vrmr_rules *rules, struct vrmr_config *cnf)
+{
+    return oldrules_create_custom_chains_caps(rules, cnf, NULL);
 }
 
 int analyze_interface_rules(struct vrmr_config *conf, struct vrmr_rules *rules,
@@ -544,7 +553,8 @@ int create_all_rules(struct vrmr_ctx *vctx, int create_prerules)
         return (-1);
     }
     /* create custom chains if needed */
-    if (oldrules_create_custom_chains(&vctx->rules, &vctx->conf) < 0) {
+    if (oldrules_create_custom_chains_caps(
+                &vctx->rules, &vctx->conf, &vctx->iptcaps) < 0) {
         vrmr_error(-1, "Error", "create custom chains failed.");
         return (-1);
     }

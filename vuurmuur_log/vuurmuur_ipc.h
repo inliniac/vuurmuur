@@ -20,9 +20,13 @@
 #ifndef __VUURMUURIPC_H__
 #define __VUURMUURIPC_H__
 
+typedef void (*ipc_drain_cb)(void *arg);
+
 int ipc_setup(int *, struct vrmr_shm_table **);
 int ipc_destroy(int);
 int ipc_check_reload(struct vrmr_shm_table *, unsigned int *epoch);
 int ipc_sync(int, int *, struct vrmr_shm_table *, int *, unsigned int epoch);
+int ipc_sync_drain(int, int *, struct vrmr_shm_table *, int *, unsigned int epoch,
+        ipc_drain_cb drain, void *drain_arg);
 
 #endif

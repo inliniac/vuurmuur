@@ -347,8 +347,9 @@ static int ruleset_fill_file(struct vrmr_ctx *vctx, struct rule_set *ruleset,
 
     assert(ruleset && (ipver == VRMR_IPV4 || ipver == VRMR_IPV6));
 
-    /* get the current chains */
-    if (vrmr_rules_get_system_chains(&vctx->rules, &vctx->conf, ipver) < 0) {
+    /* get the current chains only for the tables the generator will emit */
+    if (vrmr_rules_get_system_chains_caps(&vctx->rules, &vctx->conf, ipver,
+                &vctx->iptcaps) < 0) {
         vrmr_error(-1, "Error", "getting the current chains failed");
         return (-1);
     }

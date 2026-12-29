@@ -48,13 +48,11 @@ static int protect_rule_differs(const struct vrmr_rule *org,
 
     Returncodes:
          0: succes, changes applied
-         1: succes, no changes seen //defuct
         -1: error
 */
 static int apply_changes_ruleset(struct vrmr_ctx *vctx, struct vrmr_regex *reg)
 {
-    int retval = 0, // start at no changes
-            result = 0;
+    int retval = 0, result = 0;
     struct vrmr_config old_conf = vctx->conf;
 
     vrmr_info("Info", "Reloading config...");
@@ -200,7 +198,15 @@ static int apply_changes_ruleset(struct vrmr_ctx *vctx, struct vrmr_regex *reg)
 
 int apply_changes(struct vrmr_ctx *vctx, struct vrmr_regex *reg)
 {
-    return (apply_changes_ruleset(vctx, reg));
+    int result = apply_changes_ruleset(vctx, reg);
+
+    /* Only the SHM reload caller publishes the final 100 and waits for the
+       ACK. SIGHUP and dynamic-IP reloads must not leave the 5..90 progress
+       ladder behind for the next client to read as a reload in progress. */
+    if (shm_table != NULL)
+        vrmr_shm_update_progress(sem_id, &shm_table->reload_progress, 0);
+
+    return (result);
 }
 
 /*  reload_services

@@ -31,6 +31,20 @@ static void exit_if_shutdown_requested(void)
         exit(EXIT_SUCCESS);
 }
 
+/* release the IPC resources created so far when the daemon fails to start */
+static void cleanup_ipc_resources(int shm_id, const char *shmp, int sem)
+{
+    union semun arg;
+
+    memset(&arg, 0, sizeof(arg));
+    if (sem >= 0)
+        (void)semctl(sem, 0, IPC_RMID, arg);
+    if (shmp != NULL && shmp != (char *)(-1))
+        (void)shmdt(shmp);
+    if (shm_id >= 0)
+        (void)shmctl(shm_id, IPC_RMID, NULL);
+}
+
 /** \brief UP all interfaces in bash mode */
 static void bash_enable_interfaces(struct vrmr_interfaces *ifaces)
 {
@@ -100,7 +114,7 @@ int main(int argc, char *argv[])
     vrmr_signal_setup();
 
     shm_table = NULL;
-    sem_id = 0;
+    sem_id = -1;
     memset(&cmdline, 0, sizeof(cmdline));
 
     /*  close the STDERR_FILENO because it gives us annoying "Broken
@@ -494,6 +508,7 @@ int main(int argc, char *argv[])
                     vrmr_error(-1, "Error",
                             "unable to attach to shared memory: %s.",
                             strerror(errno));
+                    cleanup_ipc_resources(shm_id, shmp, -1);
                     exit(EXIT_FAILURE);
                 } else {
                     shm_table = (struct vrmr_shm_table *)shmp;
@@ -508,6 +523,7 @@ int main(int argc, char *argv[])
                         vrmr_error(-1, "Error",
                                 "Unable to create semaphore: %s.",
                                 strerror(errno));
+                        cleanup_ipc_resources(shm_id, shmp, -1);
                         exit(EXIT_FAILURE);
                     } else {
                         vrmr_info("Info", "Creating a semaphore success: %d",
@@ -519,6 +535,7 @@ int main(int argc, char *argv[])
                         vrmr_error(-1, "Error",
                                 "Unable to initialize semaphore: %s.",
                                 strerror(errno));
+                        cleanup_ipc_resources(shm_id, shmp, sem_id);
                         exit(EXIT_FAILURE);
                     } else {
                         vrmr_info("Info",
@@ -544,6 +561,7 @@ int main(int argc, char *argv[])
             if (result < 0) {
                 vrmr_error(-1, "Error", "Unable to create pidfile.");
                 /* TODO: is this really that serious? */
+                cleanup_ipc_resources(shm_id, shmp, sem_id);
                 exit(EXIT_FAILURE);
             }
 
@@ -657,10 +675,8 @@ int main(int argc, char *argv[])
                             /* tell the caller about the reload result */
                             if (result < 0) {
                                 shm_table->reload_result = VRMR_RR_ERROR;
-                            } else if (result == 0) {
-                                shm_table->reload_result = VRMR_RR_SUCCES;
                             } else {
-                                shm_table->reload_result = VRMR_RR_NOCHANGES;
+                                shm_table->reload_result = VRMR_RR_SUCCES;
                             }
                             shm_table->reload_result_epoch = reload_shm_epoch;
                             vrmr_unlock(sem_id);

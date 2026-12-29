@@ -25,6 +25,7 @@
 
 #include "config.h"
 #include "vuurmuur.h"
+#include "vrmr_exec_priv.h"
 
 static int iptcap_get_one_cap_from_proc(
         const char *procpath, const char *request)
@@ -35,8 +36,10 @@ static int iptcap_get_one_cap_from_proc(
 
     assert(procpath && request);
 
-    /* open the matches */
-    if (!(fp = fopen(procpath, "r"))) {
+    /* open the matches (resolved through the proc prefix in test harnesses) */
+    char resolved[PATH_MAX] = "";
+    vrmr_proc_resolve(procpath, resolved, sizeof(resolved));
+    if (!(fp = fopen(resolved, "r"))) {
         vrmr_error(-1, "Error", "could not open '%s': %s", procpath,
                 strerror(errno));
         return (-1);
@@ -172,12 +175,15 @@ static int iptcap_check_cap(struct vrmr_config *cnf, const char *procpath,
 /*
     return 1 if file exists, 0 if not.
 */
-static int iptcap_check_file(char *path)
+static int iptcap_check_file(const char *path)
 {
+    char resolved[PATH_MAX] = "";
+    FILE *fp = NULL;
+
     assert(path);
 
-    FILE *fp = NULL;
-    if (!(fp = fopen(path, "r")))
+    vrmr_proc_resolve(path, resolved, sizeof(resolved));
+    if (!(fp = fopen(resolved, "r")))
         return (0);
 
     fclose(fp);
@@ -552,9 +558,9 @@ static int iptcap_test_snat(struct vrmr_config *cnf, const char *ipt_loc)
         return -1;
     }
 
-    const char *args[] = {cnf->iptables_location, "-t", "nat", "-A",
-            "VRMRIPTCAP", "-j", "SNAT", "--to-source", "127.0.0.1", NULL};
-    int r = libvuurmuur_exec_command(cnf, cnf->iptables_location, args, NULL);
+    const char *args[] = {ipt_loc, "-t", "nat", "-A", "VRMRIPTCAP", "-j",
+            "SNAT", "--to-source", "127.0.0.1", NULL};
+    int r = libvuurmuur_exec_command(cnf, ipt_loc, args, NULL);
     if (r != 0) {
         vrmr_debug(NONE, "r = %d", r);
         retval = -1;
@@ -582,10 +588,9 @@ static int iptcap_test_nat_random(struct vrmr_config *cnf, const char *ipt_loc)
         return -1;
     }
 
-    const char *args[] = {cnf->iptables_location, "-t", "nat", "-A",
-            "VRMRIPTCAP", "-j", "SNAT", "--to-source", "127.0.0.1", "--random",
-            NULL};
-    int r = libvuurmuur_exec_command(cnf, cnf->iptables_location, args, NULL);
+    const char *args[] = {ipt_loc, "-t", "nat", "-A", "VRMRIPTCAP", "-j",
+            "SNAT", "--to-source", "127.0.0.1", "--random", NULL};
+    int r = libvuurmuur_exec_command(cnf, ipt_loc, args, NULL);
     if (r != 0) {
         vrmr_debug(NONE, "r = %d", r);
         retval = -1;
@@ -616,7 +621,7 @@ static int iptcap_test_table(
 
     const char *args[] = {
             ipt_loc, "-t", table, "-A", "VRMRIPTCAP", "-j", "LOG", NULL};
-    int r = libvuurmuur_exec_command(cnf, cnf->iptables_location, args, NULL);
+    int r = libvuurmuur_exec_command(cnf, ipt_loc, args, NULL);
     if (r != 0) {
         vrmr_debug(NONE, "r = %d", r);
         retval = -1;
@@ -667,6 +672,10 @@ int vrmr_check_iptcaps(
     if (iptcap->proc_net_names == TRUE && iptcap->table_mangle == FALSE)
         vrmr_warning("Warning", "mangle table missing from kernel: mangle "
                                 "targets are unavailable.");
+    if (iptcap->proc_net_names == TRUE && iptcap->table_raw == FALSE)
+        vrmr_warning("Warning",
+                "raw table missing from kernel: rpfilter rules are "
+                "unavailable.");
 
     /* require conntrack */
     if (iptcap->conntrack == FALSE) {
@@ -945,8 +954,10 @@ int vrmr_load_iptcaps(
         const char *rpfilter_modules[] = {"xt_rpfilter", "ipt_rpfilter", NULL};
         iptcap->match_rpfilter = iptcap_check_cap_modules(cnf, proc_net_match,
                 "rpfilter", load_modules, rpfilter_modules);
-        iptcap->match_rpfilter = (iptcap_test_filter_rpfilter_match(
-                                          cnf, cnf->iptables_location) == 1);
+        if (!iptcap->match_rpfilter) {
+            iptcap->match_rpfilter = (iptcap_test_filter_rpfilter_match(
+                                              cnf, cnf->iptables_location) == 1);
+        }
     } else {
         iptcap->match_tcp = true;
         iptcap->match_udp = true;
@@ -959,6 +970,7 @@ int vrmr_load_iptcaps(
         iptcap->match_limit = true;
         iptcap->match_mac = true;
         iptcap->match_connmark = true;
+        iptcap->match_conntrack = true;
         iptcap->match_rpfilter = true;
     }
 
@@ -1080,10 +1092,13 @@ int vrmr_load_iptcaps(
             iptcap->target_dnat = true;
             iptcap->target_redirect = true;
             iptcap->target_masquerade = true;
+            iptcap->target_nat_random = true;
         }
 
         iptcap->target_reject = true;
         iptcap->target_nfqueue = true;
+        iptcap->target_nflog = true;
+        iptcap->target_tcpmss = true;
 
         if (iptcap->table_mangle == true) {
             iptcap->target_mark = true;
@@ -1133,6 +1148,10 @@ int vrmr_check_ip6tcaps(
     if (iptcap->proc_net_ip6_names == TRUE && iptcap->table_ip6_mangle == FALSE)
         vrmr_warning("Warning", "mangle table missing from kernel: mangle "
                                 "targets are unavailable.");
+    if (iptcap->proc_net_ip6_names == TRUE && iptcap->table_ip6_raw == FALSE)
+        vrmr_warning("Warning",
+                "raw table missing from kernel: rpfilter rules are "
+                "unavailable.");
 
 #if 0
     /* require conntrack */
@@ -1397,8 +1416,11 @@ int vrmr_load_ip6tcaps(
         const char *rpfilter_modules[] = {"xt_rpfilter", "ipt_rpfilter", NULL};
         iptcap->match_ip6_rpfilter = iptcap_check_cap_modules(cnf,
                 proc_net_ip6_match, "rpfilter", load_modules, rpfilter_modules);
-        iptcap->match_ip6_rpfilter = (iptcap_test_filter_rpfilter_match(cnf,
-                                              cnf->ip6tables_location) == 1);
+        if (!iptcap->match_ip6_rpfilter) {
+            iptcap->match_ip6_rpfilter = (iptcap_test_filter_rpfilter_match(
+                                                  cnf, cnf->ip6tables_location) ==
+                    1);
+        }
 
     } else {
         iptcap->match_ip6_tcp = true;
@@ -1412,6 +1434,7 @@ int vrmr_load_ip6tcaps(
         iptcap->match_ip6_limit = true;
         iptcap->match_ip6_mac = true;
         iptcap->match_ip6_connmark = true;
+        iptcap->match_ip6_conntrack = true;
         iptcap->match_ip6_rpfilter = true;
     }
 
@@ -1485,11 +1508,16 @@ int vrmr_load_ip6tcaps(
     } else {
         iptcap->target_ip6_reject = true;
         iptcap->target_ip6_nfqueue = true;
+        iptcap->target_ip6_nflog = true;
+        iptcap->target_ip6_tcpmss = true;
 
         if (iptcap->table_ip6_mangle == true) {
             iptcap->target_ip6_mark = true;
             iptcap->target_ip6_connmark = true;
             iptcap->target_ip6_classify = true;
+        }
+        if (iptcap->table_ip6_raw == true) {
+            iptcap->target_ip6_ct = true;
         }
     }
 

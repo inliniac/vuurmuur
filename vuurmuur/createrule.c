@@ -5295,6 +5295,14 @@ static int create_interface_rpfilter_rules(struct vrmr_config *conf,
 
     snprintf(input_device, sizeof(input_device), "-i %s", if_ptr->device);
 
+    if (conf->vrmr_check_iptcaps == TRUE &&
+            !(iptcap->table_raw && iptcap->match_rpfilter)) {
+        vrmr_warning("Warning",
+                "rpfilter rules for interface '%s' not created: raw table or "
+                "rpfilter match not supported by this system.",
+                if_ptr->name);
+    }
+
     /* create the log rule */
 
     /* create the logprefix string */
@@ -5318,6 +5326,14 @@ static int create_interface_rpfilter_rules(struct vrmr_config *conf,
         /* the v6 rule needs its own limit string; the log target is
          * NFLOG, so require it as well. */
         char cmd6[VRMR_MAX_PIPE_COMMAND] = "";
+
+        if (conf->vrmr_check_iptcaps == TRUE &&
+                !(iptcap->table_ip6_raw && iptcap->match_ip6_rpfilter)) {
+            vrmr_warning("Warning",
+                    "rpfilter rules for interface '%s' not created: raw table "
+                    "or rpfilter match not supported by this system.",
+                    if_ptr->name);
+        }
 
         snprintf(cmd6, sizeof(cmd6),
                 "%s -m rpfilter --invert %s -j NFLOG %s --nflog-group %u",

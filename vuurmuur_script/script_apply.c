@@ -185,8 +185,7 @@ int script_apply(struct vuurmuur_script *vr_script)
                     }
                     vrmr_unlock(vuurmuur_semid);
 
-                    if (vuurmuur_result != VRMR_RR_SUCCES &&
-                            vuurmuur_result != VRMR_RR_NOCHANGES) {
+                    if (vuurmuur_result != VRMR_RR_SUCCES) {
                         vuurmuur_result = VRMR_RR_READY;
                         failed = 1;
                     }
@@ -225,8 +224,7 @@ int script_apply(struct vuurmuur_script *vr_script)
                     }
                     vrmr_unlock(vuurmuurlog_semid);
 
-                    if (vuurmuurlog_result != VRMR_RR_SUCCES &&
-                            vuurmuurlog_result != VRMR_RR_NOCHANGES) {
+                    if (vuurmuurlog_result != VRMR_RR_SUCCES) {
                         vuurmuurlog_result = VRMR_RR_READY;
                         failed = 1;
                     }
