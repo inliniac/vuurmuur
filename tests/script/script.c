@@ -1170,6 +1170,73 @@ static void test_cross_type_rename_collision(void)
             "no group is created under the host name");
 }
 
+/* A failed reference save must roll back the backend rename instead of
+ * leaving the new object name behind while rules still name the old one. */
+static void test_rename_failure_rolls_back_backend(void)
+{
+    char out[OUT_SIZE];
+    char rules_dir[PATH_MAX];
+    char *argv_add_rule[] = {(char *)"vuurmuur_script", (char *)"-M",
+            (char *)"-r", (char *)"rules", (char *)"-V", (char *)"RULE",
+            (char *)"-S", (char *)"accept service http from pc1.dmznet.dmz to dmz",
+            (char *)"--append", NULL};
+    char *argv_ren_host[] = {(char *)"vuurmuur_script", (char *)"-R",
+            (char *)"-o", (char *)"pc1.dmznet.dmz", (char *)"-S",
+            (char *)"pc2.dmznet.dmz", NULL};
+    char *argv_ren_service[] = {(char *)"vuurmuur_script", (char *)"-R",
+            (char *)"-s", (char *)"http", (char *)"-S", (char *)"web", NULL};
+    int rc;
+
+    if (geteuid() == 0) {
+        (void)fprintf(stdout,
+                "# skipping read-only directory rollback checks as root\n");
+        return;
+    }
+
+    rc = run_script(argv_add_rule, out, sizeof(out));
+    (void)tap_int_eq("rename rollback setup: append rule exits 0", rc, 0);
+    (void)tap_ok(fixture_file_has("state/rules/rules.conf",
+                        "pc1.dmznet.dmz"),
+            "rename rollback setup: rule references the old host");
+
+    /* 0500 stays within MAX_PERMISSION=0700 (so vrmr_stat_ok() does not
+     * repair it) while denying directory creation to the owner. */
+    if (fixture_path(rules_dir, sizeof(rules_dir), "state/rules") < 0 ||
+            chmod(rules_dir, 0500) != 0) {
+        (void)tap_ok(0, "rename rollback: making rules directory read-only");
+        return;
+    }
+
+    rc = run_script(argv_ren_host, out, sizeof(out));
+    (void)tap_int_eq("host rename with read-only rules directory fails",
+            rc, 2);
+    (void)tap_ok(fixture_has_file(
+                        "state/zones/dmz/networks/dmznet/hosts/pc1.host"),
+            "failed host rename keeps the original host file");
+    (void)tap_ok(!fixture_has_file(
+                        "state/zones/dmz/networks/dmznet/hosts/pc2.host"),
+            "failed host rename removes the new host file");
+    (void)tap_ok(fixture_file_has("state/rules/rules.conf",
+                        "pc1.dmznet.dmz"),
+            "failed host rename leaves rules naming the old host");
+    (void)tap_ok(fixture_file_has(
+                        "state/zones/dmz/networks/dmznet/groups/grp1.group",
+                        "MEMBER=\"pc1\""),
+            "failed host rename leaves group membership unchanged");
+
+    rc = run_script(argv_ren_service, out, sizeof(out));
+    (void)tap_int_eq("service rename with read-only rules directory fails",
+            rc, 2);
+    (void)tap_ok(fixture_has_file("state/services/http"),
+            "failed service rename keeps the original service file");
+    (void)tap_ok(!fixture_has_file("state/services/web"),
+            "failed service rename removes the new service file");
+    (void)tap_ok(fixture_file_has("state/rules/rules.conf", "service http"),
+            "failed service rename leaves rules naming the old service");
+
+    (void)chmod(rules_dir, 0700);
+}
+
 int main(void)
 {
     script_bin = getenv("VUURMUUR_SCRIPT_BIN");
@@ -1257,6 +1324,13 @@ int main(void)
         return EXIT_FAILURE;
     }
     test_cross_type_rename_collision();
+    fixture_close();
+
+    if (fixture_open() != 0) {
+        (void)fprintf(stderr, "fixture setup failed\n");
+        return EXIT_FAILURE;
+    }
+    test_rename_failure_rolls_back_backend();
     fixture_close();
 
     return tap_finish() != 0 ? 1 : 0;

@@ -20,6 +20,40 @@
 
 #include "vuurmuur_script.h"
 
+static void script_rename_rollback_backend(struct vuurmuur_script *vr_script)
+{
+    int r = -1;
+
+    switch (vr_script->type) {
+        case VRMR_TYPE_ZONE:
+        case VRMR_TYPE_NETWORK:
+        case VRMR_TYPE_HOST:
+        case VRMR_TYPE_GROUP:
+            r = vr_script->vctx.zf->rename(vr_script->vctx.zone_backend,
+                    vr_script->set, vr_script->name, vr_script->type);
+            break;
+        case VRMR_TYPE_SERVICE:
+            r = vr_script->vctx.sf->rename(vr_script->vctx.serv_backend,
+                    vr_script->set, vr_script->name, VRMR_TYPE_SERVICE);
+            break;
+        case VRMR_TYPE_INTERFACE:
+            r = vr_script->vctx.af->rename(vr_script->vctx.ifac_backend,
+                    vr_script->set, vr_script->name, VRMR_TYPE_INTERFACE);
+            break;
+        case VRMR_TYPE_RULE:
+            r = vr_script->vctx.rf->rename(vr_script->vctx.rule_backend,
+                    vr_script->set, vr_script->name, VRMR_TYPE_RULE);
+            break;
+        default:
+            return;
+    }
+    if (r < 0) {
+        vrmr_error(-1, VR_ERR,
+                "rolling back rename from '%s' to '%s' failed",
+                vr_script->set, vr_script->name);
+    }
+}
+
 int script_rename(struct vuurmuur_script *vr_script)
 {
     char found = FALSE;
@@ -238,6 +272,9 @@ int script_rename(struct vuurmuur_script *vr_script)
     int refs_loaded = 0;
     int changed = 0;
     int retval = 0;
+    int backend_renamed = 0;
+    int rules_touched = 0;
+    int blocklist_touched = 0;
 
     if (vr_script->type == VRMR_TYPE_ZONE ||
             vr_script->type == VRMR_TYPE_NETWORK ||
@@ -268,6 +305,7 @@ int script_rename(struct vuurmuur_script *vr_script)
             retval = VRS_ERR_COMMAND_FAILED;
             goto out;
         }
+        backend_renamed = 1;
 
         /* every network, host and group in the zone gets a new full name */
         struct vrmr_list_node *znode = NULL;
@@ -322,13 +360,15 @@ int script_rename(struct vuurmuur_script *vr_script)
             retval = VRS_ERR_COMMAND_FAILED;
             goto out;
         }
-        if (changed == 1 && vrmr_rules_save_list(&vr_script->vctx,
-                                    &vr_script->vctx.rules,
-                                    &vr_script->vctx.conf) < 0) {
-            vrmr_error(VRS_ERR_COMMAND_FAILED, VR_ERR,
-                    "saving rules failed");
-            retval = VRS_ERR_COMMAND_FAILED;
-            goto out;
+        if (changed == 1) {
+            rules_touched = 1;
+            if (vrmr_rules_save_list(&vr_script->vctx,
+                        &vr_script->vctx.rules, &vr_script->vctx.conf) < 0) {
+                vrmr_error(VRS_ERR_COMMAND_FAILED, VR_ERR,
+                        "saving rules failed");
+                retval = VRS_ERR_COMMAND_FAILED;
+                goto out;
+            }
         }
         if (script_refs_rewrite_blocklist(vr_script, VRMR_TYPE_ZONE,
                     vr_script->name, vr_script->set, &changed) < 0) {
@@ -337,13 +377,16 @@ int script_rename(struct vuurmuur_script *vr_script)
             retval = VRS_ERR_COMMAND_FAILED;
             goto out;
         }
-        if (changed == 1 && vrmr_blocklist_save_list(&vr_script->vctx,
-                                    &vr_script->vctx.conf,
-                                    &vr_script->vctx.blocklist) < 0) {
-            vrmr_error(VRS_ERR_COMMAND_FAILED, VR_ERR,
-                    "saving the blocklist failed");
-            retval = VRS_ERR_COMMAND_FAILED;
-            goto out;
+        if (changed == 1) {
+            blocklist_touched = 1;
+            if (vrmr_blocklist_save_list(&vr_script->vctx,
+                        &vr_script->vctx.conf,
+                        &vr_script->vctx.blocklist) < 0) {
+                vrmr_error(VRS_ERR_COMMAND_FAILED, VR_ERR,
+                        "saving the blocklist failed");
+                retval = VRS_ERR_COMMAND_FAILED;
+                goto out;
+            }
         }
 
         logchange(vr_script, "zone '%s' renamed to '%s'.", vr_script->name,
@@ -356,6 +399,7 @@ int script_rename(struct vuurmuur_script *vr_script)
             retval = VRS_ERR_COMMAND_FAILED;
             goto out;
         }
+        backend_renamed = 1;
 
         /* the network and the hosts/groups inside it get new full names */
         struct vrmr_list_node *znode = NULL;
@@ -409,13 +453,15 @@ int script_rename(struct vuurmuur_script *vr_script)
             retval = VRS_ERR_COMMAND_FAILED;
             goto out;
         }
-        if (changed == 1 && vrmr_rules_save_list(&vr_script->vctx,
-                                    &vr_script->vctx.rules,
-                                    &vr_script->vctx.conf) < 0) {
-            vrmr_error(VRS_ERR_COMMAND_FAILED, VR_ERR,
-                    "saving rules failed");
-            retval = VRS_ERR_COMMAND_FAILED;
-            goto out;
+        if (changed == 1) {
+            rules_touched = 1;
+            if (vrmr_rules_save_list(&vr_script->vctx,
+                        &vr_script->vctx.rules, &vr_script->vctx.conf) < 0) {
+                vrmr_error(VRS_ERR_COMMAND_FAILED, VR_ERR,
+                        "saving rules failed");
+                retval = VRS_ERR_COMMAND_FAILED;
+                goto out;
+            }
         }
         if (script_refs_rewrite_blocklist(vr_script, VRMR_TYPE_NETWORK,
                     vr_script->name, vr_script->set, &changed) < 0) {
@@ -424,13 +470,16 @@ int script_rename(struct vuurmuur_script *vr_script)
             retval = VRS_ERR_COMMAND_FAILED;
             goto out;
         }
-        if (changed == 1 && vrmr_blocklist_save_list(&vr_script->vctx,
-                                    &vr_script->vctx.conf,
-                                    &vr_script->vctx.blocklist) < 0) {
-            vrmr_error(VRS_ERR_COMMAND_FAILED, VR_ERR,
-                    "saving the blocklist failed");
-            retval = VRS_ERR_COMMAND_FAILED;
-            goto out;
+        if (changed == 1) {
+            blocklist_touched = 1;
+            if (vrmr_blocklist_save_list(&vr_script->vctx,
+                        &vr_script->vctx.conf,
+                        &vr_script->vctx.blocklist) < 0) {
+                vrmr_error(VRS_ERR_COMMAND_FAILED, VR_ERR,
+                        "saving the blocklist failed");
+                retval = VRS_ERR_COMMAND_FAILED;
+                goto out;
+            }
         }
 
         logchange(vr_script, "network '%s' renamed to '%s'.", vr_script->name,
@@ -443,6 +492,7 @@ int script_rename(struct vuurmuur_script *vr_script)
             retval = VRS_ERR_COMMAND_FAILED;
             goto out;
         }
+        backend_renamed = 1;
 
         struct vrmr_zone *target_ptr =
                 vrmr_search_zonedata(&vr_script->vctx.zones, vr_script->name);
@@ -468,6 +518,42 @@ int script_rename(struct vuurmuur_script *vr_script)
                     target_ptr->network_name, target_ptr->zone_name);
             target_ptr->network_parent =
                     vrmr_search_zonedata(&vr_script->vctx.zones, net_name);
+        }
+
+        if (script_refs_rewrite_zone_rules(vr_script, VRMR_TYPE_HOST,
+                    vr_script->name, vr_script->set, &changed) < 0) {
+            vrmr_error(VRS_ERR_COMMAND_FAILED, VR_ERR,
+                    "updating rule references failed");
+            retval = VRS_ERR_COMMAND_FAILED;
+            goto out;
+        }
+        if (changed == 1) {
+            rules_touched = 1;
+            if (vrmr_rules_save_list(&vr_script->vctx,
+                        &vr_script->vctx.rules, &vr_script->vctx.conf) < 0) {
+                vrmr_error(VRS_ERR_COMMAND_FAILED, VR_ERR,
+                        "saving rules failed");
+                retval = VRS_ERR_COMMAND_FAILED;
+                goto out;
+            }
+        }
+        if (script_refs_rewrite_blocklist(vr_script, VRMR_TYPE_HOST,
+                    vr_script->name, vr_script->set, &changed) < 0) {
+            vrmr_error(VRS_ERR_COMMAND_FAILED, VR_ERR,
+                    "updating blocklist references failed");
+            retval = VRS_ERR_COMMAND_FAILED;
+            goto out;
+        }
+        if (changed == 1) {
+            blocklist_touched = 1;
+            if (vrmr_blocklist_save_list(&vr_script->vctx,
+                        &vr_script->vctx.conf,
+                        &vr_script->vctx.blocklist) < 0) {
+                vrmr_error(VRS_ERR_COMMAND_FAILED, VR_ERR,
+                        "saving the blocklist failed");
+                retval = VRS_ERR_COMMAND_FAILED;
+                goto out;
+            }
         }
 
         /* groups in the same network rewrite the member host name; groups
@@ -514,37 +600,6 @@ int script_rename(struct vuurmuur_script *vr_script)
             }
         }
 
-        if (script_refs_rewrite_zone_rules(vr_script, VRMR_TYPE_HOST,
-                    vr_script->name, vr_script->set, &changed) < 0) {
-            vrmr_error(VRS_ERR_COMMAND_FAILED, VR_ERR,
-                    "updating rule references failed");
-            retval = VRS_ERR_COMMAND_FAILED;
-            goto out;
-        }
-        if (changed == 1 && vrmr_rules_save_list(&vr_script->vctx,
-                                    &vr_script->vctx.rules,
-                                    &vr_script->vctx.conf) < 0) {
-            vrmr_error(VRS_ERR_COMMAND_FAILED, VR_ERR,
-                    "saving rules failed");
-            retval = VRS_ERR_COMMAND_FAILED;
-            goto out;
-        }
-        if (script_refs_rewrite_blocklist(vr_script, VRMR_TYPE_HOST,
-                    vr_script->name, vr_script->set, &changed) < 0) {
-            vrmr_error(VRS_ERR_COMMAND_FAILED, VR_ERR,
-                    "updating blocklist references failed");
-            retval = VRS_ERR_COMMAND_FAILED;
-            goto out;
-        }
-        if (changed == 1 && vrmr_blocklist_save_list(&vr_script->vctx,
-                                    &vr_script->vctx.conf,
-                                    &vr_script->vctx.blocklist) < 0) {
-            vrmr_error(VRS_ERR_COMMAND_FAILED, VR_ERR,
-                    "saving the blocklist failed");
-            retval = VRS_ERR_COMMAND_FAILED;
-            goto out;
-        }
-
         logchange(vr_script, "host '%s' renamed to '%s'.", vr_script->name,
                 vr_script->set);
     } else if (vr_script->type == VRMR_TYPE_GROUP) {
@@ -555,6 +610,7 @@ int script_rename(struct vuurmuur_script *vr_script)
             retval = VRS_ERR_COMMAND_FAILED;
             goto out;
         }
+        backend_renamed = 1;
 
         struct vrmr_zone *target_ptr =
                 vrmr_search_zonedata(&vr_script->vctx.zones, vr_script->name);
@@ -590,13 +646,15 @@ int script_rename(struct vuurmuur_script *vr_script)
             retval = VRS_ERR_COMMAND_FAILED;
             goto out;
         }
-        if (changed == 1 && vrmr_rules_save_list(&vr_script->vctx,
-                                    &vr_script->vctx.rules,
-                                    &vr_script->vctx.conf) < 0) {
-            vrmr_error(VRS_ERR_COMMAND_FAILED, VR_ERR,
-                    "saving rules failed");
-            retval = VRS_ERR_COMMAND_FAILED;
-            goto out;
+        if (changed == 1) {
+            rules_touched = 1;
+            if (vrmr_rules_save_list(&vr_script->vctx,
+                        &vr_script->vctx.rules, &vr_script->vctx.conf) < 0) {
+                vrmr_error(VRS_ERR_COMMAND_FAILED, VR_ERR,
+                        "saving rules failed");
+                retval = VRS_ERR_COMMAND_FAILED;
+                goto out;
+            }
         }
         if (script_refs_rewrite_blocklist(vr_script, VRMR_TYPE_GROUP,
                     vr_script->name, vr_script->set, &changed) < 0) {
@@ -605,13 +663,16 @@ int script_rename(struct vuurmuur_script *vr_script)
             retval = VRS_ERR_COMMAND_FAILED;
             goto out;
         }
-        if (changed == 1 && vrmr_blocklist_save_list(&vr_script->vctx,
-                                    &vr_script->vctx.conf,
-                                    &vr_script->vctx.blocklist) < 0) {
-            vrmr_error(VRS_ERR_COMMAND_FAILED, VR_ERR,
-                    "saving the blocklist failed");
-            retval = VRS_ERR_COMMAND_FAILED;
-            goto out;
+        if (changed == 1) {
+            blocklist_touched = 1;
+            if (vrmr_blocklist_save_list(&vr_script->vctx,
+                        &vr_script->vctx.conf,
+                        &vr_script->vctx.blocklist) < 0) {
+                vrmr_error(VRS_ERR_COMMAND_FAILED, VR_ERR,
+                        "saving the blocklist failed");
+                retval = VRS_ERR_COMMAND_FAILED;
+                goto out;
+            }
         }
 
         logchange(vr_script, "group '%s' renamed to '%s'.", vr_script->name,
@@ -624,6 +685,7 @@ int script_rename(struct vuurmuur_script *vr_script)
             retval = VRS_ERR_COMMAND_FAILED;
             goto out;
         }
+        backend_renamed = 1;
 
         if (script_refs_rewrite_service_rules(vr_script, vr_script->name,
                     vr_script->set, &changed) < 0) {
@@ -632,13 +694,15 @@ int script_rename(struct vuurmuur_script *vr_script)
             retval = VRS_ERR_COMMAND_FAILED;
             goto out;
         }
-        if (changed == 1 && vrmr_rules_save_list(&vr_script->vctx,
-                                    &vr_script->vctx.rules,
-                                    &vr_script->vctx.conf) < 0) {
-            vrmr_error(VRS_ERR_COMMAND_FAILED, VR_ERR,
-                    "saving rules failed");
-            retval = VRS_ERR_COMMAND_FAILED;
-            goto out;
+        if (changed == 1) {
+            rules_touched = 1;
+            if (vrmr_rules_save_list(&vr_script->vctx,
+                        &vr_script->vctx.rules, &vr_script->vctx.conf) < 0) {
+                vrmr_error(VRS_ERR_COMMAND_FAILED, VR_ERR,
+                        "saving rules failed");
+                retval = VRS_ERR_COMMAND_FAILED;
+                goto out;
+            }
         }
 
         logchange(vr_script, "service '%s' renamed to '%s'.", vr_script->name,
@@ -650,6 +714,25 @@ int script_rename(struct vuurmuur_script *vr_script)
                     "renaming interface '%s' failed", vr_script->name);
             retval = VRS_ERR_COMMAND_FAILED;
             goto out;
+        }
+        backend_renamed = 1;
+
+        if (script_refs_rewrite_interface_rules(vr_script, vr_script->name,
+                    vr_script->set, &changed) < 0) {
+            vrmr_error(VRS_ERR_COMMAND_FAILED, VR_ERR,
+                    "updating rule references failed");
+            retval = VRS_ERR_COMMAND_FAILED;
+            goto out;
+        }
+        if (changed == 1) {
+            rules_touched = 1;
+            if (vrmr_rules_save_list(&vr_script->vctx,
+                        &vr_script->vctx.rules, &vr_script->vctx.conf) < 0) {
+                vrmr_error(VRS_ERR_COMMAND_FAILED, VR_ERR,
+                        "saving rules failed");
+                retval = VRS_ERR_COMMAND_FAILED;
+                goto out;
+            }
         }
 
         struct vrmr_interface *iface_ptr = vrmr_search_interface(
@@ -682,22 +765,6 @@ int script_rename(struct vuurmuur_script *vr_script)
             }
         }
 
-        if (script_refs_rewrite_interface_rules(vr_script, vr_script->name,
-                    vr_script->set, &changed) < 0) {
-            vrmr_error(VRS_ERR_COMMAND_FAILED, VR_ERR,
-                    "updating rule references failed");
-            retval = VRS_ERR_COMMAND_FAILED;
-            goto out;
-        }
-        if (changed == 1 && vrmr_rules_save_list(&vr_script->vctx,
-                                    &vr_script->vctx.rules,
-                                    &vr_script->vctx.conf) < 0) {
-            vrmr_error(VRS_ERR_COMMAND_FAILED, VR_ERR,
-                    "saving rules failed");
-            retval = VRS_ERR_COMMAND_FAILED;
-            goto out;
-        }
-
         logchange(vr_script, "interface '%s' renamed to '%s'.", vr_script->name,
                 vr_script->set);
     } else if (vr_script->type == VRMR_TYPE_RULE) {
@@ -708,6 +775,7 @@ int script_rename(struct vuurmuur_script *vr_script)
             retval = VRS_ERR_COMMAND_FAILED;
             goto out;
         }
+        backend_renamed = 1;
 
         logchange(vr_script, "ruleset '%s' renamed to '%s'.", vr_script->name,
                 vr_script->set);
@@ -719,6 +787,53 @@ int script_rename(struct vuurmuur_script *vr_script)
     }
 
 out:
+    if (retval != 0) {
+        int rchanged = 0;
+        int r = 0;
+
+        if (rules_touched) {
+            switch (vr_script->type) {
+                case VRMR_TYPE_ZONE:
+                case VRMR_TYPE_NETWORK:
+                case VRMR_TYPE_HOST:
+                case VRMR_TYPE_GROUP:
+                    r = script_refs_rewrite_zone_rules(vr_script,
+                            vr_script->type, vr_script->set, vr_script->name,
+                            &rchanged);
+                    break;
+                case VRMR_TYPE_SERVICE:
+                    r = script_refs_rewrite_service_rules(vr_script,
+                            vr_script->set, vr_script->name, &rchanged);
+                    break;
+                case VRMR_TYPE_INTERFACE:
+                    r = script_refs_rewrite_interface_rules(vr_script,
+                            vr_script->set, vr_script->name, &rchanged);
+                    break;
+                default:
+                    break;
+            }
+            if (r == 0 && rchanged == 1 &&
+                    vrmr_rules_save_list(&vr_script->vctx,
+                            &vr_script->vctx.rules,
+                            &vr_script->vctx.conf) < 0) {
+                vrmr_error(-1, VR_ERR, "rolling back rules references failed");
+            }
+        }
+        if (blocklist_touched) {
+            rchanged = 0;
+            if (script_refs_rewrite_blocklist(vr_script, vr_script->type,
+                        vr_script->set, vr_script->name, &rchanged) == 0 &&
+                    rchanged == 1 &&
+                    vrmr_blocklist_save_list(&vr_script->vctx,
+                            &vr_script->vctx.conf,
+                            &vr_script->vctx.blocklist) < 0) {
+                vrmr_error(-1, VR_ERR,
+                        "rolling back blocklist references failed");
+            }
+        }
+        if (backend_renamed)
+            script_rename_rollback_backend(vr_script);
+    }
     if (refs_loaded)
         script_refs_free(vr_script, &refs);
     return (retval);
