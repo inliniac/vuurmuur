@@ -224,9 +224,7 @@
 #define VRMR_IFAC_REGEX "^([a-zA-Z0-9_-]{1,32})$"
 
 /* mac address */
-#define VRMR_MAC_REGEX                                                         \
-    "^[a-zA-Z0-9]{2}[:][a-zA-Z0-9]{2}[:][a-zA-Z0-9]{2}[:][a-zA-Z0-9]{2}[:][a-" \
-    "zA-Z0-9]{2}[:][a-zA-Z0-9]{2}$"
+#define VRMR_MAC_REGEX "^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$"
 
 /* config line */
 #define VRMR_CONFIG_REGEX "^[A-Z]+[=]\".*\"$"
@@ -609,6 +607,13 @@ struct vrmr_config {
     bool conntrack_accounting;
 };
 
+/* an interface protect rule entry written to /proc by the last generation */
+struct vrmr_proc_applied {
+    char device[VRMR_MAX_INTERFACE_DEVICE];
+    char proc_entry[VRMR_MAX_PROC_ENTRY_LENGHT];
+    int proc_set_off;
+};
+
 struct vrmr_interfaces {
     /* the list with interfaces */
     struct vrmr_list list;
@@ -618,6 +623,9 @@ struct vrmr_interfaces {
 
     /* is at least one of the interfaces dynamic? */
     char dynamic_interfaces;
+
+    /* per-device proc entries applied by the previous generation */
+    struct vrmr_list proc_applied;
 
     uint16_t shape_handle;
 };

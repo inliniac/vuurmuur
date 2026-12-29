@@ -233,6 +233,7 @@ int reload_services(struct vrmr_ctx *vctx, struct vrmr_services *services,
     }
 
     /* loop trough the services in the backend */
+    errno = 0;
     while (vctx->sf->list(vctx->serv_backend, name, &zonetype,
                    VRMR_BT_SERVICES) != NULL) {
         if (vrmr_validate_servicename(name, servicename_regex) == 0) {
@@ -274,6 +275,13 @@ int reload_services(struct vrmr_ctx *vctx, struct vrmr_services *services,
                     return (-1);
             }
         }
+        errno = 0;
+    }
+
+    if (errno != 0) {
+        vrmr_error(-1, "Error", "listing services failed: %s",
+                strerror(errno));
+        return (-1);
     }
 
     /* the untouched services are to be removed */
@@ -290,6 +298,7 @@ int reload_services(struct vrmr_ctx *vctx, struct vrmr_services *services,
             /* a deleted object must stop generating rules/blocklist entries */
             ser_ptr->active = FALSE;
             vrmr_info("Info", "Service '%s' is removed.", ser_ptr->name);
+            retval = 1;
         }
     }
 
@@ -328,10 +337,11 @@ int reload_vrmr_services_check(
     /* read the service from the backend again */
     result = vrmr_read_service(vctx, ser_ptr->name, new_ser_ptr);
     if (result != 0) {
-        /* error! memory is freed at the end of this function */
         vrmr_error(-1, "Error", "getting info for service '%s' failed",
                 ser_ptr->name);
-        status = VRMR_ST_REMOVED;
+        vrmr_list_cleanup(&new_ser_ptr->PortrangeList);
+        free(new_ser_ptr);
+        return (-1);
     } else {
         vrmr_debug(LOW, "service: %12s.", ser_ptr->name);
 
@@ -461,7 +471,7 @@ int reload_vrmr_services_check(
 
         /* set retval to changes */
         retval = 1;
-    } else if (status == VRMR_ST_REMOVED || status == VRMR_ST_KEEP) {
+    } else if (status == VRMR_ST_KEEP) {
         /* destroy the portrangelist of the temp service */
         vrmr_list_cleanup(&new_ser_ptr->PortrangeList);
 
@@ -505,6 +515,7 @@ int reload_zonedata(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
     }
 
     /* loop trough backend and check */
+    errno = 0;
     while (vctx->zf->list(vctx->zone_backend, name, &zonetype, VRMR_BT_ZONES) !=
             NULL) {
         zone_ptr = vrmr_search_zonedata(zones, name);
@@ -554,6 +565,16 @@ int reload_zonedata(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
                             zone_ptr->name);
                     zone_ptr->active = FALSE;
                 }
+            } else if (zone_ptr->type == VRMR_TYPE_GROUP) {
+                /* check */
+                int check_result = vrmr_zones_check_group(zone_ptr);
+                if (check_result != 1) {
+                    vrmr_info("Info",
+                            "Group '%s' has been deactivated because of errors "
+                            "while checking it.",
+                            zone_ptr->name);
+                    zone_ptr->active = FALSE;
+                }
             }
 
             retval = 1;
@@ -566,6 +587,13 @@ int reload_zonedata(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
             } else if (result == 1)
                 retval = 1;
         }
+        errno = 0;
+    }
+
+    if (errno != 0) {
+        vrmr_error(-1, "Error", "listing zones failed: %s",
+                strerror(errno));
+        return (-1);
     }
 
     /* untouched means to be removed */
@@ -665,10 +693,10 @@ int reload_zonedata_check(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
             result = vrmr_read_zonedata(vctx, zones, interfaces, zone_ptr->name,
                     VRMR_TYPE_ZONE, vrmr_new_zone_ptr, reg);
             if (result != 0) {
-                /* error! memory is freed at the end of this function */
                 vrmr_error(-1, "Error", "getting info for zone '%s' failed",
                         zone_ptr->name);
-                status = VRMR_ST_REMOVED;
+                vrmr_zone_free(vrmr_new_zone_ptr);
+                return (-1);
             }
 
             /* now go check for differences */
@@ -695,10 +723,10 @@ int reload_zonedata_check(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
             result = vrmr_read_zonedata(vctx, zones, interfaces, zone_ptr->name,
                     VRMR_TYPE_NETWORK, vrmr_new_zone_ptr, reg);
             if (result != 0) {
-                /* error! memory is freed at the end of this function */
                 vrmr_error(-1, "Error", "getting info for network '%s' failed",
                         zone_ptr->name);
-                status = VRMR_ST_REMOVED;
+                vrmr_zone_free(vrmr_new_zone_ptr);
+                return (-1);
             } else {
                 /* check */
                 check_result = vrmr_zones_check_network(vrmr_new_zone_ptr);
@@ -915,10 +943,10 @@ int reload_zonedata_check(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
             result = vrmr_read_zonedata(vctx, zones, interfaces, zone_ptr->name,
                     VRMR_TYPE_HOST, vrmr_new_zone_ptr, reg);
             if (result != 0) {
-                /* error! memory is freed at the end of this function */
                 vrmr_error(-1, "Error", "getting info for host '%s' failed",
                         zone_ptr->name);
-                status = VRMR_ST_REMOVED;
+                vrmr_zone_free(vrmr_new_zone_ptr);
+                return (-1);
             } else {
                 /* check */
                 check_result = vrmr_zones_check_host(vrmr_new_zone_ptr);
@@ -1006,11 +1034,10 @@ int reload_zonedata_check(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
             result = vrmr_read_zonedata(vctx, zones, interfaces, zone_ptr->name,
                     VRMR_TYPE_GROUP, vrmr_new_zone_ptr, reg);
             if (result != 0) {
-                /* error! memory is freed at the end of this function */
                 vrmr_error(-1, "Error", "getting info for group '%s' failed",
                         zone_ptr->name);
-
-                status = VRMR_ST_REMOVED;
+                vrmr_zone_free(vrmr_new_zone_ptr);
+                return (-1);
             } else {
                 status = VRMR_ST_KEEP;
 
@@ -1147,7 +1174,7 @@ int reload_zonedata_check(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
 
         /* tell the caller we have changes */
         retval = 1;
-    } else if (status == VRMR_ST_KEEP || status == VRMR_ST_REMOVED) {
+    } else if (status == VRMR_ST_KEEP) {
         /* first destroy the new lists, the struct will be free'd later */
         if (vrmr_new_zone_ptr->type == VRMR_TYPE_GROUP) {
             zonedata_release_member_refs(vrmr_new_zone_ptr);
@@ -1208,6 +1235,7 @@ int reload_interfaces(struct vrmr_ctx *vctx, struct vrmr_interfaces *interfaces)
     interfaces->active_interfaces = 0;
 
     /* now loop trough the interfaces and check them */
+    errno = 0;
     while (vctx->af->list(vctx->ifac_backend, name, &zonetype,
                    VRMR_BT_INTERFACES) != NULL) {
         iface_ptr = vrmr_search_interface(interfaces, name);
@@ -1253,6 +1281,13 @@ int reload_interfaces(struct vrmr_ctx *vctx, struct vrmr_interfaces *interfaces)
             if (iface_ptr->active == TRUE)
                 interfaces->active_interfaces = TRUE;
         }
+        errno = 0;
+    }
+
+    if (errno != 0) {
+        vrmr_error(-1, "Error", "listing interfaces failed: %s",
+                strerror(errno));
+        return (-1);
     }
 
     /* tag untouched interfaces as (to be) 'removed' */
@@ -1314,7 +1349,9 @@ int reload_vrmr_interfaces_check(
     if (vrmr_read_interface_info(vctx, new_iface_ptr) != 0) {
         vrmr_error(-1, "Error", "getting interface information for '%s' failed",
                 iface_ptr->name);
-        status = VRMR_ST_REMOVED;
+        vrmr_list_cleanup(&new_iface_ptr->ProtectList);
+        free(new_iface_ptr);
+        return (-1);
     } else {
         /* check the interface */
         check_result = vrmr_interfaces_check(new_iface_ptr);
@@ -1503,7 +1540,7 @@ int reload_vrmr_interfaces_check(
 
         /* inform the caller that there were changes */
         retval = 1;
-    } else if (status == VRMR_ST_KEEP || status == VRMR_ST_REMOVED) {
+    } else if (status == VRMR_ST_KEEP) {
         vrmr_list_cleanup(&new_iface_ptr->ProtectList);
     }
 

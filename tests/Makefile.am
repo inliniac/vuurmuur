@@ -313,6 +313,14 @@ unit_reload_LDADD = $(top_builddir)/vuurmuur/libvuurmuur_engine.la \
 
 check_PROGRAMS += unit/reload
 
+# vuurmuur_log reload uses the checked loaders so dynamic addresses resolve
+unit_log_reload_SOURCES = unit/log_reload.c \
+	$(top_srcdir)/vuurmuur_log/state.c lib/tap.c lib/tap.h \
+	lib/vrmr_test.c lib/vrmr_test.h lib/sandbox.c lib/sandbox.h
+unit_log_reload_LDADD = $(LIBVUURMUUR_LDADD)
+
+check_PROGRAMS += unit/log-reload
+
 # startup handling: -c applies before the first load; a failed blocklist load
 # is fatal and leaves no partial list
 unit_startup_SOURCES = unit/startup.c lib/tap.c lib/tap.h lib/vrmr_test.c \
@@ -394,8 +402,8 @@ TESTS = unit/rules-parse unit/rules-options unit/firewall-name unit/lineread \
 	unit/lognames unit/linkedlist unit/conntrack unit/conn-rates unit/ui-rect \
 	unit/mark2str unit/logfile-perms unit/textdir-ask unit/stats \
 	unit/rules-read-stopped unit/zones-membership unit/pidfile unit/shm-lock \
-	unit/script-apply unit/ipc-sync unit/signals unit/reload unit/startup \
-	unit/rules-runtime \
+	unit/script-apply unit/ipc-sync unit/signals unit/reload unit/log-reload \
+	unit/startup unit/rules-runtime \
 	unit/config-init unit/config-write unit/ipc-shmid unit/network-rule \
 	unit/vrmr-load \
 	tui/conf-smoke tui/conf-windows tui/conf-modals tui/conf-resize \

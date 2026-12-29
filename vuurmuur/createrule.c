@@ -5353,6 +5353,74 @@ static int create_interface_rpfilter_rules(struct vrmr_config *conf,
     return (0);
 }
 
+static int interface_wants_proc_entry(const struct vrmr_interfaces *interfaces,
+        const char *device, const char *proc_entry)
+{
+    struct vrmr_list_node *d_node = NULL, *if_d_node = NULL;
+    struct vrmr_interface *iface_ptr = NULL;
+    struct vrmr_rule *rule_ptr = NULL;
+
+    for (d_node = interfaces->list.top; d_node; d_node = d_node->next) {
+        if (!(iface_ptr = d_node->data))
+            continue;
+
+        if (iface_ptr->status == VRMR_ST_REMOVED &&
+                iface_ptr->active == FALSE)
+            continue;
+
+        /* same condition as the apply loop below */
+        if (!iface_ptr->active || !iface_ptr->up)
+            continue;
+        if (strcmp(iface_ptr->device, device) != 0)
+            continue;
+
+        for (if_d_node = iface_ptr->ProtectList.top; if_d_node;
+                if_d_node = if_d_node->next) {
+            if (!(rule_ptr = if_d_node->data))
+                continue;
+            if (rule_ptr->rulecache.danger.solution != VRMR_PROT_PROC_INT)
+                continue;
+            if (strcmp(rule_ptr->rulecache.danger.proc_entry, proc_entry) == 0)
+                return TRUE;
+        }
+    }
+
+    return FALSE;
+}
+
+static int record_applied_proc_entry(struct vrmr_interfaces *interfaces,
+        const struct vrmr_rule_cache *create)
+{
+    struct vrmr_list_node *d_node = NULL;
+    struct vrmr_proc_applied *entry = NULL;
+
+    for (d_node = interfaces->proc_applied.top; d_node;
+            d_node = d_node->next) {
+        if (!(entry = d_node->data))
+            continue;
+        if (strcmp(entry->device, create->who_int->device) == 0 &&
+                strcmp(entry->proc_entry, create->danger.proc_entry) == 0)
+            return (0);
+    }
+
+    if (!(entry = malloc(sizeof(*entry)))) {
+        vrmr_error(-1, "Internal Error", "malloc failed: %s", strerror(errno));
+        return (-1);
+    }
+    (void)strlcpy(entry->device, create->who_int->device,
+            sizeof(entry->device));
+    (void)strlcpy(entry->proc_entry, create->danger.proc_entry,
+            sizeof(entry->proc_entry));
+    entry->proc_set_off = create->danger.proc_set_off;
+
+    if (vrmr_list_append(&interfaces->proc_applied, entry) == NULL) {
+        free(entry);
+        return (-1);
+    }
+
+    return (0);
+}
+
 int create_interface_rules(struct vrmr_config *conf,
         /*@null@*/ struct rule_set *ruleset, struct vrmr_iptcaps *iptcap,
         struct vrmr_interfaces *interfaces)
@@ -5361,11 +5429,36 @@ int create_interface_rules(struct vrmr_config *conf,
     struct vrmr_list_node *d_node = NULL, *if_d_node = NULL;
     struct vrmr_rule *rule_ptr = NULL;
     struct vrmr_interface *iface_ptr = NULL;
+    struct vrmr_list_node *applied_node = NULL;
+    struct vrmr_proc_applied *applied = NULL;
 
     assert(interfaces);
 
     if (conf->bash_out)
         fprintf(stdout, "\n# Loading interfaces protection rules...\n");
+
+    /* turn off per-device entries the previous generation applied but this
+       configuration no longer wants: removed or swapped rules, an inactive,
+       down or virtual interface, or a changed device */
+    for (applied_node = interfaces->proc_applied.top; applied_node;
+            applied_node = applied_node->next) {
+        if (!(applied = applied_node->data))
+            continue;
+        if (interface_wants_proc_entry(interfaces, applied->device,
+                    applied->proc_entry))
+            continue;
+
+        vrmr_debug(MEDIUM, "restoring '%s' for '%s' to %d.",
+                applied->proc_entry, applied->device, applied->proc_set_off);
+        if (vrmr_set_proc_entry(conf, applied->proc_entry,
+                    applied->proc_set_off, applied->device) != 0) {
+            vrmr_error(-1, "Error",
+                    "restoring proc entry '%s' for '%s' failed.",
+                    applied->proc_entry, applied->device);
+        }
+    }
+    vrmr_list_cleanup(&interfaces->proc_applied);
+    vrmr_list_setup(&interfaces->proc_applied, free);
 
     /* loop through the interfaces */
     for (d_node = interfaces->list.top; d_node; d_node = d_node->next) {
@@ -5447,6 +5540,11 @@ int create_interface_rules(struct vrmr_config *conf,
                                 create->who_int->device) != 0) {
                         /* if it fails, we dont really care, its not fatal */
                         vrmr_error(-1, "Error", "setting proc entry failed");
+                    } else if (record_applied_proc_entry(interfaces, create) <
+                            0) {
+                        vrmr_error(-1, "Error",
+                                "recording applied proc entry failed");
+                        return (-1);
                     }
                 } else {
                     if (conf->bash_out) {

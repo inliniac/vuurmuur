@@ -352,17 +352,11 @@ int main(int argc, char *argv[])
         exit(EXIT_FAILURE);
     }
 
-    /* load the services into memory */
-    if (vrmr_services_load(&vctx, &vctx.services, &vctx.reg) == -1)
+    /* load the services, interfaces and zonedata into memory */
+    if (vuurmuur_log_load_data(&vctx) < 0) {
+        vrmr_error(-1, "Error", "loading data failed");
         exit(EXIT_FAILURE);
-
-    /* load the interfaces into memory */
-    if (vrmr_interfaces_load(&vctx, &vctx.interfaces) == -1)
-        exit(EXIT_FAILURE);
-
-    /* load the zonedata into memory */
-    if (vrmr_zones_load(&vctx, &vctx.zones, &vctx.interfaces, &vctx.reg) == -1)
-        exit(EXIT_FAILURE);
+    }
 
     /* insert the interfaces as VRMR_TYPE_FIREWALL's into the zonelist as
      * 'firewall', so this appears in to log as 'firewall(interface)' */
@@ -483,27 +477,12 @@ int main(int argc, char *argv[])
 
             vrmr_shm_update_progress(sem_id, &shm_table->reload_progress, 30);
 
-            /* re-initialize the data */
-            vrmr_info("Info", "Initializing interfaces...");
-            if (vrmr_init_interfaces(&vctx, &vctx.interfaces) < 0) {
-                vrmr_error(-1, "Error", "initializing interfaces failed.");
-                exit(EXIT_FAILURE);
-            }
-
-            vrmr_shm_update_progress(sem_id, &shm_table->reload_progress, 40);
-
-            vrmr_info("Info", "Initializing zones...");
-            if (vrmr_init_zonedata(
-                        &vctx, &vctx.zones, &vctx.interfaces, &vctx.reg) < 0) {
-                vrmr_error(-1, "Error", "initializing zones failed.");
-                exit(EXIT_FAILURE);
-            }
-
-            vrmr_shm_update_progress(sem_id, &shm_table->reload_progress, 50);
-
-            vrmr_info("Info", "Initializing services...");
-            if (vrmr_init_services(&vctx, &vctx.services, &vctx.reg) < 0) {
-                vrmr_error(-1, "Error", "initializing services failed.");
+            /* reload the data through the same checked loaders as startup:
+               raw init leaves dynamic interface addresses and zone/service
+               validation unresolved after a SIGHUP or IPC reload */
+            vrmr_info("Info", "Loading data...");
+            if (vuurmuur_log_load_data(&vctx) < 0) {
+                vrmr_error(-1, "Error", "loading data failed.");
                 exit(EXIT_FAILURE);
             }
 

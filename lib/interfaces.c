@@ -665,6 +665,7 @@ int vrmr_init_interfaces(
     memset(interfaces, 0, sizeof(struct vrmr_interfaces));
     /* setup the list */
     vrmr_list_setup(&interfaces->list, NULL);
+    vrmr_list_setup(&interfaces->proc_applied, free);
 
     /* get the list from the backend */
     while (vctx->af->list(vctx->ifac_backend, ifacname, &zonetype,
@@ -1454,6 +1455,7 @@ void vrmr_destroy_interfaceslist(struct vrmr_interfaces *interfaces)
 
     /* then the list itself */
     vrmr_list_cleanup(&interfaces->list);
+    vrmr_list_cleanup(&interfaces->proc_applied);
 }
 
 /*  vrmr_interfaces_analyze_rule

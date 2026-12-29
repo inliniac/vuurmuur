@@ -1237,6 +1237,62 @@ static void test_rename_failure_rolls_back_backend(void)
     (void)chmod(rules_dir, 0700);
 }
 
+/* Rulesets are VRMR_TYPE_RULE objects: delete and rename have to reach the
+ * textdir backend like the other object types, and a rename onto an existing
+ * ruleset must not overwrite it. */
+static void test_ruleset_delete_and_rename(void)
+{
+    char out[OUT_SIZE];
+    char *argv_rename_exists[] = {(char *)"vuurmuur_script", (char *)"-v",
+            (char *)"-R", (char *)"-r", (char *)"rules", (char *)"-S",
+            (char *)"blocklist", NULL};
+    char *argv_delete_blocklist[] = {(char *)"vuurmuur_script", (char *)"-D",
+            (char *)"-r", (char *)"blocklist", NULL};
+    char *argv_rename_rules[] = {(char *)"vuurmuur_script", (char *)"-R",
+            (char *)"-r", (char *)"rules", (char *)"-S", (char *)"blocklist",
+            NULL};
+    char *argv_create_rules[] = {(char *)"vuurmuur_script", (char *)"-C",
+            (char *)"-r", (char *)"rules", NULL};
+    char *argv_delete_rules[] = {(char *)"vuurmuur_script", (char *)"-D",
+            (char *)"-r", (char *)"rules", NULL};
+    int rc;
+
+    rc = run_script(argv_rename_exists, out, sizeof(out));
+    (void)tap_int_eq("renaming a ruleset onto an existing one exits 4", rc, 4);
+    (void)tap_ok(out_has(out, "already exists"),
+            "an existing rename target is reported");
+    (void)tap_ok(fixture_has_file("state/rules/rules.conf"),
+            "the refused rename keeps the source ruleset");
+    (void)tap_ok(fixture_file_has(
+                        "state/rules/blocklist.conf", "block 192.0.2.1"),
+            "the refused rename keeps the target ruleset intact");
+
+    rc = run_script(argv_delete_blocklist, out, sizeof(out));
+    (void)tap_int_eq("deleting the blocklist ruleset exits 0", rc, 0);
+    (void)tap_ok(!fixture_has_file("state/rules/blocklist.conf"),
+            "deleting the blocklist removes its file");
+    (void)tap_ok(fixture_has_file("state/rules/rules.conf"),
+            "deleting the blocklist leaves rules intact");
+
+    rc = run_script(argv_rename_rules, out, sizeof(out));
+    (void)tap_int_eq("renaming rules to blocklist exits 0", rc, 0);
+    (void)tap_ok(!fixture_has_file("state/rules/rules.conf"),
+            "renaming rules removes the old ruleset file");
+    (void)tap_ok(fixture_file_has("state/rules/blocklist.conf",
+                        "accept service http from lan to dmz"),
+            "renaming rules moves its content to blocklist");
+
+    rc = run_script(argv_create_rules, out, sizeof(out));
+    (void)tap_int_eq("creating rules after the rename exits 0", rc, 0);
+    (void)tap_ok(fixture_has_file("state/rules/rules.conf"),
+            "the recreated ruleset file exists");
+
+    rc = run_script(argv_delete_rules, out, sizeof(out));
+    (void)tap_int_eq("deleting the rules ruleset exits 0", rc, 0);
+    (void)tap_ok(!fixture_has_file("state/rules/rules.conf"),
+            "deleting the rules ruleset removes its file");
+}
+
 int main(void)
 {
     script_bin = getenv("VUURMUUR_SCRIPT_BIN");
@@ -1331,6 +1387,7 @@ int main(void)
         return EXIT_FAILURE;
     }
     test_rename_failure_rolls_back_backend();
+    test_ruleset_delete_and_rename();
     fixture_close();
 
     return tap_finish() != 0 ? 1 : 0;

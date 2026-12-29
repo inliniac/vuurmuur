@@ -183,7 +183,7 @@ static void test_write_failure_keeps_original(void)
         (void)tap_ok(0, "RLIMIT_FSIZE can be lowered for the failure test");
         return;
     }
-    r = tell_textdir(&tb, "test", "MEMBER", "pc2", 0, VRMR_TYPE_RULE);
+    r = tell_textdir(&tb, "rules", "MEMBER", "pc2", 0, VRMR_TYPE_RULE);
     end_write_limit();
 
     (void)tap_int_eq("a write fault makes tell_textdir return -1", r, -1);
@@ -212,7 +212,7 @@ static void test_write_success(void)
     }
 
     errors_seen = 0;
-    r = tell_textdir(&tb, "test", "MEMBER", "pc2", 0, VRMR_TYPE_RULE);
+    r = tell_textdir(&tb, "rules", "MEMBER", "pc2", 0, VRMR_TYPE_RULE);
     (void)tap_int_eq("appending to a textdir object succeeds", r, 0);
     (void)tap_int_eq("the successful write reports no error", errors_seen, 0);
     (void)read_target(after, sizeof(after));
@@ -234,7 +234,7 @@ static void test_write_success(void)
     (void)tap_int_eq("the replacement keeps the original group",
             (long)after_st.st_gid, (long)before.st_gid);
 
-    r = tell_textdir(&tb, "test", "MEMBER", "pc3", 1, VRMR_TYPE_RULE);
+    r = tell_textdir(&tb, "rules", "MEMBER", "pc3", 1, VRMR_TYPE_RULE);
     (void)tap_int_eq("overwriting a textdir value succeeds", r, 0);
     (void)read_target(after, sizeof(after));
     (void)tap_str_eq("the overwrite replaces the matching line only", after,
@@ -258,7 +258,7 @@ static int setup_tree(void)
         return -1;
     (void)chmod(rules_dir, 0700);
 
-    if (snprintf(target_path, sizeof(target_path), "%s/test.conf",
+    if (snprintf(target_path, sizeof(target_path), "%s/rules.conf",
                 rules_dir) >= (int)sizeof(target_path))
         return -1;
 

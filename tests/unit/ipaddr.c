@@ -31,6 +31,18 @@
 #include "../lib/tap.h"
 #include "../lib/vrmr_test.h"
 
+static int mac_matches(const char *value)
+{
+    regex_t re;
+    int matched = 0;
+
+    if (regcomp(&re, VRMR_MAC_REGEX, REG_EXTENDED) != 0)
+        return (-1);
+    matched = regexec(&re, value, 0, NULL, 0) == 0;
+    regfree(&re);
+    return (matched);
+}
+
 int main(void)
 {
     if (vrmr_test_setup() < 0) {
@@ -143,6 +155,24 @@ int main(void)
     (void)tap_int_eq("ipv4: a netmask that is not an address",
             vrmr_check_ipv4address("10.1.2.0", "nonsense", "10.1.2.5", 1),
             -1);
+
+    /* the MAC gate: only six colon separated hex octets are a MAC */
+    (void)tap_int_eq("mac: lowercase hex octets are valid",
+            mac_matches("aa:bb:cc:dd:ee:ff"), 1);
+    (void)tap_int_eq("mac: uppercase hex octets are valid",
+            mac_matches("AA:BB:CC:DD:EE:FF"), 1);
+    (void)tap_int_eq("mac: mixed hex octets are valid",
+            mac_matches("12:34:56:78:9a:BC"), 1);
+    (void)tap_int_eq("mac: non-hex letters are not valid",
+            mac_matches("zz:zz:zz:zz:zz:zz"), 0);
+    (void)tap_int_eq("mac: letters beyond f are not valid",
+            mac_matches("gg:hh:ii:jj:kk:ll"), 0);
+    (void)tap_int_eq("mac: a short address is not valid",
+            mac_matches("aa:bb:cc:dd:ee"), 0);
+    (void)tap_int_eq("mac: a hyphen separator is not valid",
+            mac_matches("aa-bb-cc-dd-ee-ff"), 0);
+    (void)tap_int_eq("mac: trailing junk is not valid",
+            mac_matches("aa:bb:cc:dd:ee:ff; rm -rf /"), 0);
 
     vrmr_test_teardown();
 

@@ -29,6 +29,11 @@
 #define RENAME_NOREPLACE (1 << 0)
 #endif
 
+static int valid_ruleset_name(const char *name)
+{
+    return strcmp(name, "rules") == 0 || strcmp(name, "blocklist") == 0;
+}
+
 static int rename_textdir_noreplace(const char *oldpath, const char *newpath)
 {
 #ifdef SYS_renameat2
@@ -197,6 +202,13 @@ char *get_filelocation(
             break;
 
         case VRMR_TYPE_RULE:
+            /* validate the ruleset name */
+            if (!valid_ruleset_name(name)) {
+                vrmr_error(-1, "Error", "ruleset name '%s' is not valid.",
+                        name);
+                return (NULL);
+            }
+
             /* assemble the filestring, and make sure we dont overflow */
             if (snprintf(file_location, sizeof(file_location),
                         "%s/rules/%s.conf", tb->textdirlocation,
@@ -935,6 +947,14 @@ int del_textdir(void *backend, const char *name, enum vrmr_objecttypes type,
             free(file_location);
             return (-1);
         }
+    } else if (type == VRMR_TYPE_RULE) {
+        if (remove(file_location) < 0) {
+            vrmr_error(-1, "Error", "deleting ruleset %s: %s (%s)", name,
+                    strerror(errno), file_location);
+
+            free(file_location);
+            return (-1);
+        }
     }
     /* handle unknown */
     else {
@@ -1085,7 +1105,8 @@ int rename_textdir(void *backend, const char *name, const char *newname,
                     newname, strerror(errno));
             return (-1);
         }
-    } else if (type == VRMR_TYPE_SERVICE || type == VRMR_TYPE_INTERFACE) {
+    } else if (type == VRMR_TYPE_SERVICE || type == VRMR_TYPE_INTERFACE ||
+            type == VRMR_TYPE_RULE) {
         /* determine the location of the file */
         if (!(oldpath = get_filelocation(backend, name, type))) {
             vrmr_error(-1, "Error", "getting path for '%s' failed", name);

@@ -60,6 +60,7 @@ int reopen_logfiles(FILE **, FILE **);
 int open_logfiles(const struct vrmr_config *cnf, FILE **, FILE **);
 
 int process_logrecord(struct vrmr_log_record *log_record);
+int vuurmuur_log_load_data(struct vrmr_ctx *vctx);
 
 extern char version_string[128];
 extern int sem_id;

@@ -1380,6 +1380,8 @@ int vrmr_zones_network_get_interfaces(struct vrmr_ctx *vctx,
         struct vrmr_zone *zone_ptr, struct vrmr_interfaces *interfaces)
 {
     char cur_ifac[VRMR_MAX_INTERFACE] = "";
+    const unsigned int orig_len = zone_ptr->InterfaceList.len;
+    int ask_result = 0;
 
     assert(zone_ptr && interfaces);
     assert(zone_ptr->type == VRMR_TYPE_NETWORK);
@@ -1388,13 +1390,37 @@ int vrmr_zones_network_get_interfaces(struct vrmr_ctx *vctx,
     zone_ptr->active_interfaces = 0;
 
     /* get all interfaces from the backend */
-    while ((vctx->zf->ask(vctx->zone_backend, zone_ptr->name, "INTERFACE",
-                   cur_ifac, sizeof(cur_ifac), VRMR_TYPE_NETWORK, 1)) == 1) {
+    while ((ask_result = vctx->zf->ask(vctx->zone_backend, zone_ptr->name,
+                    "INTERFACE", cur_ifac, sizeof(cur_ifac),
+                    VRMR_TYPE_NETWORK, 1)) == 1) {
         if (vrmr_zones_network_add_iface(interfaces, zone_ptr, cur_ifac) < 0) {
             vrmr_error(-1, "Internal Error",
                     "vrmr_zones_network_add_iface() failed");
-            return (-1);
+            ask_result = -1;
+            break;
         }
+    }
+
+    if (ask_result < 0) {
+        vrmr_error(-1, "Error",
+                "reading interfaces for network '%s' failed", zone_ptr->name);
+
+        /* undo the entries added before the failure */
+        while (zone_ptr->InterfaceList.len > orig_len) {
+            struct vrmr_interface *iface_ptr =
+                    zone_ptr->InterfaceList.bot->data;
+
+            if (iface_ptr != NULL) {
+                if (iface_ptr->active == TRUE &&
+                        zone_ptr->active_interfaces > 0)
+                    zone_ptr->active_interfaces--;
+                if (iface_ptr->refcnt_network > 0)
+                    iface_ptr->refcnt_network--;
+            }
+            if (vrmr_list_remove_bot(&zone_ptr->InterfaceList) < 0)
+                break;
+        }
+        return (-1);
     }
 
     vrmr_debug(HIGH, "active_interfaces: %d.", zone_ptr->active_interfaces);
@@ -1739,13 +1765,16 @@ int vrmr_zones_network_get_protectrules(
     char currule[VRMR_MAX_RULE_LENGTH] = "";
     struct vrmr_rule *rule_ptr = NULL;
     struct vrmr_list_node *d_node = NULL;
+    const unsigned int orig_len = network_ptr->ProtectList.len;
+    int ask_result = 0;
 
     assert(network_ptr);
     assert(network_ptr->type == VRMR_TYPE_NETWORK);
 
     /* get all rules from the backend */
-    while ((vctx->zf->ask(vctx->zone_backend, network_ptr->name, "RULE",
-                   currule, sizeof(currule), VRMR_TYPE_NETWORK, 1)) == 1) {
+    while ((ask_result = vctx->zf->ask(vctx->zone_backend, network_ptr->name,
+                    "RULE", currule, sizeof(currule), VRMR_TYPE_NETWORK,
+                    1)) == 1) {
         /* get mem */
         if (!(rule_ptr = vrmr_rule_malloc()))
             return (-1);
@@ -1774,6 +1803,19 @@ int vrmr_zones_network_get_protectrules(
             free(rule_ptr);
             return (-1);
         }
+    }
+
+    if (ask_result < 0) {
+        vrmr_error(-1, "Error",
+                "reading protect rules for network '%s' failed",
+                network_ptr->name);
+
+        /* drop the rules parsed before the failure */
+        while (network_ptr->ProtectList.len > orig_len) {
+            if (vrmr_list_remove_bot(&network_ptr->ProtectList) < 0)
+                break;
+        }
+        return (-1);
     }
 
     for (d_node = network_ptr->ProtectList.top; d_node; d_node = d_node->next) {

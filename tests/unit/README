@@ -43,7 +43,8 @@ port-range       vrmr_process_portrange: ports and ranges as rules write them
 ui-rect          ui_rect_center/inset/fits: frame geometry clamps oversized
                  sizes and offsets
 devicename       vrmr_validate_devicename: what an interface may call its device
-ipaddr           vrmr_check_ipv4address, ipv6address and ipv6cidr: address shapes
+ipaddr           vrmr_check_ipv4address, ipv6address and ipv6cidr: address
+                 shapes, and the MAC regex accepts only hex octets
 range-strcpy     range_strcpy() bounds and 32-character zone/network/host names
 textdir-group-list  list_textdir() group names up to 32 characters: the
                     6-byte .group suffix bound and suffix matching
@@ -75,7 +76,9 @@ logfile-perms    open_vuurmuurlog/reopen_vuurmuurlog create a missing traffic
 stats            vuurmuur_log per-record totals, vuurmuur/other split, invalid
                  and protocol counters
 zones-membership group/network membership mutators: a failed backend save
-                 leaves lists, refcounts and active_interfaces unchanged
+                 leaves lists, refcounts and active_interfaces unchanged; a
+                 backend ask error while reading network interfaces or protect
+                 rules fails instead of returning a truncated list
 pidfile          vrmr_check_pidfile: malformed contents (empty, non-numeric,
                  zero, negative, overflowing) read as stale, never as a live
                  PID 0/-1 that -K would hand to kill()
@@ -93,9 +96,15 @@ signals          daemon signal helpers: SIGHUP is consumed before reload work
                  stop flag
 reload           tier 1 reload semantics over the sandbox corpus: deleted
                  objects go inactive, failed validation deactivates unchanged
-                 children, protect-rule service changes are detected, a failed
-                 backend reload restores the old backends, and an empty rules
-                 list is refused without --force-start
+                 children, new groups are validated, enumeration and per-object
+                 read errors fail the reload without dropping objects,
+                 removed interface protect rules restore their proc entries,
+                 protect-rule service changes are detected, a failed backend
+                 reload restores the old backends, and an empty rules list is
+                 refused without --force-start
+log-reload       vuurmuur_log's reload helper runs the checked loaders so a
+                 dynamic interface address resolves (or stays down) after a
+                 SIGHUP/IPC reload
 startup          tier 0/1 startup: -c applies before the initial config load,
                  and a failed blocklist load is fatal with no partial list left
 config-init     vrmr_init_config: fatal backend names are not masked by later
@@ -116,8 +125,8 @@ The list above is the unit check_PROGRAMs; TESTS also runs the five TUI programs
 tui/pty-resize), the script CLI program (script/script-cli) and the four gen
 shell drivers (gen/ruleset.sh over the gen/ruleset check_PROGRAM,
 gen/help-coverage.sh, gen/docs-consistency.sh and gen/build-manifest.sh). With
-47 unit programs, five TUI programs, one script CLI program and four drivers,
-`# TOTAL: 57` is not program-count evidence in either direction.
+48 unit programs, five TUI programs, one script CLI program and four drivers,
+`# TOTAL: 58` is not program-count evidence in either direction.
 
 Each is a check_PROGRAM and runs under `make check` with no root, no
 iptables, no /etc/vuurmuur and no network. They link libvuurmuur directly, so

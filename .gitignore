@@ -162,6 +162,9 @@ tests/unit/network-rule.log
 tests/unit/network-rule.trs
 tests/unit/vrmr-load.log
 tests/unit/vrmr-load.trs
+tests/unit/log-reload
+tests/unit/log-reload.log
+tests/unit/log-reload.trs
 
 # TUI log fixtures are tracked despite the *.log rule
 !tests/tui/cases/common/log/*.log

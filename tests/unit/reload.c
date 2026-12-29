@@ -211,6 +211,15 @@ static void rm_rel(const char *rel)
     rm_rf(path);
 }
 
+static void chmod_rel(const char *rel, mode_t mode)
+{
+    char path[PATH_MAX];
+
+    sb_path(path, sizeof(path), rel);
+    if (chmod(path, mode) != 0)
+        (void)fprintf(stderr, "# chmod %s: %s\n", path, strerror(errno));
+}
+
 static int load_context(void)
 {
     memset(&vctx, 0, sizeof(vctx));
@@ -327,16 +336,20 @@ static struct vrmr_interface *find_iface(const char *name)
     return NULL;
 }
 
-static void begin(const char *name)
+static void begin_case(const char *name, const char *case_name)
 {
     char root[PATH_MAX];
 
-    (void)name;
-    if (vrmr_test_sandbox_setup(cases_root(root, sizeof(root)), "simple") !=
+    if (vrmr_test_sandbox_setup(cases_root(root, sizeof(root)), case_name) !=
             0) {
         t_ok(0, "%s: sandbox setup failed", name);
         exit(EXIT_FAILURE);
     }
+}
+
+static void begin(const char *name)
+{
+    begin_case(name, "simple");
 }
 
 static void test_deleted_objects(void)
@@ -920,6 +933,305 @@ static void test_empty_rules_reload(void)
     vrmr_test_sandbox_teardown();
 }
 
+/* A group added between reloads has to be validated exactly like a fresh
+ * startup does; otherwise an empty group or one under an inactive parent stays
+ * active until the next restart. */
+static void test_new_group_validation(void)
+{
+    struct vrmr_zone *group;
+    const char *group_body = "ACTIVE=\"Yes\"\nCOMMENT=\"new\"\n";
+    int rc;
+
+    begin("new empty group");
+    if (load_context() < 0) {
+        vrmr_test_sandbox_teardown();
+        return;
+    }
+    write_rel("state/zones/lan/networks/home/groups/empty.group", group_body);
+    rc = apply_changes(&vctx, &vctx.reg);
+    t_ok(rc == 0, "new empty group: reload succeeds (%d)", rc);
+    group = find_zone("empty.home.lan");
+    t_ok(group != NULL, "new empty group: inserted into the zone list");
+    t_ok(group != NULL && group->active == FALSE,
+            "new empty group: deactivated on reload");
+    unload_context();
+    vrmr_test_sandbox_teardown();
+
+    begin("new group inactive parent");
+    replace_rel(
+            "state/zones/lan/zone.config", "ACTIVE=\"Yes\"", "ACTIVE=\"No\"");
+    if (load_context() < 0) {
+        vrmr_test_sandbox_teardown();
+        return;
+    }
+    write_rel("state/zones/lan/networks/home/groups/late.group", group_body);
+    rc = apply_changes(&vctx, &vctx.reg);
+    t_ok(rc == 0, "new group inactive parent: reload succeeds (%d)", rc);
+    group = find_zone("late.home.lan");
+    t_ok(group != NULL, "new group inactive parent: inserted");
+    t_ok(group != NULL && group->active == FALSE,
+            "new group inactive parent: deactivated on reload");
+    unload_context();
+    vrmr_test_sandbox_teardown();
+}
+
+/* A backend enumeration that fails must not look like an empty list: objects
+ * it did not return are kept instead of being marked removed. */
+static void test_enumeration_error_reload(void)
+{
+    struct vrmr_service *svc;
+    struct vrmr_interface *iface;
+    struct vrmr_zone *zone;
+    int rc;
+
+    begin("services enumeration error");
+    if (load_context() < 0) {
+        vrmr_test_sandbox_teardown();
+        return;
+    }
+    rm_rel("state/services");
+    rc = reload_services(&vctx, &vctx.services, vctx.reg.servicename);
+    t_ok(rc < 0, "services enumeration error: reload returns -1 (%d)", rc);
+    svc = find_service("http");
+    t_ok(svc != NULL && svc->status != VRMR_ST_REMOVED,
+            "services enumeration error: service is not marked removed");
+    t_ok(svc != NULL && svc->active == TRUE,
+            "services enumeration error: service stays active");
+    unload_context();
+    vrmr_test_sandbox_teardown();
+
+    begin("interfaces enumeration error");
+    if (load_context() < 0) {
+        vrmr_test_sandbox_teardown();
+        return;
+    }
+    rm_rel("state/interfaces");
+    rc = reload_interfaces(&vctx, &vctx.interfaces);
+    t_ok(rc < 0, "interfaces enumeration error: reload returns -1 (%d)", rc);
+    iface = find_iface("lan");
+    t_ok(iface != NULL && iface->status != VRMR_ST_REMOVED,
+            "interfaces enumeration error: interface is not marked removed");
+    t_ok(iface != NULL && iface->active == TRUE,
+            "interfaces enumeration error: interface stays active");
+    unload_context();
+    vrmr_test_sandbox_teardown();
+
+    begin("zones enumeration error");
+    if (load_context() < 0) {
+        vrmr_test_sandbox_teardown();
+        return;
+    }
+    rm_rel("state/zones");
+    rc = reload_zonedata(
+            &vctx, &vctx.zones, &vctx.interfaces, &vctx.reg);
+    t_ok(rc < 0, "zones enumeration error: reload returns -1 (%d)", rc);
+    zone = find_zone("dmz");
+    t_ok(zone != NULL && zone->status != VRMR_ST_REMOVED,
+            "zones enumeration error: zone is not marked removed");
+    t_ok(zone != NULL && zone->active == TRUE,
+            "zones enumeration error: zone stays active");
+    unload_context();
+    vrmr_test_sandbox_teardown();
+
+    /* a genuine removal is still reported as a change */
+    begin("service removal reports change");
+    if (load_context() < 0) {
+        vrmr_test_sandbox_teardown();
+        return;
+    }
+    rm_rel("state/services/http");
+    rc = reload_services(&vctx, &vctx.services, vctx.reg.servicename);
+    t_ok(rc == 1, "service removal: reload reports a change (%d)", rc);
+    svc = find_service("http");
+    t_ok(svc != NULL && svc->status == VRMR_ST_REMOVED &&
+                    svc->active == FALSE,
+            "service removal: service is marked removed and inactive");
+    unload_context();
+    vrmr_test_sandbox_teardown();
+}
+
+/* A per-object backend read error during reload is a failed reload, not a
+ * deletion of the object. */
+static void test_read_error_fails_reload(void)
+{
+    struct vrmr_service *svc;
+    struct vrmr_zone *host;
+    struct vrmr_zone *zone;
+    struct vrmr_interface *iface;
+    int rc;
+
+    if (geteuid() == 0) {
+        tap_note("running as root: unreadable-object reload cases skipped");
+        return;
+    }
+
+    begin("unreadable service");
+    if (load_context() < 0) {
+        vrmr_test_sandbox_teardown();
+        return;
+    }
+    chmod_rel("state/services/http", 0000);
+    rc = apply_changes(&vctx, &vctx.reg);
+    t_ok(rc < 0, "unreadable service: reload fails (%d)", rc);
+    svc = find_service("http");
+    t_ok(svc != NULL && svc->status != VRMR_ST_REMOVED,
+            "unreadable service: not marked removed");
+    t_ok(svc != NULL && svc->active == TRUE,
+            "unreadable service: stays active");
+    t_ok(svc != NULL && svc->PortrangeList.len == 1,
+            "unreadable service: previous ports are retained");
+    unload_context();
+    vrmr_test_sandbox_teardown();
+
+    begin("unreadable host");
+    write_host_fixture();
+    if (load_context() < 0) {
+        vrmr_test_sandbox_teardown();
+        return;
+    }
+    host = find_zone("web.home.lan");
+    t_ok(host != NULL && host->active == TRUE, "unreadable host: starts active");
+    chmod_rel("state/zones/lan/networks/home/hosts/web.host", 0000);
+    rc = apply_changes(&vctx, &vctx.reg);
+    t_ok(rc < 0, "unreadable host: reload fails (%d)", rc);
+    host = find_zone("web.home.lan");
+    t_ok(host != NULL && host->status != VRMR_ST_REMOVED,
+            "unreadable host: not marked removed");
+    t_ok(host != NULL && host->active == TRUE,
+            "unreadable host: stays active");
+    t_ok(host != NULL && strcmp(host->ipv4.ipaddress, "10.0.0.10") == 0,
+            "unreadable host: previous address is retained");
+    unload_context();
+    vrmr_test_sandbox_teardown();
+
+    begin("unreadable interface");
+    if (load_context() < 0) {
+        vrmr_test_sandbox_teardown();
+        return;
+    }
+    chmod_rel("state/interfaces/lan.conf", 0000);
+    rc = apply_changes(&vctx, &vctx.reg);
+    t_ok(rc < 0, "unreadable interface: reload fails (%d)", rc);
+    iface = find_iface("lan");
+    t_ok(iface != NULL && iface->status != VRMR_ST_REMOVED,
+            "unreadable interface: not marked removed");
+    t_ok(iface != NULL && iface->active == TRUE,
+            "unreadable interface: stays active");
+    unload_context();
+    vrmr_test_sandbox_teardown();
+
+    begin("unreadable zone");
+    if (load_context() < 0) {
+        vrmr_test_sandbox_teardown();
+        return;
+    }
+    chmod_rel("state/zones/dmz/zone.config", 0000);
+    rc = apply_changes(&vctx, &vctx.reg);
+    t_ok(rc < 0, "unreadable zone: reload fails (%d)", rc);
+    zone = find_zone("dmz");
+    t_ok(zone != NULL && zone->status != VRMR_ST_REMOVED,
+            "unreadable zone: not marked removed");
+    t_ok(zone != NULL && zone->active == TRUE,
+            "unreadable zone: stays active");
+    unload_context();
+    vrmr_test_sandbox_teardown();
+}
+
+/* Removing or changing an interface protect rule must restore the per-device
+ * proc entry the previous generation wrote. */
+static void test_interface_proc_cleanup(void)
+{
+    int rc;
+
+    begin("proc rule removed");
+    replace_rel("state/interfaces/lan.conf", "RULE=\"\"",
+            "RULE=\"protect against rp-filter\"");
+    if (load_context() < 0) {
+        vrmr_test_sandbox_teardown();
+        return;
+    }
+    t_ok(render_has("write: /proc/sys/net/ipv4/conf/eth0/rp_filter = 1"),
+            "proc rule removed: rule is applied at startup");
+    replace_rel("state/interfaces/lan.conf",
+            "RULE=\"protect against rp-filter\"", "RULE=\"\"");
+    rc = apply_changes(&vctx, &vctx.reg);
+    t_ok(rc == 0, "proc rule removed: reload succeeds (%d)", rc);
+    t_ok(render_has("write: /proc/sys/net/ipv4/conf/eth0/rp_filter = 0"),
+            "proc rule removed: the stale rp_filter is cleared");
+    unload_context();
+    vrmr_test_sandbox_teardown();
+
+    begin("proc rule swapped");
+    replace_rel("state/interfaces/lan.conf", "RULE=\"\"",
+            "RULE=\"protect against rp-filter\"");
+    if (load_context() < 0) {
+        vrmr_test_sandbox_teardown();
+        return;
+    }
+    replace_rel("state/interfaces/lan.conf",
+            "RULE=\"protect against rp-filter\"",
+            "RULE=\"protect against icmp-redirect\"");
+    rc = apply_changes(&vctx, &vctx.reg);
+    t_ok(rc == 0, "proc rule swapped: reload succeeds (%d)", rc);
+    t_ok(render_has("write: /proc/sys/net/ipv4/conf/eth0/rp_filter = 0"),
+            "proc rule swapped: the old rp_filter is cleared");
+    t_ok(render_has(
+                "write: /proc/sys/net/ipv4/conf/eth0/accept_redirects = 0"),
+            "proc rule swapped: the new icmp-redirect is applied");
+    unload_context();
+    vrmr_test_sandbox_teardown();
+
+    begin("proc rule interface inactive");
+    replace_rel("state/interfaces/lan.conf", "RULE=\"\"",
+            "RULE=\"protect against rp-filter\"");
+    if (load_context() < 0) {
+        vrmr_test_sandbox_teardown();
+        return;
+    }
+    replace_rel(
+            "state/interfaces/lan.conf", "ACTIVE=\"Yes\"", "ACTIVE=\"No\"");
+    rc = apply_changes(&vctx, &vctx.reg);
+    t_ok(rc == 0, "proc rule interface inactive: reload succeeds (%d)", rc);
+    t_ok(render_has("write: /proc/sys/net/ipv4/conf/eth0/rp_filter = 0"),
+            "proc rule interface inactive: the stale rp_filter is cleared");
+    unload_context();
+    vrmr_test_sandbox_teardown();
+
+    begin("proc rule interface virtual");
+    replace_rel("state/interfaces/lan.conf", "RULE=\"\"",
+            "RULE=\"protect against rp-filter\"");
+    if (load_context() < 0) {
+        vrmr_test_sandbox_teardown();
+        return;
+    }
+    replace_rel("state/interfaces/lan.conf", "VIRTUAL=\"No\"",
+            "VIRTUAL=\"Yes\"");
+    rc = apply_changes(&vctx, &vctx.reg);
+    t_ok(rc == 0, "proc rule interface virtual: reload succeeds (%d)", rc);
+    t_ok(render_has("write: /proc/sys/net/ipv4/conf/eth0/rp_filter = 0"),
+            "proc rule interface virtual: the stale rp_filter is cleared");
+    unload_context();
+    vrmr_test_sandbox_teardown();
+
+    begin("proc rule device changed");
+    replace_rel("state/interfaces/lan.conf", "RULE=\"\"",
+            "RULE=\"protect against rp-filter\"");
+    if (load_context() < 0) {
+        vrmr_test_sandbox_teardown();
+        return;
+    }
+    replace_rel("state/interfaces/lan.conf", "DEVICE=\"eth0\"",
+            "DEVICE=\"eth1\"");
+    rc = apply_changes(&vctx, &vctx.reg);
+    t_ok(rc == 0, "proc rule device changed: reload succeeds (%d)", rc);
+    t_ok(render_has("write: /proc/sys/net/ipv4/conf/eth0/rp_filter = 0"),
+            "proc rule device changed: the old eth0 rp_filter is cleared");
+    t_ok(render_has("write: /proc/sys/net/ipv4/conf/eth1/rp_filter = 1"),
+            "proc rule device changed: the new eth1 rp_filter is applied");
+    unload_context();
+    vrmr_test_sandbox_teardown();
+}
+
 int main(void)
 {
     test_deleted_objects();
@@ -931,6 +1243,10 @@ int main(void)
     test_protect_rule_change();
     test_failed_backend_reload();
     test_empty_rules_reload();
+    test_new_group_validation();
+    test_enumeration_error_reload();
+    test_read_error_fails_reload();
+    test_interface_proc_cleanup();
 
     return tap_finish();
 }

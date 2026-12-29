@@ -9,6 +9,7 @@ bin_PROGRAMS = vuurmuur_log
 vuurmuur_log_SOURCES = \
 logfile.c logfile.h \
 nflog.c nflog.h \
+state.c \
 stats.c stats.h \
 vuurmuur_ipc.c vuurmuur_ipc.h \
 vuurmuur_log.c vuurmuur_log.h

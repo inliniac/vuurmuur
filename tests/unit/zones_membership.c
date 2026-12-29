@@ -254,6 +254,150 @@ static void test_network_remove_success(struct membership_fixture *fx)
             (long)fx->dmz.refcnt_network, 1);
 }
 
+struct zone_ask_fixture {
+    struct vrmr_ctx ctx;
+    struct vrmr_plugin_data plugin;
+    struct vrmr_interfaces interfaces;
+    struct vrmr_zone network;
+    struct vrmr_interface lan;
+    struct vrmr_interface dmz;
+    const char *values[4];
+    int value_count;
+    int pos;
+};
+
+static int fake_ask(void *backend, const char *name, const char *question,
+        char *answer, size_t max_answer, enum vrmr_objecttypes type, int multi)
+{
+    struct zone_ask_fixture *fx = backend;
+
+    (void)name;
+    (void)question;
+    (void)type;
+    (void)multi;
+
+    if (fx->pos >= fx->value_count)
+        return (0);
+
+    const char *value = fx->values[fx->pos++];
+    if (value == NULL)
+        return (-1);
+
+    (void)strlcpy(answer, value, max_answer);
+    return (1);
+}
+
+static void init_ask_fixture(struct zone_ask_fixture *fx,
+        const char *const *values, int value_count)
+{
+    int i = 0;
+
+    (void)memset(fx, 0, sizeof(*fx));
+    vrmr_list_setup(&fx->interfaces.list, NULL);
+    vrmr_list_setup(&fx->network.InterfaceList, NULL);
+    vrmr_list_setup(&fx->network.ProtectList, free);
+
+    fx->network.type = VRMR_TYPE_NETWORK;
+    (void)strlcpy(fx->network.name, "home.lan", sizeof(fx->network.name));
+    fx->lan.type = VRMR_TYPE_INTERFACE;
+    fx->lan.active = 1;
+    (void)strlcpy(fx->lan.name, "lan", sizeof(fx->lan.name));
+    fx->dmz.type = VRMR_TYPE_INTERFACE;
+    fx->dmz.active = 1;
+    (void)strlcpy(fx->dmz.name, "dmz", sizeof(fx->dmz.name));
+    (void)vrmr_list_append(&fx->interfaces.list, &fx->lan);
+    (void)vrmr_list_append(&fx->interfaces.list, &fx->dmz);
+
+    for (i = 0; i < value_count && i < (int)(sizeof(fx->values) /
+                                           sizeof(fx->values[0]));
+            i++)
+        fx->values[i] = values[i];
+    fx->value_count = value_count;
+    fx->pos = 0;
+
+    fx->plugin.ask = fake_ask;
+    fx->ctx.zf = &fx->plugin;
+    fx->ctx.zone_backend = fx;
+}
+
+static void cleanup_ask_fixture(struct zone_ask_fixture *fx)
+{
+    vrmr_list_cleanup(&fx->network.ProtectList);
+    vrmr_list_cleanup(&fx->network.InterfaceList);
+    vrmr_list_cleanup(&fx->interfaces.list);
+}
+
+static void test_network_ask_errors(void)
+{
+    struct zone_ask_fixture fx;
+    static const char *const clean[] = {"lan", "dmz"};
+    static const char *const error_mid[] = {"lan", NULL};
+    static const char *const error_first[] = {NULL};
+    static const char *const rule[] = {"protect against spoofing from "
+                                       "class-a"};
+    static const char *const rule_error_mid[] = {
+            "protect against spoofing from class-a", NULL};
+    int r = 0;
+
+    /* a clean interface list still loads both entries */
+    init_ask_fixture(&fx, clean, 2);
+    r = vrmr_zones_network_get_interfaces(
+            &fx.ctx, &fx.network, &fx.interfaces);
+    (void)tap_int_eq("interfaces: clean list returns 0", r, 0);
+    (void)tap_int_eq("interfaces: clean list loads both entries",
+            (long)fx.network.InterfaceList.len, 2);
+    (void)tap_int_eq("interfaces: clean list counts active interfaces",
+            fx.network.active_interfaces, 2);
+    (void)tap_int_eq("interfaces: clean list bumps lan refcount",
+            (long)fx.lan.refcnt_network, 1);
+    (void)tap_int_eq("interfaces: clean list bumps dmz refcount",
+            (long)fx.dmz.refcnt_network, 1);
+    cleanup_ask_fixture(&fx);
+
+    /* an ask error after one entry is an error, not a short list */
+    init_ask_fixture(&fx, error_mid, 2);
+    r = vrmr_zones_network_get_interfaces(
+            &fx.ctx, &fx.network, &fx.interfaces);
+    (void)tap_int_eq("interfaces: mid-list ask error returns -1", r, -1);
+    (void)tap_int_eq("interfaces: mid-list ask error drops partial list",
+            (long)fx.network.InterfaceList.len, 0);
+    (void)tap_int_eq("interfaces: mid-list ask error clears active count",
+            fx.network.active_interfaces, 0);
+    (void)tap_int_eq("interfaces: mid-list ask error undoes refcount",
+            (long)fx.lan.refcnt_network, 0);
+    cleanup_ask_fixture(&fx);
+
+    init_ask_fixture(&fx, error_first, 1);
+    r = vrmr_zones_network_get_interfaces(
+            &fx.ctx, &fx.network, &fx.interfaces);
+    (void)tap_int_eq("interfaces: first ask error returns -1", r, -1);
+    (void)tap_int_eq("interfaces: first ask error leaves list empty",
+            (long)fx.network.InterfaceList.len, 0);
+    cleanup_ask_fixture(&fx);
+
+    /* protect rules behave the same way */
+    init_ask_fixture(&fx, rule, 1);
+    r = vrmr_zones_network_get_protectrules(&fx.ctx, &fx.network);
+    (void)tap_int_eq("protectrules: clean list returns 0", r, 0);
+    (void)tap_int_eq("protectrules: clean list loads one rule",
+            (long)fx.network.ProtectList.len, 1);
+    cleanup_ask_fixture(&fx);
+
+    init_ask_fixture(&fx, rule_error_mid, 2);
+    r = vrmr_zones_network_get_protectrules(&fx.ctx, &fx.network);
+    (void)tap_int_eq("protectrules: mid-list ask error returns -1", r, -1);
+    (void)tap_int_eq("protectrules: mid-list ask error drops partial list",
+            (long)fx.network.ProtectList.len, 0);
+    cleanup_ask_fixture(&fx);
+
+    init_ask_fixture(&fx, error_first, 1);
+    r = vrmr_zones_network_get_protectrules(&fx.ctx, &fx.network);
+    (void)tap_int_eq("protectrules: first ask error returns -1", r, -1);
+    (void)tap_int_eq("protectrules: first ask error leaves list empty",
+            (long)fx.network.ProtectList.len, 0);
+    cleanup_ask_fixture(&fx);
+}
+
 int main(void)
 {
     struct membership_fixture fx;
@@ -272,6 +416,7 @@ int main(void)
     test_network_remove_success(&fx);
 
     cleanup_fixture(&fx);
+    test_network_ask_errors();
     vrmr_test_teardown();
 
     return tap_finish();
