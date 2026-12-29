@@ -2282,12 +2282,15 @@ static int rulecreate_src_iface_loop(struct vrmr_ctx *vctx,
         return (retval);
     }
 
+    if (create->from == NULL)
+        return (retval);
+
     /* firewall -> host/network/group: the synthetic 'from' network is the
      * destination's parent network. The destination interface loop selects
      * the firewall interface with the out_int filter, so don't iterate the
      * parent network's interfaces as source interfaces here. */
     if (create->from_firewall == TRUE && create->from_firewall_any == FALSE &&
-            create->from_any == FALSE && create->from != NULL &&
+            create->from_any == FALSE &&
             create->from->type != VRMR_TYPE_ZONE) {
         vrmr_debug(NONE, "src interface firewall");
 

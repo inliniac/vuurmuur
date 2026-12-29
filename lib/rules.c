@@ -2274,14 +2274,11 @@ static int parse_shaping_option_value(
         return (-1);
     }
 
-    if (strcmp(end, "kbit") != 0 && strcmp(end, "mbit") != 0 &&
-            strcmp(end, "kbps") != 0 && strcmp(end, "mbps") != 0) {
-        vrmr_error(-1, "Error", "%s is not a valid unit for shaping.", end);
-        return (-1);
-    }
-
-    if (strlen(end) >= unit_size) {
-        vrmr_error(-1, "Error", "%s is not a valid unit for shaping.", end);
+    if (strlen(end) >= unit_size ||
+            (strcmp(end, "kbit") != 0 && strcmp(end, "mbit") != 0 &&
+                    strcmp(end, "kbps") != 0 && strcmp(end, "mbps") != 0)) {
+        vrmr_error(-1, "Error", "%.32s is not a valid unit for shaping.",
+                end);
         return (-1);
     }
 
