@@ -1884,7 +1884,7 @@ static void portrange_build(struct portrange_ctx *ctx)
     struct vrmr_portdata *portrange_ptr = NULL;
     char *port_string_ptr = NULL, *item_number_ptr = NULL, proto[5] = "",
          src[12] = "", dst[24] = "", icmp_name[32] = "";
-    size_t rangestr_size = 57; /* max length of the string */
+    size_t rangestr_size = 80; /* max formatted range string */
     size_t itemnr_size = 16;   /* max length of the itemnr str */
     int sub_h = 0;
 
