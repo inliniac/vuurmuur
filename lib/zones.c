@@ -1380,11 +1380,13 @@ int vrmr_zones_network_get_interfaces(struct vrmr_ctx *vctx,
         struct vrmr_zone *zone_ptr, struct vrmr_interfaces *interfaces)
 {
     char cur_ifac[VRMR_MAX_INTERFACE] = "";
-    const unsigned int orig_len = zone_ptr->InterfaceList.len;
+    unsigned int orig_len = 0;
     int ask_result = 0;
 
     assert(zone_ptr && interfaces);
     assert(zone_ptr->type == VRMR_TYPE_NETWORK);
+
+    orig_len = zone_ptr->InterfaceList.len;
 
     /* reset active interfaces */
     zone_ptr->active_interfaces = 0;
@@ -1765,11 +1767,13 @@ int vrmr_zones_network_get_protectrules(
     char currule[VRMR_MAX_RULE_LENGTH] = "";
     struct vrmr_rule *rule_ptr = NULL;
     struct vrmr_list_node *d_node = NULL;
-    const unsigned int orig_len = network_ptr->ProtectList.len;
+    unsigned int orig_len = 0;
     int ask_result = 0;
 
     assert(network_ptr);
     assert(network_ptr->type == VRMR_TYPE_NETWORK);
+
+    orig_len = network_ptr->ProtectList.len;
 
     /* get all rules from the backend */
     while ((ask_result = vctx->zf->ask(vctx->zone_backend, network_ptr->name,
