@@ -78,6 +78,10 @@ pidfile          vrmr_check_pidfile: malformed contents (empty, non-numeric,
 shm-lock         vrmr_shm_lock: SEM_UNDO restores the count when a holder is
                  killed, unlock balances it, and SIGTERM interrupts a waiter
                  instead of spinning on EINTR forever
+script-apply     script_apply()'s wait for vuurmuur and vuurmuur_log: a first
+                 poll below 100% does not fail the reload, success and no
+                 changes are acknowledged, a daemon error fails, and a missing
+                 vuurmuur_log does not fail while a missing vuurmuur does
 ipc-sync         vuurmuur_log ipc_sync: a pending or delivered stop signal
                  breaks the ACK wait instead of sleeping out 30 seconds
 signals          daemon signal helpers: SIGHUP is consumed before reload work
@@ -95,8 +99,8 @@ The list above is the unit check_PROGRAMs; TESTS also runs the five TUI programs
 (tui/conf-smoke, tui/conf-windows, tui/conf-modals, tui/conf-resize,
 tui/pty-resize), the script CLI program (script/script-cli) and the two gen
 shell drivers (gen/ruleset.sh over the gen/ruleset check_PROGRAM, and
-gen/help-coverage.sh). With 41 unit programs, five TUI programs, one script CLI
-program and two drivers, `# TOTAL: 49` is not program-count evidence in either
+gen/help-coverage.sh). With 42 unit programs, five TUI programs, one script CLI
+program and two drivers, `# TOTAL: 50` is not program-count evidence in either
 direction.
 
 Each is a check_PROGRAM and runs under `make check` with no root, no

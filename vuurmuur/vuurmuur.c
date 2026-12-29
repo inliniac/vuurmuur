@@ -135,13 +135,14 @@ int main(int argc, char *argv[])
                 if (vrmr_check_pidfile(PIDFILE, &pid) == -1) {
                     if (pid > 1) {
                         printf("%s is running. Killing process %ld because of "
-                               "-k\n",
+                               "-K\n",
                                 SVCNAME, (long)pid);
                         kill(pid, 15);
                     }
                     exit(EXIT_SUCCESS);
                 }
-                break;
+                fprintf(stderr, "Error: %s is not running.\n", SVCNAME);
+                exit(EXIT_FAILURE);
 
             case 'd':
 

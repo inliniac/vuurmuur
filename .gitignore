@@ -145,6 +145,9 @@ tests/unit/reload.trs
 tests/unit/startup
 tests/unit/startup.log
 tests/unit/startup.trs
+tests/unit/script-apply
+tests/unit/script-apply.log
+tests/unit/script-apply.trs
 
 # TUI log fixtures are tracked despite the *.log rule
 !tests/tui/cases/common/log/*.log

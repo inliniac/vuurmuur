@@ -84,8 +84,8 @@ test -f /etc/sysconfig/vuurmuur && . /etc/sysconfig/vuurmuur
 
 case "$1" in
         start)
-		echo -n -e "\tLoading modules:\t"
-		if [ "$MODULES_TO_LOAD" == "none" ]; then
+		printf '\tLoading modules:\t'
+		if [ "$MODULES_TO_LOAD" = "none" ]; then
 		    echo "disabled."
 		else
 		    # load the modules

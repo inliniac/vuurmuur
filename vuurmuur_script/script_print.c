@@ -115,7 +115,7 @@ int script_print(struct vuurmuur_script *vr_script)
 
         /* Comment */
         if (strcasecmp(vr_script->var, "any") == 0 ||
-                strcmp(vr_script->var, "ACTIVE") == 0) {
+                strcmp(vr_script->var, "COMMENT") == 0) {
             if (vr_script->vctx.zf->ask(vr_script->vctx.zone_backend,
                         vr_script->name, "COMMENT", vr_script->bdat,
                         sizeof(vr_script->bdat), VRMR_TYPE_ZONE, 0) == 1)

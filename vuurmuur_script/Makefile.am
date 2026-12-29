@@ -10,6 +10,7 @@ script_dev.c \
 script_list.c \
 script_modify.c \
 script_print.c \
+script_refs.c \
 script_rename.c \
 script_unblock.c \
 vuurmuur_script.c vuurmuur_script.h

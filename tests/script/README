@@ -7,8 +7,14 @@ tests/tui overlay for rules, blocklist, hosts and groups). It checks:
   usage        --version, --help, --list-paths and the startup warnings
   lists        -L for every object type, -P for a service and a ruleset
   print-range  -P exposes a service's RANGE lines (single, multiple, empty)
+  print-zone   -P -z zone -V COMMENT/ACTIVE/any selects the right variables
   crud         zone/service add, modify, print, rename and delete; rules
                append; blocklist --block/--unblock/--list-blocked
+  references   host/service/interface/network/zone renames rewrite rule,
+               group, network and blocklist references; deleting a referenced
+               object fails and leaves it in place
+  collision    a zone-backend rename target used by another object type is
+               refused instead of creating two objects with one full name
   append       -A on freshly created objects replaces the empty placeholder
                for INTERFACE, RULE and TCP and stays visible to --print
   validation   duplicate/missing objects, invalid names and wrong-arity

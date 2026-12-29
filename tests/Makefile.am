@@ -247,6 +247,13 @@ unit_pidfile_LDADD = $(LIBVUURMUUR_LDADD)
 
 check_PROGRAMS += unit/pidfile
 
+# script_apply(): a daemon still below 100% must not fail the reload
+unit_script_apply_SOURCES = unit/script_apply.c \
+	$(top_srcdir)/vuurmuur_script/script_apply.c lib/tap.c lib/tap.h
+unit_script_apply_LDADD = $(LIBVUURMUUR_LDADD)
+
+check_PROGRAMS += unit/script-apply
+
 # the IPC semaphore: SEM_UNDO survives a killed holder, EINTR does not spin
 unit_shm_lock_SOURCES = unit/shm_lock.c lib/tap.c lib/tap.h
 unit_shm_lock_LDADD = $(LIBVUURMUUR_LDADD)
@@ -345,7 +352,8 @@ TESTS = unit/rules-parse unit/rules-options unit/firewall-name unit/lineread \
 	unit/lognames unit/linkedlist unit/conntrack unit/conn-rates unit/ui-rect \
 	unit/mark2str unit/logfile-perms unit/textdir-ask unit/stats \
 	unit/rules-read-stopped unit/zones-membership unit/pidfile unit/shm-lock \
-	unit/ipc-sync unit/signals unit/reload unit/startup unit/rules-runtime \
+	unit/script-apply unit/ipc-sync unit/signals unit/reload unit/startup \
+	unit/rules-runtime \
 	tui/conf-smoke tui/conf-windows tui/conf-modals tui/conf-resize \
 	tui/pty-resize script/script-cli gen/ruleset.sh gen/help-coverage.sh
 

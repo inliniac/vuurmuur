@@ -128,7 +128,11 @@ int script_apply(struct vuurmuur_script *vr_script)
             vuurmuur_result = VRMR_RR_NO_RESULT_YET;
         }
     } else {
+        /* mirror mm_reload_shm(): a missing daemon counts as finished, and a
+         * missing vuurmuur means the apply did not happen */
         vuurmuur_result = VRMR_RR_READY;
+        vuurmuur_progress = 100;
+        failed = 1;
     }
 
     /* handle no vuurmuur_log connection */
@@ -142,7 +146,9 @@ int script_apply(struct vuurmuur_script *vr_script)
             vuurmuurlog_result = VRMR_RR_NO_RESULT_YET;
         }
     } else {
+        /* vuurmuur_log is optional for applying; just do not wait for it */
         vuurmuurlog_result = VRMR_RR_READY;
+        vuurmuurlog_progress = 100;
     }
 
     /* wait max 60 seconds */
@@ -225,9 +231,6 @@ int script_apply(struct vuurmuur_script *vr_script)
                         failed = 1;
                     }
                 }
-            } else {
-                vuurmuurlog_result = VRMR_RR_READY;
-                failed = 1;
             }
         }
 

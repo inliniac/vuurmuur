@@ -926,6 +926,215 @@ static void test_debug_and_option_errors(void)
             "an unknown short option does not print the help");
 }
 
+/* The zone COMMENT block in script_print() tested the ACTIVE guard, so
+ * -V COMMENT printed nothing and -V ACTIVE printed COMMENT too. */
+static void test_print_zone_variables(void)
+{
+    char out[OUT_SIZE];
+    char *argv_comment[] = {(char *)"vuurmuur_script", (char *)"-P",
+            (char *)"-z", (char *)"lan", (char *)"-V", (char *)"COMMENT",
+            NULL};
+    char *argv_active[] = {(char *)"vuurmuur_script", (char *)"-P",
+            (char *)"-z", (char *)"lan", (char *)"-V", (char *)"ACTIVE",
+            NULL};
+    char *argv_any[] = {(char *)"vuurmuur_script", (char *)"-P", (char *)"-z",
+            (char *)"lan", (char *)"-V", (char *)"any", NULL};
+    int rc;
+
+    rc = run_script(argv_comment, out, sizeof(out));
+    (void)tap_int_eq("print zone COMMENT exits 0", rc, 0);
+    (void)tap_ok(out_has_line(out, "COMMENT=\"Lan\""),
+            "print zone COMMENT shows the comment");
+    (void)tap_ok(!out_has_line(out, "ACTIVE=\"Yes\""),
+            "print zone COMMENT does not print ACTIVE");
+
+    rc = run_script(argv_active, out, sizeof(out));
+    (void)tap_int_eq("print zone ACTIVE exits 0", rc, 0);
+    (void)tap_ok(out_has_line(out, "ACTIVE=\"Yes\""),
+            "print zone ACTIVE shows the active value");
+    (void)tap_ok(!out_has_line(out, "COMMENT=\"Lan\""),
+            "print zone ACTIVE does not print COMMENT");
+
+    rc = run_script(argv_any, out, sizeof(out));
+    (void)tap_int_eq("print zone any exits 0", rc, 0);
+    (void)tap_ok(out_has_line(out, "ACTIVE=\"Yes\""),
+            "print zone any still shows ACTIVE");
+    (void)tap_ok(out_has_line(out, "COMMENT=\"Lan\""),
+            "print zone any still shows COMMENT");
+}
+
+/* Renaming an object used by rules, groups, networks or blocklist entries
+ * must rewrite those references; deleting a referenced object must fail and
+ * leave it in place. */
+static void test_rename_updates_references(void)
+{
+    char out[OUT_SIZE];
+    char *argv_add_rule[] = {(char *)"vuurmuur_script", (char *)"-M",
+            (char *)"-r", (char *)"rules", (char *)"-V", (char *)"RULE",
+            (char *)"-S",
+            (char *)"accept service http from pc1.dmznet.dmz to dmz "
+                    "options in_int=\"lan\"",
+            (char *)"--append", NULL};
+    char *argv_ren_host[] = {(char *)"vuurmuur_script", (char *)"-R",
+            (char *)"-o", (char *)"pc1.dmznet.dmz", (char *)"-S",
+            (char *)"pc2.dmznet.dmz", NULL};
+    char *argv_ren_service[] = {(char *)"vuurmuur_script", (char *)"-R",
+            (char *)"-s", (char *)"http", (char *)"-S", (char *)"web", NULL};
+    char *argv_ren_iface[] = {(char *)"vuurmuur_script", (char *)"-R",
+            (char *)"-i", (char *)"lan", (char *)"-S", (char *)"lan0", NULL};
+    char *argv_del_host[] = {(char *)"vuurmuur_script", (char *)"-D",
+            (char *)"-o", (char *)"pc2.dmznet.dmz", NULL};
+    char *argv_del_service[] = {(char *)"vuurmuur_script", (char *)"-D",
+            (char *)"-s", (char *)"web", NULL};
+    char *argv_del_iface[] = {(char *)"vuurmuur_script", (char *)"-D",
+            (char *)"-i", (char *)"lan0", NULL};
+    int rc;
+
+    rc = run_script(argv_add_rule, out, sizeof(out));
+    (void)tap_int_eq("reference rename setup: append rule exits 0", rc, 0);
+    (void)tap_ok(fixture_file_has("state/rules/rules.conf",
+                        "pc1.dmznet.dmz"),
+            "the rule references the host before the rename");
+
+    rc = run_script(argv_ren_host, out, sizeof(out));
+    (void)tap_int_eq("renaming a referenced host exits 0", rc, 0);
+    (void)tap_ok(fixture_file_has(
+                        "state/zones/dmz/networks/dmznet/hosts/pc2.host",
+                        "COMMENT=\"pc1\""),
+            "the host file is renamed");
+    (void)tap_ok(fixture_file_has("state/rules/rules.conf",
+                        "pc2.dmznet.dmz"),
+            "the rule follows the renamed host");
+    (void)tap_ok(fixture_file_lacks("state/rules/rules.conf",
+                        "pc1.dmznet.dmz"),
+            "the rule no longer names the old host");
+    (void)tap_ok(fixture_file_has(
+                        "state/zones/dmz/networks/dmznet/groups/grp1.group",
+                        "MEMBER=\"pc2\""),
+            "the group membership follows the renamed host");
+
+    rc = run_script(argv_ren_service, out, sizeof(out));
+    (void)tap_int_eq("renaming a referenced service exits 0", rc, 0);
+    (void)tap_ok(fixture_has_file("state/services/web"),
+            "the service file is renamed");
+    (void)tap_ok(fixture_file_has("state/rules/rules.conf", "service web"),
+            "the rule follows the renamed service");
+    (void)tap_ok(fixture_file_lacks("state/rules/rules.conf", "service http"),
+            "the rule no longer names the old service");
+
+    rc = run_script(argv_ren_iface, out, sizeof(out));
+    (void)tap_int_eq("renaming a referenced interface exits 0", rc, 0);
+    (void)tap_ok(fixture_file_has(
+                        "state/zones/lan/networks/home/network.config",
+                        "INTERFACE=\"lan0\""),
+            "the network follows the renamed interface");
+    (void)tap_ok(fixture_file_has("state/rules/rules.conf", "lan0"),
+            "the rule option follows the renamed interface");
+
+    rc = run_script(argv_del_host, out, sizeof(out));
+    (void)tap_int_eq("deleting a rule/group referenced host fails", rc, 2);
+    (void)tap_ok(fixture_has_file(
+                        "state/zones/dmz/networks/dmznet/hosts/pc2.host"),
+            "the referenced host file is left in place");
+
+    rc = run_script(argv_del_service, out, sizeof(out));
+    (void)tap_int_eq("deleting a rule referenced service fails", rc, 2);
+    (void)tap_ok(fixture_has_file("state/services/web"),
+            "the referenced service file is left in place");
+
+    rc = run_script(argv_del_iface, out, sizeof(out));
+    (void)tap_int_eq("deleting a network/rule referenced interface fails",
+            rc, 2);
+    (void)tap_ok(fixture_has_file("state/interfaces/lan0.conf"),
+            "the referenced interface file is left in place");
+}
+
+/* Renaming a network or zone must also rewrite qualified names inside
+ * rules and blocklist entries. */
+static void test_zone_network_rename_references(void)
+{
+    char out[OUT_SIZE];
+    char *argv_create_host[] = {(char *)"vuurmuur_script", (char *)"-C",
+            (char *)"-o", (char *)"h1.home.lan", NULL};
+    char *argv_block[] = {(char *)"vuurmuur_script", (char *)"--block",
+            (char *)"h1.home.lan", (char *)"--no-apply", NULL};
+    char *argv_add_rule[] = {(char *)"vuurmuur_script", (char *)"-M",
+            (char *)"-r", (char *)"rules", (char *)"-V", (char *)"RULE",
+            (char *)"-S", (char *)"accept service http from h1.home.lan to dmz",
+            (char *)"--append", NULL};
+    char *argv_ren_net[] = {(char *)"vuurmuur_script", (char *)"-R",
+            (char *)"-n", (char *)"home.lan", (char *)"-S", (char *)"home2.lan",
+            NULL};
+    char *argv_ren_zone[] = {(char *)"vuurmuur_script", (char *)"-R",
+            (char *)"-z", (char *)"lan", (char *)"-S", (char *)"lan2", NULL};
+    int rc;
+
+    rc = run_script(argv_create_host, out, sizeof(out));
+    (void)tap_int_eq("zone rename setup: create host exits 0", rc, 0);
+    rc = run_script(argv_block, out, sizeof(out));
+    (void)tap_int_eq("zone rename setup: block host exits 0", rc, 0);
+    rc = run_script(argv_add_rule, out, sizeof(out));
+    (void)tap_int_eq("zone rename setup: append rule exits 0", rc, 0);
+
+    rc = run_script(argv_ren_net, out, sizeof(out));
+    (void)tap_int_eq("renaming a network exits 0", rc, 0);
+    (void)tap_ok(fixture_has_file(
+                        "state/zones/lan/networks/home2/hosts/h1.host"),
+            "the host moves with the renamed network");
+    (void)tap_ok(fixture_file_has("state/rules/rules.conf", "h1.home2.lan"),
+            "the rule follows the renamed network");
+    (void)tap_ok(fixture_file_has("state/rules/blocklist.conf",
+                        "h1.home2.lan"),
+            "the blocklist follows the renamed network");
+
+    rc = run_script(argv_ren_zone, out, sizeof(out));
+    (void)tap_int_eq("renaming a zone exits 0", rc, 0);
+    (void)tap_ok(fixture_has_file(
+                        "state/zones/lan2/networks/home2/hosts/h1.host"),
+            "the host moves with the renamed zone");
+    (void)tap_ok(fixture_file_has("state/rules/rules.conf", "h1.home2.lan2"),
+            "the rule follows the renamed zone");
+    (void)tap_ok(fixture_file_has("state/rules/blocklist.conf",
+                        "h1.home2.lan2"),
+            "the blocklist follows the renamed zone");
+}
+
+/* A host/group rename must not land on a name already used by another
+ * zone-backend object type. */
+static void test_cross_type_rename_collision(void)
+{
+    char out[OUT_SIZE];
+    char *argv_host_onto_group[] = {(char *)"vuurmuur_script", (char *)"-v",
+            (char *)"-R", (char *)"-o", (char *)"pc1.dmznet.dmz",
+            (char *)"-S", (char *)"grp1.dmznet.dmz", NULL};
+    char *argv_group_onto_host[] = {(char *)"vuurmuur_script", (char *)"-v",
+            (char *)"-R", (char *)"-g", (char *)"grp1.dmznet.dmz",
+            (char *)"-S", (char *)"pc1.dmznet.dmz", NULL};
+    int rc;
+
+    rc = run_script(argv_host_onto_group, out, sizeof(out));
+    (void)tap_int_eq("renaming a host onto a group name exits 4", rc, 4);
+    (void)tap_ok(out_has(out, "already exists"),
+            "the cross-type host collision is reported");
+    (void)tap_ok(fixture_has_file(
+                        "state/zones/dmz/networks/dmznet/hosts/pc1.host"),
+            "the colliding host stays in place");
+    (void)tap_ok(!fixture_has_file(
+                        "state/zones/dmz/networks/dmznet/hosts/grp1.host"),
+            "no host is created under the group name");
+
+    rc = run_script(argv_group_onto_host, out, sizeof(out));
+    (void)tap_int_eq("renaming a group onto a host name exits 4", rc, 4);
+    (void)tap_ok(out_has(out, "already exists"),
+            "the cross-type group collision is reported");
+    (void)tap_ok(fixture_has_file(
+                        "state/zones/dmz/networks/dmznet/groups/grp1.group"),
+            "the colliding group stays in place");
+    (void)tap_ok(!fixture_has_file(
+                        "state/zones/dmz/networks/dmznet/groups/pc1.group"),
+            "no group is created under the host name");
+}
+
 int main(void)
 {
     script_bin = getenv("VUURMUUR_SCRIPT_BIN");
@@ -985,6 +1194,34 @@ int main(void)
         return EXIT_FAILURE;
     }
     test_debug_and_option_errors();
+    fixture_close();
+
+    if (fixture_open() != 0) {
+        (void)fprintf(stderr, "fixture setup failed\n");
+        return EXIT_FAILURE;
+    }
+    test_print_zone_variables();
+    fixture_close();
+
+    if (fixture_open() != 0) {
+        (void)fprintf(stderr, "fixture setup failed\n");
+        return EXIT_FAILURE;
+    }
+    test_rename_updates_references();
+    fixture_close();
+
+    if (fixture_open() != 0) {
+        (void)fprintf(stderr, "fixture setup failed\n");
+        return EXIT_FAILURE;
+    }
+    test_zone_network_rename_references();
+    fixture_close();
+
+    if (fixture_open() != 0) {
+        (void)fprintf(stderr, "fixture setup failed\n");
+        return EXIT_FAILURE;
+    }
+    test_cross_type_rename_collision();
     fixture_close();
 
     return tap_finish() != 0 ? 1 : 0;

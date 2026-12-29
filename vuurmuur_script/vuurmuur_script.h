@@ -97,6 +97,14 @@ enum
 
 extern char version_string[128];
 
+struct script_refs {
+    char zones_loaded;
+    char services_loaded;
+    char interfaces_loaded;
+    char rules_loaded;
+    char blocklist_loaded;
+};
+
 struct vuurmuur_script {
     int cmd, type;
 
@@ -135,6 +143,24 @@ int script_rename(struct vuurmuur_script *);
 int script_apply(struct vuurmuur_script *vr_script);
 int script_unblock(struct vuurmuur_script *vr_script);
 int script_list_devices(void);
+
+int script_refs_load(struct vuurmuur_script *, struct script_refs *,
+        int need_zones, int need_services, int need_interfaces,
+        int need_rules, int need_blocklist);
+void script_refs_free(struct vuurmuur_script *, struct script_refs *);
+int script_refs_rewrite_zone_rules(struct vuurmuur_script *, int type,
+        const char *old_name, const char *new_name, int *changed);
+int script_refs_rewrite_service_rules(struct vuurmuur_script *,
+        const char *old_name, const char *new_name, int *changed);
+int script_refs_rewrite_interface_rules(struct vuurmuur_script *,
+        const char *old_name, const char *new_name, int *changed);
+int script_refs_rewrite_blocklist(struct vuurmuur_script *, int type,
+        const char *old_name, const char *new_name, int *changed);
+int script_refs_rule_uses_zone(struct vuurmuur_script *, const char *name,
+        int type);
+int script_refs_rule_uses_service(struct vuurmuur_script *, const char *name);
+int script_refs_rule_uses_interface(struct vuurmuur_script *, const char *name);
+int script_refs_blocklist_uses(struct vuurmuur_script *, const char *name);
 
 int backend_check(int, char *, char *, char, struct vrmr_regex *);
 
