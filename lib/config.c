@@ -1888,6 +1888,10 @@ int vrmr_write_configfile(char *file_location, struct vrmr_config *cfg)
 
 int vrmr_init(struct vrmr_ctx *ctx, const char *toolname)
 {
+    /* vrmr_deinit() may be called after an early failure, so the regex
+     * pointers must never stay as uninitialised caller stack memory. */
+    memset(&ctx->reg, 0, sizeof(ctx->reg));
+
     vrmr_debug_level = 0;
 
     vrprint.logger = toolname;

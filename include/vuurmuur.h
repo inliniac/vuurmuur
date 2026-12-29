@@ -217,11 +217,14 @@
 #define VRMR_ZONE_REGEX_NETWORKPART "^([a-zA-Z0-9_-]{1,32})$"
 #define VRMR_ZONE_REGEX_HOSTPART "^([a-zA-Z0-9_-]{1,32})$"
 
-/* service */
-#define VRMR_SERV_REGEX "^([a-zA-Z0-9_-]{1,32})$"
+/* service: VRMR_MAX_SERVICE (32) is a buffer size including the NUL, so the
+ * longest name a service buffer can carry is 31 characters. Keep the regex
+ * and the listing contract at that same cap so a name accepted for creation
+ * is never truncated before it is listed or loaded. */
+#define VRMR_SERV_REGEX "^([a-zA-Z0-9_-]{1,31})$"
 
-/* interface name */
-#define VRMR_IFAC_REGEX "^([a-zA-Z0-9_-]{1,32})$"
+/* interface name: same 32-byte buffer bound as services */
+#define VRMR_IFAC_REGEX "^([a-zA-Z0-9_-]{1,31})$"
 
 /* mac address */
 #define VRMR_MAC_REGEX "^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$"

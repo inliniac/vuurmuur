@@ -64,10 +64,28 @@ rule-errors      invalid in_int/out_int/via_int options fail analysis and
                  failures propagate out of create_normal_rules()
 textdir-tell     tell_textdir: a failed write returns -1, leaves the object file
                  intact and cleans up its temp file; a good write keeps mode
-                 and owner
+                 and owner; a missing final newline is normalized, embedded
+                 line breaks and over-long values are rejected, and append
+                 matches the exact key
+textdir-open     open_textdir: a failed directory open leaves the backend closed
+                 and no name regex behind, so a retry works
+textdir-add      add_textdir: a write failure removes the new file and the
+                 directories that call created, allowing a retry
+textdir-names    service/interface name length: 31-character names fit and are
+                 listed; 32-character names are rejected and orphan files are
+                 skipped without truncation
+textdir-lock     tell_textdir and ask_textdir wait for an exclusive lock on the
+                 textdir root instead of racing a concurrent process
+hash             vrmr_print_table_service is bounded by the row count;
+                 vrmr_init_services_hashtable returns -1 and cleans up when an
+                 insert fails
+regex-init       vrmr_regex_setup/vrmr_deinit: a failed setup leaves no partial
+                 pointers and deinit after a failed init is safe and idempotent
 textdir-ask      ask_textdir: an abandoned multi loop leaves the handle bound to
                  its object, so the next multi ask reads its own file, and
-                 closing the backend releases the open handle
+                 closing the backend releases the open handle; an over-long
+                 physical line is an error instead of a truncated value or a
+                 separately parsed continuation key
 linkedlist       vrmr_list_remove_top/bot on an empty list: the -1 error, not an
                  assert abort
 proc             vrmr_set_proc_entry: write/close failures and bash_out

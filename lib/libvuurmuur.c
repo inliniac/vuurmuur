@@ -241,142 +241,78 @@ int range_strcpy(char *dest, const char *src, const size_t start,
             -1: error
 
 */
+static void vrmr_regex_release(regex_t **regp)
+{
+    if (*regp == NULL)
+        return;
+
+    regfree(*regp);
+    free(*regp);
+    *regp = NULL;
+}
+
+static int vrmr_regex_build(regex_t **regp, const char *pattern)
+{
+    if (!(*regp = malloc(sizeof(regex_t)))) {
+        vrmr_error(-1, "Internal Error", "malloc failed: %s", strerror(errno));
+        return (-1);
+    }
+
+    if (regcomp(*regp, pattern, REG_EXTENDED) != 0) {
+        vrmr_error(-1, "Internal Error", "regcomp() failed");
+        free(*regp);
+        *regp = NULL;
+        return (-1);
+    }
+
+    return (0);
+}
+
+static void vrmr_regex_release_all(struct vrmr_regex *reg)
+{
+    vrmr_regex_release(&reg->zonename);
+    vrmr_regex_release(&reg->zone_part);
+    vrmr_regex_release(&reg->network_part);
+    vrmr_regex_release(&reg->host_part);
+    vrmr_regex_release(&reg->servicename);
+    vrmr_regex_release(&reg->interfacename);
+    vrmr_regex_release(&reg->macaddr);
+    vrmr_regex_release(&reg->configline);
+}
+
 int vrmr_regex_setup(int action, struct vrmr_regex *reg)
 {
     assert(reg);
     assert(action >= 0 && action <= 1);
 
     if (action == 1) {
-        /* regex setup */
-        if (!(reg->zonename = malloc(sizeof(regex_t)))) {
-            vrmr_error(
-                    -1, "Internal Error", "malloc failed: %s", strerror(errno));
-            return (-1);
-        }
+        /* a failed setup must leave a state the matching setdown can release */
+        memset(reg, 0, sizeof(*reg));
 
-        if (regcomp(reg->zonename, VRMR_ZONE_REGEX, REG_EXTENDED) != 0) {
-            vrmr_error(-1, "Internal Error", "regcomp() failed");
-            return (-1);
-        }
-
-        /* regex setup */
-        if (!(reg->zone_part = malloc(sizeof(regex_t)))) {
-            vrmr_error(
-                    -1, "Internal Error", "malloc failed: %s", strerror(errno));
-            return (-1);
-        }
-
-        if (regcomp(reg->zone_part, VRMR_ZONE_REGEX_ZONEPART, REG_EXTENDED) !=
-                0) {
-            vrmr_error(-1, "Internal Error", "regcomp() failed");
-            return (-1);
-        }
-
-        /* regex setup */
-        if (!(reg->network_part = malloc(sizeof(regex_t)))) {
-            vrmr_error(
-                    -1, "Internal Error", "malloc failed: %s", strerror(errno));
-            return (-1);
-        }
-
-        if (regcomp(reg->network_part, VRMR_ZONE_REGEX_NETWORKPART,
-                    REG_EXTENDED) != 0) {
-            vrmr_error(-1, "Internal Error", "regcomp() failed");
-            return (-1);
-        }
-
-        /* regex setup */
-        if (!(reg->host_part = malloc(sizeof(regex_t)))) {
-            vrmr_error(
-                    -1, "Internal Error", "malloc failed: %s", strerror(errno));
-            return (-1);
-        }
-
-        if (regcomp(reg->host_part, VRMR_ZONE_REGEX_HOSTPART, REG_EXTENDED) !=
-                0) {
-            vrmr_error(-1, "Internal Error", "regcomp() failed");
-            return (-1);
-        }
-
-        /* regex setup */
-        if (!(reg->servicename = malloc(sizeof(regex_t)))) {
-            vrmr_error(
-                    -1, "Internal Error", "malloc failed: %s", strerror(errno));
-            return (-1);
-        }
-
-        if (regcomp(reg->servicename, VRMR_SERV_REGEX, REG_EXTENDED) != 0) {
-            vrmr_error(-1, "Internal Error", "regcomp() failed");
-            return (-1);
-        }
-
-        /* regex setup */
-        if (!(reg->interfacename = malloc(sizeof(regex_t)))) {
-            vrmr_error(
-                    -1, "Internal Error", "malloc failed: %s", strerror(errno));
-            return (-1);
-        }
-
-        if (regcomp(reg->interfacename, VRMR_IFAC_REGEX, REG_EXTENDED) != 0) {
-            vrmr_error(-1, "Internal Error", "regcomp() failed");
-            return (-1);
-        }
-
-        /* regex setup */
-        if (!(reg->macaddr = malloc(sizeof(regex_t)))) {
-            vrmr_error(
-                    -1, "Internal Error", "malloc failed: %s", strerror(errno));
-            return (-1);
-        }
-
-        if (regcomp(reg->macaddr, VRMR_MAC_REGEX, REG_EXTENDED) != 0) {
-            vrmr_error(-1, "Internal Error", "regcomp() failed");
-            return (-1);
-        }
-
-        /* regex setup */
-        if (!(reg->configline = malloc(sizeof(regex_t)))) {
-            vrmr_error(
-                    -1, "Internal Error", "malloc failed: %s", strerror(errno));
-            return (-1);
-        }
-
-        if (regcomp(reg->configline, VRMR_CONFIG_REGEX, REG_EXTENDED) != 0) {
-            vrmr_error(-1, "Internal Error", "regcomp() failed");
-            return (-1);
-        }
-
+        if (vrmr_regex_build(&reg->zonename, VRMR_ZONE_REGEX) < 0)
+            goto fail;
+        if (vrmr_regex_build(&reg->zone_part, VRMR_ZONE_REGEX_ZONEPART) < 0)
+            goto fail;
+        if (vrmr_regex_build(&reg->network_part, VRMR_ZONE_REGEX_NETWORKPART) <
+                0)
+            goto fail;
+        if (vrmr_regex_build(&reg->host_part, VRMR_ZONE_REGEX_HOSTPART) < 0)
+            goto fail;
+        if (vrmr_regex_build(&reg->servicename, VRMR_SERV_REGEX) < 0)
+            goto fail;
+        if (vrmr_regex_build(&reg->interfacename, VRMR_IFAC_REGEX) < 0)
+            goto fail;
+        if (vrmr_regex_build(&reg->macaddr, VRMR_MAC_REGEX) < 0)
+            goto fail;
+        if (vrmr_regex_build(&reg->configline, VRMR_CONFIG_REGEX) < 0)
+            goto fail;
     } else {
-        /* zone */
-        regfree(reg->zonename);
-        free(reg->zonename);
-        regfree(reg->zone_part);
-        free(reg->zone_part);
-        regfree(reg->network_part);
-        free(reg->network_part);
-        regfree(reg->host_part);
-        free(reg->host_part);
-
-        /* service */
-        regfree(reg->servicename);
-        free(reg->servicename);
-
-        /* interface */
-        regfree(reg->interfacename);
-        free(reg->interfacename);
-
-        /* mac */
-        regfree(reg->macaddr);
-        free(reg->macaddr);
-
-        /* config */
-        regfree(reg->configline);
-        free(reg->configline);
-
-        /* comment */
-        //        regfree(reg->comment);
-        //        free(reg->comment);
+        vrmr_regex_release_all(reg);
     }
 
     return (0);
+
+fail:
+    vrmr_regex_release_all(reg);
+    return (-1);
 }

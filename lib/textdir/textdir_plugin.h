@@ -76,6 +76,13 @@ struct textdir_backend {
 
 char *get_filelocation(
         void *backend, const char *name, const enum vrmr_objecttypes type);
+
+/* Serialize backend access across the daemon, TUI and script processes. The
+ * lock lives on the textdir root directory so no extra file or stale ".LOCK"
+ * path can be left behind; returns a descriptor to pass to textdir_unlock(),
+ * or -1 on error. */
+int textdir_lock(const struct textdir_backend *tb, int exclusive);
+void textdir_unlock(int lock_fd);
 int ask_textdir(void *backend, const char *name, const char *question,
         char *answer, size_t max_answer, enum vrmr_objecttypes type, int multi);
 int tell_textdir(void *backend, const char *name, const char *question,

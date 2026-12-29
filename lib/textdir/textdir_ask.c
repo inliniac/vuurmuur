@@ -29,7 +29,7 @@
 int ask_textdir(void *backend, const char *name, const char *question,
         char *answer, size_t max_answer, enum vrmr_objecttypes type, int multi)
 {
-    int retval = 0;
+    int retval = 0, lock_fd = -1;
     char *file_location = NULL;
     char line[MAX_LINE_LENGTH] = "", variable[64] = "", value[512] = "";
     size_t line_pos = 0, val_pos = 0;
@@ -50,6 +50,13 @@ int ask_textdir(void *backend, const char *name, const char *question,
     /* determine the location of the file */
     if (!(file_location = get_filelocation(backend, name, type)))
         return (-1);
+
+    /* share the backend with writers: a tell() must not replace the object
+     * while this call is reading it */
+    if ((lock_fd = textdir_lock(tb, 0)) < 0) {
+        free(file_location);
+        return (-1);
+    }
 
     /* check if we are clean */
     if (tb->file != NULL && multi == 0) {
@@ -79,6 +86,7 @@ int ask_textdir(void *backend, const char *name, const char *question,
             vrmr_error(-1, "Error", "Unable to open file '%s'.", file_location);
 
             free(file_location);
+            textdir_unlock(lock_fd);
             return (-1);
         }
         (void)strlcpy(tb->ask_file_location, file_location,
@@ -88,7 +96,12 @@ int ask_textdir(void *backend, const char *name, const char *question,
     /* start (or continue) looping trough the file */
     while (fgets(line, (int)sizeof(line), tb->file) != NULL) {
         line_length = strlen(line);
-        if (line_length > MAX_LINE_LENGTH) {
+        /* fgets() with a 512 byte buffer returns at most 511 characters, so a
+         * full buffer without its newline means the physical line is too long.
+         * Reject it instead of returning the first chunk and parsing the rest
+         * of the line as an independent setting. */
+        if (line_length == sizeof(line) - 1 &&
+                line[line_length - 1] != '\n') {
             vrmr_error(-1, "Error",
                     "line is longer than allowed (line: %d, max: %d)",
                     (int)line_length, MAX_LINE_LENGTH);
@@ -97,6 +110,7 @@ int ask_textdir(void *backend, const char *name, const char *question,
             fclose(tb->file);
             tb->file = NULL;
             tb->ask_file_location[0] = '\0';
+            textdir_unlock(lock_fd);
             return (-1);
         }
 
@@ -174,6 +188,7 @@ int ask_textdir(void *backend, const char *name, const char *question,
             fclose(tb->file);
             tb->file = NULL;
             tb->ask_file_location[0] = '\0';
+            textdir_unlock(lock_fd);
             return (-1);
         }
 
@@ -215,6 +230,7 @@ int ask_textdir(void *backend, const char *name, const char *question,
 
     /* cleanup filelocation */
     free(file_location);
+    textdir_unlock(lock_fd);
 
     vrmr_debug(HIGH, "at exit: tb->file: %p (retval: %d).", tb->file, retval);
     vrmr_debug(HIGH, "** end **, retval=%d", retval);

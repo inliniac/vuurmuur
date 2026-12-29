@@ -137,6 +137,108 @@ static void test_multi_handle_bound_to_object(void)
     (void)tap_ok(tb.file == NULL, "ask: a finished multi loop closes the file");
 }
 
+static int write_blocklist_long(size_t prefix_len, char fill,
+        const char *tail)
+{
+    char path[PATH_MAX];
+    char content[2048] = "";
+    size_t pos = 0;
+    size_t i = 0;
+
+    if (snprintf(path, sizeof(path), "%s/blocklist.conf", rules_dir) >=
+            (int)sizeof(path))
+        return -1;
+
+    pos += (size_t)snprintf(content + pos, sizeof(content) - pos,
+            "COMMENT=\"");
+    for (i = 0; i < prefix_len && pos + 1 < sizeof(content); i++)
+        content[pos++] = fill;
+    if (pos + 1 < sizeof(content))
+        content[pos++] = '"';
+    if (pos + 1 < sizeof(content))
+        content[pos++] = '\n';
+    if (snprintf(content + pos, sizeof(content) - pos, "%s", tail) >=
+            (int)(sizeof(content) - pos))
+        return -1;
+    return write_file(path, content);
+}
+
+static int write_blocklist_split_key(void)
+{
+    char path[PATH_MAX];
+    char content[1024] = "";
+    size_t pos = 0;
+    size_t i = 0;
+
+    if (snprintf(path, sizeof(path), "%s/blocklist.conf", rules_dir) >=
+            (int)sizeof(path))
+        return -1;
+
+    pos += (size_t)snprintf(content + pos, sizeof(content) - pos,
+            "COMMENT=\"");
+    for (i = 0; i < 502; i++)
+        content[pos++] = 'B';
+    (void)snprintf(content + pos, sizeof(content) - pos, "ACTIVE=\"No\"\n");
+    return write_file(path, content);
+}
+
+static void restore_blocklist(void)
+{
+    char path[PATH_MAX];
+
+    if (snprintf(path, sizeof(path), "%s/blocklist.conf", rules_dir) <
+            (int)sizeof(path))
+        (void)write_file(path, "RULE=\"block 10.0.0.1\"\n"
+                               "RULE=\"block 10.0.0.2\"\n");
+}
+
+static void test_overlong_line_rejected(void)
+{
+    char answer[600] = "";
+    char long_value[501];
+    int r = 0;
+
+    /* a 600-byte value on one physical line must be an error, not a
+     * truncated value */
+    if (write_blocklist_long(600, 'A', "ACTIVE=\"No\"\n") != 0) {
+        (void)tap_ok(0, "the overlong comment fixture can be written");
+        restore_blocklist();
+        return;
+    }
+    r = ask_textdir(&tb, "blocklist", "COMMENT", answer, sizeof(answer),
+            VRMR_TYPE_RULE, 0);
+    (void)tap_int_eq("ask: an over-long line returns -1", r, -1);
+
+    /* a key that starts only in the continuation of one physical line must
+     * not be parsed as a separate setting */
+    if (write_blocklist_split_key() != 0) {
+        (void)tap_ok(0, "the split-key fixture can be written");
+        restore_blocklist();
+        return;
+    }
+    r = ask_textdir(&tb, "blocklist", "ACTIVE", answer, sizeof(answer),
+            VRMR_TYPE_RULE, 0);
+    (void)tap_int_eq("ask: a continuation key is not read as a setting", r,
+            -1);
+
+    /* the longest newline-terminated line the 512-byte buffer accepts still
+     * reads normally */
+    memset(long_value, 'C', 500);
+    long_value[500] = '\0';
+    if (write_blocklist_long(500, 'C', "") != 0) {
+        (void)tap_ok(0, "the max-length fixture can be written");
+        restore_blocklist();
+        return;
+    }
+    r = ask_textdir(&tb, "blocklist", "COMMENT", answer, sizeof(answer),
+            VRMR_TYPE_RULE, 0);
+    (void)tap_int_eq("ask: the longest valid line is accepted", r, 1);
+    (void)tap_str_eq("ask: the longest valid value is intact", answer,
+            long_value);
+
+    restore_blocklist();
+}
+
 static void test_close_releases_open_handle(void)
 {
     char answer[128] = "";
@@ -169,6 +271,7 @@ int main(void)
     }
 
     test_multi_handle_bound_to_object();
+    test_overlong_line_rejected();
     test_close_releases_open_handle();
 
     cleanup_tree();

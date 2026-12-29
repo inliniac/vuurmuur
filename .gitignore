@@ -125,6 +125,12 @@ tests/unit/textdir-tell.trs
 tests/unit/textdir-ask
 tests/unit/textdir-ask.log
 tests/unit/textdir-ask.trs
+tests/unit/textdir-open
+tests/unit/textdir-add
+tests/unit/textdir-names
+tests/unit/textdir-lock
+tests/unit/hash
+tests/unit/regex-init
 tests/unit/zones-membership
 tests/unit/pidfile
 tests/unit/pidfile.log

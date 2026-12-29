@@ -382,10 +382,13 @@ void vrmr_print_table_service(const struct vrmr_hash_table *hash_table)
     void *list_data = NULL;
     struct vrmr_list_node *d_node = NULL;
 
+    if (hash_table == NULL)
+        return;
+
     fprintf(stdout, "Hashtable has %u rows and %u cells.\n", hash_table->rows,
             hash_table->cells);
 
-    for (i = 0; hash_table->rows; i++) {
+    for (i = 0; i < hash_table->rows; i++) {
         fprintf(stdout, "Row[%03u]=", i);
 
         for (d_node = hash_table->table[i].top; d_node; d_node = d_node->next) {
@@ -429,7 +432,7 @@ int vrmr_init_services_hashtable(unsigned int n_rows,
             d_node_serlist = d_node_serlist->next) {
         if (!(ser_ptr = d_node_serlist->data)) {
             vrmr_error(-1, "Internal Error", "NULL pointer");
-            return (-1);
+            goto fail;
         }
 
         vrmr_debug(HIGH, "service: '%s', '%p', len: '%u'.", ser_ptr->name,
@@ -448,7 +451,7 @@ int vrmr_init_services_hashtable(unsigned int n_rows,
                 portrange_ptr = d_node->data;
                 if (portrange_ptr == NULL) {
                     vrmr_error(-1, "Internal Error", "NULL pointer");
-                    return (-1);
+                    goto fail;
                 }
 
                 if (portrange_ptr->protocol == 1 ||
@@ -487,7 +490,7 @@ int vrmr_init_services_hashtable(unsigned int n_rows,
                         if (vrmr_hash_insert(hash_table, ser_ptr) != 0) {
                             vrmr_error(-1, "Internal Error",
                                     "inserting into hashtable failed");
-                            return (1);
+                            goto fail;
                         }
                     }
                 } else if (portrange_ptr->dst_high == 0) {
@@ -525,7 +528,7 @@ int vrmr_init_services_hashtable(unsigned int n_rows,
                         if (vrmr_hash_insert(hash_table, ser_ptr) != 0) {
                             vrmr_error(-1, "Internal Error",
                                     "inserting into hashtable failed");
-                            return (1);
+                            goto fail;
                         }
                     }
                 } else {
@@ -536,7 +539,7 @@ int vrmr_init_services_hashtable(unsigned int n_rows,
                         if (vrmr_hash_insert(hash_table, ser_ptr) != 0) {
                             vrmr_error(-1, "Internal Error",
                                     "inserting into hashtable failed");
-                            return (1);
+                            goto fail;
                         }
                     }
                 }
@@ -550,6 +553,18 @@ int vrmr_init_services_hashtable(unsigned int n_rows,
     }
 
     return (0);
+
+fail:
+    /* Every caller tests the result against zero; report the same negative
+     * failure as the setup and NULL checks, clear the hash key on the service
+     * being inserted, and leave no partially built table behind. */
+    if (ser_ptr != NULL)
+        ser_ptr->vrmr_hash_port = 0;
+    (void)vrmr_hash_cleanup(hash_table);
+    hash_table->table = NULL;
+    hash_table->rows = 0;
+    hash_table->cells = 0;
+    return (-1);
 }
 
 /*

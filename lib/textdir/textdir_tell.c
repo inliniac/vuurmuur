@@ -41,22 +41,124 @@ static int textdir_line_value_is_empty(const char *line, const char *key)
             *value == '\0';
 }
 
+/* Read one complete physical line, however long it is, so an existing long
+ * line is kept in one piece instead of being split at the fgets() boundary.
+ * Returns 1 with *line allocated, 0 at EOF, -1 on an allocation or read
+ * error. */
+static int textdir_read_line(FILE *fp, char **line)
+{
+    size_t cap = MAX_LINE_LENGTH;
+    size_t len = 0;
+    char *buf = NULL;
+
+    *line = NULL;
+    if (!(buf = malloc(cap))) {
+        errno = ENOMEM;
+        return (-1);
+    }
+
+    for (;;) {
+        int c = fgetc(fp);
+
+        if (c == EOF) {
+            if (ferror(fp)) {
+                int saved_errno = errno != 0 ? errno : EIO;
+
+                free(buf);
+                errno = saved_errno;
+                return (-1);
+            }
+            if (len == 0) {
+                free(buf);
+                return (0);
+            }
+            break;
+        }
+
+        if (len + 2 > cap) {
+            size_t new_cap = cap * 2;
+            char *grown = NULL;
+
+            if (new_cap < cap || !(grown = realloc(buf, new_cap))) {
+                free(buf);
+                errno = ENOMEM;
+                return (-1);
+            }
+            buf = grown;
+            cap = new_cap;
+        }
+
+        buf[len++] = (char)c;
+        if (c == '\n')
+            break;
+    }
+
+    buf[len] = '\0';
+    *line = buf;
+    return (1);
+}
+
+/* Validate and format a new KEY="value"\n line. Embedded line breaks would
+ * inject extra settings into the object file, and a line too long for the
+ * 512-byte reader would be rejected on the next read instead of silently
+ * truncated. */
+static int textdir_format_line(
+        const char *question, const char *answer, char **out)
+{
+    size_t qlen = strlen(question);
+    size_t alen = strlen(answer);
+    size_t line_len = qlen + alen + 4;
+    size_t buf_size = 0;
+    char *buf = NULL;
+    int n = 0;
+
+    *out = NULL;
+
+    if (strchr(answer, '\n') != NULL || strchr(answer, '\r') != NULL) {
+        vrmr_error(-1, "Error",
+                "value for '%s' contains a line break", question);
+        return (-1);
+    }
+
+    if (line_len > MAX_LINE_LENGTH - 1) {
+        vrmr_error(-1, "Error", "value for '%s' is too long", question);
+        return (-1);
+    }
+
+    buf_size = line_len + 1;
+    if (!(buf = malloc(buf_size))) {
+        vrmr_error(-1, "Error", "malloc failed: %s", strerror(errno));
+        return (-1);
+    }
+
+    n = snprintf(buf, buf_size, "%s=\"%s\"\n", question, answer);
+    if (n < 0 || (size_t)n >= buf_size) {
+        vrmr_error(-1, "Internal Error", "formatting '%s' failed", question);
+        free(buf);
+        return (-1);
+    }
+
+    *out = buf;
+    return (0);
+}
+
 /*
 
 */
 int tell_textdir(void *backend, const char *name, const char *question,
         const char *answer, int overwrite, enum vrmr_objecttypes type)
 {
-    int retval = 0;
+    int retval = -1;
     char *file_location = NULL;
-    char line[512] = "", *line_ptr = NULL, *tmp_line_ptr = NULL;
-    int i = 0, found = 0, skip = 0;
+    char *line_ptr = NULL, *tmp_line_ptr = NULL;
+    int i = 0, found = 0, skip = 0, read_rc = 0;
     FILE *fp = NULL;
     struct vrmr_list storelist;
+    bool storelist_ready = false;
     struct vrmr_list_node *d_node = NULL;
     char tmp_location[PATH_MAX] = "";
     struct stat orig_stat, tmp_stat;
-    int fd = -1, write_err = 0;
+    int fd = -1, write_err = 0, lock_fd = -1;
     bool tmp_file = false;
 
     assert(backend && name && question && answer);
@@ -81,47 +183,58 @@ int tell_textdir(void *backend, const char *name, const char *question,
     if (!(file_location = get_filelocation(backend, name, type)))
         return (-1);
 
+    /* one writer at a time: the read-modify-rewrite below must not lose a
+     * concurrent update from the TUI or script */
+    if ((lock_fd = textdir_lock(tb, 1)) < 0)
+        goto cleanup;
+
     /*
         first open the file for reading
     */
     if (!(fp = vuurmuur_fopen(tb->cfg, file_location, "r"))) {
         vrmr_error(-1, "Error", "unable to open file '%s' for reading: %s.",
                 file_location, strerror(errno));
-        free(file_location);
-        return (-1);
+        goto cleanup;
     }
 
     /* initialize the store list */
     vrmr_list_setup(&storelist, free);
+    storelist_ready = true;
 
     /*
         loop trough the current file
     */
-    while (fgets(line, MAX_LINE_LENGTH, fp) != NULL) {
-        skip = 0;
+    while ((read_rc = textdir_read_line(fp, &line_ptr)) == 1) {
+        size_t line_len = strlen(line_ptr);
 
-        size_t line_size = sizeof(line);
-        if (!(line_ptr = malloc(line_size))) {
-            vrmr_error(-1, "Error", "malloc failed: %s", strerror(errno));
-            /* cleanup */
-            vrmr_list_cleanup(&storelist);
-            free(file_location);
-            fclose(fp);
-            return (-1);
+        /* an existing file whose last line lacks a newline must not run into
+         * the setting written after it */
+        if (line_len == 0 || line_ptr[line_len - 1] != '\n') {
+            char *grown = realloc(line_ptr, line_len + 2);
+
+            if (!grown) {
+                vrmr_error(-1, "Error", "malloc failed: %s", strerror(errno));
+                goto cleanup;
+            }
+            grown[line_len] = '\n';
+            grown[line_len + 1] = '\0';
+            line_ptr = grown;
         }
 
-        if (textdir_line_matches_key(line, question)) {
+        skip = 0;
+
+        if (textdir_line_matches_key(line_ptr, question)) {
             if (overwrite && !found) {
-                snprintf(line_ptr, line_size, "%s=\"%s\"\n", question, answer);
+                free(line_ptr);
+                line_ptr = NULL;
+                if (textdir_format_line(question, answer, &line_ptr) < 0)
+                    goto cleanup;
                 found = 1;
             } else if (overwrite && found) {
                 skip = 1;
             } else {
-                (void)strlcpy(line_ptr, line, line_size);
                 found = 1;
             }
-        } else {
-            (void)strlcpy(line_ptr, line, line_size);
         }
 
         /*
@@ -132,18 +245,18 @@ int tell_textdir(void *backend, const char *name, const char *question,
             if (vrmr_list_append(&storelist, line_ptr) == NULL) {
                 vrmr_error(-1, "Internal Error",
                         "inserting line into temporary storage list failed");
-                /* cleanup */
-                vrmr_list_cleanup(&storelist);
-                free(line_ptr);
-                free(file_location);
-                fclose(fp);
-                return (-1);
+                goto cleanup;
             }
+            line_ptr = NULL;
         } else {
-            /* free and null */
             free(line_ptr);
             line_ptr = NULL;
         }
+    }
+    if (read_rc < 0) {
+        vrmr_error(-1, "Error", "reading '%s' failed: %s", file_location,
+                strerror(errno));
+        goto cleanup;
     }
 
     /*
@@ -153,17 +266,8 @@ int tell_textdir(void *backend, const char *name, const char *question,
     if (!overwrite && found) {
         struct vrmr_list_node *empty_node = NULL;
 
-        if (!(line_ptr = malloc(sizeof(line)))) {
-            vrmr_error(-1, "Error", "malloc failed: %s", strerror(errno));
-            /* cleanup */
-            vrmr_list_cleanup(&storelist);
-            free(file_location);
-            fclose(fp);
-            return (-1);
-        }
-
-        /* assemble the line */
-        snprintf(line_ptr, sizeof(line), "%s=\"%s\"\n", question, answer);
+        if (textdir_format_line(question, answer, &line_ptr) < 0)
+            goto cleanup;
 
         /*
             loop the list bottom up so we match the last one first. Insert
@@ -174,12 +278,7 @@ int tell_textdir(void *backend, const char *name, const char *question,
         for (d_node = storelist.bot; d_node; d_node = d_node->prev) {
             if (!(tmp_line_ptr = d_node->data)) {
                 vrmr_error(-1, "Internal Error", "NULL pointer");
-                /* cleanup */
-                vrmr_list_cleanup(&storelist);
-                free(file_location);
-                free(line_ptr);
-                fclose(fp);
-                return (-1);
+                goto cleanup;
             }
 
             if (!textdir_line_matches_key(tmp_line_ptr, question))
@@ -199,19 +298,12 @@ int tell_textdir(void *backend, const char *name, const char *question,
                 vrmr_error(-1, "Internal Error",
                         "inserting line into temporary storage list "
                         "failed");
-                /* cleanup */
-                vrmr_list_cleanup(&storelist);
-                free(file_location);
-                free(line_ptr);
-                fclose(fp);
-                return (-1);
+                goto cleanup;
             }
 
             /* after inserting we're done */
             line_ptr = NULL;
             break;
-            /* Don't free line_ptr yet, because it might be used again in the
-             * next iteration */
         }
 
         if (line_ptr != NULL && empty_node != NULL) {
@@ -222,37 +314,20 @@ int tell_textdir(void *backend, const char *name, const char *question,
 
         /* we no longer need these */
         tmp_line_ptr = NULL;
-        free(line_ptr);
-        line_ptr = NULL;
     }
 
     /*
         if its not found, we insert it at the end of the list
     */
     if (found == 0) {
-        /* first alloc */
-        if (!(line_ptr = malloc(sizeof(line)))) {
-            vrmr_error(-1, "Error", "malloc failed: %s.", strerror(errno));
-
-            /* cleanup */
-            vrmr_list_cleanup(&storelist);
-            free(file_location);
-            fclose(fp);
-            return (-1);
-        }
-
-        snprintf(line_ptr, sizeof(line), "%s=\"%s\"\n", question, answer);
+        if (textdir_format_line(question, answer, &line_ptr) < 0)
+            goto cleanup;
 
         /* append into the list */
         if (vrmr_list_append(&storelist, line_ptr) == NULL) {
             vrmr_error(-1, "Internal Error",
                     "inserting line into temporary storage list failed");
-            /* cleanup */
-            vrmr_list_cleanup(&storelist);
-            free(file_location);
-            free(line_ptr);
-            fclose(fp);
-            return (-1);
+            goto cleanup;
         }
 
         /* we no longer need this */
@@ -261,27 +336,17 @@ int tell_textdir(void *backend, const char *name, const char *question,
 
     /* remember the original file's mode and owner for the replacement */
     if (fstat(fileno(fp), &orig_stat) != 0) {
-        int saved_errno = errno;
         vrmr_error(-1, "Error", "stat of '%s' failed: %s.", file_location,
-                strerror(saved_errno));
-
-        /* cleanup */
-        vrmr_list_cleanup(&storelist);
-        free(file_location);
-        (void)fclose(fp);
-        return (-1);
+                strerror(errno));
+        goto cleanup;
     }
 
     /* close the file */
     if (fclose(fp) != 0) {
-        int saved_errno = errno;
+        fp = NULL;
         vrmr_error(-1, "Error", "closing '%s' failed: %s.", file_location,
-                strerror(saved_errno));
-
-        /* cleanup */
-        vrmr_list_cleanup(&storelist);
-        free(file_location);
-        return (-1);
+                strerror(errno));
+        goto cleanup;
     }
     fp = NULL;
 
@@ -290,9 +355,7 @@ int tell_textdir(void *backend, const char *name, const char *question,
     if (snprintf(tmp_location, sizeof(tmp_location), "%s.tmp.XXXXXX",
                 file_location) >= (int)sizeof(tmp_location)) {
         vrmr_error(-1, "Error", "buffer overflow");
-        vrmr_list_cleanup(&storelist);
-        free(file_location);
-        return (-1);
+        goto cleanup;
     }
 
     fd = mkstemp(tmp_location);
@@ -300,18 +363,14 @@ int tell_textdir(void *backend, const char *name, const char *question,
         vrmr_error(-1, "Error",
                 "unable to create temporary file for '%s': %s", file_location,
                 strerror(errno));
-        vrmr_list_cleanup(&storelist);
-        free(file_location);
-        return (-1);
+        goto cleanup;
     }
     tmp_file = true;
 
     if (!(fp = fdopen(fd, "w"))) {
-        int saved_errno = errno;
         vrmr_error(-1, "Error", "unable to open temporary file '%s': %s",
-                tmp_location, strerror(saved_errno));
-        retval = -1;
-        goto write_cleanup;
+                tmp_location, strerror(errno));
+        goto cleanup;
     }
     fd = -1;
 
@@ -332,34 +391,27 @@ int tell_textdir(void *backend, const char *name, const char *question,
     if (write_err != 0) {
         vrmr_error(-1, "Error", "writing '%s' failed: %s", file_location,
                 strerror(write_err));
-        retval = -1;
-        goto write_cleanup;
+        goto cleanup;
     }
 
     /* preserve the owner and mode vuurmuur_fopen() expects on the object,
      * after writing so set-id bits are not cleared by the write */
     if (fstat(fileno(fp), &tmp_stat) != 0) {
-        int saved_errno = errno;
         vrmr_error(-1, "Error", "stat of temporary file '%s' failed: %s",
-                tmp_location, strerror(saved_errno));
-        retval = -1;
-        goto write_cleanup;
+                tmp_location, strerror(errno));
+        goto cleanup;
     }
     if ((tmp_stat.st_uid != orig_stat.st_uid ||
                 tmp_stat.st_gid != orig_stat.st_gid) &&
             fchown(fileno(fp), orig_stat.st_uid, orig_stat.st_gid) != 0) {
-        int saved_errno = errno;
         vrmr_error(-1, "Error", "setting owner of '%s' failed: %s",
-                tmp_location, strerror(saved_errno));
-        retval = -1;
-        goto write_cleanup;
+                tmp_location, strerror(errno));
+        goto cleanup;
     }
     if (fchmod(fileno(fp), orig_stat.st_mode & 07777) != 0) {
-        int saved_errno = errno;
         vrmr_error(-1, "Error", "setting mode of '%s' failed: %s",
-                tmp_location, strerror(saved_errno));
-        retval = -1;
-        goto write_cleanup;
+                tmp_location, strerror(errno));
+        goto cleanup;
     }
 
     if (fclose(fp) == EOF) {
@@ -367,21 +419,20 @@ int tell_textdir(void *backend, const char *name, const char *question,
         fp = NULL;
         vrmr_error(-1, "Error", "writing '%s' failed: %s", file_location,
                 strerror(write_err));
-        retval = -1;
-        goto write_cleanup;
+        goto cleanup;
     }
     fp = NULL;
 
     if (rename(tmp_location, file_location) != 0) {
-        int saved_errno = errno;
         vrmr_error(-1, "Error", "replacing '%s' failed: %s", file_location,
-                strerror(saved_errno));
-        retval = -1;
-        goto write_cleanup;
+                strerror(errno));
+        goto cleanup;
     }
     tmp_file = false;
+    retval = 0;
 
-write_cleanup:
+cleanup:
+    free(line_ptr);
     if (fp != NULL) {
         (void)fclose(fp);
         fp = NULL;
@@ -392,7 +443,9 @@ write_cleanup:
         (void)unlink(tmp_location);
 
     /* destroy the temp storage */
-    vrmr_list_cleanup(&storelist);
+    if (storelist_ready)
+        vrmr_list_cleanup(&storelist);
+    textdir_unlock(lock_fd);
     free(file_location);
     return (retval);
 }

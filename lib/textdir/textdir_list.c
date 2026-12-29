@@ -89,6 +89,14 @@ char *list_textdir(
             if ((dir_entry_p = readdir(tb->service_p)) != NULL) {
                 vrmr_debug(HIGH, "name: '%s'.", dir_entry_p->d_name);
 
+                /* a name that does not fit the 32-byte buffer is not a valid
+                 * service; never truncate it into a different name */
+                if (strlen(dir_entry_p->d_name) >= VRMR_MAX_SERVICE) {
+                    vrmr_debug(HIGH, "'%s' is too long.",
+                            dir_entry_p->d_name);
+                    continue;
+                }
+
                 (void)strlcpy(name, dir_entry_p->d_name, VRMR_MAX_SERVICE);
 
                 /* only return names which do not start with a dot (hidden

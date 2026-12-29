@@ -22,6 +22,7 @@
 #include "textdir_plugin.h"
 
 #include <fcntl.h>
+#include <sys/file.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
@@ -47,6 +48,40 @@ static int rename_textdir_noreplace(const char *oldpath, const char *newpath)
         return (-1);
     }
     return rename(oldpath, newpath);
+}
+
+int textdir_lock(const struct textdir_backend *tb, int exclusive)
+{
+    int fd = -1;
+
+    assert(tb);
+
+    fd = open(tb->textdirlocation, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0) {
+        vrmr_error(-1, "Error", "opening textdir root '%s' for locking failed: "
+                "%s.", tb->textdirlocation, strerror(errno));
+        return (-1);
+    }
+
+    while (flock(fd, exclusive ? LOCK_EX : LOCK_SH) != 0) {
+        if (errno == EINTR)
+            continue;
+        vrmr_error(-1, "Error", "locking textdir root '%s' failed: %s.",
+                tb->textdirlocation, strerror(errno));
+        (void)close(fd);
+        return (-1);
+    }
+
+    return (fd);
+}
+
+void textdir_unlock(int lock_fd)
+{
+    if (lock_fd < 0)
+        return;
+
+    (void)flock(lock_fd, LOCK_UN);
+    (void)close(lock_fd);
 }
 
 /*  get_filelocation
@@ -253,101 +288,19 @@ int open_textdir(
         vrmr_error(
                 -1, "Internal Error", "opening textdir failed: already open");
         return (-1);
-    } else {
-        vrmr_debug(HIGH, "setting backed_open to 1");
-
-        /* set to open */
-        tb->backend_open = 1;
     }
 
-    /* now if were opening for type VRMR_BT_ZONES, setup the regex */
+    /* determine the dirlocation before touching any state */
     if (type == VRMR_BT_ZONES) {
-        /* regex setup */
-        if (!(tb->zonename_reg = malloc(sizeof(regex_t)))) {
-            vrmr_error(
-                    -1, "Internal Error", "malloc failed: %s", strerror(errno));
-
-            /* set the backend to closed again */
-            tb->backend_open = 0;
-            return (-1);
-        }
-
-        /* this regex is defined in libvuurmuur -> vuurmuur.h */
-        if (regcomp(tb->zonename_reg, VRMR_ZONE_REGEX, REG_EXTENDED) != 0) {
-            vrmr_error(-1, "Internal Error", "regcomp() failed");
-            /* set the backend to closed again */
-            tb->backend_open = 0;
-
-            free(tb->zonename_reg);
-            tb->zonename_reg = NULL;
-
-            return (-1);
-        }
-
-        vrmr_debug(HIGH, "setting up regex for zonename success.");
-
-        /* set the dirlocation */
         snprintf(dir_location, sizeof(dir_location), "%s/zones",
                 tb->textdirlocation);
     } else if (type == VRMR_BT_SERVICES) {
-        /* regex setup */
-        if (!(tb->servicename_reg = malloc(sizeof(regex_t)))) {
-            vrmr_error(
-                    -1, "Internal Error", "malloc failed: %s", strerror(errno));
-
-            /* set the backend to closed again */
-            tb->backend_open = 0;
-            return (-1);
-        }
-
-        /* this regex is defined in libvuurmuur -> vuurmuur.h */
-        if (regcomp(tb->servicename_reg, VRMR_SERV_REGEX, REG_EXTENDED) != 0) {
-            vrmr_error(-1, "Internal Error", "regcomp() failed");
-            /* set the backend to closed again */
-            tb->backend_open = 0;
-
-            free(tb->servicename_reg);
-            tb->servicename_reg = NULL;
-
-            return (-1);
-        }
-
-        vrmr_debug(HIGH, "setting up regex for servicename success.");
-
-        /* set the dirlocation */
         snprintf(dir_location, sizeof(dir_location), "%s/services",
                 tb->textdirlocation);
     } else if (type == VRMR_BT_INTERFACES) {
-        /* regex setup */
-        if (!(tb->interfacename_reg = malloc(sizeof(regex_t)))) {
-            vrmr_error(
-                    -1, "Internal Error", "malloc failed: %s", strerror(errno));
-
-            /* set the backend to closed again */
-            tb->backend_open = 0;
-            return (-1);
-        }
-
-        /* this regex is defined in libvuurmuur -> vuurmuur.h */
-        if (regcomp(tb->interfacename_reg, VRMR_IFAC_REGEX, REG_EXTENDED) !=
-                0) {
-            vrmr_error(-1, "Internal Error", "regcomp() failed");
-            /* set the backend to closed again */
-            tb->backend_open = 0;
-
-            free(tb->interfacename_reg);
-            tb->interfacename_reg = NULL;
-
-            return (-1);
-        }
-
-        vrmr_debug(HIGH, "setting up regex for interfacename success.");
-
-        /* set the dirlocation */
         snprintf(dir_location, sizeof(dir_location), "%s/interfaces",
                 tb->textdirlocation);
     } else if (type == VRMR_BT_RULES) {
-        /* set the dirlocation */
         snprintf(dir_location, sizeof(dir_location), "%s/rules",
                 tb->textdirlocation);
     } else {
@@ -380,6 +333,67 @@ int open_textdir(
                 "and that the permissions are ok.",
                 dir_location);
         return (-1);
+    }
+
+    /* only mark the backend open once the directory is known to be usable */
+    vrmr_debug(HIGH, "setting backed_open to 1");
+    tb->backend_open = 1;
+
+    if (type == VRMR_BT_ZONES) {
+        if (!(tb->zonename_reg = malloc(sizeof(regex_t)))) {
+            vrmr_error(
+                    -1, "Internal Error", "malloc failed: %s", strerror(errno));
+            tb->backend_open = 0;
+            return (-1);
+        }
+
+        /* this regex is defined in libvuurmuur -> vuurmuur.h */
+        if (regcomp(tb->zonename_reg, VRMR_ZONE_REGEX, REG_EXTENDED) != 0) {
+            vrmr_error(-1, "Internal Error", "regcomp() failed");
+            tb->backend_open = 0;
+            free(tb->zonename_reg);
+            tb->zonename_reg = NULL;
+            return (-1);
+        }
+
+        vrmr_debug(HIGH, "setting up regex for zonename success.");
+    } else if (type == VRMR_BT_SERVICES) {
+        if (!(tb->servicename_reg = malloc(sizeof(regex_t)))) {
+            vrmr_error(
+                    -1, "Internal Error", "malloc failed: %s", strerror(errno));
+            tb->backend_open = 0;
+            return (-1);
+        }
+
+        /* this regex is defined in libvuurmuur -> vuurmuur.h */
+        if (regcomp(tb->servicename_reg, VRMR_SERV_REGEX, REG_EXTENDED) != 0) {
+            vrmr_error(-1, "Internal Error", "regcomp() failed");
+            tb->backend_open = 0;
+            free(tb->servicename_reg);
+            tb->servicename_reg = NULL;
+            return (-1);
+        }
+
+        vrmr_debug(HIGH, "setting up regex for servicename success.");
+    } else if (type == VRMR_BT_INTERFACES) {
+        if (!(tb->interfacename_reg = malloc(sizeof(regex_t)))) {
+            vrmr_error(
+                    -1, "Internal Error", "malloc failed: %s", strerror(errno));
+            tb->backend_open = 0;
+            return (-1);
+        }
+
+        /* this regex is defined in libvuurmuur -> vuurmuur.h */
+        if (regcomp(tb->interfacename_reg, VRMR_IFAC_REGEX, REG_EXTENDED) !=
+                0) {
+            vrmr_error(-1, "Internal Error", "regcomp() failed");
+            tb->backend_open = 0;
+            free(tb->interfacename_reg);
+            tb->interfacename_reg = NULL;
+            return (-1);
+        }
+
+        vrmr_debug(HIGH, "setting up regex for interfacename success.");
     }
 
     return (0);
@@ -470,7 +484,26 @@ int init_textdir(
     return (0);
 }
 
-static int create_dir_if_missing(const char *dir_location)
+#define MAX_CREATED_DIRS 8
+
+struct created_dirs {
+    char path[MAX_CREATED_DIRS][PATH_MAX];
+    int count;
+};
+
+static void remove_created_dirs(struct created_dirs *created)
+{
+    int i = 0;
+
+    for (i = created->count - 1; i >= 0; i--)
+        (void)rmdir(created->path[i]);
+    created->count = 0;
+}
+
+/* returns 0 when the directory exists afterwards, -1 on failure; a directory
+ * this call created is recorded so a later write failure can remove it */
+static int create_dir_if_missing(
+        const char *dir_location, struct created_dirs *created)
 {
     errno = 0;
     if (mkdir(dir_location, 0700) < 0) {
@@ -481,6 +514,42 @@ static int create_dir_if_missing(const char *dir_location)
                 dir_location, strerror(errno));
         return -1;
     }
+
+    if (created->count >= MAX_CREATED_DIRS ||
+            strlcpy(created->path[created->count], dir_location,
+                    sizeof(created->path[created->count])) >=
+                    sizeof(created->path[created->count])) {
+        (void)rmdir(dir_location);
+        vrmr_error(-1, "Internal Error", "too many created directories");
+        return -1;
+    }
+    created->count++;
+
+    return 0;
+}
+
+static int add_write_all(int fd, const char *text)
+{
+    size_t len = strlen(text);
+    const char *p = text;
+
+    while (len > 0) {
+        ssize_t n = write(fd, p, len);
+
+        if (n < 0) {
+            if (errno == EINTR)
+                continue;
+            vrmr_error(-1, "Error", "write: %s", strerror(errno));
+            return -1;
+        }
+        if (n == 0) {
+            vrmr_error(-1, "Error", "write: %s", strerror(EIO));
+            return -1;
+        }
+        p += n;
+        len -= (size_t)n;
+    }
+
     return 0;
 }
 
@@ -493,7 +562,9 @@ int add_textdir(void *backend, const char *name, enum vrmr_objecttypes type)
     char *file_location = NULL, dir_location[PATH_MAX] = "",
          hostname[VRMR_MAX_HOST] = "", networkname[VRMR_MAX_NETWORK] = "",
          zonename[VRMR_MAX_ZONE] = "";
-    int fd = 0;
+    struct created_dirs created;
+    int fd = -1, lock_fd = -1;
+    int file_created = 0;
 
     assert(backend && name);
 
@@ -504,9 +575,14 @@ int add_textdir(void *backend, const char *name, enum vrmr_objecttypes type)
         return (-1);
     }
 
+    memset(&created, 0, sizeof(created));
+
+    if ((lock_fd = textdir_lock(tb, 1)) < 0)
+        return (-1);
+
     /* determine the location of the file */
     if (!(file_location = get_filelocation(backend, name, type)))
-        return (-1);
+        goto error;
 
     /* check if the file already exist */
     if ((fp = fopen(file_location, "r"))) {
@@ -514,8 +590,8 @@ int add_textdir(void *backend, const char *name, enum vrmr_objecttypes type)
                 -1, "Error", "creating %s failed: file exists.", file_location);
 
         fclose(fp);
-        free(file_location);
-        return (-1);
+        fp = NULL;
+        goto error;
     }
 
     /* create the dirs for zones and networks */
@@ -526,10 +602,7 @@ int add_textdir(void *backend, const char *name, enum vrmr_objecttypes type)
                     networkname, hostname, tb->zonename_reg,
                     VRMR_VERBOSE) != 0) {
             vrmr_error(-1, "Error", "Zonename '%s' is not valid.", name);
-
-            free(file_location);
-            file_location = NULL;
-            return (-1);
+            goto error;
         }
 
         switch (type) {
@@ -537,68 +610,47 @@ int add_textdir(void *backend, const char *name, enum vrmr_objecttypes type)
                 /* zones dir */
                 snprintf(dir_location, sizeof(dir_location), "%s/zones",
                         tb->textdirlocation);
-                if (create_dir_if_missing(dir_location) < 0) {
-                    free(file_location);
-                    file_location = NULL;
-                    return (-1);
-                }
+                if (create_dir_if_missing(dir_location, &created) < 0)
+                    goto error;
                 /* zone dir */
                 snprintf(dir_location, sizeof(dir_location), "%s/zones/%s",
                         tb->textdirlocation, zonename);
-                if (create_dir_if_missing(dir_location) < 0) {
-                    free(file_location);
-                    file_location = NULL;
-                    return (-1);
-                }
+                if (create_dir_if_missing(dir_location, &created) < 0)
+                    goto error;
 
                 /* network dir */
                 snprintf(dir_location, sizeof(dir_location),
                         "%s/zones/%s/networks", tb->textdirlocation, zonename);
-                if (create_dir_if_missing(dir_location) < 0) {
-                    free(file_location);
-                    file_location = NULL;
-                    return (-1);
-                }
+                if (create_dir_if_missing(dir_location, &created) < 0)
+                    goto error;
                 break;
             case VRMR_TYPE_NETWORK:
                 /* networks dir */
                 snprintf(dir_location, sizeof(dir_location),
                         "%s/zones/%s/networks", tb->textdirlocation, zonename);
-                if (create_dir_if_missing(dir_location) < 0) {
-                    free(file_location);
-                    file_location = NULL;
-                    return (-1);
-                }
+                if (create_dir_if_missing(dir_location, &created) < 0)
+                    goto error;
 
                 /* network dir */
                 snprintf(dir_location, sizeof(dir_location),
                         "%s/zones/%s/networks/%s", tb->textdirlocation,
                         zonename, networkname);
-                if (create_dir_if_missing(dir_location) < 0) {
-                    free(file_location);
-                    file_location = NULL;
-                    return (-1);
-                }
+                if (create_dir_if_missing(dir_location, &created) < 0)
+                    goto error;
 
                 /* host dir */
                 snprintf(dir_location, sizeof(dir_location),
                         "%s/zones/%s/networks/%s/hosts", tb->textdirlocation,
                         zonename, networkname);
-                if (create_dir_if_missing(dir_location) < 0) {
-                    free(file_location);
-                    file_location = NULL;
-                    return (-1);
-                }
+                if (create_dir_if_missing(dir_location, &created) < 0)
+                    goto error;
 
                 /* group dir */
                 snprintf(dir_location, sizeof(dir_location),
                         "%s/zones/%s/networks/%s/groups", tb->textdirlocation,
                         zonename, networkname);
-                if (create_dir_if_missing(dir_location) < 0) {
-                    free(file_location);
-                    file_location = NULL;
-                    return (-1);
-                }
+                if (create_dir_if_missing(dir_location, &created) < 0)
+                    goto error;
                 break;
 
             case VRMR_TYPE_HOST:
@@ -607,21 +659,15 @@ int add_textdir(void *backend, const char *name, enum vrmr_objecttypes type)
                 snprintf(dir_location, sizeof(dir_location),
                         "%s/zones/%s/networks/%s/hosts", tb->textdirlocation,
                         zonename, networkname);
-                if (create_dir_if_missing(dir_location) < 0) {
-                    free(file_location);
-                    file_location = NULL;
-                    return (-1);
-                }
+                if (create_dir_if_missing(dir_location, &created) < 0)
+                    goto error;
 
                 /* group dir */
                 snprintf(dir_location, sizeof(dir_location),
                         "%s/zones/%s/networks/%s/groups", tb->textdirlocation,
                         zonename, networkname);
-                if (create_dir_if_missing(dir_location) < 0) {
-                    free(file_location);
-                    file_location = NULL;
-                    return (-1);
-                }
+                if (create_dir_if_missing(dir_location, &created) < 0)
+                    goto error;
                 break;
             default:
                 break;
@@ -632,129 +678,99 @@ int add_textdir(void *backend, const char *name, enum vrmr_objecttypes type)
     if ((fd = open(file_location, O_WRONLY | O_CREAT | O_EXCL, 0600)) == -1) {
         vrmr_error(-1, "Error", "Creating %s failed: %s (in: add_textdir).",
                 file_location, strerror(errno));
-
-        free(file_location);
-        file_location = NULL;
-        return (-1);
+        goto error;
     }
-
-    free(file_location);
-    file_location = NULL;
+    file_created = 1;
 
     /*
         print the content
     */
     if (type != VRMR_TYPE_RULE) {
-        if (write(fd, "ACTIVE=\"\"\n", 10) == -1) {
-            vrmr_error(-1, "Error", "write: %s", strerror(errno));
+        if (add_write_all(fd, "ACTIVE=\"\"\n") < 0)
             goto error;
-        }
     }
 
     if (type == VRMR_TYPE_HOST) {
-        if (write(fd, "IPADDRESS=\"\"\n", 13) == -1) {
-            vrmr_error(-1, "Error", "write: %s", strerror(errno));
+        if (add_write_all(fd, "IPADDRESS=\"\"\n") < 0)
             goto error;
-        }
-        if (write(fd, "MAC=\"\"\n", 7) == -1) {
-            vrmr_error(-1, "Error", "write: %s", strerror(errno));
+        if (add_write_all(fd, "MAC=\"\"\n") < 0)
             goto error;
-        }
     } else if (type == VRMR_TYPE_GROUP) {
-        if (write(fd, "MEMBER=\"\"\n", 10) == -1) {
-            vrmr_error(-1, "Error", "write: %s", strerror(errno));
+        if (add_write_all(fd, "MEMBER=\"\"\n") < 0)
             goto error;
-        }
     } else if (type == VRMR_TYPE_NETWORK) {
-        if (write(fd, "NETWORK=\"\"\n", 11) == -1) {
-            vrmr_error(-1, "Error", "write: %s", strerror(errno));
+        if (add_write_all(fd, "NETWORK=\"\"\n") < 0)
             goto error;
-        }
-        if (write(fd, "NETMASK=\"\"\n", 11) == -1) {
-            vrmr_error(-1, "Error", "write: %s", strerror(errno));
+        if (add_write_all(fd, "NETMASK=\"\"\n") < 0)
             goto error;
-        }
-        if (write(fd, "INTERFACE=\"\"\n", 13) == -1) {
-            vrmr_error(-1, "Error", "write: %s", strerror(errno));
+        if (add_write_all(fd, "INTERFACE=\"\"\n") < 0)
             goto error;
-        }
-        if (write(fd, "RULE=\"\"\n", 8) == -1) {
-            vrmr_error(-1, "Error", "write: %s", strerror(errno));
+        if (add_write_all(fd, "RULE=\"\"\n") < 0)
             goto error;
-        }
     } else if (type == VRMR_TYPE_SERVICE) {
-        if (write(fd, "TCP=\"\"\n", 7) == -1) {
-            vrmr_error(-1, "Error", "write: %s", strerror(errno));
+        if (add_write_all(fd, "TCP=\"\"\n") < 0)
             goto error;
-        }
-        if (write(fd, "UDP=\"\"\n", 7) == -1) {
-            vrmr_error(-1, "Error", "write: %s", strerror(errno));
+        if (add_write_all(fd, "UDP=\"\"\n") < 0)
             goto error;
-        }
-        if (write(fd, "ICMP=\"\"\n", 8) == -1) {
-            vrmr_error(-1, "Error", "write: %s", strerror(errno));
+        if (add_write_all(fd, "ICMP=\"\"\n") < 0)
             goto error;
-        }
-        if (write(fd, "GRE=\"\"\n", 7) == -1) {
-            vrmr_error(-1, "Error", "write: %s", strerror(errno));
+        if (add_write_all(fd, "GRE=\"\"\n") < 0)
             goto error;
-        }
-        if (write(fd, "AH=\"\"\n", 6) == -1) {
-            vrmr_error(-1, "Error", "write: %s", strerror(errno));
+        if (add_write_all(fd, "AH=\"\"\n") < 0)
             goto error;
-        }
-        if (write(fd, "ESP=\"\"\n", 7) == -1) {
-            vrmr_error(-1, "Error", "write: %s", strerror(errno));
+        if (add_write_all(fd, "ESP=\"\"\n") < 0)
             goto error;
-        }
-        if (write(fd, "PROTO_41=\"\"\n", 12) == -1) {
-            vrmr_error(-1, "Error", "write: %s", strerror(errno));
+        if (add_write_all(fd, "PROTO_41=\"\"\n") < 0)
             goto error;
-        }
-        if (write(fd, "BROADCAST=\"\"\n", 13) == -1) {
-            vrmr_error(-1, "Error", "write: %s", strerror(errno));
+        if (add_write_all(fd, "BROADCAST=\"\"\n") < 0)
             goto error;
-        }
-        if (write(fd, "HELPER=\"\"\n", 10) == -1) {
-            vrmr_error(-1, "Error", "write: %s", strerror(errno));
+        if (add_write_all(fd, "HELPER=\"\"\n") < 0)
             goto error;
-        }
     } else if (type == VRMR_TYPE_INTERFACE) {
-        if (write(fd, "IPADDRESS=\"\"\n", 13) == -1) {
-            vrmr_error(-1, "Error", "write: %s", strerror(errno));
+        if (add_write_all(fd, "IPADDRESS=\"\"\n") < 0)
             goto error;
-        }
-        if (write(fd, "DEVICE=\"\"\n", 10) == -1) {
-            vrmr_error(-1, "Error", "write: %s", strerror(errno));
+        if (add_write_all(fd, "DEVICE=\"\"\n") < 0)
             goto error;
-        }
-        if (write(fd, "VIRTUAL=\"\"\n", 11) == -1) {
-            vrmr_error(-1, "Error", "write: %s", strerror(errno));
+        if (add_write_all(fd, "VIRTUAL=\"\"\n") < 0)
             goto error;
-        }
-        if (write(fd, "RULE=\"\"\n", 8) == -1) {
-            vrmr_error(-1, "Error", "write: %s", strerror(errno));
+        if (add_write_all(fd, "RULE=\"\"\n") < 0)
             goto error;
-        }
     } else if (type == VRMR_TYPE_RULE) {
-        if (write(fd, "RULE=\"\"\n", 8) == -1) {
-            vrmr_error(-1, "Error", "write: %s", strerror(errno));
+        if (add_write_all(fd, "RULE=\"\"\n") < 0)
             goto error;
-        }
     }
 
     if (type != VRMR_TYPE_RULE) {
-        if (write(fd, "COMMENT=\"\"\n", 11) == -1) {
-            vrmr_error(-1, "Error", "write: %s", strerror(errno));
+        if (add_write_all(fd, "COMMENT=\"\"\n") < 0)
             goto error;
-        }
     }
 
-    fsync(fd);
-    (void)close(fd);
+    if (fsync(fd) != 0) {
+        vrmr_error(-1, "Error", "writing %s failed: %s", file_location,
+                strerror(errno));
+        goto error;
+    }
+    if (close(fd) != 0) {
+        int saved_errno = errno;
+        fd = -1;
+        vrmr_error(-1, "Error", "closing %s failed: %s", file_location,
+                strerror(saved_errno));
+        goto error;
+    }
+    fd = -1;
+
+    free(file_location);
+    textdir_unlock(lock_fd);
     return (0);
+
 error:
-    (void)close(fd);
+    if (fd >= 0)
+        (void)close(fd);
+    if (file_created && file_location != NULL)
+        (void)unlink(file_location);
+    free(file_location);
+    remove_created_dirs(&created);
+    textdir_unlock(lock_fd);
     return (-1);
 }
 
@@ -766,8 +782,8 @@ error:
         0: ok
         -1: error
 */
-int del_textdir(void *backend, const char *name, enum vrmr_objecttypes type,
-        int recurs ATTR_UNUSED)
+static int del_textdir_unlocked(void *backend, const char *name,
+        enum vrmr_objecttypes type, int recurs ATTR_UNUSED)
 {
     char *file_location = NULL, dir_location[512] = "",
          hostname[VRMR_MAX_HOST] = "", networkname[VRMR_MAX_NETWORK] = "",
@@ -1011,8 +1027,8 @@ int del_textdir(void *backend, const char *name, enum vrmr_objecttypes type,
         -1: error
          0: ok
 */
-int rename_textdir(void *backend, const char *name, const char *newname,
-        enum vrmr_objecttypes type)
+static int rename_textdir_unlocked(void *backend, const char *name,
+        const char *newname, enum vrmr_objecttypes type)
 {
     int result = 0;
     char *oldpath = NULL, *newpath = NULL;
@@ -1167,6 +1183,46 @@ int rename_textdir(void *backend, const char *name, const char *newname,
     }
 
     return (0);
+}
+
+int del_textdir(void *backend, const char *name, enum vrmr_objecttypes type,
+        int recurs)
+{
+    struct textdir_backend *tb = (struct textdir_backend *)backend;
+    int lock_fd = -1, retval = 0;
+
+    assert(backend && name);
+
+    if (!tb->backend_open) {
+        vrmr_error(-1, "Error", "backend not opened yet");
+        return (-1);
+    }
+    if ((lock_fd = textdir_lock(tb, 1)) < 0)
+        return (-1);
+
+    retval = del_textdir_unlocked(backend, name, type, recurs);
+    textdir_unlock(lock_fd);
+    return (retval);
+}
+
+int rename_textdir(void *backend, const char *name, const char *newname,
+        enum vrmr_objecttypes type)
+{
+    struct textdir_backend *tb = (struct textdir_backend *)backend;
+    int lock_fd = -1, retval = 0;
+
+    assert(backend && name && newname);
+
+    if (!tb->backend_open) {
+        vrmr_error(-1, "Error", "backend not opened yet");
+        return (-1);
+    }
+    if ((lock_fd = textdir_lock(tb, 1)) < 0)
+        return (-1);
+
+    retval = rename_textdir_unlocked(backend, name, newname, type);
+    textdir_unlock(lock_fd);
+    return (retval);
 }
 
 /*  conf_textdir

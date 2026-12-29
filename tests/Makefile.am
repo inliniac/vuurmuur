@@ -352,6 +352,54 @@ unit_textdir_ask_LDADD = $(LIBVUURMUUR_LDADD)
 
 check_PROGRAMS += unit/textdir-ask
 
+# a failed textdir open must leave the backend closed and no regex behind
+unit_textdir_open_SOURCES = unit/textdir_open.c lib/tap.c lib/tap.h \
+	lib/vrmr_test.c lib/vrmr_test.h
+unit_textdir_open_LDADD = $(LIBVUURMUUR_LDADD)
+
+check_PROGRAMS += unit/textdir-open
+
+# a failed add must remove its file and the directories the call created
+unit_textdir_add_SOURCES = unit/textdir_add.c lib/tap.c lib/tap.h \
+	lib/vrmr_test.c lib/vrmr_test.h
+unit_textdir_add_LDADD = $(LIBVUURMUUR_LDADD)
+
+check_PROGRAMS += unit/textdir-add
+
+# service/interface names: 31 characters fit the 32-byte buffers, 32 do not
+unit_textdir_names_SOURCES = unit/textdir_names.c lib/tap.c lib/tap.h \
+	lib/vrmr_test.c lib/vrmr_test.h
+unit_textdir_names_LDADD = $(LIBVUURMUUR_LDADD)
+
+check_PROGRAMS += unit/textdir-names
+
+# tell and ask serialize on the textdir root lock instead of racing
+unit_textdir_lock_SOURCES = unit/textdir_lock.c lib/tap.c lib/tap.h \
+	lib/vrmr_test.c lib/vrmr_test.h
+unit_textdir_lock_LDADD = $(LIBVUURMUUR_LDADD)
+
+check_PROGRAMS += unit/textdir-lock
+
+# hash printing is bounded by the row count and services hash errors are < 0
+# hash.c and linkedlist.c are compiled from source so --wrap=malloc applies to
+# the allocations the services hash makes, not just to the test's own
+unit_hash_SOURCES = unit/hash.c $(top_srcdir)/lib/hash.c \
+	$(top_srcdir)/lib/linkedlist.c lib/tap.c lib/tap.h \
+	lib/vrmr_test.c lib/vrmr_test.h
+unit_hash_LDADD = $(LIBVUURMUUR_LDADD)
+unit_hash_LDFLAGS = -Wl,--wrap=malloc
+
+check_PROGRAMS += unit/hash
+
+# failed regex setup leaves a state deinit can release; failed init survives.
+# libvuurmuur.c is compiled from source so --wrap=regcomp reaches vrmr_regex_setup
+unit_regex_init_SOURCES = unit/regex_init.c \
+	lib/tap.c lib/tap.h
+unit_regex_init_LDADD = $(LIBVUURMUUR_LDADD) -ldl
+unit_regex_init_LDFLAGS = -Wl,--export-dynamic
+
+check_PROGRAMS += unit/regex-init
+
 unit_proc_SOURCES = unit/proc.c lib/tap.c lib/tap.h lib/vrmr_test.c \
 	lib/vrmr_test.h
 unit_proc_LDADD = $(LIBVUURMUUR_LDADD)
@@ -402,6 +450,8 @@ TESTS = unit/rules-parse unit/rules-options unit/firewall-name unit/lineread \
 	unit/textdir-tell unit/proc unit/nflog-bounds unit/nflog-recv unit/logrecord \
 	unit/lognames unit/linkedlist unit/conntrack unit/conn-rates unit/ui-rect \
 	unit/mark2str unit/logfile-perms unit/textdir-ask unit/stats \
+	unit/textdir-open unit/textdir-add unit/textdir-names unit/textdir-lock \
+	unit/hash unit/regex-init \
 	unit/rules-read-stopped unit/zones-membership unit/pidfile unit/shm-lock \
 	unit/script-apply unit/ipc-sync unit/signals unit/reload unit/log-reload \
 	unit/startup unit/rules-runtime \
