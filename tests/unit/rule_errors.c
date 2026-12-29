@@ -274,7 +274,8 @@ int main(void)
             "options via_int=\"dmz\",listenport=\"8080\"\n",
             0, "bounce listenport on ICMP service");
 
-    /* Finding 104: redirect port rewriting only applies to TCP/UDP */
+    /* Finding 104: redirect port rewriting applies to port protocols
+     * supported by REDIRECT (TCP, UDP, DCCP and SCTP) */
     check_analysis_verdict(cases, "portfw_any",
             "redirect service any from lan to firewall "
             "options redirectport=8080\n",
@@ -283,6 +284,14 @@ int main(void)
             "redirect service icmp8 from lan to firewall "
             "options redirectport=8080\n",
             0, "redirect on ICMP service");
+    check_analysis_verdict(cases, "portfw_any",
+            "redirect service dccp80 from lan to firewall "
+            "options redirectport=8080\n",
+            1, "redirect on DCCP service");
+    check_analysis_verdict(cases, "portfw_any",
+            "redirect service sctp80 from lan to firewall "
+            "options redirectport=8080\n",
+            1, "redirect on SCTP service");
 
     /* controls: the TCP versions of the same options stay valid */
     check_analysis_verdict(cases, "portfw_any",

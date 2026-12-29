@@ -614,6 +614,63 @@ static void test_nfqueue_nflog_state_only_caps(void)
     free(out);
 }
 
+
+/* REDIRECT supports TCP, UDP, DCCP and SCTP services. */
+static void test_redirect_dccp_sctp_generation(void)
+{
+    char *out = malloc(1024 * 1024);
+    FILE *tmp = NULL;
+    int saved = -1, len, ar, lr;
+    const char *p;
+    int redirects = 0;
+
+    if (out == NULL) {
+        t_ok(0, "redirect protocol test out of memory");
+        return;
+    }
+    if (setup_case("portfw_any") != 0) {
+        free(out);
+        return;
+    }
+    if (append_rule("redirect service dccp80 from lan to firewall "
+                "options redirectport=8080\n") < 0 ||
+            append_rule("redirect service sctp80 from lan to firewall "
+                "options redirectport=8080\n") < 0) {
+        t_ok(0, "DCCP/SCTP redirect rules parse");
+        teardown_case();
+        free(out);
+        return;
+    }
+    set_caps_all_true();
+
+    if (quiet_stdout_begin(&tmp, &saved) != 0) {
+        t_ok(0, "redirect protocol stdout capture failed");
+        teardown_case();
+        free(out);
+        return;
+    }
+    vrmr_test_effects_reset();
+    ar = analyze_all_rules(&vctx, &vctx.rules);
+    lr = load_ruleset(&vctx);
+    quiet_stdout_end(tmp, saved);
+    t_ok(ar == 0 && lr == 0, "DCCP/SCTP redirect ruleset generates");
+
+    len = render_artifact(out, 1024 * 1024);
+    t_ok(len > 0, "DCCP/SCTP redirect ruleset renders");
+    t_ok(strstr(out, "-p dccp -m dccp") != NULL,
+            "DCCP redirect rule emits the dccp protocol match");
+    t_ok(strstr(out, "-p sctp -m sctp") != NULL,
+            "SCTP redirect rule emits the sctp protocol match");
+    for (p = out; (p = strstr(p, "-j REDIRECT --to-ports 8080")) != NULL;
+            p += 1) {
+        redirects++;
+    }
+    t_ok(redirects >= 2, "both DCCP and SCTP redirect rules are emitted");
+
+    teardown_case();
+    free(out);
+}
+
 int main(void)
 {
     if (vrmr_test_setup() != 0) {
@@ -628,6 +685,7 @@ int main(void)
     test_ipv6_dynamic_rejected();
     test_icmp_type_only_generation();
     test_nfqueue_nflog_state_only_caps();
+    test_redirect_dccp_sctp_generation();
 
     return tap_finish();
 }

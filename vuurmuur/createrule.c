@@ -2258,14 +2258,15 @@ int create_rule_redirect(struct vrmr_config *conf, struct rule_scratch *rule,
         }
     }
 
-    /* REDIRECT --to-ports rewrites TCP/UDP ports: overwriting the service
-     * match with --dport/--sport on any other protocol would produce an
-     * invalid rule (and lose the ICMP type match) */
+    /* REDIRECT --to-ports rewrites TCP, UDP, DCCP or SCTP ports: overwriting
+     * the service match with --dport/--sport on any other protocol would
+     * produce an invalid rule (and lose the ICMP type match) */
     if (rule->portrange_ptr == NULL ||
-            (rule->portrange_ptr->protocol != 6 &&
-                    rule->portrange_ptr->protocol != 17)) {
+            !vrmr_protocol_supports_redirect(
+                    rule->portrange_ptr->protocol)) {
         vrmr_warning("Warning",
-                "redirect rule not created: requires a TCP or UDP service.");
+                "redirect rule not created: requires a TCP, UDP, DCCP or SCTP "
+                "service.");
         return (0);
     }
 

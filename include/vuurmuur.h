@@ -1673,6 +1673,7 @@ int vrmr_validate_servicename(const char *, regex_t *);
 int vrmr_services_save_portranges(struct vrmr_ctx *, struct vrmr_service *);
 int vrmr_valid_tcpudp_port(int);
 int vrmr_protocol_has_ports(int);
+int vrmr_protocol_supports_redirect(int);
 int vrmr_services_check(struct vrmr_service *);
 int vrmr_services_load(
         struct vrmr_ctx *, struct vrmr_services *, struct vrmr_regex *);

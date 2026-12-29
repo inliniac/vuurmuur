@@ -438,7 +438,9 @@ EXTRA_DIST = DESIGN.md unit/README tui/README script/README gen/ruleset.sh gen/h
 	cases/blocklist6/etc/state/rules/blocklist.conf \
 	cases/blocklist6/etc/state/rules/rules.conf \
 	cases/portfw_any/etc/state/rules/rules.conf \
+	cases/portfw_any/etc/state/services/dccp80 \
 	cases/portfw_any/etc/state/services/icmp8 \
+	cases/portfw_any/etc/state/services/sctp80 \
 	cases/portfw_any/etc/state/zones/lan/networks/home/hosts/h10.host \
 	cases/virtspoof/etc/state/interfaces/lan0.conf \
 	cases/virtspoof/etc/state/interfaces/lan1.conf \

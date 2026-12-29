@@ -199,8 +199,8 @@ static int service_supports_port_rewrite(const struct vrmr_service *service)
 
 /*  service_supports_redirect
 
-    REDIRECT --to-ports rewrites TCP/UDP ports; ICMP type/code and the other
-    portless protocols cannot be redirected this way.
+    REDIRECT --to-ports rewrites TCP, UDP, DCCP or SCTP ports; ICMP type/code
+    and the other portless protocols cannot be redirected this way.
 */
 static int service_supports_redirect(const struct vrmr_service *service)
 {
@@ -213,7 +213,7 @@ static int service_supports_redirect(const struct vrmr_service *service)
         const struct vrmr_portdata *portrange = node->data;
 
         if (portrange == NULL ||
-                (portrange->protocol != 6 && portrange->protocol != 17))
+                !vrmr_protocol_supports_redirect(portrange->protocol))
             return (0);
     }
     return (1);

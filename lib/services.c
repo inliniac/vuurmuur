@@ -491,6 +491,17 @@ int vrmr_protocol_has_ports(int protocol)
            protocol == 132 || protocol == 136;
 }
 
+/*  vrmr_protocol_supports_redirect
+
+    REDIRECT --to-ports accepts tcp, udp, dccp and sctp according to
+    iptables-extensions(8). UDP-Lite is port-bearing but not redirectable.
+*/
+int vrmr_protocol_supports_redirect(int protocol)
+{
+    return protocol == 6 || protocol == 17 || protocol == 33 ||
+           protocol == 132;
+}
+
 /*  vrmr_process_portrange
 
     Splits up a portranges string and inserts the portranges into the portranges
