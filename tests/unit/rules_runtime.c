@@ -930,9 +930,9 @@ static void test_shaping_rate_overflow(void)
         r = analyze_all_rules(&vctx, &vctx.rules);
         if (r == 0 && vctx.rules.list.top != NULL) {
             rule = vctx.rules.list.top->data;
-            rule->rulecache.option.bw_out_max = 536870912;
-            (void)strlcpy(rule->rulecache.option.bw_out_max_unit, "kbps",
-                    sizeof(rule->rulecache.option.bw_out_max_unit));
+            rule->rulecache.option.bw_in_max = 536870912;
+            (void)strlcpy(rule->rulecache.option.bw_in_max_unit, "kbps",
+                    sizeof(rule->rulecache.option.bw_in_max_unit));
         }
         vrmr_test_effects_reset();
         r = load_ruleset(&vctx);

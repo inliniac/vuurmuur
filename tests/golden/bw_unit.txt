@@ -408,8 +408,8 @@ true
 /sbin/tc class add dev eth0 parent 3: classid 3:2 htb rate 1024kbit
 /sbin/tc class add dev eth1 parent 2:1 classid 2:4 htb rate 100kbit ceil 1000kbit prio 3
 /sbin/tc qdisc add dev eth1 parent 2:4 handle 4: sfq perturb 10
-/sbin/tc class add dev eth0 parent 3:1 classid 3:5 htb rate 5000kbit ceil 50000kbit prio 3
+/sbin/tc class add dev eth0 parent 3:1 classid 3:5 htb rate 50000kbit ceil 50000kbit prio 3
 /sbin/tc qdisc add dev eth0 parent 3:5 handle 5: sfq perturb 10
-/sbin/tc class add dev eth0 parent 3:2 classid 3:7 htb rate 5000kbit ceil 10kbit prio 3
+/sbin/tc class add dev eth0 parent 3:2 classid 3:7 htb rate 50000kbit ceil 10kbit prio 3
 /sbin/tc qdisc add dev eth0 parent 3:7 handle 7: sfq perturb 10
 # EOF

@@ -46,7 +46,6 @@ static int shaping_convert_rate(
         vrmr_debug(LOW, "unknown rate unit '%s', using 0kbit.", unit);
         return (0);
     }
-    }
 
     if (converted > UINT32_MAX) {
         vrmr_error(-1, "Error",
