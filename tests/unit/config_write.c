@@ -239,7 +239,13 @@ static void test_write_vcconfigfile(void)
     gcnf.background = 1;
 
     (void)unlink(vc_path);
-    r = write_vcconfigfile(vc_path, &gcnf);
+    {
+        mode_t before = umask(0);
+        r = write_vcconfigfile(vc_path, &gcnf);
+        mode_t after = umask(before);
+        (void)tap_int_eq("config-write: TUI writer restores the umask",
+                (long)after, 0);
+    }
     (void)tap_int_eq("config-write: writing a new TUI config succeeds", r, 0);
     (void)tap_int_eq("config-write: new TUI config mode respects permissions",
             (long)file_mode(vc_path), 0600);

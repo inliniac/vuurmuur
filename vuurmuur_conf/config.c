@@ -263,7 +263,10 @@ int write_vcconfigfile(char *file_location, struct vrmr_gui_conf *cnf)
         return (-1);
     }
 
+    /* 0177 gives the 0600 we want for the temporary file before fchmod. */
+    mode_t previous_umask = umask(0177);
     int fd = mkstemp(tmp_file);
+    (void)umask(previous_umask);
     if (fd < 0) {
         vrmr_error(-1, VR_ERR, "unable to create temporary configfile for "
                 "'%s': %s", file_location, strerror(errno));
