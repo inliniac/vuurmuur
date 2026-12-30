@@ -186,6 +186,11 @@ static char statevent_convert_conn(struct stat_event_ctx *ctl)
 {
     struct conntrack *ct = ctl->data;
 
+    /* conn_array is NULL when no connections were loaded or loading failed.
+     * Do not walk a partial list without the array the draw path would guard. */
+    if (ct->conn_array == NULL && ct->conn_list.len > 0)
+        return FALSE;
+
     unsigned int array_size = ct->conn_list.len;
     for (unsigned int x = 0; x < array_size; x++) {
         struct vrmr_conntrack_entry *cd_ptr = ct->conn_array[x];

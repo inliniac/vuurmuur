@@ -148,6 +148,182 @@ static void test_valid_control(void)
             vrmr_test_ctx.conf.check_ipv6, TRUE);
 }
 
+static mode_t path_mode(const char *path)
+{
+    struct stat st;
+
+    if (stat(path, &st) < 0)
+        return (mode_t)-1;
+    return st.st_mode & (S_IRWXU | S_IRWXG | S_IRWXO);
+}
+
+static void read_text(const char *path, char *buf, size_t size)
+{
+    FILE *fp = NULL;
+    size_t n = 0;
+
+    if (size == 0)
+        return;
+    buf[0] = '\0';
+    if ((fp = fopen(path, "r")) == NULL)
+        return;
+    n = fread(buf, 1, size - 1, fp);
+    buf[n] = '\0';
+    (void)fclose(fp);
+}
+
+static void test_logfile_symlink_and_modes(void)
+{
+    char target[PATH_MAX + 32], linkpath[PATH_MAX + 32];
+    char debugpath[PATH_MAX + 32], auditpath[PATH_MAX + 32];
+    char contents[128] = "";
+    FILE *fp = NULL;
+    int r = 0;
+
+    (void)snprintf(target, sizeof(target), "%s/secret-target", root);
+    (void)snprintf(linkpath, sizeof(linkpath), "%s/error.log", logdir);
+    (void)snprintf(debugpath, sizeof(debugpath), "%s/debug.log", logdir);
+    (void)snprintf(auditpath, sizeof(auditpath), "%s/audit.log", logdir);
+
+    (void)unlink(target);
+    if ((fp = fopen(target, "w")) != NULL) {
+        (void)fputs("keep\n", fp);
+        (void)fclose(fp);
+        (void)chmod(target, 0600);
+    }
+    (void)unlink(linkpath);
+    if (symlink(target, linkpath) == 0) {
+        r = init_config_ex(
+                "textdir", "textdir", "textdir", "textdir", 1, logdir, NULL);
+        (void)tap_int_eq("config-init: a symlinked log file is fatal", r,
+                VRMR_CNF_E_ILLEGAL_VAR);
+        read_text(target, contents, sizeof(contents));
+        (void)tap_str_eq("config-init: symlinked log target is untouched",
+                contents, "keep\n");
+    } else {
+        (void)tap_ok(0, "config-init: can create error.log symlink");
+    }
+    (void)unlink(linkpath);
+
+    /* a loose existing log is repaired and audit.log is validated/created */
+    (void)unlink(debugpath);
+    if ((fp = fopen(debugpath, "w")) != NULL) {
+        (void)fputs("old\n", fp);
+        (void)fclose(fp);
+        (void)chmod(debugpath, 0666);
+    }
+    (void)unlink(auditpath);
+    r = init_config_ex(
+            "textdir", "textdir", "textdir", "textdir", 1, logdir, NULL);
+    (void)tap_int_eq("config-init: loose log file is accepted and repaired",
+            r, VRMR_CNF_OK);
+    (void)tap_int_eq("config-init: 0666 debug.log repaired to 0600",
+            (long)path_mode(debugpath), 0600);
+    (void)tap_int_eq("config-init: audit.log created 0600",
+            (long)path_mode(auditpath), 0600);
+
+    (void)unlink(target);
+}
+
+static void test_logdir_validation(void)
+{
+    char realdir[PATH_MAX + 32], linkdir[PATH_MAX + 32];
+    int r = 0;
+
+    (void)snprintf(realdir, sizeof(realdir), "%s/realdir", root);
+    (void)snprintf(linkdir, sizeof(linkdir), "%s/loglink", root);
+    (void)unlink(linkdir);
+    (void)rmdir(realdir);
+    if (mkdir(realdir, 0700) != 0) {
+        (void)tap_ok(0, "config-init: can create real logdir");
+        return;
+    }
+    if (symlink(realdir, linkdir) == 0) {
+        (void)tap_int_eq("config-init: symlinked LOGDIR is rejected directly",
+                vrmr_config_check_logdir(linkdir), -1);
+        r = init_config_ex("textdir", "textdir", "textdir", "textdir", 1,
+                linkdir, NULL);
+        (void)tap_int_eq("config-init: symlinked LOGDIR is fatal", r,
+                VRMR_CNF_E_ILLEGAL_VAR);
+    } else {
+        (void)tap_ok(0, "config-init: can create LOGDIR symlink");
+    }
+    (void)unlink(linkdir);
+    (void)rmdir(realdir);
+
+    (void)chmod(logdir, 0777);
+    r = init_config_ex(
+            "textdir", "textdir", "textdir", "textdir", 1, logdir, NULL);
+    (void)tap_int_eq("config-init: loose LOGDIR is accepted", r, VRMR_CNF_OK);
+    (void)tap_int_eq("config-init: 0777 LOGDIR repaired to 0700",
+            (long)path_mode(logdir), 0700);
+}
+
+static void test_logprint_rejects_bad_logs(void)
+{
+    char target[PATH_MAX + 32], linkpath[PATH_MAX + 32];
+    char normal[PATH_MAX + 32];
+    char contents[256] = "";
+    FILE *tmp = NULL;
+    int saved = -1;
+    int r = 0;
+
+    (void)snprintf(target, sizeof(target), "%s/lp-target", root);
+    (void)snprintf(linkpath, sizeof(linkpath), "%s/lp-link", root);
+    (void)snprintf(normal, sizeof(normal), "%s/lp-normal", root);
+
+    (void)unlink(target);
+    (void)unlink(linkpath);
+    (void)unlink(normal);
+    if ((tmp = fopen(target, "w")) != NULL) {
+        (void)fputs("original\n", tmp);
+        (void)fclose(tmp);
+        (void)chmod(target, 0600);
+    }
+    if (symlink(target, linkpath) == 0) {
+        FILE *sink = tmpfile();
+
+        if (sink != NULL) {
+            (void)fflush(stdout);
+            saved = dup(STDOUT_FILENO);
+            if (saved >= 0 &&
+                    dup2(fileno(sink), STDOUT_FILENO) >= 0) {
+                r = vrmr_logprint(linkpath, "payload");
+            }
+            (void)fflush(stdout);
+            if (saved >= 0) {
+                (void)dup2(saved, STDOUT_FILENO);
+                (void)close(saved);
+            }
+            (void)fclose(sink);
+        }
+        (void)tap_int_eq("config-init: vrmr_logprint rejects symlink", r, -1);
+        read_text(target, contents, sizeof(contents));
+        (void)tap_str_eq("config-init: logprint symlink target untouched",
+                contents, "original\n");
+    } else {
+        (void)tap_ok(0, "config-init: can create logprint symlink");
+    }
+
+    if ((tmp = fopen(normal, "w")) != NULL) {
+        (void)fputs("existing\n", tmp);
+        (void)fclose(tmp);
+        (void)chmod(normal, 0666);
+    }
+    (void)tap_int_eq("config-init: vrmr_logprint repairs and appends",
+            vrmr_logprint(normal, "line"), 0);
+    (void)tap_int_eq("config-init: logprint repaired mode to 0600",
+            (long)path_mode(normal), 0600);
+    read_text(normal, contents, sizeof(contents));
+    (void)tap_ok(strstr(contents, "existing\n") == contents &&
+                    strstr(contents, "line") != NULL,
+            "config-init: logprint keeps existing content and appends");
+
+    (void)unlink(target);
+    (void)unlink(linkpath);
+    (void)unlink(normal);
+}
+
 static void test_empty_backend_with_warning(void)
 {
     static const char *const names[] = {"SERVICES_BACKEND", "ZONES_BACKEND",
@@ -435,6 +611,9 @@ int main(void)
     base_conf = vrmr_test_ctx.conf;
 
     test_valid_control();
+    test_logfile_symlink_and_modes();
+    test_logdir_validation();
+    test_logprint_rejects_bad_logs();
     test_empty_backend_with_warning();
     test_empty_backend_reload();
     test_broken_logdir();

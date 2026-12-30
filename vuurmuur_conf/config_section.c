@@ -178,7 +178,7 @@ static int config_write_draft(
 
     if (memcmp(draft, conf, sizeof(*draft)) != 0) {
         if (vrmr_write_configfile(draft->configfile, draft) < 0) {
-            vrmr_error(-1, VR_ERR, gettext("writing configfile failed."));
+            vrmr_error(-1, VR_ERR, "%s", gettext("writing configfile failed."));
             config_audit_clear();
             retval = -1;
         } else {
@@ -432,7 +432,7 @@ static void genconfig_finish(struct genconfig_view_ctx *ctx)
     /* write configfile only when something changed and the write succeeds */
     if (memcmp(&ctx->draft, ctx->conf, sizeof(ctx->draft)) != 0) {
         if (vrmr_write_configfile(ctx->draft.configfile, &ctx->draft) < 0) {
-            vrmr_error(-1, VR_ERR, gettext("writing configfile failed."));
+            vrmr_error(-1, VR_ERR, "%s", gettext("writing configfile failed."));
             config_audit_clear();
             ctx->result = -1;
         } else {
@@ -2033,7 +2033,7 @@ static void vcconfig_finish(struct vcconfig_view_ctx *ctx)
     if (memcmp(&ctx->draft, &vccnf, sizeof(ctx->draft)) != 0) {
         if (write_vcconfigfile(
                     ctx->draft.configfile_location, &ctx->draft) < 0) {
-            vrmr_error(-1, VR_ERR, gettext("writing configfile failed."));
+            vrmr_error(-1, VR_ERR, "%s", gettext("writing configfile failed."));
             ctx->result = -1;
         } else {
             vccnf = ctx->draft;
@@ -2407,13 +2407,13 @@ static int edit_logconfig_save(struct logconfig_view_ctx *ctx)
             vrmr_sanitize_path(conf->vuurmuur_logdir_location,
                     sizeof(conf->vuurmuur_logdir_location));
 
-            if (vrmr_config_check_logdir(conf->vuurmuur_logdir_location) < 0) {
+            if (vrmr_config_check_logdir_cnf(conf, conf->vuurmuur_logdir_location) < 0) {
                 retval = -1;
             } else {
                 /* print a warning about apply changes won't work for logdir
                  */
                 vrmr_warning(VR_WARN,
-                        gettext("changing the logdir requires applying changes "
+                        "%s", gettext("changing the logdir requires applying changes "
                                 "to get into effect in the logviewer."));
 
                 config_audit_queue("'logdir location' %s '%s'.", STR_IS_NOW_SET_TO,
@@ -2428,7 +2428,7 @@ static int edit_logconfig_save(struct logconfig_view_ctx *ctx)
             result = atoi(limit_string);
             if (result < 1 || result > 999) {
                 vrmr_error(
-                        -1, VR_ERR, gettext("NF group must be between 1-999."));
+                        -1, VR_ERR, "%s", gettext("NF group must be between 1-999."));
 
                 /* restore the field */
                 if (conf->nfgrp > 0) {
@@ -2458,7 +2458,7 @@ static int edit_logconfig_save(struct logconfig_view_ctx *ctx)
 
             result = atoi(limit_string);
             if (result < 0 || result > 999) {
-                vrmr_error(-1, VR_ERR, gettext("limit must be between 0-999."));
+                vrmr_error(-1, VR_ERR, "%s", gettext("limit must be between 0-999."));
 
                 /* restore the field */
                 if (conf->log_policy_limit > 0) {
@@ -2836,7 +2836,7 @@ static void conntrack_finish(struct conntrack_view_ctx *ctx, int result)
     if (result == 1 &&
             memcmp(&ctx->draft, ctx->conf, sizeof(ctx->draft)) != 0) {
         if (vrmr_write_configfile(ctx->draft.configfile, &ctx->draft) < 0) {
-            vrmr_error(-1, VR_ERR, gettext("writing configfile failed."));
+            vrmr_error(-1, VR_ERR, "%s", gettext("writing configfile failed."));
             config_audit_clear();
             ctx->retval = -1;
         } else {
@@ -3228,7 +3228,7 @@ static int caps_view_key(struct ui_view *view, struct ui_app *app, int ch)
                 result = caps_load_caps(ctx->conf, &ctx->iptcap, 1);
                 if (result == -1) {
                     vrmr_error(-1, VR_ERR,
-                            gettext("checking capabilities failed."));
+                            "%s", gettext("checking capabilities failed."));
                     ctx->retval = -1;
                     view->result = -1;
                     view->done = true;
@@ -3236,7 +3236,7 @@ static int caps_view_key(struct ui_view *view, struct ui_app *app, int ch)
                     result = caps_load_caps(ctx->conf, &ctx->iptcap, 0);
                     if (result == -1) {
                         vrmr_error(-1, VR_ERR,
-                                gettext("checking capabilities failed."));
+                                "%s", gettext("checking capabilities failed."));
                         ctx->retval = -1;
                         view->result = -1;
                         view->done = true;
@@ -3320,7 +3320,7 @@ static int view_caps(struct vrmr_config *conf)
     /* load iptcaps */
     result = caps_load_caps(conf, &ctx.iptcap, 0);
     if (result == -1) {
-        vrmr_error(-1, VR_ERR, gettext("checking capabilities failed."));
+        vrmr_error(-1, VR_ERR, "%s", gettext("checking capabilities failed."));
         return (-1);
     }
 

@@ -715,6 +715,9 @@ int vrmr_conntrack_ct2lr(
             lr->conn_rec.toclient_bytes = repl_ctrs.bytes;
             break;
         }
+        default:
+            /* UPDATE and unknown event types are not connection log records */
+            return 0;
     }
 
     uint8_t ipv = nfct_get_attr_u8(ct, ATTR_L3PROTO);
@@ -1136,6 +1139,8 @@ int vrmr_conn_get_connections(struct vrmr_config *cnf,
             conn_dlist, &conn_hash, zone_list, req, connstat_ptr);
     if (retval == 0 && sample_rates)
         vrmr_conn_rate_prune(req->rate_table);
+    if (retval != 0 && conn_dlist != NULL)
+        vrmr_conn_list_cleanup(conn_dlist);
     vrmr_hash_cleanup(&conn_hash);
     return (retval);
 }

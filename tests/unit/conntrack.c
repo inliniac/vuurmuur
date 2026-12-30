@@ -324,12 +324,15 @@ static int (*dump_cb_fn)(enum nf_conntrack_msg_type, struct nf_conntrack *,
         void *);
 static void *dump_cb_data;
 static int dump_handle_storage;
+/* when >= 0, deliver that many entries and then fail the dump query */
+static int dump_fail_after = -1;
 
 static void reset_dump_entries(void)
 {
     dump_entry_count = 0;
     dump_cb_fn = NULL;
     dump_cb_data = NULL;
+    dump_fail_after = -1;
 }
 
 /* Defining these here interposes the symbols for libvuurmuur.so, so the
@@ -370,12 +373,16 @@ int nfct_query(struct nfct_handle *h, const enum nf_conntrack_query type,
 
     (void)h;
     if (type == NFCT_Q_DUMP) {
+        size_t limit = dump_entry_count;
+
+        if (dump_fail_after >= 0 && (size_t)dump_fail_after < limit)
+            limit = (size_t)dump_fail_after;
         if (dump_cb_fn != NULL) {
-            for (size_t i = 0; i < dump_entry_count; i++)
+            for (size_t i = 0; i < limit; i++)
                 (void)dump_cb_fn(
                         NFCT_T_NEW, dump_entries[i], dump_cb_data);
         }
-        return 0;
+        return dump_fail_after >= 0 ? -1 : 0;
     }
 
     kill_query.calls++;
@@ -571,6 +578,10 @@ static void test_valid_ipv4_conversions(void)
     (void)tap_int_eq("ct2ae: valid protocol", ae.protocol, IPPROTO_TCP);
     (void)tap_int_eq("ct2ae: valid sp", ae.sp, 12345);
     (void)tap_int_eq("ct2ae: valid dp", ae.dp, 80);
+
+    memset(&lr, 0, sizeof(lr));
+    (void)tap_int_eq("ct2lr: UPDATE event is skipped",
+            vrmr_conntrack_ct2lr(NFCT_T_UPDATE, ct, &lr), 0);
 
     nfct_destroy(ct);
 
@@ -1327,6 +1338,47 @@ static void close_log_files(void)
     g_conn_new_log_fp = NULL;
 }
 
+static void test_dump_failure_clears_list(void)
+{
+    struct vrmr_config cnf;
+    struct vrmr_conntrack_request req;
+    struct vrmr_conntrack_stats stats;
+    struct vrmr_list conn_list;
+    struct nf_conntrack *ct1 = new_ipv4_ct(AF_INET, 0x0a000001, 0x08080808);
+    struct nf_conntrack *ct2 = new_ipv4_ct(AF_INET, 0x0a000002, 0x08080808);
+    int ret;
+
+    if (ct1 == NULL || ct2 == NULL) {
+        tap_ok(0, "dump failure: allocate conntrack entries");
+        nfct_destroy(ct1);
+        nfct_destroy(ct2);
+        return;
+    }
+
+    reset_dump_entries();
+    (void)unsetenv("VUURMUUR_CONNTRACK_FIXTURE");
+    dump_entries[0] = ct1;
+    dump_entries[1] = ct2;
+    dump_entry_count = 2;
+    dump_fail_after = 1;
+
+    memset(&cnf, 0, sizeof(cnf));
+    memset(&req, 0, sizeof(req));
+    memset(&stats, 0, sizeof(stats));
+    vrmr_list_setup(&conn_list, NULL);
+
+    ret = vrmr_conn_get_connections(&cnf, 0, &service_htbl, &zone_htbl,
+            &conn_list, NULL, &req, &stats);
+    (void)tap_int_eq("dump failure: partial dump returns error", ret, -1);
+    (void)tap_int_eq("dump failure: no partial entries remain in the list",
+            (long)conn_list.len, 0);
+
+    vrmr_conn_list_cleanup(&conn_list);
+    reset_dump_entries();
+    nfct_destroy(ct1);
+    nfct_destroy(ct2);
+}
+
 static void read_log_file(FILE *fp, char *buf, size_t size)
 {
     size_t n;
@@ -1383,6 +1435,27 @@ static void test_record_cb_skips(void)
             out, "");
     read_log_file(g_conn_new_log_fp, out, sizeof(out));
     (void)tap_str_eq("record_cb: skipped loopback writes no new line", out, "");
+
+    /* an UPDATE notification has no create/exclusive flag and is not a new
+     * connection start */
+    struct test_conntrack_msg update = {
+        .cmd = IPCTNL_MSG_CT_NEW,
+        .flags = 0,
+        .with_tuple = 1,
+        .with_reply = 1,
+        .src = 0x0a000001,
+        .dst = 0x08080808,
+        .sp = 12345,
+        .dp = 80,
+    };
+    memset(&lr, 0, sizeof(lr));
+    nlh = build_conntrack_msg(buf, sizeof(buf), &update);
+    (void)tap_int_eq("record_cb: conntrack UPDATE is skipped",
+            vrmr_log_conntrack_record_cb(nlh, &lr), MNL_CB_OK);
+    read_log_file(g_connections_log_fp, out, sizeof(out));
+    (void)tap_str_eq("record_cb: UPDATE writes no completed line", out, "");
+    read_log_file(g_conn_new_log_fp, out, sizeof(out));
+    (void)tap_str_eq("record_cb: UPDATE writes no new line", out, "");
 
     close_log_files();
 }
@@ -1641,6 +1714,7 @@ int main(void)
     test_connection_view_ipv6_direction();
     test_conntrack_probe();
     test_kill_connection_api();
+    test_dump_failure_clears_list();
     test_record_cb_skips();
     test_record_cb_logs_valid();
     test_record_cb_icmp_logs();

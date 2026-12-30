@@ -829,7 +829,7 @@ msgstr "mer"
 #: vuurmuur_conf/zones_section.c:4340 vuurmuur_conf/zones_section.c:5043
 #: vuurmuur_conf/zones_section.c:5059 vuurmuur_conf/common_strings.h:114
 msgid "saving to backend failed"
-msgstr "lagring til backends mislyktes (in: %s:%d)!"
+msgstr "lagring til backends mislyktes!"
 
 #: vuurmuur_conf/if_sec.c:1753 vuurmuur_conf/services_section.c:2151
 #: vuurmuur_conf/zones_section.c:935 vuurmuur_conf/zones_section.c:2853

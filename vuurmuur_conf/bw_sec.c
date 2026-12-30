@@ -586,7 +586,7 @@ int trafvol_section(
     struct ui_view *view = NULL;
 
     if (interfaces->list.len == 0) {
-        vrmr_warning(VR_WARN, gettext("no interfaces found. Please define an "
+        vrmr_warning(VR_WARN, "%s", gettext("no interfaces found. Please define an "
                                       "interface first."));
         return (0);
     }

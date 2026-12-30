@@ -509,6 +509,8 @@ check_PROGRAMS += unit/rules-lock
 AM_TESTS_ENVIRONMENT = abs_srcdir="$(abs_srcdir)"; export abs_srcdir; \
 	VUURMUUR_CONF_BIN="$(abs_top_builddir)/vuurmuur_conf/vuurmuur_conf"; export VUURMUUR_CONF_BIN; \
 	VUURMUUR_SCRIPT_BIN="$(abs_top_builddir)/vuurmuur_script/vuurmuur_script"; export VUURMUUR_SCRIPT_BIN; \
+	VUURMUUR_BIN="$(abs_top_builddir)/vuurmuur/vuurmuur"; export VUURMUUR_BIN; \
+	VUURMUUR_LOG_BIN="$(abs_top_builddir)/vuurmuur_log/vuurmuur_log"; export VUURMUUR_LOG_BIN; \
 	UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1"; export UBSAN_OPTIONS;
 
 TESTS = unit/rules-parse unit/rules-options unit/firewall-name unit/lineread \
@@ -531,11 +533,15 @@ TESTS = unit/rules-parse unit/rules-options unit/firewall-name unit/lineread \
 	tui/conf-smoke tui/conf-windows tui/conf-modals tui/conf-resize \
 	tui/pty-resize script/script-cli gen/ruleset.sh gen/help-coverage.sh \
 	gen/docs-consistency.sh gen/build-manifest.sh gen/installer-cli.sh \
-	gen/help-encoding.sh gen/list-devices-failure.sh
+	gen/help-encoding.sh gen/list-devices-failure.sh \
+	gen/ruleset-harness.sh gen/po-formats.sh \
+	script/vuurmuur-log-cli.sh script/vuurmuur-bash-cli.sh
 
 EXTRA_DIST = DESIGN.md unit/README tui/README script/README gen/ruleset.sh gen/help-coverage.sh \
 	gen/docs-consistency.sh gen/build-manifest.sh gen/installer-cli.sh \
 	gen/help-encoding.sh gen/list-devices-failure.sh \
+	gen/ruleset-harness.sh gen/po-formats.sh \
+	script/vuurmuur-log-cli.sh script/vuurmuur-bash-cli.sh \
 	cases/common/etc/state/interfaces/dmz.conf \
 	cases/common/etc/state/interfaces/lan.conf \
 	cases/common/etc/state/services/http \

@@ -343,6 +343,6 @@ int write_vcconfigfile(char *file_location, struct vrmr_gui_conf *cnf)
         return (-1);
     }
 
-    vrmr_info(VR_INFO, gettext("rewritten Vuurmuur_conf config file."));
+    vrmr_info(VR_INFO, "%s", gettext("rewritten Vuurmuur_conf config file."));
     return (0);
 }

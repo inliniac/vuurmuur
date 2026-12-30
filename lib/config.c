@@ -23,31 +23,32 @@
 
 #include "vrmr_exec_priv.h"
 
-static int check_logfile(const char *logloc)
+static int check_logfile(const struct vrmr_config *cnf, const char *logloc)
 {
     int fd;
 
-    assert(logloc);
+    assert(cnf && logloc);
 
-    if ((fd = open(logloc, O_RDONLY)) == -1) {
-        /* logfile does not yet exist, try to create it. */
-        if ((fd = open(logloc, O_WRONLY | O_CREAT | O_EXCL, 0600)) == -1) {
-            vrmr_error(-1, "Error", "creating of logfile '%s' failed: %s",
-                    logloc, strerror(errno));
-            return (-1);
-        }
+    /* Create a missing logfile owner-only and without following symlinks.
+     * If the path already exists (including as a symlink), let vrmr_stat_ok()
+     * decide whether it is acceptable and repair its mode if needed. */
+    fd = open(logloc, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+            0600);
+    if (fd >= 0) {
         if (close(fd) == -1) {
             vrmr_error(-1, "Error", "closing of logfile '%s' failed: %s",
                     logloc, strerror(errno));
             return (-1);
         }
-    } else {
-        if (close(fd) == -1) {
-            vrmr_error(-1, "Error", "closing of logfile '%s' failed: %s",
-                    logloc, strerror(errno));
-            return (-1);
-        }
+    } else if (errno != EEXIST) {
+        vrmr_error(-1, "Error", "creating of logfile '%s' failed: %s", logloc,
+                strerror(errno));
+        return (-1);
     }
+
+    if (!vrmr_stat_ok(cnf, logloc, VRMR_STATOK_WANT_FILE, VRMR_STATOK_VERBOSE,
+                VRMR_STATOK_MUST_EXIST))
+        return (-1);
 
     vrmr_debug(MEDIUM, "logfile '%s' ok.", logloc);
 
@@ -62,40 +63,56 @@ static int check_logfile(const char *logloc)
          0: ok
         -1: error
 */
-int vrmr_config_check_logdir(const char *logdir)
+int vrmr_config_check_logdir_cnf(
+        const struct vrmr_config *cnf, const char *logdir)
 {
     DIR *dir_p = NULL;
 
-    /* safetly */
-    assert(logdir);
+    assert(cnf && logdir);
 
-    /* try to open */
-    if (!(dir_p = opendir(logdir))) {
-        if (errno == ENOENT) {
-            if (mkdir(logdir, 0700) < 0) {
-                vrmr_error(-1, "Error",
-                        "creating log directory '%s' failed: %s.", logdir,
-                        strerror(errno));
-                return (-1);
-            }
+    if (!vrmr_stat_ok(cnf, logdir, VRMR_STATOK_WANT_DIR, VRMR_STATOK_VERBOSE,
+                VRMR_STATOK_ALLOW_NOTFOUND))
+        return (-1);
 
-            vrmr_debug(MEDIUM, "logdir '%s' created.", logdir);
-        } else {
-            vrmr_error(-1, "Error", "opening log directory '%s' failed: %s.",
-                    logdir, strerror(errno));
-            return (-1);
-        }
-    } else {
-        if ((closedir(dir_p)) == -1) {
-            vrmr_error(-1, "Error", "closing '%s' failed: %s.", logdir,
+    if (mkdir(logdir, 0700) < 0) {
+        if (errno != EEXIST) {
+            vrmr_error(-1, "Error",
+                    "creating log directory '%s' failed: %s.", logdir,
                     strerror(errno));
             return (-1);
         }
+    } else {
+        vrmr_debug(MEDIUM, "logdir '%s' created.", logdir);
+    }
+
+    /* re-check after creation: this also repairs an existing directory's
+     * permissions and rejects a symlink or non-directory that appeared. */
+    if (!vrmr_stat_ok(cnf, logdir, VRMR_STATOK_WANT_DIR, VRMR_STATOK_VERBOSE,
+                VRMR_STATOK_MUST_EXIST))
+        return (-1);
+
+    if ((dir_p = vuurmuur_opendir(cnf, logdir)) == NULL)
+        return (-1);
+    if ((closedir(dir_p)) == -1) {
+        vrmr_error(-1, "Error", "closing '%s' failed: %s.", logdir,
+                strerror(errno));
+        return (-1);
     }
 
     vrmr_debug(MEDIUM, "logdir '%s' ok.", logdir);
 
     return (0);
+}
+
+int vrmr_config_check_logdir(const char *logdir)
+{
+    struct vrmr_config cnf;
+
+    assert(logdir);
+
+    memset(&cnf, 0, sizeof(cnf));
+    cnf.max_permission = VRMR_DEFAULT_MAX_PERMISSION;
+    return vrmr_config_check_logdir_cnf(&cnf, logdir);
 }
 
 /* difference with vrmr_config_check_logdir:
@@ -363,6 +380,7 @@ void vrmr_config_apply_log_names(const struct vrmr_config *cnf)
 {
     assert(cnf);
 
+    vrmr_log_config_apply(cnf);
     strlcpy(vrprint.infolog, cnf->vuurmuurlog_location,
             sizeof(vrprint.infolog));
     strlcpy(vrprint.debuglog, cnf->debuglog_location, sizeof(vrprint.debuglog));
@@ -1336,7 +1354,7 @@ int vrmr_init_config(struct vrmr_config *cnf)
     }
 
     /* check if we can open the logdir */
-    if (vrmr_config_check_logdir(cnf->vuurmuur_logdir_location) < 0)
+    if (vrmr_config_check_logdir_cnf(cnf, cnf->vuurmuur_logdir_location) < 0)
         return (VRMR_CNF_E_ILLEGAL_VAR);
 
     /* set/update the lognames */
@@ -1348,7 +1366,7 @@ int vrmr_init_config(struct vrmr_config *cnf)
         vrmr_info("Info", "Using '%s' as vuurmuur.log.",
                 cnf->vuurmuurlog_location);
 
-    if (check_logfile(cnf->vuurmuurlog_location) < 0) {
+    if (check_logfile(cnf, cnf->vuurmuurlog_location) < 0) {
         retval = VRMR_CNF_E_ILLEGAL_VAR;
     }
 
@@ -1356,7 +1374,7 @@ int vrmr_init_config(struct vrmr_config *cnf)
     if (cnf->verbose_out == TRUE && debug_level >= LOW)
         vrmr_info("Info", "Using '%s' as error.log.", cnf->errorlog_location);
 
-    if (check_logfile(cnf->errorlog_location) < 0) {
+    if (check_logfile(cnf, cnf->errorlog_location) < 0) {
         retval = VRMR_CNF_E_ILLEGAL_VAR;
     }
 
@@ -1364,7 +1382,7 @@ int vrmr_init_config(struct vrmr_config *cnf)
     if (cnf->verbose_out == TRUE && debug_level >= LOW)
         vrmr_info("Info", "Using '%s' as debug.log.", cnf->debuglog_location);
 
-    if (check_logfile(cnf->debuglog_location) < 0) {
+    if (check_logfile(cnf, cnf->debuglog_location) < 0) {
         retval = VRMR_CNF_E_ILLEGAL_VAR;
     }
 
@@ -1373,7 +1391,7 @@ int vrmr_init_config(struct vrmr_config *cnf)
         vrmr_info(
                 "Info", "Using '%s' as traffic.log.", cnf->trafficlog_location);
 
-    if (check_logfile(cnf->trafficlog_location) < 0) {
+    if (check_logfile(cnf, cnf->trafficlog_location) < 0) {
         retval = VRMR_CNF_E_ILLEGAL_VAR;
     }
 
@@ -1382,7 +1400,7 @@ int vrmr_init_config(struct vrmr_config *cnf)
         vrmr_info(
                 "Info", "Using '%s' as connnew.log.", cnf->connnewlog_location);
 
-    if (check_logfile(cnf->connnewlog_location) < 0) {
+    if (check_logfile(cnf, cnf->connnewlog_location) < 0) {
         retval = VRMR_CNF_E_ILLEGAL_VAR;
     }
 
@@ -1391,7 +1409,16 @@ int vrmr_init_config(struct vrmr_config *cnf)
         vrmr_info("Info", "Using '%s' as connections.log.",
                 cnf->connlog_location);
 
-    if (check_logfile(cnf->connlog_location) < 0) {
+    if (check_logfile(cnf, cnf->connlog_location) < 0) {
+        retval = VRMR_CNF_E_ILLEGAL_VAR;
+    }
+
+    /* audit.log */
+    if (cnf->verbose_out == TRUE && debug_level >= LOW)
+        vrmr_info(
+                "Info", "Using '%s' as audit.log.", cnf->auditlog_location);
+
+    if (check_logfile(cnf, cnf->auditlog_location) < 0) {
         retval = VRMR_CNF_E_ILLEGAL_VAR;
     }
 

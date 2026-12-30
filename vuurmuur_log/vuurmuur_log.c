@@ -201,21 +201,22 @@ int process_logrecord(struct vrmr_log_record *log_record)
  */
 static int conntrack_open_logs(struct vrmr_config *cnf)
 {
-    if (g_conn_new_log_fp != NULL)
+    if (g_conn_new_log_fp != NULL) {
         fclose(g_conn_new_log_fp);
-    g_conn_new_log_fp = fopen(cnf->connnewlog_location, "a");
+        g_conn_new_log_fp = NULL;
+    }
+    g_conn_new_log_fp =
+            open_logfile(cnf, cnf->connnewlog_location, "a");
     if (g_conn_new_log_fp == NULL) {
-        vrmr_error(-1, "Error", "fopen() %s failed: %s",
-                cnf->connnewlog_location, strerror(errno));
         return (-1);
     }
 
-    if (g_connections_log_fp != NULL)
+    if (g_connections_log_fp != NULL) {
         fclose(g_connections_log_fp);
-    g_connections_log_fp = fopen(cnf->connlog_location, "a");
+        g_connections_log_fp = NULL;
+    }
+    g_connections_log_fp = open_logfile(cnf, cnf->connlog_location, "a");
     if (g_connections_log_fp == NULL) {
-        vrmr_error(-1, "Error", "fopen() %s failed: %s", cnf->connlog_location,
-                strerror(errno));
         return (-1);
     }
 
@@ -237,7 +238,7 @@ int main(int argc, char *argv[])
             {"nodaemon", no_argument, &nodaemon, 1},
             {"configfile", required_argument, NULL, 'c'},
             {"debug", required_argument, NULL, 'd'},
-            {"killme", required_argument, NULL, 'K'},
+            {"killme", no_argument, NULL, 'K'},
             {"version", no_argument, NULL, 'V'},
             {0, 0, 0, 0},
     };
@@ -334,6 +335,13 @@ int main(int argc, char *argv[])
                 fprintf(stdout, "Vuurmuur_log %s\n", version_string);
                 fprintf(stdout, "%s\n", VUURMUUR_COPYRIGHT);
                 exit(EXIT_SUCCESS);
+
+            case '?':
+            default:
+                fprintf(stderr,
+                        "Error: invalid command line option. Use '--help' for "
+                        "usage.\n");
+                exit(EXIT_FAILURE);
         }
     }
 

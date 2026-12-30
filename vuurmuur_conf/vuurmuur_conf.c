@@ -338,7 +338,7 @@ int main(int argc, char *argv[])
                             sizeof(vctx.conf.configfile)) >=
                         sizeof(vctx.conf.configfile)) {
                     vrmr_error(EXIT_FAILURE, VR_ERR,
-                            gettext("commandline argument too long for option "
+                            "%s", gettext("commandline argument too long for option "
                                     "-c."));
                     exit(EXIT_FAILURE);
                 }
@@ -350,7 +350,7 @@ int main(int argc, char *argv[])
                 debug_level = atoi(optarg);
                 if (debug_level < 0 || debug_level > HIGH) {
                     vrmr_error(EXIT_FAILURE, VR_ERR,
-                            gettext("commandline debuglevel out of range."));
+                            "%s", gettext("commandline debuglevel out of range."));
                     exit(EXIT_FAILURE);
                 }
                 vrmr_debug_level = debug_level;
@@ -379,7 +379,7 @@ int main(int argc, char *argv[])
             default:
 
                 vrmr_error(EXIT_FAILURE, VR_ERR,
-                        gettext("unknown commandline option."));
+                        "%s", gettext("unknown commandline option."));
                 exit(EXIT_FAILURE);
         }
     }
@@ -499,7 +499,7 @@ int main(int argc, char *argv[])
 
     /* unload the backends */
     if (vrmr_backends_unload(&vctx.conf, &vctx) < 0) {
-        vrmr_error(-1, VR_ERR, gettext("unloading the backends failed"));
+        vrmr_error(-1, VR_ERR, "%s", gettext("unloading the backends failed"));
         retval = -1;
     }
 
@@ -842,7 +842,7 @@ int startup_screen(struct vrmr_ctx *vctx, struct vrmr_rules *rules,
         sleep(1);
     result = vrmr_backends_load(&vctx->conf, vctx);
     if (result < 0) {
-        vrmr_error(-1, VR_ERR, gettext("loading the plugins failed."));
+        vrmr_error(-1, VR_ERR, "%s", gettext("loading the plugins failed."));
         return (-1);
     }
     werase(startup_print_win);
@@ -860,7 +860,7 @@ int startup_screen(struct vrmr_ctx *vctx, struct vrmr_rules *rules,
         sleep(1);
     result = vrmr_init_services(vctx, services, reg);
     if (result < 0) {
-        vrmr_error(-1, VR_ERR, gettext("intializing the services failed."));
+        vrmr_error(-1, VR_ERR, "%s", gettext("intializing the services failed."));
         return (-1);
     }
     /* TRANSLATORS: max 40 characters */
@@ -879,7 +879,7 @@ int startup_screen(struct vrmr_ctx *vctx, struct vrmr_rules *rules,
         sleep(1);
     result = vrmr_init_interfaces(vctx, interfaces);
     if (result < 0) {
-        vrmr_error(-1, VR_ERR, gettext("intializing the interfaces failed."));
+        vrmr_error(-1, VR_ERR, "%s", gettext("intializing the interfaces failed."));
         return (-1);
     }
     /* TRANSLATORS: max 40 characters */
@@ -898,7 +898,7 @@ int startup_screen(struct vrmr_ctx *vctx, struct vrmr_rules *rules,
         sleep(1);
     result = vrmr_init_zonedata(vctx, zones, interfaces, reg);
     if (result < 0) {
-        vrmr_error(-1, VR_ERR, gettext("intializing the zones failed."));
+        vrmr_error(-1, VR_ERR, "%s", gettext("intializing the zones failed."));
         return (-1);
     }
     /* TRANSLATORS: max 40 characters */
@@ -922,7 +922,7 @@ int startup_screen(struct vrmr_ctx *vctx, struct vrmr_rules *rules,
         wprintw(startup_print_win, "%s... %s", STR_INIT_RULES, STR_CFAILED);
         update_panels();
         doupdate();
-        vrmr_error(-1, VR_ERR, gettext("initializing the rules failed."));
+        vrmr_error(-1, VR_ERR, "%s", gettext("initializing the rules failed."));
         return (-1);
     } else {
         /* TRANSLATORS: max 40 characters */
@@ -948,7 +948,7 @@ int startup_screen(struct vrmr_ctx *vctx, struct vrmr_rules *rules,
         wprintw(startup_print_win, "%s... %s", STR_INIT_BLOCKLIST, STR_CFAILED);
         update_panels();
         doupdate();
-        vrmr_error(-1, VR_ERR, gettext("initializing the blocklist failed."));
+        vrmr_error(-1, VR_ERR, "%s", gettext("initializing the blocklist failed."));
         return (-1);
     } else {
         /* TRANSLATORS: max 40 characters */

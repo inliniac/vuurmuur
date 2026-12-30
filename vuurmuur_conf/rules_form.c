@@ -2485,7 +2485,7 @@ static bool rules_save_changes(struct rules_view_ctx *ctx)
     if (!ctx->rules_changed)
         return true;
     if (vrmr_rules_save_list(ctx->vctx, ctx->rules, &ctx->vctx->conf) < 0) {
-        vrmr_error(-1, VR_ERR, gettext("saving rules failed."));
+        vrmr_error(-1, VR_ERR, "%s", gettext("saving rules failed."));
         ctx->update_filter = 1;
         ui_status_print(gettext("Ready."));
         return false;
@@ -3240,7 +3240,7 @@ static void insert_new_rule(
     if (vrmr_debug_level >= LOW)
         vrmr_rules_print_list(rules);
 
-    vrmr_info(VR_INFO, gettext("new rule inserted."));
+    vrmr_info(VR_INFO, "%s", gettext("new rule inserted."));
 }
 
 // returns 0: no change, or 1: change
@@ -3424,7 +3424,7 @@ static int edit_rule_fields_to_rule(FIELD **fields, size_t n_fields,
                         port < 1) {
                     /* TRANSLATORS: don't translate 'redirectport'. */
                     vrmr_warning(
-                            VR_WARN, gettext("redirectport must be 1-65535."));
+                            VR_WARN, "%s", gettext("redirectport must be 1-65535."));
                     rule_ptr->opt->redirectport = 0;
                 } else {
                     rule_ptr->opt->redirectport = (int)port;
@@ -3442,7 +3442,7 @@ static int edit_rule_fields_to_rule(FIELD **fields, size_t n_fields,
                 if (parse_field_ulong(field_buffer(fields[i], 0), 0xffffffffUL,
                             &nfmark_val) < 0) {
                     vrmr_warning(
-                            VR_WARN, gettext("nfmark must be 0-4294967295."));
+                            VR_WARN, "%s", gettext("nfmark must be 0-4294967295."));
                     nfmark_val = 0;
                 }
                 rule_ptr->opt->nfmark = (uint32_t)nfmark_val;
@@ -3584,7 +3584,7 @@ static int edit_rule_fields_to_rule(FIELD **fields, size_t n_fields,
                 if (parse_field_ulong(field_buffer(fields[i], 0), 999,
                             &loglimit_val) < 0) {
                     /* TRANSLATORS: don't translate 'loglimit'. */
-                    vrmr_warning(VR_WARN, gettext("loglimit must be 0-999."));
+                    vrmr_warning(VR_WARN, "%s", gettext("loglimit must be 0-999."));
                     loglimit_val = 0;
                 }
                 rule_ptr->opt->loglimit = (unsigned int)loglimit_val;
@@ -3619,7 +3619,7 @@ static int edit_rule_fields_to_rule(FIELD **fields, size_t n_fields,
                 if (parse_field_ulong(field_buffer(fields[i], 0), 65535,
                             &nfqueue_num) < 0) {
                     vrmr_warning(
-                            VR_WARN, gettext("nfqueuenum must be 0-65535."));
+                            VR_WARN, "%s", gettext("nfqueuenum must be 0-65535."));
                     nfqueue_num = 0;
                 }
                 rule_ptr->opt->nfqueue_num = (uint16_t)nfqueue_num;
@@ -3640,7 +3640,7 @@ static int edit_rule_fields_to_rule(FIELD **fields, size_t n_fields,
                 unsigned long nflog_num = 0;
                 if (parse_field_ulong(field_buffer(fields[i], 0), 65535,
                             &nflog_num) < 0) {
-                    vrmr_warning(VR_WARN, gettext("nflognum must be 0-65535."));
+                    vrmr_warning(VR_WARN, "%s", gettext("nflognum must be 0-65535."));
                     nflog_num = 0;
                 }
                 rule_ptr->opt->nflog_num = (uint16_t)nflog_num;
@@ -3714,7 +3714,7 @@ static int edit_rule_fields_to_rule(FIELD **fields, size_t n_fields,
                 if (parse_field_ulong(field_buffer(fields[i], 0), 9999,
                             &limit_val) < 0) {
                     vrmr_warning(VR_WARN,
-                            gettext("new connection limit must be 0-9999."));
+                            "%s", gettext("new connection limit must be 0-9999."));
                     limit_val = 0;
                 }
                 rule_ptr->opt->limit = (unsigned int)limit_val;
@@ -3739,7 +3739,7 @@ static int edit_rule_fields_to_rule(FIELD **fields, size_t n_fields,
                 unsigned long burst_val = 0;
                 if (parse_field_ulong(field_buffer(fields[i], 0), 9999,
                             &burst_val) < 0 || burst_val == 0) {
-                    vrmr_warning(VR_WARN, gettext("new connection limit burst "
+                    vrmr_warning(VR_WARN, "%s", gettext("new connection limit burst "
                                                   "must be 1-9999."));
                     burst_val = 0;
                 }
@@ -3768,12 +3768,12 @@ static int edit_rule_check_action_opts(struct vrmr_rule *rule_ptr)
 {
     if (rule_ptr->action == VRMR_AT_BOUNCE) {
         if (rule_ptr->opt == NULL || rule_ptr->opt->via_int[0] == '\0') {
-            vrmr_warning(VR_WARN, STR_BOUNCE_REQUIRES_VIA_OPT);
+            vrmr_warning(VR_WARN, "%s", STR_BOUNCE_REQUIRES_VIA_OPT);
             return (0);
         }
     } else if (rule_ptr->action == VRMR_AT_REDIRECT) {
         if (rule_ptr->opt == NULL || rule_ptr->opt->redirectport == 0) {
-            vrmr_warning(VR_WARN, STR_REDIRECT_REQUIRES_OPT);
+            vrmr_warning(VR_WARN, "%s", STR_REDIRECT_REQUIRES_OPT);
             return (0);
         }
     }
@@ -5049,7 +5049,7 @@ static int edit_rule_normal_key(struct ui_view *view, struct ui_app *app, int ch
                             field_buffer(ctx->widgets.fromzone_fld_ptr,
                                     0)[0] == ' ') {
                         vrmr_warning(
-                                VR_WARN, gettext("no from zone, please "
+                                VR_WARN, "%s", gettext("no from zone, please "
                                                  "select one first."));
                     } else {
                         /* set to NULL so we can be sure that it is set
@@ -5079,7 +5079,7 @@ static int edit_rule_normal_key(struct ui_view *view, struct ui_app *app, int ch
                             } else {
                                 if (zone_ptr->type == VRMR_TYPE_ZONE) {
                                     vrmr_warning(VR_WARN,
-                                            gettext("\"zone\" not yet "
+                                            "%s", gettext("\"zone\" not yet "
                                                     "supported."));
                                 } else {
                                     /* the interfaces are attached to the
@@ -5162,7 +5162,7 @@ static int edit_rule_normal_key(struct ui_view *view, struct ui_app *app, int ch
                             field_buffer(ctx->widgets.tozone_fld_ptr,
                                     0)[0] == ' ') {
                         vrmr_warning(
-                                VR_WARN, gettext("no 'to' zone, please "
+                                VR_WARN, "%s", gettext("no 'to' zone, please "
                                                  "select one first."));
                     } else {
                         /* set to NULL so we can be sure that it is set
@@ -5189,7 +5189,7 @@ static int edit_rule_normal_key(struct ui_view *view, struct ui_app *app, int ch
                             } else {
                                 if (zone_ptr->type == VRMR_TYPE_ZONE) {
                                     vrmr_warning(VR_WARN,
-                                            gettext("\"zone\" not yet "
+                                            "%s", gettext("\"zone\" not yet "
                                                     "supported."));
                                 } else {
                                     /* the interfaces are attached to the

@@ -1793,6 +1793,8 @@ int vrmr_blocklist_save_list(
     log.c
 */
 int vrmr_logprint(char *logfile, char *logstring);
+void vrmr_log_config_apply(const struct vrmr_config *cnf);
+void vrmr_set_stdout_bash(int enabled);
 int vrmr_logprint_error(int errorlevel, const char *head, char *fmt, ...)
         ATTR_FMT_PRINTF(3, 4);
 int vrmr_logprint_warning(const char *head, char *fmt, ...)
@@ -1857,6 +1859,8 @@ void vrmr_sanitize_path(char *, size_t);
 int vrmr_config_set_log_names(struct vrmr_config *cnf);
 void vrmr_config_apply_log_names(const struct vrmr_config *cnf);
 int vrmr_config_check_logdir(const char *logdir);
+int vrmr_config_check_logdir_cnf(
+        const struct vrmr_config *cnf, const char *logdir);
 int vrmr_config_check_vuurmuurdir(
         const struct vrmr_config *, const char *logdir);
 int vrmr_check_iptables_command(struct vrmr_config *, char *, char);

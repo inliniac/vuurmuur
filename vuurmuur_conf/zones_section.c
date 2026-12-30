@@ -389,7 +389,7 @@ static void edit_zone_host_init(struct zones_section_state *state,
     if (vctx->zf->ask(vctx->zone_backend, zone_ptr->name, "COMMENT",
                 state->comment, sizeof(state->comment),
                 VRMR_TYPE_HOST, 0) < 0)
-        vrmr_error(-1, VR_ERR, gettext("error while loading the comment."));
+        vrmr_error(-1, VR_ERR, "%s", gettext("error while loading the comment."));
 
     set_field_buffer_wrap(state->host.commentfld, 0, state->comment);
 
@@ -526,7 +526,7 @@ static int edit_zone_host_save(struct zones_section_state *state,
             if (vctx->zf->tell(vctx->zone_backend, tmp.name, "ACTIVE",
                         tmp.active ? "Yes" : "No", 1,
                         VRMR_TYPE_HOST) < 0) {
-                vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));
+                vrmr_error(-1, VR_ERR, "%s", gettext("saving to backend failed"));
                 config_audit_clear();
                 return (-1);
             }
@@ -567,7 +567,7 @@ static int edit_zone_host_save(struct zones_section_state *state,
                 if (vctx->zf->tell(vctx->zone_backend, tmp.name,
                             "IPADDRESS", tmp.ipv4.ipaddress, 1,
                             VRMR_TYPE_HOST) < 0) {
-                    vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));
+                    vrmr_error(-1, VR_ERR, "%s", gettext("saving to backend failed"));
                     config_audit_clear();
                 return (-1);
                 }
@@ -643,7 +643,7 @@ static int edit_zone_host_save(struct zones_section_state *state,
             if (vctx->zf->tell(vctx->zone_backend, tmp.name,
                         "IPV6ADDRESS", tmp.ipv6.ip6, 1,
                         VRMR_TYPE_HOST) < 0) {
-                vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));
+                vrmr_error(-1, VR_ERR, "%s", gettext("saving to backend failed"));
                 config_audit_clear();
                 return (-1);
             }
@@ -683,7 +683,7 @@ static int edit_zone_host_save(struct zones_section_state *state,
             /* save to backend */
             if (vctx->zf->tell(vctx->zone_backend, tmp.name, "MAC",
                         tmp.mac, 1, VRMR_TYPE_HOST) < 0) {
-                vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));
+                vrmr_error(-1, VR_ERR, "%s", gettext("saving to backend failed"));
                 config_audit_clear();
                 return (-1);
             }
@@ -702,7 +702,7 @@ static int edit_zone_host_save(struct zones_section_state *state,
                     state->edit_zone.fields[i], comment, sizeof(comment));
             if (vctx->zf->tell(vctx->zone_backend, tmp.name, "COMMENT",
                         comment, 1, VRMR_TYPE_HOST) < 0) {
-                vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));
+                vrmr_error(-1, VR_ERR, "%s", gettext("saving to backend failed"));
                 config_audit_clear();
                 return (-1);
             }
@@ -718,7 +718,7 @@ static int edit_zone_host_save(struct zones_section_state *state,
     }
 
     if (tmp.ipv4.ipaddress[0] == '\0') {
-        vrmr_warning(VR_WARN, gettext("empty IP address. No rules will be "
+        vrmr_warning(VR_WARN, "%s", gettext("empty IP address. No rules will be "
                                       "created for this host."));
     }
 
@@ -1320,7 +1320,7 @@ static int zones_rename_host_group(struct vrmr_ctx *vctx,
     }
     if (rules_changed == 1) {
         if (vrmr_rules_save_list(vctx, rules, &vctx->conf) < 0) {
-            vrmr_error(-1, VR_ERR, gettext("saving rules failed."));
+            vrmr_error(-1, VR_ERR, "%s", gettext("saving rules failed."));
             goto rollback;
         }
     }
@@ -1342,7 +1342,7 @@ static int zones_rename_host_group(struct vrmr_ctx *vctx,
     if (blocklist_changed == 1) {
         if (vrmr_blocklist_save_list(vctx, &vctx->conf, blocklist) < 0) {
             vrmr_error(-1, VR_ERR,
-                    gettext("saving blocklist failed."));
+                    "%s", gettext("saving blocklist failed."));
             goto rollback;
         }
     }
@@ -1372,7 +1372,7 @@ static int zones_rename_host_group(struct vrmr_ctx *vctx,
             if (group_changed == 1) {
                 if (vrmr_zones_group_save_members(vctx, zone_ptr) < 0) {
                     vrmr_error(-1, VR_ERR,
-                            gettext("saving changed group to backend "
+                            "%s", gettext("saving changed group to backend "
                                     "failed."));
                     goto rollback;
                 }
@@ -1408,7 +1408,7 @@ rollback:
         if (reverted == 1 &&
                 vrmr_rules_save_list(vctx, rules, &vctx->conf) < 0) {
             vrmr_error(-1, VR_ERR,
-                    gettext("rolling back rename in rules failed."));
+                    "%s", gettext("rolling back rename in rules failed."));
         }
     }
 
@@ -1416,7 +1416,7 @@ rollback:
         blocklist_changes_restore(bl_changes, bl_count);
         if (vrmr_blocklist_save_list(vctx, &vctx->conf, blocklist) < 0) {
             vrmr_error(-1, VR_ERR,
-                    gettext("rolling back rename in blocklist failed."));
+                    "%s", gettext("rolling back rename in blocklist failed."));
         }
     }
     blocklist_changes_free(bl_changes, bl_count);
@@ -1441,7 +1441,7 @@ rollback:
 
     if (vctx->zf->rename(vctx->zone_backend, new_name_ptr, old_host_name,
                 type) != 0) {
-        vrmr_error(-1, VR_ERR, gettext("rolling back rename failed."));
+        vrmr_error(-1, VR_ERR, "%s", gettext("rolling back rename failed."));
     }
     return (-1);
 }
@@ -1697,7 +1697,7 @@ static int zones_hosts_key(struct ui_view *view, struct ui_app *app, int ch)
                             zone_ptr->name, zone_ptr->refcnt_blocklist);
                 } else if (vrmr_delete_zone(ctx->vctx, ctx->zones, temp_ptr,
                                    zone_ptr->type) < 0) {
-                    vrmr_error(0, VR_ERR, gettext("deleting zone failed."));
+                    vrmr_error(0, VR_ERR, "%s", gettext("deleting zone failed."));
                 } else {
                     vrmr_audit("%s '%s' %s.", STR_HOST, temp_ptr,
                             STR_HAS_BEEN_DELETED);
@@ -2080,7 +2080,7 @@ static void edit_zone_group_members_newmem(struct vrmr_ctx *vctx,
 
     if (n_choices == 0) {
         vrmr_warning(VR_WARN,
-                gettext("please add some hosts to the network first."));
+                "%s", gettext("please add some hosts to the network first."));
         return;
     }
 
@@ -2403,7 +2403,7 @@ static void edit_zone_group_init(struct zones_section_state *state,
     if (vctx->zf->ask(vctx->zone_backend, zone_ptr->name, "COMMENT",
                 state->comment, sizeof(state->comment),
                 VRMR_TYPE_GROUP, 0) < 0)
-        vrmr_error(-1, VR_ERR, gettext("error while loading the comment."));
+        vrmr_error(-1, VR_ERR, "%s", gettext("error while loading the comment."));
 
     set_field_buffer_wrap(state->group.commentfld, 0, state->comment);
 
@@ -2496,7 +2496,7 @@ static int edit_zone_group_save(struct zones_section_state *state,
             if (vctx->zf->tell(vctx->zone_backend, tmp.name, "ACTIVE",
                         tmp.active ? "Yes" : "No", 1,
                         VRMR_TYPE_GROUP) < 0) {
-                vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));
+                vrmr_error(-1, VR_ERR, "%s", gettext("saving to backend failed"));
                 retval = -1;
             }
 
@@ -2510,7 +2510,7 @@ static int edit_zone_group_save(struct zones_section_state *state,
                     state->edit_zone.fields[i], comment, sizeof(comment));
             if (vctx->zf->tell(vctx->zone_backend, tmp.name, "COMMENT",
                         comment, 1, VRMR_TYPE_GROUP) < 0) {
-                vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));
+                vrmr_error(-1, VR_ERR, "%s", gettext("saving to backend failed"));
                 retval = -1;
             }
 
@@ -3231,7 +3231,7 @@ static int zones_groups_key(struct ui_view *view, struct ui_app *app, int ch)
                             ui_app_request_layout(app);
                         } else {
                             vrmr_error(-1, VR_ERR,
-                                    gettext("failed to create new group."));
+                                    "%s", gettext("failed to create new group."));
                         }
                     } else {
                         vrmr_warning(VR_WARN,
@@ -3271,7 +3271,7 @@ static int zones_groups_key(struct ui_view *view, struct ui_app *app, int ch)
                             zone_ptr->name, zone_ptr->refcnt_blocklist);
                 } else if (vrmr_delete_zone(ctx->vctx, ctx->zones, temp_ptr,
                                    zone_ptr->type) < 0) {
-                    vrmr_error(-1, VR_ERR, gettext("deleting group failed."));
+                    vrmr_error(-1, VR_ERR, "%s", gettext("deleting group failed."));
                 } else {
                     vrmr_audit("%s '%s' %s.", STR_GROUP, temp_ptr,
                             STR_HAS_BEEN_DELETED);
@@ -3560,7 +3560,7 @@ static int zones_rename_network_zone(struct vrmr_ctx *vctx,
     }
     if (blocklist_changed == 1) {
         if (vrmr_blocklist_save_list(vctx, &vctx->conf, blocklist) < 0) {
-            vrmr_error(-1, VR_ERR, gettext("saving blocklist failed."));
+            vrmr_error(-1, VR_ERR, "%s", gettext("saving blocklist failed."));
             goto rollback;
         }
     }
@@ -3718,7 +3718,7 @@ static int zones_rename_network_zone(struct vrmr_ctx *vctx,
     }
     if (rules_changed == 1) {
         if (vrmr_rules_save_list(vctx, rules, &vctx->conf) < 0) {
-            vrmr_error(-1, VR_ERR, gettext("saving rules failed."));
+            vrmr_error(-1, VR_ERR, "%s", gettext("saving rules failed."));
             goto rollback;
         }
     }
@@ -3744,7 +3744,7 @@ rollback:
         }
         if (vrmr_rules_save_list(vctx, rules, &vctx->conf) < 0) {
             vrmr_error(-1, VR_ERR,
-                    gettext("rolling back rename in rules failed."));
+                    "%s", gettext("rolling back rename in rules failed."));
         }
     }
     for (size_t i = 0; i < zsnap_count; i++) {
@@ -3769,7 +3769,7 @@ rollback:
         blocklist_changes_restore(bl_changes, bl_count);
         if (vrmr_blocklist_save_list(vctx, &vctx->conf, blocklist) < 0) {
             vrmr_error(-1, VR_ERR,
-                    gettext("rolling back rename in blocklist failed."));
+                    "%s", gettext("rolling back rename in blocklist failed."));
         }
     }
     blocklist_changes_free(bl_changes, bl_count);
@@ -3778,7 +3778,7 @@ rollback:
 
     if (vctx->zf->rename(vctx->zone_backend, new_name_ptr, old_name,
                 type) != 0) {
-        vrmr_error(-1, VR_ERR, gettext("rolling back rename failed."));
+        vrmr_error(-1, VR_ERR, "%s", gettext("rolling back rename failed."));
     }
     return (-1);
 }
@@ -3820,7 +3820,7 @@ static int edit_zone_network_interfaces_newiface(struct vrmr_ctx *vctx,
 
     /* check if there are interfaces defined to choose from */
     if ((n_choices = interfaces->list.len) == 0) {
-        vrmr_warning(VR_WARN, gettext("no interfaces found. Please define an "
+        vrmr_warning(VR_WARN, "%s", gettext("no interfaces found. Please define an "
                                       "interface first."));
         return (0);
     }
@@ -3862,7 +3862,7 @@ static int edit_zone_network_interfaces_newiface(struct vrmr_ctx *vctx,
     if (vrmr_zones_network_save_interfaces(vctx, zone_ptr) < 0) {
         if (zone_ptr->InterfaceList.len > old_iface_count)
             rollback_added_interface(zone_ptr, choice_ptr);
-        vrmr_error(-1, VR_ERR, gettext("saving the interfaces failed."));
+        vrmr_error(-1, VR_ERR, "%s", gettext("saving the interfaces failed."));
         free(choice_ptr);
         return (-1);
     }
@@ -4269,7 +4269,7 @@ static int zones_network_save_protectrules(
         /* clear */
         if (vctx->zf->tell(vctx->zone_backend, network_ptr->name, "RULE", "", 1,
                     VRMR_TYPE_NETWORK) < 0) {
-            vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));
+            vrmr_error(-1, VR_ERR, "%s", gettext("saving to backend failed"));
             return (-1);
         }
     } else {
@@ -4293,14 +4293,14 @@ static int zones_network_save_protectrules(
                 /* save to backend */
                 if (vctx->zf->tell(vctx->zone_backend, network_ptr->name,
                             "RULE", rule_str, 1, VRMR_TYPE_NETWORK) < 0) {
-                    vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));
+                    vrmr_error(-1, VR_ERR, "%s", gettext("saving to backend failed"));
                     return (-1);
                 }
             } else {
                 /* save to backend */
                 if (vctx->zf->tell(vctx->zone_backend, network_ptr->name,
                             "RULE", rule_str, 0, VRMR_TYPE_NETWORK) < 0) {
-                    vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));
+                    vrmr_error(-1, VR_ERR, "%s", gettext("saving to backend failed"));
                     return (-1);
                 }
             }
@@ -4432,7 +4432,7 @@ static int edit_zone_network_save_protectrules(
 
     /* now let try to write this to the backend */
     if (zones_network_save_protectrules(vctx, network_ptr) < 0) {
-        vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));
+        vrmr_error(-1, VR_ERR, "%s", gettext("saving to backend failed"));
         return (-1);
     }
 
@@ -4861,7 +4861,7 @@ static void edit_zone_network_init(struct zones_section_state *state,
     if (vctx->zf->ask(vctx->zone_backend, zone_ptr->name, "COMMENT",
                 state->comment, sizeof(state->comment),
                 VRMR_TYPE_NETWORK, 0) < 0)
-        vrmr_error(-1, VR_ERR, gettext("error while loading the comment."));
+        vrmr_error(-1, VR_ERR, "%s", gettext("error while loading the comment."));
 
     set_field_buffer_wrap(state->network.commentfld, 0, state->comment);
 
@@ -5103,7 +5103,7 @@ static int edit_zone_network_save(struct zones_section_state *state,
     if (ch_active) {
         if (vctx->zf->tell(vctx->zone_backend, tmp.name, "ACTIVE",
                     tmp.active ? "Yes" : "No", 1, VRMR_TYPE_NETWORK) < 0) {
-            vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));
+            vrmr_error(-1, VR_ERR, "%s", gettext("saving to backend failed"));
             goto fail;
         }
         tmp.status = VRMR_ST_CHANGED;
@@ -5115,7 +5115,7 @@ static int edit_zone_network_save(struct zones_section_state *state,
     if (ch_network) {
         if (vctx->zf->tell(vctx->zone_backend, tmp.name, "NETWORK",
                     tmp.ipv4.network, 1, VRMR_TYPE_NETWORK) < 0) {
-            vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));
+            vrmr_error(-1, VR_ERR, "%s", gettext("saving to backend failed"));
             goto fail;
         }
         tmp.status = VRMR_ST_CHANGED;
@@ -5126,7 +5126,7 @@ static int edit_zone_network_save(struct zones_section_state *state,
     if (ch_netmask) {
         if (vctx->zf->tell(vctx->zone_backend, tmp.name, "NETMASK",
                     tmp.ipv4.netmask, 1, VRMR_TYPE_NETWORK) < 0) {
-            vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));
+            vrmr_error(-1, VR_ERR, "%s", gettext("saving to backend failed"));
             goto fail;
         }
         tmp.status = VRMR_ST_CHANGED;
@@ -5138,7 +5138,7 @@ static int edit_zone_network_save(struct zones_section_state *state,
     if (ch_network6) {
         if (vctx->zf->tell(vctx->zone_backend, tmp.name, "IPV6NETWORK",
                     tmp.ipv6.net6, 1, VRMR_TYPE_NETWORK) < 0) {
-            vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));
+            vrmr_error(-1, VR_ERR, "%s", gettext("saving to backend failed"));
             goto fail;
         }
         tmp.status = VRMR_ST_CHANGED;
@@ -5149,7 +5149,7 @@ static int edit_zone_network_save(struct zones_section_state *state,
     if (ch_cidr) {
         if (vctx->zf->tell(vctx->zone_backend, tmp.name, "IPV6CIDR", cidrstr,
                     1, VRMR_TYPE_NETWORK) < 0) {
-            vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));
+            vrmr_error(-1, VR_ERR, "%s", gettext("saving to backend failed"));
             goto fail;
         }
         tmp.status = VRMR_ST_CHANGED;
@@ -5167,7 +5167,7 @@ static int edit_zone_network_save(struct zones_section_state *state,
     if (ch_comment) {
         if (vctx->zf->tell(vctx->zone_backend, tmp.name, "COMMENT", comment,
                     1, VRMR_TYPE_NETWORK) < 0) {
-            vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));
+            vrmr_error(-1, VR_ERR, "%s", gettext("saving to backend failed"));
             goto fail;
         }
         config_audit_queue("%s '%s' %s: %s.", STR_NETWORK, tmp.name,
@@ -5438,7 +5438,7 @@ static int zones_edit_network_key(
                 if (edit_zone_network_save(state, ctx->vctx, ctx->zone_ptr) <
                         0) {
                     vrmr_error(-1, VR_ERR,
-                            gettext("saving to backend failed"));
+                            "%s", gettext("saving to backend failed"));
                     ctx->retval = -1;
                 }
                 view->done = true;
@@ -5897,7 +5897,7 @@ static int zones_networks_key(struct ui_view *view, struct ui_app *app, int ch)
                                         cur_zonename_ptr, temp_ptr,
                                         VRMR_TYPE_NETWORK, ctx->reg) < 0) {
                                 vrmr_error(-1, VR_ERR,
-                                        gettext("renaming network failed."));
+                                        "%s", gettext("renaming network failed."));
                             } else {
                                 ctx->force_rebuild = true;
                                 ctx->reset_select = true;
@@ -5944,7 +5944,7 @@ static int zones_networks_key(struct ui_view *view, struct ui_app *app, int ch)
                         if (vrmr_new_zone(ctx->vctx, ctx->zones, temp_ptr,
                                     VRMR_TYPE_NETWORK) < 0) {
                             vrmr_error(-1, VR_ERR,
-                                    gettext("adding network failed."));
+                                    "%s", gettext("adding network failed."));
                         } else {
                             vrmr_audit("%s '%s' %s.", STR_NETWORK, temp_ptr,
                                     STR_HAS_BEEN_CREATED);
@@ -5992,7 +5992,7 @@ static int zones_networks_key(struct ui_view *view, struct ui_app *app, int ch)
                                 zonename_ptr, VRMR_TYPE_NETWORK);
                         if (result < 0) {
                             vrmr_error(result, VR_ERR,
-                                    gettext("deleting network failed."));
+                                    "%s", gettext("deleting network failed."));
                         } else {
                             vrmr_audit("%s '%s' %s.", STR_NETWORK,
                                     zonename_ptr, STR_HAS_BEEN_DELETED);
@@ -6004,7 +6004,7 @@ static int zones_networks_key(struct ui_view *view, struct ui_app *app, int ch)
                     }
                 } else {
                     vrmr_error(-1, VR_ERR,
-                            gettext("unable to delete: network not empty."));
+                            "%s", gettext("unable to delete: network not empty."));
                 }
             }
             break;
@@ -6334,7 +6334,7 @@ static int edit_zone_zone_save(struct zones_section_state *state,
             if (vctx->zf->tell(vctx->zone_backend, tmp.name, "ACTIVE",
                         tmp.active ? "Yes" : "No", 1,
                         VRMR_TYPE_ZONE) < 0) {
-                vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));
+                vrmr_error(-1, VR_ERR, "%s", gettext("saving to backend failed"));
                 retval = -1;
             }
 
@@ -6351,7 +6351,7 @@ static int edit_zone_zone_save(struct zones_section_state *state,
                     state->edit_zone.fields[i], comment, sizeof(comment));
             if (vctx->zf->tell(vctx->zone_backend, tmp.name, "COMMENT",
                         comment, 1, VRMR_TYPE_ZONE) < 0) {
-                vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));
+                vrmr_error(-1, VR_ERR, "%s", gettext("saving to backend failed"));
                 retval = -1;
             }
 
@@ -6990,7 +6990,7 @@ static int zones_list_key(struct ui_view *view, struct ui_app *app, int ch)
                                 (char *)item_name(cur), VRMR_TYPE_ZONE);
                         if (result < 0) {
                             vrmr_error(result, VR_ERR,
-                                    gettext("deleting zone failed"));
+                                    "%s", gettext("deleting zone failed"));
                         } else {
                             vrmr_audit("%s '%s' %s.", STR_ZONE,
                                     save_zone_name, STR_HAS_BEEN_DELETED);
@@ -7001,7 +7001,7 @@ static int zones_list_key(struct ui_view *view, struct ui_app *app, int ch)
                     }
                 } else {
                     vrmr_error(-1, VR_ERR,
-                            gettext("unable to delete: zone not empty."));
+                            "%s", gettext("unable to delete: zone not empty."));
                 }
             }
             break;
@@ -7354,7 +7354,7 @@ int zones_blocklist_add_one(struct vrmr_ctx *vctx,
                     if (vrmr_blocklist_save_list(
                                 vctx, &vctx->conf, blocklist) < 0) {
                         vrmr_error(-1, VR_ERR,
-                                gettext("saving the blocklist failed."));
+                                "%s", gettext("saving the blocklist failed."));
                         (void)vrmr_blocklist_rem_one(
                                 zones, blocklist, new_ipaddress);
                         free(new_ipaddress);
@@ -7390,7 +7390,7 @@ int zones_blocklist_add_one(struct vrmr_ctx *vctx,
             }
 
             if (i == 0) {
-                vrmr_warning(VR_WARN, gettext("please create one or more "
+                vrmr_warning(VR_WARN, "%s", gettext("please create one or more "
                                               "hosts/groups first."));
                 free(choice_ptr);
                 return (0);
@@ -7418,7 +7418,7 @@ int zones_blocklist_add_one(struct vrmr_ctx *vctx,
                             /*load_ips*/ FALSE, /*no_refcnt*/ FALSE,
                             hostgroup) < 0) {
                     vrmr_error(-1, VR_ERR,
-                            gettext("adding host/group to list failed"));
+                            "%s", gettext("adding host/group to list failed"));
                     free(hostgroup);
                     free(zone_choices);
                     free(choice_ptr);
@@ -7428,7 +7428,7 @@ int zones_blocklist_add_one(struct vrmr_ctx *vctx,
                 if (vrmr_blocklist_save_list(
                             vctx, &vctx->conf, blocklist) < 0) {
                     vrmr_error(-1, VR_ERR,
-                            gettext("saving the blocklist failed."));
+                            "%s", gettext("saving the blocklist failed."));
                     (void)vrmr_blocklist_rem_one(
                             zones, blocklist, hostgroup);
                     free(hostgroup);
@@ -7474,7 +7474,7 @@ int zones_blocklist_reload(struct vrmr_ctx *vctx,
     if (vrmr_blocklist_init_list(vctx, &vctx->conf, zones, blocklist,
                 /*load_ips*/ FALSE, /*no_refcnt*/ FALSE) < 0) {
         vrmr_error(-1, VR_ERR,
-                gettext("reloading the blocklist failed."));
+                "%s", gettext("reloading the blocklist failed."));
         return (-1);
     }
     return (0);
@@ -7588,7 +7588,7 @@ static int zones_blocklist_key(struct ui_view *view, struct ui_app *app, int ch)
             if (zones_blocklist_reload(ctx->vctx, ctx->blocklist, ctx->zones) <
                     0) {
                 vrmr_error(-1, VR_ERR,
-                        gettext("reloading the blocklist failed."));
+                        "%s", gettext("reloading the blocklist failed."));
                 view->done = true;
             } else {
                 zones_blocklist_destroy(state);
@@ -7623,7 +7623,7 @@ static int zones_blocklist_key(struct ui_view *view, struct ui_app *app, int ch)
                     if (zones_blocklist_reload(ctx->vctx, ctx->blocklist,
                                 ctx->zones) < 0) {
                         vrmr_error(-1, VR_ERR,
-                                gettext("reloading the blocklist failed."));
+                                "%s", gettext("reloading the blocklist failed."));
                         view->done = true;
                     } else {
                         if (vrmr_blocklist_rem_one(ctx->zones,
@@ -7632,7 +7632,7 @@ static int zones_blocklist_key(struct ui_view *view, struct ui_app *app, int ch)
                                         &ctx->vctx->conf,
                                         ctx->blocklist) < 0) {
                                 vrmr_error(-1, VR_ERR,
-                                        gettext("saving the blocklist "
+                                        "%s", gettext("saving the blocklist "
                                                 "failed."));
                                 (void)vrmr_blocklist_add_one(ctx->zones,
                                         ctx->blocklist, FALSE, FALSE,

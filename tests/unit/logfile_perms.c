@@ -184,6 +184,46 @@ static void test_creation_does_not_rely_on_umask(void)
     (void)umask(0022);
 }
 
+static void test_symlink_rejected(void)
+{
+    char target[PATH_MAX];
+    char contents[128] = "";
+    FILE *fp = (FILE *)1;
+
+    if (snprintf(target, sizeof(target), "%s/secret-target", root) >=
+            (int)sizeof(target)) {
+        (void)tap_ok(0, "traffic log: symlink target path fits");
+        return;
+    }
+    (void)unlink(target);
+    if ((fp = fopen(target, "w")) == NULL) {
+        (void)tap_ok(0, "traffic log: symlink target can be created");
+        return;
+    }
+    (void)fputs("secret\n", fp);
+    (void)fclose(fp);
+    if (chmod(target, 0600) < 0)
+        (void)fprintf(stderr, "# chmod %s: %s\n", target, strerror(errno));
+
+    (void)unlink(traffic_path);
+    if (symlink(target, traffic_path) != 0) {
+        (void)tap_ok(0, "traffic log: symlink fixture can be created");
+        (void)unlink(target);
+        return;
+    }
+
+    fp = (FILE *)1;
+    (void)tap_int_eq("traffic log: symlink is rejected",
+            open_vuurmuurlog(&cnf, &fp), -1);
+    (void)tap_is_null("traffic log: rejected symlink leaves no handle", fp);
+    read_file(target, contents, sizeof(contents));
+    (void)tap_str_eq("traffic log: symlink target is untouched", contents,
+            "secret\n");
+
+    (void)unlink(traffic_path);
+    (void)unlink(target);
+}
+
 static void test_missing_directory_fails(void)
 {
     struct vrmr_config bad = cnf;
@@ -252,6 +292,7 @@ int main(void)
     test_existing_log_kept_and_repaired();
     test_reopen_after_rotation_creates_0600();
     test_creation_does_not_rely_on_umask();
+    test_symlink_rejected();
     test_missing_directory_fails();
 
     (void)umask(old_umask);

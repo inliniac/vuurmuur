@@ -52,6 +52,7 @@ static int enobufs_pending;
 static int recv_calls;
 static int cb_calls;
 static int sock_fd = -1;
+static int mnl_setsockopt_calls;
 
 struct mnl_socket {
     int dummy;
@@ -82,6 +83,7 @@ int mnl_socket_get_fd(const struct mnl_socket *nl ATTR_UNUSED)
 int mnl_socket_setsockopt(const struct mnl_socket *nl ATTR_UNUSED,
         int type ATTR_UNUSED, void *buf ATTR_UNUSED, socklen_t len ATTR_UNUSED)
 {
+    mnl_setsockopt_calls++;
     return 0;
 }
 
@@ -138,10 +140,22 @@ int main(void)
     memset(&lr, 0, sizeof(lr));
 
     reset_mock(0);
+    mnl_setsockopt_calls = 0;
     if (conntrack_subscribe(&lr) != 0) {
         (void)tap_ok(0, "conntrack-drain: subscribe failed");
         vrmr_test_teardown();
         return tap_finish();
+    }
+    (void)tap_int_eq("conntrack-drain: no mnl SOL_NETLINK setsockopt call",
+            mnl_setsockopt_calls, 0);
+    {
+        struct timeval tv;
+        socklen_t tvlen = sizeof(tv);
+
+        (void)tap_int_eq("conntrack-drain: raw SO_RCVTIMEO query succeeds",
+                getsockopt(sock_fd, SOL_SOCKET, SO_RCVTIMEO, &tv, &tvlen), 0);
+        (void)tap_ok(tv.tv_sec == 0 && tv.tv_usec == 1000,
+                "conntrack-drain: SO_RCVTIMEO is set to 1 ms");
     }
 
     /* an empty socket reports idle */

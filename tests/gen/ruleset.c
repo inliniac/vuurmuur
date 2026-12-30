@@ -649,23 +649,36 @@ struct kept {
     int len;
 };
 
-#define MAX_KEPT 64
-static struct kept kept[MAX_KEPT];
-static int n_kept;
+static struct kept *kept;
+static size_t n_kept;
+static size_t kept_cap;
 
-static void keep_artifact(const char *name, const char *text, int len)
+static int keep_artifact(const char *name, const char *text, int len)
 {
-    if (n_kept >= MAX_KEPT)
-        return;
+    if (n_kept == kept_cap) {
+        size_t new_cap = kept_cap == 0 ? 32 : kept_cap * 2;
+        struct kept *grown = realloc(kept, new_cap * sizeof(*kept));
 
-    kept[n_kept].name = strdup(name);
-    kept[n_kept].text = (char *) memcpy(malloc((size_t) len), text, (size_t) len);
+        if (grown == NULL)
+            return -1;
+        kept = grown;
+        kept_cap = new_cap;
+    }
+
+    char *copy_name = strdup(name);
+    char *copy_text = malloc((size_t)len);
+    if (copy_name == NULL || copy_text == NULL) {
+        free(copy_name);
+        free(copy_text);
+        return -1;
+    }
+    memcpy(copy_text, text, (size_t)len);
+
+    kept[n_kept].name = copy_name;
+    kept[n_kept].text = copy_text;
     kept[n_kept].len = len;
-
-    if (kept[n_kept].name == NULL || kept[n_kept].text == NULL)
-        return;
-
     n_kept++;
+    return 0;
 }
 
 static int run_case(const char *cases_dir, const char *golden_dir,
@@ -727,9 +740,9 @@ static int run_case(const char *cases_dir, const char *golden_dir,
             "%s: IPv4-only build omits the IPv6 ruleset and restore", name);
 #endif
 
-    if (len > 0)
-        keep_artifact(name, first, len);
-
+    if (len > 0 && keep_artifact(name, first, len) != 0)
+        t_ok(0, "%s: out of memory keeping artifact for the reverse pass",
+                name);
 
     if (update) {
         if (write_file(golden_path, actual, (size_t)len) != 0) {
@@ -783,7 +796,7 @@ out:
 int main(int argc, char **argv)
 {
     const char *cases_dir = NULL, *golden_dir = NULL;
-    int i, update = 0, failed = 0;
+    int i, update = 0, failed = 0, cases_run = 0;
 
     if (argc < 3) {
         fprintf(stderr,
@@ -806,10 +819,14 @@ int main(int argc, char **argv)
         if (strcmp(argv[i], "--update") == 0)
             continue;
 
+        cases_run++;
         r = run_case(cases_dir, golden_dir, argv[i], update);
         if (r < 0)
             failed = 1;
     }
+
+    if (cases_run == 0)
+        t_ok(0, "no cases to run");
 
     /* The pair inside run_case proves a case does not depend on when it runs;
      * it cannot see state that is carried between cases, because both passes of
@@ -820,7 +837,7 @@ int main(int argc, char **argv)
     if (!update) {
         int k;
 
-        for (k = n_kept - 1; k >= 0; k--) {
+        for (k = (int)n_kept - 1; k >= 0; k--) {
             int len;
 
             if (vrmr_test_sandbox_setup(cases_dir, kept[k].name) != 0) {
@@ -837,6 +854,12 @@ int main(int argc, char **argv)
                     kept[k].name, len, kept[k].len);
         }
     }
+
+    for (i = 0; i < (int)n_kept; i++) {
+        free(kept[i].name);
+        free(kept[i].text);
+    }
+    free(kept);
 
     return (tap_finish() != 0 || failed) ? 1 : 0;
 }

@@ -715,6 +715,30 @@ static void zone_names(void)
     expect_names(&lr, "right-host", "guest");
 
     /*
+     * The hash buckets numerically (inet_aton) but used to match with strcmp,
+     * so a non-canonical spelling in the table landed in the same row as the
+     * canonical address the kernel logs and was still rejected.  Both the
+     * configured spelling and the canonical one must resolve to the name.
+     */
+    add_zone("010.0.0.1", "octal-host", VRMR_TYPE_HOST);
+    expect_same_row("010.0.0.1", "8.0.0.1", 1);
+    mk(&lr, 6, 1234, 22, -1, -1);
+    snprintf(lr.src_ip, sizeof(lr.src_ip), "%s", "8.0.0.1");
+    snprintf(lr.dst_ip, sizeof(lr.dst_ip), "%s", "192.0.2.1");
+    t_ok(vrmr_log_record_get_names(&lr, &zone_hash, &service_hash) == 1,
+            "a canonical address resolves an octal-spelled zone");
+    expect_names(&lr, "octal-host", "guest");
+
+    add_zone("0x0a000001", "hex-host", VRMR_TYPE_HOST);
+    expect_same_row("0x0a000001", "10.0.0.1", 1);
+    mk(&lr, 6, 1234, 22, -1, -1);
+    snprintf(lr.src_ip, sizeof(lr.src_ip), "%s", "10.0.0.1");
+    snprintf(lr.dst_ip, sizeof(lr.dst_ip), "%s", "192.0.2.1");
+    t_ok(vrmr_log_record_get_names(&lr, &zone_hash, &service_hash) == 1,
+            "a canonical address resolves a hex-spelled zone");
+    expect_names(&lr, "hex-host", "guest");
+
+    /*
      * An ipv6 record skips every lookup: lib/log.c:411 copies src_ip and dst_ip
      * and says so in a comment. This pins a stub, not a naming policy, and should
      * be rewritten rather than defended when address objects arrive for v6.

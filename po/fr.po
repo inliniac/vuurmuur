@@ -1571,7 +1571,7 @@ msgstr "le signe guillemet \" n'est pas autorisé dans les commentaires"
 
 #: vuurmuur_conf/navigation.c:271
 msgid "the percent sign is not allowed in the commentfield."
-msgstr "le signe pourcent % n'est pas autorisé dans les commentaires"
+msgstr "le signe pourcent n'est pas autorisé dans les commentaires"
 
 #: vuurmuur_conf/rules_form.c:208
 msgid "Incoming guaranteed rate"
@@ -3021,11 +3021,11 @@ msgstr "Info"
 
 #: vuurmuur_conf/common_strings.h:116
 msgid "opening file failed"
-msgstr "Échec de l'ouverture du processus : %s"
+msgstr "Échec de l'ouverture du fichier"
 
 #: vuurmuur_conf/common_strings.h:119
 msgid "only ASCII is allowed in the prefix field."
-msgstr "le signe pourcent % n'est pas autorisé dans les commentaires"
+msgstr "seuls les caractères ASCII sont autorisés dans le champ préfixe."
 
 #. TRANSLATORS: example: service 'http' has been changed: active is now set to
 #. * 'Yes' (was: 'No').

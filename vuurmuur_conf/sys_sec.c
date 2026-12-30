@@ -226,7 +226,7 @@ static void edit_sysopt_finish(struct sysopt_view_ctx *ctx)
         ctx->result = -1;
     } else if (memcmp(&ctx->draft, ctx->conf, sizeof(ctx->draft)) != 0) {
         if (vrmr_write_configfile(ctx->draft.configfile, &ctx->draft) < 0) {
-            vrmr_error(-1, VR_ERR, gettext("writing configfile failed."));
+            vrmr_error(-1, VR_ERR, "%s", gettext("writing configfile failed."));
             config_audit_clear();
             ctx->result = -1;
         } else {

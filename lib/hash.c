@@ -302,13 +302,22 @@ int vrmr_compare_ports(const void *serv_hash, const void *serv_req)
 
 int vrmr_compare_ipaddress(const void *string1, const void *string2)
 {
+    struct in_addr ip1, ip2;
+
     assert(string1 != NULL && string2 != NULL);
 
     /* cast to zonedata */
     struct vrmr_zone *zone1 = (struct vrmr_zone *)string1;
     struct vrmr_zone *zone2 = (struct vrmr_zone *)string2;
 
-    /* Compare two strings */
+    /* The hash is numeric (inet_aton), so the match has to be numeric too:
+     * otherwise a non-canonical spelling of the same address ("010.0.0.1")
+     * lands in the right row but is rejected by strcmp(). */
+    if (inet_aton(zone1->ipv4.ipaddress, &ip1) != 0 &&
+            inet_aton(zone2->ipv4.ipaddress, &ip2) != 0)
+        return ip1.s_addr == ip2.s_addr ? 1 : 0;
+
+    /* Compare two strings when at least one is not a parseable address */
     if (strcmp(zone1->ipv4.ipaddress, zone2->ipv4.ipaddress) == 0)
         return (1);
     else

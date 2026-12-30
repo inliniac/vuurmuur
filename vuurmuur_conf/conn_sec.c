@@ -648,7 +648,10 @@ int conn_ct_get_connections(struct vrmr_config *cnf, struct conntrack *ct,
     if (vrmr_conn_get_connections(cnf, ct->prev_list_size, &ct->service_hash,
                 &ct->zone_hash, &ct->conn_list, &ct->network_list, req,
                 &ct->conn_stats) < 0) {
-        vrmr_error(-1, VR_ERR, gettext("getting the connections failed."));
+        vrmr_error(-1, VR_ERR, "%s", gettext("getting the connections failed."));
+        /* do not leave a partial list for the caller to walk without an
+         * allocated conn_array */
+        vrmr_conn_list_cleanup(&ct->conn_list);
         return (-1);
     }
 
@@ -1222,10 +1225,13 @@ static int connections_key(struct ui_view *view, struct ui_app *app, int ch)
             char saved_sample_rates = ctx->connreq.sample_rates;
 
             ctx->connreq.sample_rates = FALSE;
-            conn_ct_get_connections(ctx->cnf, ctx->ct, &ctx->connreq);
-            statevent(ctx->vctx, ctx->cnf, STATEVENTTYPE_CONN,
-                    &ctx->ct->conn_list, ctx->ct, &ctx->connreq, ctx->zones,
-                    ctx->blocklist, ctx->interfaces, ctx->services);
+            if (conn_ct_get_connections(ctx->cnf, ctx->ct,
+                        &ctx->connreq) == 0) {
+                statevent(ctx->vctx, ctx->cnf, STATEVENTTYPE_CONN,
+                        &ctx->ct->conn_list, ctx->ct, &ctx->connreq,
+                        ctx->zones, ctx->blocklist, ctx->interfaces,
+                        ctx->services);
+            }
             ctx->connreq.sample_rates = saved_sample_rates;
             conn_ct_clear_connections(ctx->ct);
             ui_app_mark_dirty(app);
@@ -1382,7 +1388,7 @@ int kill_connections_by_name(struct conntrack *ct, char *srcname, char *dstname,
 
     if (cnt == 0)
         vrmr_warning(
-                VR_WARN, gettext("all connections already gone, none killed."));
+                VR_WARN, "%s", gettext("all connections already gone, none killed."));
     else if (failed > 0 && failed != cnt)
         vrmr_warning(VR_WARN,
                 gettext("killing of %d out of %d connections failed."), failed,
@@ -1434,7 +1440,7 @@ int kill_connections_by_ip(struct conntrack *ct, char *srcip, char *dstip,
 
     if (cnt == 0)
         vrmr_warning(
-                VR_WARN, gettext("all connections already gone, none killed."));
+                VR_WARN, "%s", gettext("all connections already gone, none killed."));
     else if (failed > 0 && failed != cnt)
         vrmr_warning(VR_WARN,
                 gettext("killing of %d out of %d connections failed."), failed,

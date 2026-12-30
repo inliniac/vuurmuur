@@ -58,7 +58,7 @@ static int edit_serv_portranges_new_validate(struct vrmr_ctx *vctx,
     /* check the protocol */
     if (in_port_ptr->protocol < 1 || in_port_ptr->protocol > 255) {
         vrmr_error(-1, VR_ERR,
-                gettext("invalid protocol. Enter a number in the range "
+                "%s", gettext("invalid protocol. Enter a number in the range "
                         "1-255."));
         return (-1);
     }
@@ -89,7 +89,7 @@ static int edit_serv_portranges_new_validate(struct vrmr_ctx *vctx,
             /* this is an error because of wrong user input, so no function name
              */
             vrmr_error(-1, VR_ERR,
-                    gettext("one of the ports is too low or too high. Valid "
+                    "%s", gettext("one of the ports is too low or too high. Valid "
                             "port values for tcp and udp are 1-65535."));
             free(port_ptr);
             return (-1);
@@ -103,7 +103,7 @@ static int edit_serv_portranges_new_validate(struct vrmr_ctx *vctx,
             /* this is an error because of wrong user input, so no function name
              */
             vrmr_error(-1, VR_ERR,
-                    gettext("please make sure that the 'high'-port is actually "
+                    "%s", gettext("please make sure that the 'high'-port is actually "
                             "higher than the 'low'-port."));
             free(port_ptr);
             return (-1);
@@ -117,7 +117,7 @@ static int edit_serv_portranges_new_validate(struct vrmr_ctx *vctx,
             /* this is an error because of wrong user input, so no function name
              */
             vrmr_error(-1, VR_ERR,
-                    gettext("one of the values is too high. Valid icmp-types "
+                    "%s", gettext("one of the values is too high. Valid icmp-types "
                             "values are 1-255 (note that 41-255 are reserved). "
                             "Valid icmp-codes are 0-16 (note that not all "
                             "combinations of types and codes are valid. See "
@@ -193,7 +193,7 @@ static int edit_serv_portranges_new_validate(struct vrmr_ctx *vctx,
 
         /* save the portranges */
         if (vrmr_services_save_portranges(vctx, ser_ptr) < 0) {
-            vrmr_error(-1, VR_ERR, gettext("saving the portranges failed"));
+            vrmr_error(-1, VR_ERR, "%s", gettext("saving the portranges failed"));
             return (-1);
         }
     }
@@ -269,7 +269,7 @@ static int validate_portdata_fields(const struct vrmr_portdata *p)
 {
     if (p->protocol < 1 || p->protocol > 255) {
         vrmr_error(-1, VR_ERR,
-                gettext("invalid protocol. Enter a number in the range "
+                "%s", gettext("invalid protocol. Enter a number in the range "
                         "1-255."));
         return (-1);
     }
@@ -279,19 +279,19 @@ static int validate_portdata_fields(const struct vrmr_portdata *p)
                 p->dst_low < 1 || p->src_low < 0 || p->src_high < 0 ||
                 p->dst_high < 0) {
             vrmr_error(-1, VR_ERR,
-                    gettext("one of the ports is too low or too high. Valid "
+                    "%s", gettext("one of the ports is too low or too high. Valid "
                             "port values for tcp and udp are 1-65535."));
             return (-1);
         }
         if (p->src_low > p->src_high && p->src_high > 0) {
             vrmr_error(-1, VR_ERR,
-                    gettext("please make sure that the 'high'-port is actually "
+                    "%s", gettext("please make sure that the 'high'-port is actually "
                             "higher than the 'low'-port."));
             return (-1);
         }
         if (p->dst_low > p->dst_high && p->dst_high > 0) {
             vrmr_error(-1, VR_ERR,
-                    gettext("please make sure that the 'high'-port is actually "
+                    "%s", gettext("please make sure that the 'high'-port is actually "
                             "higher than the 'low'-port."));
             return (-1);
         }
@@ -299,7 +299,7 @@ static int validate_portdata_fields(const struct vrmr_portdata *p)
         if (p->dst_low < 0 || p->dst_low > 255 || p->dst_high < -1 ||
                 p->dst_high > 16) {
             vrmr_error(-1, VR_ERR,
-                    gettext("one of the values is too high. Valid icmp-types "
+                    "%s", gettext("one of the values is too high. Valid icmp-types "
                             "values are 1-255 (note that 41-255 are reserved). "
                             "Valid icmp-codes are 0-16 (note that not all "
                             "combinations of types and codes are valid. See "
@@ -576,7 +576,7 @@ static void tcpudp_accept(struct tcpudp_ctx *ctx)
             parse_port_field(ctx->dst_lo_fld, 0, &tmp.dst_low) < 0 ||
             parse_port_field(ctx->dst_hi_fld, 1, &tmp.dst_high) < 0) {
         vrmr_error(-1, VR_ERR,
-                gettext("one of the ports is not a valid number."));
+                "%s", gettext("one of the ports is not a valid number."));
         ctx->retval = -1;
     } else if (validate_portdata_fields(&tmp) < 0) {
         ctx->retval = -1;
@@ -1294,7 +1294,7 @@ static void icmp_edit_accept(struct icmp_edit_ctx *ctx)
     if (parse_port_field(ctx->typefld, 1, &tmp.dst_low) < 0 ||
             parse_port_field(ctx->codefld, 1, &tmp.dst_high) < 0) {
         vrmr_error(-1, VR_ERR,
-                gettext("type/code must be valid numbers."));
+                "%s", gettext("type/code must be valid numbers."));
         ctx->retval = -1;
     } else {
         /* an empty code field means any code, not code 0 */
@@ -1627,7 +1627,7 @@ static int edit_serv_portranges_new(
         if (errno != 0 || end == protostr || *end != '\0' || proto < 1 ||
                 proto > 255) {
             vrmr_error(-1, VR_ERR,
-                    gettext("invalid protocol. Enter a number in the range "
+                    "%s", gettext("invalid protocol. Enter a number in the range "
                             "1-255."));
             retval = -1;
         } else {
@@ -1720,7 +1720,7 @@ static int edit_serv_portranges_edit(int place, struct vrmr_service *ser_ptr)
         } else if (port_ptr->protocol == 41 || port_ptr->protocol == 47 ||
                    port_ptr->protocol == 50 || port_ptr->protocol == 51) {
             vrmr_warning(VR_WARN,
-                    gettext("this protocol can only be removed or added."));
+                    "%s", gettext("this protocol can only be removed or added."));
             return (0);
         } else {
             vrmr_warning(VR_WARN, gettext("edit of protocol %d not supported."),
@@ -1776,7 +1776,7 @@ static int edit_serv_portranges_del(
 
         /* save */
         if (vrmr_services_save_portranges(vctx, ser_ptr) < 0) {
-            vrmr_error(-1, VR_ERR, gettext("saving the portranges failed"));
+            vrmr_error(-1, VR_ERR, "%s", gettext("saving the portranges failed"));
             return (-1);
         }
 
@@ -2357,7 +2357,7 @@ static int edit_service_save(struct service_edit_ctx *ctx)
             result = vctx->sf->tell(vctx->serv_backend, tmp.name, "ACTIVE",
                     tmp.active ? "Yes" : "No", 1, VRMR_TYPE_SERVICE);
             if (result < 0) {
-                vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));
+                vrmr_error(-1, VR_ERR, "%s", gettext("saving to backend failed"));
                 retval = -1;
                 goto fail;
             }
@@ -2378,7 +2378,7 @@ static int edit_service_save(struct service_edit_ctx *ctx)
             result = vctx->sf->tell(vctx->serv_backend, tmp.name, "BROADCAST",
                     tmp.broadcast ? "Yes" : "No", 1, VRMR_TYPE_SERVICE);
             if (result < 0) {
-                vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));
+                vrmr_error(-1, VR_ERR, "%s", gettext("saving to backend failed"));
                 retval = -1;
                 goto fail;
             }
@@ -2402,7 +2402,7 @@ static int edit_service_save(struct service_edit_ctx *ctx)
 
             if (vctx->sf->tell(vctx->serv_backend, tmp.name, "HELPER",
                         tmp.helper, 1, VRMR_TYPE_SERVICE) < 0) {
-                vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));
+                vrmr_error(-1, VR_ERR, "%s", gettext("saving to backend failed"));
                 retval = -1;
                 goto fail;
             }
@@ -2415,7 +2415,7 @@ static int edit_service_save(struct service_edit_ctx *ctx)
             result = vctx->sf->tell(vctx->serv_backend, tmp.name, "COMMENT",
                     comment, 1, VRMR_TYPE_SERVICE);
             if (result < 0) {
-                vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));
+                vrmr_error(-1, VR_ERR, "%s", gettext("saving to backend failed"));
                 retval = -1;
                 goto fail;
             }
@@ -2620,7 +2620,7 @@ static void service_edit_build(struct service_edit_ctx *ctx, bool rebuild)
                     ctx->comment_buf, sizeof(ctx->comment_buf),
                     VRMR_TYPE_SERVICE, 0) < 0)
             vrmr_error(-1, VR_ERR,
-                    gettext("error while loading the comment."));
+                    "%s", gettext("error while loading the comment."));
         ctx->fields_loaded = true;
     }
 
@@ -3065,7 +3065,7 @@ static int rename_service(struct vrmr_ctx *vctx, struct vrmr_services *services,
     }
     if (changed == 1) {
         if (vrmr_rules_save_list(vctx, rules, &vctx->conf) < 0) {
-            vrmr_error(-1, VR_ERR, gettext("saving rules failed."));
+            vrmr_error(-1, VR_ERR, "%s", gettext("saving rules failed."));
             goto rollback;
         }
     }
@@ -3086,13 +3086,13 @@ rollback:
         }
         if (vrmr_rules_save_list(vctx, rules, &vctx->conf) < 0) {
             vrmr_error(-1, VR_ERR,
-                    gettext("rolling back service rename in rules failed."));
+                    "%s", gettext("rolling back service rename in rules failed."));
         }
     }
     (void)strlcpy(ser_ptr->name, old_ser_name, sizeof(ser_ptr->name));
     if (vctx->sf->rename(vctx->serv_backend, new_name_ptr, old_ser_name,
                 VRMR_TYPE_SERVICE) != 0) {
-        vrmr_error(-1, VR_ERR, gettext("rolling back service rename failed."));
+        vrmr_error(-1, VR_ERR, "%s", gettext("rolling back service rename failed."));
     }
     return (-1);
 }
@@ -3440,7 +3440,7 @@ static int services_list_key(struct ui_view *view, struct ui_app *app, int ch)
                             services_list_request_reload(app, ctx);
                         } else {
                             vrmr_error(-1, VR_ERR,
-                                    gettext("creating new service "
+                                    "%s", gettext("creating new service "
                                             "failed."));
                         }
                     }

@@ -1045,7 +1045,7 @@ static int mm_reload_shm(struct vrmr_ctx *vctx)
     update_panels();
     doupdate();
 
-    vrmr_audit(gettext("Applying changes ..."));
+    vrmr_audit("%s", gettext("Applying changes ..."));
 
     /* notify both vuurmuur and vuurmuurlog */
     if (vuurmuur_semid != -1) {
@@ -1223,7 +1223,7 @@ static int mm_reload_shm(struct vrmr_ctx *vctx)
 
     if (failed == 1) {
         vrmr_error(-1, VR_ERR,
-                gettext("applying changes failed. Please check error.log."));
+                "%s", gettext("applying changes failed. Please check error.log."));
     } else {
         sleep(1);
     }
@@ -1352,7 +1352,7 @@ int vc_apply_changes(struct vrmr_ctx *vctx)
         mm_apply_log_names(vctx);
     } else if (vuurmuur_status.vuurmuur != 1) {
         vrmr_error(-1, VR_ERR,
-                gettext("Vuurmuur daemon not running. Can't notify it of any "
+                "%s", gettext("Vuurmuur daemon not running. Can't notify it of any "
                         "changes. Please start it first."));
         reload_result = 0;
     } else if (vuurmuur_status.overall == 0) {
@@ -1369,7 +1369,7 @@ int vc_apply_changes(struct vrmr_ctx *vctx)
         }
     } else {
         vrmr_error(-1, VR_ERR,
-                gettext("will not apply changes if the overall status is "
+                "%s", gettext("will not apply changes if the overall status is "
                         "'fail'."));
         reload_result = 0;
     }

@@ -1183,7 +1183,8 @@ static int logview_tick(struct ui_view *view, struct ui_app *app)
 
                         if (rotated) {
                             (void)fclose(ctx->traffic_fp);
-                            ctx->traffic_fp = fopen(ctx->logfile, "r");
+                            ctx->traffic_fp = vuurmuur_fopen(
+                                    ctx->cnf, ctx->logfile, "r");
                             if (ctx->traffic_fp != NULL) {
                                 ctx->fp = ctx->traffic_fp;
                                 ui_status_print(
@@ -1454,7 +1455,7 @@ static int logview_key(struct ui_view *view, struct ui_app *app, int ch)
                                        : gettext("visible"));
                 ctx->control.print = true;
             } else {
-                vrmr_warning(VR_WARN, STR_LOGGING_OPTS_NOT_AVAIL);
+                vrmr_warning(VR_WARN, "%s", STR_LOGGING_OPTS_NOT_AVAIL);
             }
             break;
 
@@ -1470,7 +1471,7 @@ static int logview_key(struct ui_view *view, struct ui_app *app, int ch)
                                          : gettext("visible"));
                 ctx->control.print = true;
             } else {
-                vrmr_warning(VR_WARN, STR_LOGGING_OPTS_NOT_AVAIL);
+                vrmr_warning(VR_WARN, "%s", STR_LOGGING_OPTS_NOT_AVAIL);
             }
             break;
 
@@ -1486,7 +1487,7 @@ static int logview_key(struct ui_view *view, struct ui_app *app, int ch)
                                           : gettext("visible"));
                 ctx->control.print = true;
             } else {
-                vrmr_warning(VR_WARN, STR_LOGGING_OPTS_NOT_AVAIL);
+                vrmr_warning(VR_WARN, "%s", STR_LOGGING_OPTS_NOT_AVAIL);
             }
             break;
 
@@ -1502,7 +1503,7 @@ static int logview_key(struct ui_view *view, struct ui_app *app, int ch)
                                        : gettext("visible"));
                 ctx->control.print = true;
             } else {
-                vrmr_warning(VR_WARN, STR_LOGGING_OPTS_NOT_AVAIL);
+                vrmr_warning(VR_WARN, "%s", STR_LOGGING_OPTS_NOT_AVAIL);
             }
             break;
 
@@ -1519,7 +1520,7 @@ static int logview_key(struct ui_view *view, struct ui_app *app, int ch)
                                      : gettext("visible"));
                 ctx->control.print = 1;
             } else {
-                vrmr_warning(VR_WARN, STR_LOGGING_OPTS_NOT_AVAIL);
+                vrmr_warning(VR_WARN, "%s", STR_LOGGING_OPTS_NOT_AVAIL);
             }
             break;
 
@@ -1535,7 +1536,7 @@ static int logview_key(struct ui_view *view, struct ui_app *app, int ch)
                                          : gettext("visible"));
                 ctx->control.print = true;
             } else {
-                vrmr_warning(VR_WARN, STR_LOGGING_OPTS_NOT_AVAIL);
+                vrmr_warning(VR_WARN, "%s", STR_LOGGING_OPTS_NOT_AVAIL);
             }
             break;
 
@@ -1551,7 +1552,7 @@ static int logview_key(struct ui_view *view, struct ui_app *app, int ch)
                                           : gettext("visible"));
                 ctx->control.print = true;
             } else {
-                vrmr_warning(VR_WARN, STR_LOGGING_OPTS_NOT_AVAIL);
+                vrmr_warning(VR_WARN, "%s", STR_LOGGING_OPTS_NOT_AVAIL);
             }
             break;
 
@@ -1642,7 +1643,7 @@ static int logview_key(struct ui_view *view, struct ui_app *app, int ch)
                     }
                 } else {
                     vrmr_error(-1, VR_ERR,
-                            gettext("search script was not ok, search is "
+                            "%s", gettext("search script was not ok, search is "
                                     "disabled."));
                 }
             }
@@ -1668,7 +1669,7 @@ static int logview_key(struct ui_view *view, struct ui_app *app, int ch)
         case 'm':
         case 'M':
             if (ctx->traffic_log != 1) {
-                vrmr_warning(VR_WARN, STR_LOGGING_OPTS_NOT_AVAIL);
+                vrmr_warning(VR_WARN, "%s", STR_LOGGING_OPTS_NOT_AVAIL);
                 break;
             }
             statevent(ctx->vctx, ctx->cnf, STATEVENTTYPE_LOG,
@@ -1799,7 +1800,7 @@ int logview_section(struct vrmr_ctx *vctx, struct vrmr_config *cnf,
     ctx.buffer_ptr = &ctx.LogBufferList;
 
     /* begin with the selected log file */
-    ctx.traffic_fp = fopen(ctx.logfile, "r");
+    ctx.traffic_fp = vuurmuur_fopen(ctx.cnf, ctx.logfile, "r");
     if (ctx.traffic_fp == NULL) {
         vrmr_error(-1, VR_ERR,
                 gettext("opening logfile '%s' failed: %s."), ctx.logfile,

@@ -243,8 +243,23 @@ static int createlogrule_callback(struct nflog_g_handle *gh ATTR_UNUSED,
         gettimeofday(&tv, NULL);
     }
     time_t when = tv.tv_sec;
-    struct tm *tm = localtime(&when);
-    strftime(s, 256, "%b %d %T", tm);
+    struct tm tmbuf;
+    struct tm *tm = localtime_r(&when, &tmbuf);
+    if (tm == NULL) {
+        /* An out-of-range timestamp from a malformed record: fall back to the
+         * current time instead of passing NULL to strftime(). */
+        gettimeofday(&tv, NULL);
+        when = tv.tv_sec;
+        tm = localtime_r(&when, &tmbuf);
+        if (tm == NULL) {
+            vrmr_debug(NONE, "did not find properly formatted timestamp");
+            return -1;
+        }
+    }
+    if (strftime(s, sizeof(s), "%b %d %T", tm) == 0) {
+        vrmr_debug(NONE, "did not find properly formatted timestamp");
+        return -1;
+    }
     if (sscanf(s, "%3s %2d %2d:%2d:%2d", log_record->month, &log_record->day,
                 &log_record->hour, &log_record->minute,
                 &log_record->second) != 5) {

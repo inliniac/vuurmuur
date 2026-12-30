@@ -544,7 +544,7 @@ static int shape_iface_save(void *ctx, char *name, char *value)
     } else if (strcmp(name, "unit1") == 0) {
         if (strcmp(value, "kbit") != 0 && strcmp(value, "mbit") != 0) {
             vrmr_warning(VR_WARN,
-                    gettext("bandwidth unit must be 'kbit' or 'mbit'."));
+                    "%s", gettext("bandwidth unit must be 'kbit' or 'mbit'."));
             return (-1);
         }
         if (strcmp(value, c->iface_ptr->bw_in_unit) != 0) {
@@ -566,7 +566,7 @@ static int shape_iface_save(void *ctx, char *name, char *value)
     } else if (strcmp(name, "unit2") == 0) {
         if (strcmp(value, "kbit") != 0 && strcmp(value, "mbit") != 0) {
             vrmr_warning(VR_WARN,
-                    gettext("bandwidth unit must be 'kbit' or 'mbit'."));
+                    "%s", gettext("bandwidth unit must be 'kbit' or 'mbit'."));
             return (-1);
         }
         if (strcmp(value, c->iface_ptr->bw_out_unit) != 0) {
@@ -1332,7 +1332,7 @@ static void edit_iface_widgets_build(struct edit_iface_ctx *ctx,
                     ctx->comment, sizeof(ctx->comment),
                     VRMR_TYPE_INTERFACE, 0) < 0)
             vrmr_error(-1, VR_ERR,
-                    gettext("error while loading the comment."));
+                    "%s", gettext("error while loading the comment."));
         ctx->comment_loaded = true;
     }
 
@@ -2169,7 +2169,7 @@ static int edit_iface_key(struct ui_view *view, struct ui_app *app, int ch)
                     shape_iface_dialog(ctx->vctx, ctx->iface_ptr);
                 else
                     vrmr_warning(VR_WARN,
-                            gettext("shaping is not supported on a virtual "
+                            "%s", gettext("shaping is not supported on a virtual "
                                     "interface."));
                 break;
             case KEY_F(7):
@@ -2180,7 +2180,7 @@ static int edit_iface_key(struct ui_view *view, struct ui_app *app, int ch)
                     tcpmss_iface_dialog(ctx->vctx, ctx->iface_ptr);
                 else
                     vrmr_warning(VR_WARN,
-                            gettext("tcpmss is not supported on a virtual "
+                            "%s", gettext("tcpmss is not supported on a virtual "
                                     "interface."));
                 break;
         }
@@ -2442,7 +2442,7 @@ static void list_widgets_build(struct iface_list_ctx *ctx, int rows, bool compac
 
     /* create the top and bottom fields */
     if (!(ctx->win_top = newwin(1, 6, starty + 2, width - 8))) {
-        vrmr_error(-1, VR_ERR, gettext("creating window failed."));
+        vrmr_error(-1, VR_ERR, "%s", gettext("creating window failed."));
         return;
     }
     wbkgd(ctx->win_top, vccnf.color_win);
@@ -2452,7 +2452,7 @@ static void list_widgets_build(struct iface_list_ctx *ctx, int rows, bool compac
     hide_panel(ctx->panel_top);
 
     if (!(ctx->win_bot = newwin(1, 6, starty + height - 5, width - 8))) {
-        vrmr_error(-1, VR_ERR, gettext("creating window failed."));
+        vrmr_error(-1, VR_ERR, "%s", gettext("creating window failed."));
         return;
     }
     wbkgd(ctx->win_bot, vccnf.color_win);
@@ -2659,7 +2659,7 @@ static int list_key(struct ui_view *view, struct ui_app *app, int ch)
                         ui_app_request_layout(app);
                     } else {
                         vrmr_error(-1, VR_ERR,
-                                gettext("creating new interface "
+                                "%s", gettext("creating new interface "
                                         "failed."));
                     }
                 } else {
@@ -2845,7 +2845,7 @@ static int rename_interface(struct vrmr_ctx *vctx,
                     if (vrmr_zones_network_save_interfaces(vctx, zone_ptr) <
                             0) {
                         vrmr_error(-1, VR_ERR,
-                                gettext("saving to backend failed"));
+                                "%s", gettext("saving to backend failed"));
                         goto rollback;
                     }
                     networks_changed = 1;
@@ -2882,7 +2882,7 @@ static int rename_interface(struct vrmr_ctx *vctx,
     }
     if (rules_changed == 1) {
         if (vrmr_rules_save_list(vctx, rules, &vctx->conf) < 0) {
-            vrmr_error(-1, VR_ERR, gettext("saving rules failed."));
+            vrmr_error(-1, VR_ERR, "%s", gettext("saving rules failed."));
             goto rollback;
         }
     }
@@ -2919,7 +2919,7 @@ rollback:
         if (reverted == 1 &&
                 vrmr_rules_save_list(vctx, rules, &vctx->conf) < 0) {
             vrmr_error(-1, VR_ERR,
-                    gettext("rolling back interface rename in rules "
+                    "%s", gettext("rolling back interface rename in rules "
                             "failed."));
         }
     }
@@ -2942,7 +2942,7 @@ rollback:
                     if (vrmr_zones_network_save_interfaces(vctx, zone_ptr) <
                             0) {
                         vrmr_error(-1, VR_ERR,
-                                gettext("rolling back interface rename in "
+                                "%s", gettext("rolling back interface rename in "
                                         "network failed."));
                     }
                     break;
@@ -2954,7 +2954,7 @@ rollback:
     if (vctx->af->rename(vctx->ifac_backend, new_name_ptr, save_name,
                 VRMR_TYPE_INTERFACE) != 0) {
         vrmr_error(-1, VR_ERR,
-                gettext("rolling back interface rename failed."));
+                "%s", gettext("rolling back interface rename failed."));
     }
     return (-1);
 }

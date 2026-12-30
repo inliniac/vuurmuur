@@ -182,7 +182,7 @@ void vrmr_proc_resolve(const char *entry, char *out, size_t size)
 FILE *vuurmuur_fopen(
         const struct vrmr_config *cnf, const char *path, const char *mode)
 {
-    FILE *fp = NULL;
+    int flags = 0;
 
     /* Stat the file */
     if (!vrmr_stat_ok(cnf, path, VRMR_STATOK_WANT_FILE, VRMR_STATOK_VERBOSE,
@@ -191,11 +191,39 @@ FILE *vuurmuur_fopen(
          * message already. */
         return NULL;
 
-    /* now open the file, this should not fail because if we get here it exists
-       and is readable, but we check to be sure. */
-    if (!(fp = fopen(path, mode))) {
+    if (strcmp(mode, "r") == 0)
+        flags = O_RDONLY;
+    else if (strcmp(mode, "w") == 0)
+        flags = O_WRONLY | O_CREAT | O_TRUNC;
+    else if (strcmp(mode, "a") == 0)
+        flags = O_WRONLY | O_CREAT | O_APPEND;
+    else if (strcmp(mode, "r+") == 0)
+        flags = O_RDWR;
+    else if (strcmp(mode, "w+") == 0)
+        flags = O_RDWR | O_CREAT | O_TRUNC;
+    else if (strcmp(mode, "a+") == 0)
+        flags = O_RDWR | O_CREAT | O_APPEND;
+    else {
+        vrmr_error(-1, "Error", "unsupported fopen mode '%s'", mode);
+        return NULL;
+    }
+
+    /* Re-check atomically: vrmr_stat_ok() lstat()s the path, so a symlink
+     * swapped in before this open must not be followed. New files are
+     * owner-only instead of inheriting the process umask. */
+    int fd = open(path, flags | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0) {
         vrmr_error(
                 -1, "Error", "opening '%s' failed: %s", path, strerror(errno));
+        return NULL;
+    }
+
+    FILE *fp = fdopen(fd, mode);
+    if (fp == NULL) {
+        int saved_errno = errno;
+        (void)close(fd);
+        vrmr_error(-1, "Error", "opening '%s' failed: %s", path,
+                strerror(saved_errno));
         return NULL;
     }
 

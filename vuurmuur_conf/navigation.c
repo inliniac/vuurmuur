@@ -253,7 +253,7 @@ int validate_commentfield(char *fieldbuffer, regex_t *reg_ex ATTR_UNUSED)
 
     if (StrLen(fieldbuffer) == (size_t)-1) {
         vrmr_error(-1, VR_ERR,
-                gettext("commentfield contains invalid characters."));
+                "%s", gettext("commentfield contains invalid characters."));
         return (-1);
     }
 
@@ -269,12 +269,12 @@ int validate_commentfield(char *fieldbuffer, regex_t *reg_ex ATTR_UNUSED)
     for (size_t i = 0; i < StrMemLen(fieldbuffer); i++) {
         if (fieldbuffer[i] == '"') {
             vrmr_error(-1, VR_ERR,
-                    gettext("the double quote sign \" is not allowed in the "
+                    "%s", gettext("the double quote sign \" is not allowed in the "
                             "commentfield."));
             return (-1);
         } else if (fieldbuffer[i] == '%') {
             vrmr_error(-1, VR_ERR,
-                    gettext("the percent sign is not allowed in the "
+                    "%s", gettext("the percent sign is not allowed in the "
                             "commentfield."));
             return (-1);
         }

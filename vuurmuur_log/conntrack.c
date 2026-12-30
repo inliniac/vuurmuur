@@ -77,8 +77,12 @@ static int process_connrecord(struct vrmr_log_record *lr)
     memset(&tv, 0, sizeof(tv));
     gettimeofday(&tv, NULL);
     time_t when = tv.tv_sec;
-    struct tm *tm = localtime(&when);
-    strftime(s, 256, "%b %d %T", tm);
+    struct tm tmbuf;
+    struct tm *tm = localtime_r(&when, &tmbuf);
+    if (tm == NULL || strftime(s, sizeof(s), "%b %d %T", tm) == 0) {
+        vrmr_debug(NONE, "did not find properly formatted timestamp");
+        return -1;
+    }
 
     if (sscanf(s, "%3s %2d %2d:%2d:%2d", lr->month, &lr->day, &lr->hour,
                 &lr->minute, &lr->second) != 5) {
@@ -225,6 +229,11 @@ int vrmr_log_conntrack_record_cb(const struct nlmsghdr *nlh, void *data)
             break;
     }
 
+    /* Updates of an existing conntrack entry arrive on the same multicast
+     * group as new connections, but are not new connection starts. */
+    if (type == NFCT_T_UPDATE)
+        return MNL_CB_OK;
+
     struct nf_conntrack *ct = nfct_new();
     if (ct == NULL)
         return MNL_CB_OK;
@@ -269,13 +278,8 @@ int conntrack_subscribe(struct vrmr_log_record *lr)
     timev.tv_sec = 0;
     timev.tv_usec = 1000;
 
-    if (mnl_socket_setsockopt(nl, SO_RCVTIMEO, &timev, sizeof(timev)) == -1) {
-        vrmr_warning(
-                "Warning", "can't set mnl socket timeout: %s", strerror(errno));
-    }
-
-    /* set timeout on the socket itself as well. W/o it it would still
-     * block on reads. */
+    /* mnl_socket_setsockopt() hard-codes SOL_NETLINK, while SO_RCVTIMEO is a
+     * SOL_SOCKET option, so set the timeout on the raw socket directly. */
     int fd = mnl_socket_get_fd(nl);
     if (setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timev, sizeof(timev)) == -1) {
         vrmr_warning(

@@ -39,10 +39,17 @@ for f in "${GOLDEN}"/*.txt; do
     case " ${names} " in
         *" ${name} "*) ;;
         *)
-            echo "not ok - golden ${name}.txt has no case under ${CASES}"
+            echo "1..1"
+            echo "not ok 1 - golden ${name}.txt has no case under ${CASES}"
             exit 1
             ;;
     esac
 done
+
+if [ -z "${names}" ]; then
+    echo "1..1"
+    echo "not ok 1 - no cases under ${CASES}"
+    exit 1
+fi
 
 exec ./gen/ruleset "${CASES}" "${GOLDEN}" ${names} ${UPDATE-}

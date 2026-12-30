@@ -442,17 +442,55 @@ static void build_lines(void)
             "    got  %s",
             out);
 
-    /* a destination too small truncates the line silently: build_line() only
-     * ever returns 0, while the caller in vuurmuur_log/vuurmuur_log.c's main
-     * loop tests it for an error - so a truncated line is written as if it
-     * were whole
-     */
+    /* a destination too small must report truncation so the caller in
+     * vuurmuur_log/vuurmuur_log.c skips the incomplete line */
     fill(&lr);
     lr.protocol = 6;
     (void)memset(small, 'x', sizeof(small));
-    t_ok(vrmr_log_record_build_line(&lr, small, sizeof(small)) == 0,
-            "a 32 byte destination reports success (the caller cannot tell)");
+    t_ok(vrmr_log_record_build_line(&lr, small, sizeof(small)) < 0,
+            "a 32 byte destination reports truncation");
     t_ok(strlen(small) < sizeof(small), "and stays inside the buffer");
+
+    /* every field saturated must still fit the 1024 byte production buffer */
+    {
+        struct vrmr_log_record sat;
+        char line[1024];
+        size_t len;
+
+        memset(&sat, 0, sizeof(sat));
+#define SAT_FIELD(field)                                                       \
+    do {                                                                       \
+        memset(sat.field, 'Z', sizeof(sat.field) - 1);                         \
+        sat.field[sizeof(sat.field) - 1] = '\0';                               \
+    } while (0)
+        SAT_FIELD(month);
+        SAT_FIELD(action);
+        SAT_FIELD(logprefix);
+        SAT_FIELD(src_ip);
+        SAT_FIELD(dst_ip);
+        SAT_FIELD(src_mac);
+        SAT_FIELD(dst_mac);
+        SAT_FIELD(from_name);
+        SAT_FIELD(to_name);
+        SAT_FIELD(ser_name);
+        SAT_FIELD(from_int);
+        SAT_FIELD(to_int);
+#undef SAT_FIELD
+        sat.protocol = 6;
+        sat.day = INT_MIN;
+        sat.hour = INT_MIN;
+        sat.minute = INT_MIN;
+        sat.second = INT_MIN;
+        sat.packet_len = UINT_MAX;
+        sat.ttl = UINT_MAX;
+
+        memset(line, 0, sizeof(line));
+        (void)tap_int_eq("a saturated record fits the 1024 byte buffer",
+                vrmr_log_record_build_line(&sat, line, sizeof(line)), 0);
+        len = strlen(line);
+        t_ok(len > 0 && len < sizeof(line) && line[len - 1] == '\n',
+                "and the saturated line keeps its newline (%zu bytes)", len);
+    }
 }
 
 static void edge_cases(void)

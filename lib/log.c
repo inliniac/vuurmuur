@@ -21,6 +21,28 @@
 #include "config.h"
 #include "vuurmuur.h"
 
+/* The active configuration's permission cap for log files.  vrmr_logprint()
+ * only gets a path, not a config pointer, so the accepted config's
+ * MAX_PERMISSION is remembered here by vrmr_config_apply_log_names(). */
+static struct vrmr_config log_config = {
+        .max_permission = VRMR_DEFAULT_MAX_PERMISSION,
+};
+
+static int logprint_busy = 0;
+static int stdout_bash_out = 0;
+
+void vrmr_log_config_apply(const struct vrmr_config *cnf)
+{
+    assert(cnf);
+
+    log_config.max_permission = cnf->max_permission;
+}
+
+void vrmr_set_stdout_bash(int enabled)
+{
+    stdout_bash_out = enabled ? 1 : 0;
+}
+
 int vrmr_logprint(char *logfile, char *logstring)
 {
     int retval = 0;
@@ -39,10 +61,15 @@ int vrmr_logprint(char *logfile, char *logstring)
         return (-1);
     }
 
-    fp = fopen(logfile, "a");
+    /* A diagnostic or repair message from vrmr_stat_ok() must not recurse
+     * back into opening the same bad log file. */
+    if (logprint_busy)
+        return (-1);
+    logprint_busy++;
+    fp = vuurmuur_fopen(&log_config, logfile, "a");
+    logprint_busy--;
     if (!fp) {
-        fprintf(stdout, "Error opening logfile '%s', %s.\n", logfile,
-                strerror(errno));
+        fprintf(stdout, "Error opening logfile '%s'\n", logfile);
         return (-1);
     }
 
@@ -183,7 +210,8 @@ int vrmr_stdoutprint_error(int errorlevel, const char *head, char *fmt, ...)
     vsnprintf(long_str, sizeof(long_str), fmt, ap);
     va_end(ap);
 
-    fprintf(stdout, "%s (%d): %s\n", head, errorlevel, long_str);
+    fprintf(stdout, "%s%s (%d): %s\n", stdout_bash_out ? "# " : "", head,
+            errorlevel, long_str);
     fflush(stdout);
 
     return (0);
@@ -199,7 +227,8 @@ int vrmr_stdoutprint_warning(const char *head, char *fmt, ...)
     vsnprintf(long_str, sizeof(long_str), fmt, ap);
     va_end(ap);
 
-    fprintf(stdout, "%s: %s\n", head, long_str);
+    fprintf(stdout, "%s%s: %s\n", stdout_bash_out ? "# " : "", head,
+            long_str);
     fflush(stdout);
 
     return (0);
@@ -215,7 +244,8 @@ int vrmr_stdoutprint_info(const char *head, char *fmt, ...)
     vsnprintf(long_str, sizeof(long_str), fmt, ap);
     va_end(ap);
 
-    fprintf(stdout, "%s: %s\n", head, long_str);
+    fprintf(stdout, "%s%s: %s\n", stdout_bash_out ? "# " : "", head,
+            long_str);
     fflush(stdout);
 
     return (0);
@@ -231,7 +261,8 @@ int vrmr_stdoutprint_audit(char *fmt, ...)
     vsnprintf(long_str, sizeof(long_str), fmt, ap);
     va_end(ap);
 
-    fprintf(stdout, "%s : %s\n", vrprint.username, long_str);
+    fprintf(stdout, "%s%s : %s\n", stdout_bash_out ? "# " : "",
+            vrprint.username, long_str);
     fflush(stdout);
 
     return (0);
@@ -248,9 +279,10 @@ int vrmr_stdoutprint_debug(const char *head, char *fmt, ...)
     va_end(ap);
 
     if (head != NULL)
-        fprintf(stdout, "%s: %s\n", head, long_str);
+        fprintf(stdout, "%s%s: %s\n", stdout_bash_out ? "# " : "", head,
+                long_str);
     else
-        fprintf(stdout, "%s\n", long_str);
+        fprintf(stdout, "%s%s\n", stdout_bash_out ? "# " : "", long_str);
 
     fflush(stdout);
 
@@ -278,7 +310,7 @@ int vrmr_logstdoutprint_error(int errorlevel, const char *head, char *fmt, ...)
     /* and in the info log */
     vrmr_logprint(vrprint.infolog, prnt_str);
 
-    fprintf(stdout, "%s\n", prnt_str);
+    fprintf(stdout, "%s%s\n", stdout_bash_out ? "# " : "", prnt_str);
     fflush(stdout);
 
     return (0);
@@ -303,7 +335,7 @@ int vrmr_logstdoutprint_warning(const char *head, char *fmt, ...)
     /* now print in the warning log */
     vrmr_logprint(vrprint.infolog, prnt_str);
 
-    fprintf(stdout, "%s\n", prnt_str);
+    fprintf(stdout, "%s%s\n", stdout_bash_out ? "# " : "", prnt_str);
     fflush(stdout);
 
     return (0);
@@ -327,7 +359,7 @@ int vrmr_logstdoutprint_info(const char *head, char *fmt, ...)
 
     vrmr_logprint(vrprint.infolog, prnt_str);
 
-    fprintf(stdout, "%s\n", prnt_str);
+    fprintf(stdout, "%s%s\n", stdout_bash_out ? "# " : "", prnt_str);
     fflush(stdout);
 
     return (0);
@@ -351,7 +383,7 @@ int vrmr_logstdoutprint_audit(char *fmt, ...)
 
     vrmr_logprint(vrprint.auditlog, prnt_str);
 
-    fprintf(stdout, "%s\n", prnt_str);
+    fprintf(stdout, "%s%s\n", stdout_bash_out ? "# " : "", prnt_str);
     fflush(stdout);
 
     return (0);
@@ -379,7 +411,7 @@ int vrmr_logstdoutprint_debug(const char *head, char *fmt, ...)
     /* print in the debug log */
     vrmr_logprint(vrprint.debuglog, prnt_str);
 
-    fprintf(stdout, "%s\n", prnt_str);
+    fprintf(stdout, "%s%s\n", stdout_bash_out ? "# " : "", prnt_str);
     fflush(stdout);
 
     return (0);
@@ -559,11 +591,13 @@ int vrmr_log_record_get_names(struct vrmr_log_record *log_record,
 int vrmr_log_record_build_line(
         struct vrmr_log_record *log_record, char *outline, size_t size)
 {
+    int len = 0;
+
     /* TCP */
     switch (log_record->protocol) {
         case 6: /* TCP */
             vrmr_log_record_create_tcp_flags(log_record, log_record->tcpflags);
-            snprintf(outline, size,
+            len = snprintf(outline, size,
                     "%s %2d %02d:%02d:%02d: %s service %s from %s to %s, "
                     "prefix: \"%s\" (%s%s%s%s:%d -> %s%s:%d TCP flags: %s "
                     "len:%u ttl:%u)\n",
@@ -579,7 +613,7 @@ int vrmr_log_record_build_line(
                     log_record->ttl);
             break;
         case 17: /* UDP */
-            snprintf(outline, size,
+            len = snprintf(outline, size,
                     "%s %2d %02d:%02d:%02d: %s service %s from %s to %s, "
                     "prefix: \"%s\" (%s%s%s%s:%d -> %s%s:%d UDP len:%u "
                     "ttl:%u)\n",
@@ -594,7 +628,7 @@ int vrmr_log_record_build_line(
                     log_record->packet_len, log_record->ttl);
             break;
         case 1: /* ICMP */
-            snprintf(outline, size,
+            len = snprintf(outline, size,
                     "%s %2d %02d:%02d:%02d: %s service %s from %s to %s, "
                     "prefix: \"%s\" (%s%s%s%s -> %s%s ICMP type %d code %d "
                     "len:%u ttl:%u)\n",
@@ -610,7 +644,7 @@ int vrmr_log_record_build_line(
             // log_record->tcpflags, log_record->packet_len, log_record->ttl);
             break;
         case 47: /* GRE */
-            snprintf(outline, size,
+            len = snprintf(outline, size,
                     "%s %2d %02d:%02d:%02d: %s service %s from %s to %s, "
                     "prefix: \"%s\" (%s%s%s%s -> %s%s GRE len:%u ttl:%u)\n",
                     log_record->month, log_record->day, log_record->hour,
@@ -623,7 +657,7 @@ int vrmr_log_record_build_line(
                     log_record->ttl);
             break;
         case 50: /* ESP */
-            snprintf(outline, size,
+            len = snprintf(outline, size,
                     "%s %2d %02d:%02d:%02d: %s service %s from %s to %s, "
                     "prefix: \"%s\" (%s%s%s%s -> %s%s ESP len:%u ttl:%u)\n",
                     log_record->month, log_record->day, log_record->hour,
@@ -636,7 +670,7 @@ int vrmr_log_record_build_line(
                     log_record->ttl);
             break;
         case 51: /* AH */
-            snprintf(outline, size,
+            len = snprintf(outline, size,
                     "%s %2d %02d:%02d:%02d: %s service %s from %s to %s, "
                     "prefix: \"%s\" (%s%s%s%s -> %s%s AH len:%u ttl:%u)\n",
                     log_record->month, log_record->day, log_record->hour,
@@ -649,7 +683,7 @@ int vrmr_log_record_build_line(
                     log_record->ttl);
             break;
         case 58: /* ICMPv6 */
-            snprintf(outline, size,
+            len = snprintf(outline, size,
                     "%s %2d %02d:%02d:%02d: %s service %s from %s to %s, "
                     "prefix: \"%s\" (%s%s%s%s -> %s%s ICMPv6 type %d code %d "
                     "len:%u ttl:%u)\n",
@@ -664,7 +698,7 @@ int vrmr_log_record_build_line(
                     log_record->ttl);
             break;
         default:
-            snprintf(outline, size,
+            len = snprintf(outline, size,
                     "%s %2d %02d:%02d:%02d: %s service %s from %s to %s, "
                     "prefix: \"%s\" (%s%s%s%s -> %s%s PROTO %d len:%u "
                     "ttl:%u)\n",
@@ -680,6 +714,9 @@ int vrmr_log_record_build_line(
             vrmr_debug(LOW, "unknown protocol");
             break;
     }
+
+    if (len < 0 || (size_t)len >= size)
+        return (-1);
 
     return (0);
 }

@@ -17,6 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
+#include <stdint.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <netinet/ip.h>
@@ -896,6 +897,45 @@ static void test_hw_header_bounds(void)
             "(a6:a7:a8:a9:aa:ab)");
 }
 
+/* Out-of-range NFLOG timestamps make localtime() return NULL.  Feeding one
+ * must not crash strftime(). */
+static void test_timestamp_bounds(void)
+{
+    struct nflog_data nd;
+
+    nd_init(&nd);
+    nd.has_ts = 1;
+    nd.tv.tv_sec = (time_t)INT64_MAX;
+    nd.tv.tv_usec = 0;
+    nd.payload = NULL;
+    nd.payload_len = 0;
+    (void)tap_int_eq("out-of-range timestamp: callback returns success",
+            run_callback(&nd), 0);
+    (void)tap_int_eq("out-of-range timestamp: record is still processed",
+            process_calls, 1);
+    (void)tap_ok(captured.month[0] != '\0' && captured.day >= 1 &&
+                    captured.day <= 31 && captured.hour >= 0 &&
+                    captured.hour <= 23 && captured.minute >= 0 &&
+                    captured.minute <= 59 && captured.second >= 0 &&
+                    captured.second <= 60,
+            "out-of-range timestamp: falls back to a usable current time");
+
+    nd_init(&nd);
+    nd.has_ts = 1;
+    nd.tv.tv_sec = (time_t)INT64_MIN;
+    nd.tv.tv_usec = 0;
+    nd.payload = NULL;
+    nd.payload_len = 0;
+    (void)tap_int_eq("negative out-of-range timestamp: callback returns success",
+            run_callback(&nd), 0);
+    (void)tap_int_eq(
+            "negative out-of-range timestamp: record is still processed",
+            process_calls, 1);
+    (void)tap_ok(captured.month[0] != '\0' && captured.day >= 1 &&
+                    captured.day <= 31,
+            "negative out-of-range timestamp: falls back to a usable time");
+}
+
 int main(void)
 {
     if (vrmr_test_setup() != 0) {
@@ -915,6 +955,7 @@ int main(void)
     test_ipv6_extension_headers();
 #endif
     test_hw_header_bounds();
+    test_timestamp_bounds();
 
     vrmr_test_teardown();
 
