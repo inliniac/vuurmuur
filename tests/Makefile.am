@@ -272,6 +272,15 @@ unit_script_apply_LDFLAGS = -Wl,--wrap=vrmr_shm_lock
 
 check_PROGRAMS += unit/script-apply
 
+# script_list_devices(): socket/ioctl failures must fail, and per-interface
+# buffers must not leak between entries
+unit_script_devices_SOURCES = unit/script_devices.c \
+	$(top_srcdir)/vuurmuur_script/script_dev.c lib/tap.c lib/tap.h
+unit_script_devices_LDADD = $(LIBVUURMUUR_LDADD)
+unit_script_devices_LDFLAGS = -Wl,--wrap=socket -Wl,--wrap=ioctl
+
+check_PROGRAMS += unit/script-devices
+
 # the IPC semaphore: SEM_UNDO survives a killed holder, EINTR does not spin
 unit_shm_lock_SOURCES = unit/shm_lock.c lib/tap.c lib/tap.h
 unit_shm_lock_LDADD = $(LIBVUURMUUR_LDADD)
@@ -513,7 +522,7 @@ TESTS = unit/rules-parse unit/rules-options unit/firewall-name unit/lineread \
 	unit/textdir-open unit/textdir-add unit/textdir-names unit/textdir-lock \
 	unit/hash unit/regex-init \
 	unit/rules-read-stopped unit/zones-membership unit/pidfile unit/shm-lock \
-	unit/script-apply unit/ipc-sync unit/signals unit/reload unit/log-reload \
+	unit/script-apply unit/script-devices unit/ipc-sync unit/signals unit/reload unit/log-reload \
 	unit/startup unit/rules-runtime \
 	unit/config-init unit/config-write unit/ipc-shmid unit/network-rule \
 	unit/vrmr-load unit/config-robustness unit/rules-lock \
@@ -522,11 +531,11 @@ TESTS = unit/rules-parse unit/rules-options unit/firewall-name unit/lineread \
 	tui/conf-smoke tui/conf-windows tui/conf-modals tui/conf-resize \
 	tui/pty-resize script/script-cli gen/ruleset.sh gen/help-coverage.sh \
 	gen/docs-consistency.sh gen/build-manifest.sh gen/installer-cli.sh \
-	gen/help-encoding.sh
+	gen/help-encoding.sh gen/list-devices-failure.sh
 
 EXTRA_DIST = DESIGN.md unit/README tui/README script/README gen/ruleset.sh gen/help-coverage.sh \
 	gen/docs-consistency.sh gen/build-manifest.sh gen/installer-cli.sh \
-	gen/help-encoding.sh \
+	gen/help-encoding.sh gen/list-devices-failure.sh \
 	cases/common/etc/state/interfaces/dmz.conf \
 	cases/common/etc/state/interfaces/lan.conf \
 	cases/common/etc/state/services/http \

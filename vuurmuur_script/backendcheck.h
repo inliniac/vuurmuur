@@ -25,16 +25,20 @@ int backend_vrmr_check_active(char *, struct vrmr_regex *);
 int backend_check_comment(char *, struct vrmr_regex *);
 
 int backend_check_host_ipaddress(char *, struct vrmr_regex *);
+int backend_check_host_ipv6address(char *, struct vrmr_regex *);
 int backend_check_host_macaddress(char *, struct vrmr_regex *);
 
 int backend_check_group_member(char *, struct vrmr_regex *);
 
 int backend_check_network_network(char *, struct vrmr_regex *);
+int backend_check_network_ipv6network(char *, struct vrmr_regex *);
+int backend_check_network_ipv6cidr(char *, struct vrmr_regex *);
 int backend_check_network_netmask(char *, struct vrmr_regex *);
 int backend_check_network_interface(char *, struct vrmr_regex *);
 int backend_check_network_rule(char *, struct vrmr_regex *);
 
 int backend_check_interface_ipaddress(char *, struct vrmr_regex *);
+int backend_check_interface_ipv6address(char *, struct vrmr_regex *);
 int backend_check_interface_device(char *, struct vrmr_regex *);
 int backend_check_interface_virtual(char *, struct vrmr_regex *);
 int backend_check_interface_shape(char *, struct vrmr_regex *);
@@ -67,6 +71,7 @@ struct backend_vars_ {
         /* host specific */
         {VRMR_TYPE_HOST, "ACTIVE", 0, backend_vrmr_check_active},
         {VRMR_TYPE_HOST, "IPADDRESS", 0, backend_check_host_ipaddress},
+        {VRMR_TYPE_HOST, "IPV6ADDRESS", 0, backend_check_host_ipv6address},
         {VRMR_TYPE_HOST, "MAC", 0, backend_check_host_macaddress},
         {VRMR_TYPE_HOST, "COMMENT", 0, backend_check_comment},
 
@@ -79,6 +84,9 @@ struct backend_vars_ {
         {VRMR_TYPE_NETWORK, "ACTIVE", 0, backend_vrmr_check_active},
         {VRMR_TYPE_NETWORK, "NETWORK", 0, backend_check_network_network},
         {VRMR_TYPE_NETWORK, "NETMASK", 0, backend_check_network_netmask},
+        {VRMR_TYPE_NETWORK, "IPV6NETWORK", 0,
+                backend_check_network_ipv6network},
+        {VRMR_TYPE_NETWORK, "IPV6CIDR", 0, backend_check_network_ipv6cidr},
         {VRMR_TYPE_NETWORK, "INTERFACE", 1, backend_check_network_interface},
         {VRMR_TYPE_NETWORK, "RULE", 1, backend_check_network_rule},
         {VRMR_TYPE_NETWORK, "COMMENT", 0, backend_check_comment},
@@ -91,6 +99,8 @@ struct backend_vars_ {
         {VRMR_TYPE_INTERFACE, "ACTIVE", 0, backend_vrmr_check_active},
         {VRMR_TYPE_INTERFACE, "IPADDRESS", 0,
                 backend_check_interface_ipaddress},
+        {VRMR_TYPE_INTERFACE, "IPV6ADDRESS", 0,
+                backend_check_interface_ipv6address},
         {VRMR_TYPE_INTERFACE, "DEVICE", 0, backend_check_interface_device},
         {VRMR_TYPE_INTERFACE, "VIRTUAL", 0, backend_check_interface_virtual},
         {VRMR_TYPE_INTERFACE, "RULE", 1, backend_check_interface_rule},

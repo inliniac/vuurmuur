@@ -28,6 +28,10 @@ int backend_vrmr_check_active(char *value, struct vrmr_regex *reg)
 {
     assert(value && reg);
 
+    /* empty is also possible for clearing */
+    if (value[0] == '\0')
+        return (0);
+
     /* check */
     if (strcasecmp(value, "yes") == 0 || strcasecmp(value, "no") == 0)
         return (0);
@@ -60,12 +64,35 @@ int backend_check_host_ipaddress(char *value, struct vrmr_regex *reg)
 {
     assert(value && reg);
 
+    /* empty is also possible for clearing */
+    if (value[0] == '\0')
+        return (0);
+
     /* check */
     if (vrmr_check_ipv4address(NULL, NULL, value, 0) == 1)
         return (0);
 
     vrmr_error(VRS_ERR_COMMANDLINE, VR_ERR,
             "'%s' is not a valid value for variable 'IPADDRESS'", value);
+    return (VRS_ERR_COMMANDLINE);
+}
+
+/*  IPV6ADDRESS (host)
+
+*/
+int backend_check_host_ipv6address(char *value, struct vrmr_regex *reg)
+{
+    assert(value && reg);
+
+    /* empty is also possible for clearing */
+    if (value[0] == '\0')
+        return (0);
+
+    if (vrmr_check_ipv6address(NULL, NULL, value, 0) == 1)
+        return (0);
+
+    vrmr_error(VRS_ERR_COMMANDLINE, VR_ERR,
+            "'%s' is not a valid value for variable 'IPV6ADDRESS'", value);
     return (VRS_ERR_COMMANDLINE);
 }
 
@@ -116,6 +143,10 @@ int backend_check_network_network(char *value, struct vrmr_regex *reg)
 {
     assert(value && reg);
 
+    /* empty is also possible for clearing */
+    if (value[0] == '\0')
+        return (0);
+
     /* check */
     if (vrmr_check_ipv4address(NULL, NULL, value, 0) == 1)
         return (0);
@@ -132,12 +163,54 @@ int backend_check_network_netmask(char *value, struct vrmr_regex *reg)
 {
     assert(value && reg);
 
+    /* empty is also possible for clearing */
+    if (value[0] == '\0')
+        return (0);
+
     /* check */
     if (vrmr_check_ipv4address(NULL, NULL, value, 0) == 1)
         return (0);
 
     vrmr_error(VRS_ERR_COMMANDLINE, VR_ERR,
             "'%s' is not a valid value for variable 'NETMASK'", value);
+    return (VRS_ERR_COMMANDLINE);
+}
+
+/*  IPV6NETWORK
+
+*/
+int backend_check_network_ipv6network(char *value, struct vrmr_regex *reg)
+{
+    assert(value && reg);
+
+    /* empty is also possible for clearing */
+    if (value[0] == '\0')
+        return (0);
+
+    if (vrmr_check_ipv6address(NULL, NULL, value, 0) == 1)
+        return (0);
+
+    vrmr_error(VRS_ERR_COMMANDLINE, VR_ERR,
+            "'%s' is not a valid value for variable 'IPV6NETWORK'", value);
+    return (VRS_ERR_COMMANDLINE);
+}
+
+/*  IPV6CIDR
+
+*/
+int backend_check_network_ipv6cidr(char *value, struct vrmr_regex *reg)
+{
+    assert(value && reg);
+
+    /* empty is also possible for clearing */
+    if (value[0] == '\0')
+        return (0);
+
+    if (vrmr_check_ipv6cidr(value) == 1)
+        return (0);
+
+    vrmr_error(VRS_ERR_COMMANDLINE, VR_ERR,
+            "'%s' is not a valid value for variable 'IPV6CIDR'", value);
     return (VRS_ERR_COMMANDLINE);
 }
 
@@ -208,6 +281,10 @@ int backend_check_interface_ipaddress(char *value, struct vrmr_regex *reg)
 {
     assert(value && reg);
 
+    /* empty is also possible for clearing */
+    if (value[0] == '\0')
+        return (0);
+
     /* check */
     if (strcasecmp(value, "dynamic") == 0)
         return (0);
@@ -216,6 +293,25 @@ int backend_check_interface_ipaddress(char *value, struct vrmr_regex *reg)
 
     vrmr_error(VRS_ERR_COMMANDLINE, VR_ERR,
             "'%s' is not a valid value for variable 'IPADDRESS'", value);
+    return (VRS_ERR_COMMANDLINE);
+}
+
+/*  IPV6ADDRESS (interface)
+
+*/
+int backend_check_interface_ipv6address(char *value, struct vrmr_regex *reg)
+{
+    assert(value && reg);
+
+    /* empty is also possible for clearing */
+    if (value[0] == '\0')
+        return (0);
+
+    if (vrmr_check_ipv6address(NULL, NULL, value, 0) == 1)
+        return (0);
+
+    vrmr_error(VRS_ERR_COMMANDLINE, VR_ERR,
+            "'%s' is not a valid value for variable 'IPV6ADDRESS'", value);
     return (VRS_ERR_COMMANDLINE);
 }
 
@@ -244,6 +340,10 @@ int backend_check_interface_device(
 int backend_check_interface_virtual(char *value, struct vrmr_regex *reg)
 {
     assert(value && reg);
+
+    /* empty is also possible for clearing */
+    if (value[0] == '\0')
+        return (0);
 
     /* check */
     if (strcasecmp(value, "yes") == 0 || strcasecmp(value, "no") == 0)
@@ -399,6 +499,10 @@ int backend_check_service_broadcast(char *value, struct vrmr_regex *reg)
 {
     assert(value && reg);
 
+    /* empty is also possible for clearing */
+    if (value[0] == '\0')
+        return (0);
+
     /* check */
     if (strcasecmp(value, "yes") == 0 || strcasecmp(value, "no") == 0)
         return (0);
@@ -413,16 +517,14 @@ int backend_check_service_broadcast(char *value, struct vrmr_regex *reg)
 */
 int backend_check_service_helper(char *value, struct vrmr_regex *reg)
 {
-    struct vrmr_service service;
-
     assert(value && reg);
 
     /* empty is also possible for clearing */
     if (value[0] == '\0')
         return (0);
 
-    /* check */
-    if (strlen(value) < sizeof(service.helper))
+    /* check: a bounded token, no whitespace, quotes or shell characters */
+    if (vrmr_validate_helper(value) == 0)
         return (0);
 
     vrmr_error(VRS_ERR_COMMANDLINE, VR_ERR,
@@ -737,6 +839,20 @@ int backend_check_rule_for_ruleset(
 int backend_check_rule_rule(char *value, struct vrmr_regex *reg)
 {
     return backend_check_rule_for_ruleset("rules", value, reg);
+}
+
+int backend_check_variable_name(int type, const char *var)
+{
+    for (int i = 0;; i++) {
+        if (backend_vars[i].type == -1)
+            break;
+
+        if ((backend_vars[i].type == type ||
+                    backend_vars[i].type == VRMR_TYPE_UNSET) &&
+                strcmp(backend_vars[i].var, var) == 0)
+            return (1);
+    }
+    return (0);
 }
 
 int backend_check(int type, char *var, char *val, char overwrite,

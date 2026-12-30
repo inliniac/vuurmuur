@@ -53,6 +53,64 @@ static int service_has_range(struct vuurmuur_script *vr_script)
     return (found);
 }
 
+/* A group MEMBER is a short host name in the group's own network/zone. The
+ * loader drops names that do not resolve to a host and counts duplicate lines
+ * twice, so reject both before writing. */
+static int script_check_group_member(struct vuurmuur_script *vr_script)
+{
+    char full_member[VRMR_MAX_HOST_NET_ZONE] = "";
+    char existing[VRMR_MAX_HOST] = "";
+    char found = FALSE;
+    int r = 0;
+
+    if (vr_script->set[0] == '\0')
+        return (0);
+
+    if (snprintf(full_member, sizeof(full_member), "%s.%s.%s",
+                vr_script->set, vr_script->name_net,
+                vr_script->name_zone) >= (int)sizeof(full_member)) {
+        vrmr_error(VRS_ERR_COMMANDLINE, VR_ERR, "invalid member name '%s'",
+                vr_script->set);
+        return (VRS_ERR_COMMANDLINE);
+    }
+
+    while (vr_script->vctx.zf->list(vr_script->vctx.zone_backend,
+                   vr_script->bdat, &vr_script->zonetype,
+                   VRMR_BT_ZONES) != NULL) {
+        if (vr_script->zonetype == VRMR_TYPE_HOST &&
+                strcmp(vr_script->bdat, full_member) == 0) {
+            found = TRUE;
+        }
+    }
+
+    if (found == FALSE) {
+        vrmr_error(VRS_ERR_NOT_FOUND, VR_ERR,
+                "member '%s' is not a host in network '%s.%s'",
+                vr_script->set, vr_script->name_net, vr_script->name_zone);
+        return (VRS_ERR_NOT_FOUND);
+    }
+
+    if (vr_script->overwrite == FALSE) {
+        while ((r = vr_script->vctx.zf->ask(vr_script->vctx.zone_backend,
+                        vr_script->name, "MEMBER", existing,
+                        sizeof(existing), VRMR_TYPE_GROUP, 1)) == 1) {
+            if (strcmp(existing, vr_script->set) == 0) {
+                vrmr_error(VRS_ERR_ALREADY_EXISTS, VR_ERR,
+                        "host '%s' is already a member of group '%s'",
+                        vr_script->set, vr_script->name);
+                return (VRS_ERR_ALREADY_EXISTS);
+            }
+        }
+        if (r < 0) {
+            vrmr_error(VRS_ERR_COMMAND_FAILED, VR_ERR,
+                    "reading group '%s' failed", vr_script->name);
+            return (VRS_ERR_COMMAND_FAILED);
+        }
+    }
+
+    return (0);
+}
+
 int script_modify(struct vuurmuur_script *vr_script)
 {
     char found = FALSE;
@@ -163,6 +221,13 @@ int script_modify(struct vuurmuur_script *vr_script)
             &vr_script->vctx.reg);
     if (result != 0)
         return (result);
+
+    if (vr_script->type == VRMR_TYPE_GROUP &&
+            strcmp(vr_script->var, "MEMBER") == 0) {
+        result = script_check_group_member(vr_script);
+        if (result != 0)
+            return (result);
+    }
 
     /*
         now modify!

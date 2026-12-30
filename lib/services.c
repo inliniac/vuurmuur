@@ -21,6 +21,8 @@
 #include "config.h"
 #include "vuurmuur.h"
 
+#include <ctype.h>
+
 static void vrmr_service_free(struct vrmr_service *service)
 {
     assert(service);
@@ -204,6 +206,34 @@ static int service_ask_portranges(struct vrmr_ctx *vctx, const char *sername,
     return (0);
 }
 
+/*  vrmr_validate_helper
+
+    Helper names are inserted into iptables rules, so only a short token
+    without whitespace, quotes or shell metacharacters is accepted. An empty
+    value means "no helper" and is valid.
+
+    Returncodes:
+         0: ok
+        -1: invalid
+*/
+int vrmr_validate_helper(const char *helper)
+{
+    assert(helper);
+
+    if (helper[0] == '\0')
+        return (0);
+
+    if (strlen(helper) >= sizeof(((struct vrmr_service *)0)->helper))
+        return (-1);
+
+    for (const char *p = helper; *p != '\0'; p++) {
+        if (!isalnum((unsigned char)*p) && *p != '_' && *p != '-')
+            return (-1);
+    }
+
+    return (0);
+}
+
 /*  vrmr_read_service
 
     This function takes the service 'sername', and reads the info from the
@@ -279,9 +309,10 @@ int vrmr_read_service(
         vrmr_error(-1, "Internal Error", "sf->ask() failed");
         return (-1);
     } else if (result == 1) {
-        if (strlcpy(service_ptr->helper, helper,
-                    sizeof(service_ptr->helper)) >=
-                sizeof(service_ptr->helper)) {
+        if (vrmr_validate_helper(helper) < 0 ||
+                strlcpy(service_ptr->helper, helper,
+                        sizeof(service_ptr->helper)) >=
+                        sizeof(service_ptr->helper)) {
             vrmr_error(-1, "Error",
                     "service '%s' has an invalid HELPER value '%s', ignoring "
                     "it",

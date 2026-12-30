@@ -673,6 +673,42 @@ static void test_service_malformed_values(void)
         ctx_close(&vctx);
     }
     vrmr_test_sandbox_teardown();
+
+    if (sandbox_begin("service invalid HELPER token") != 0)
+        return;
+    sb_write("state/services/http",
+            "ACTIVE=\"Yes\"\n"
+            "TCP=\"80\"\n"
+            "HELPER=\"ftp x\"\n"
+            "COMMENT=\"HTTP\"\n");
+    if (ctx_open(&vctx) == 0) {
+        rc = vrmr_services_load(&vctx, &vctx.services, &vctx.reg);
+        http = find_service(&vctx.services, "http");
+        t_ok(rc == 0, "service invalid HELPER token loads (%d)", rc);
+        t_ok(http != NULL && http->active == TRUE &&
+                        http->helper[0] == '\0',
+                "HELPER with whitespace is ignored with the service active");
+        ctx_close(&vctx);
+    }
+    vrmr_test_sandbox_teardown();
+
+    if (sandbox_begin("service valid HELPER token") != 0)
+        return;
+    sb_write("state/services/http",
+            "ACTIVE=\"Yes\"\n"
+            "TCP=\"80\"\n"
+            "HELPER=\"ftp\"\n"
+            "COMMENT=\"HTTP\"\n");
+    if (ctx_open(&vctx) == 0) {
+        rc = vrmr_services_load(&vctx, &vctx.services, &vctx.reg);
+        http = find_service(&vctx.services, "http");
+        t_ok(rc == 0, "service valid HELPER token loads (%d)", rc);
+        t_ok(http != NULL && http->active == TRUE &&
+                        strcmp(http->helper, "ftp") == 0,
+                "valid HELPER token is kept");
+        ctx_close(&vctx);
+    }
+    vrmr_test_sandbox_teardown();
 }
 
 static void test_shipped_services(void)

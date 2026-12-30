@@ -101,6 +101,13 @@ int script_print(struct vuurmuur_script *vr_script)
         }
     }
 
+    if (strcasecmp(vr_script->var, "any") != 0 &&
+            !backend_check_variable_name(vr_script->type, vr_script->var)) {
+        vrmr_error(VRS_ERR_COMMANDLINE, VR_ERR,
+                "%s is not a valid variable name", vr_script->var);
+        return (VRS_ERR_COMMANDLINE);
+    }
+
     if (vr_script->type == VRMR_TYPE_ZONE) {
         /* active */
         if (strcasecmp(vr_script->var, "any") == 0 ||
@@ -155,6 +162,28 @@ int script_print(struct vuurmuur_script *vr_script)
                 printf("NETMASK=\"%s\"\n", vr_script->bdat);
             else
                 printf("NETMASK=\"\"\n");
+        }
+
+        /* IPv6 Network Address */
+        if (strcasecmp(vr_script->var, "any") == 0 ||
+                strcmp(vr_script->var, "IPV6NETWORK") == 0) {
+            if (vr_script->vctx.zf->ask(vr_script->vctx.zone_backend,
+                        vr_script->name, "IPV6NETWORK", vr_script->bdat,
+                        sizeof(vr_script->bdat), VRMR_TYPE_NETWORK, 0) == 1)
+                printf("IPV6NETWORK=\"%s\"\n", vr_script->bdat);
+            else
+                printf("IPV6NETWORK=\"\"\n");
+        }
+
+        /* IPv6 CIDR */
+        if (strcasecmp(vr_script->var, "any") == 0 ||
+                strcmp(vr_script->var, "IPV6CIDR") == 0) {
+            if (vr_script->vctx.zf->ask(vr_script->vctx.zone_backend,
+                        vr_script->name, "IPV6CIDR", vr_script->bdat,
+                        sizeof(vr_script->bdat), VRMR_TYPE_NETWORK, 0) == 1)
+                printf("IPV6CIDR=\"%s\"\n", vr_script->bdat);
+            else
+                printf("IPV6CIDR=\"\"\n");
         }
 
         /* Interface */
@@ -223,6 +252,17 @@ int script_print(struct vuurmuur_script *vr_script)
                 printf("IPADDRESS=\"%s\"\n", vr_script->bdat);
             else
                 printf("IPADDRESS=\"\"\n");
+        }
+
+        /* IPv6 Address */
+        if (strcasecmp(vr_script->var, "any") == 0 ||
+                strcmp(vr_script->var, "IPV6ADDRESS") == 0) {
+            if (vr_script->vctx.zf->ask(vr_script->vctx.zone_backend,
+                        vr_script->name, "IPV6ADDRESS", vr_script->bdat,
+                        sizeof(vr_script->bdat), VRMR_TYPE_HOST, 0) == 1)
+                printf("IPV6ADDRESS=\"%s\"\n", vr_script->bdat);
+            else
+                printf("IPV6ADDRESS=\"\"\n");
         }
 
         /* MAC Address */
@@ -466,6 +506,16 @@ int script_print(struct vuurmuur_script *vr_script)
                 printf("IPADDRESS=\"%s\"\n", vr_script->bdat);
             else
                 printf("IPADDRESS=\"\"\n");
+        }
+        /* IPV6ADDRESS */
+        if (strcasecmp(vr_script->var, "any") == 0 ||
+                strcmp(vr_script->var, "IPV6ADDRESS") == 0) {
+            if (vr_script->vctx.af->ask(vr_script->vctx.ifac_backend,
+                        vr_script->name, "IPV6ADDRESS", vr_script->bdat,
+                        sizeof(vr_script->bdat), VRMR_TYPE_INTERFACE, 0) == 1)
+                printf("IPV6ADDRESS=\"%s\"\n", vr_script->bdat);
+            else
+                printf("IPV6ADDRESS=\"\"\n");
         }
         /* DEVICE (INTERFACE) */
         if (strcasecmp(vr_script->var, "any") == 0 ||

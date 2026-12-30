@@ -196,6 +196,32 @@ static int fixture_file_lacks(const char *rel, const char *needle)
     return strstr(buf, needle) == NULL;
 }
 
+static int fixture_file_count(const char *rel, const char *needle)
+{
+    char path[PATH_MAX];
+    char buf[8192];
+    FILE *fp = NULL;
+    size_t n = 0;
+    int count = 0;
+    const char *p = NULL;
+    size_t len = strlen(needle);
+
+    if (len == 0 || fixture_path(path, sizeof(path), rel) < 0)
+        return -1;
+    fp = fopen(path, "r");
+    if (fp == NULL)
+        return -1;
+    n = fread(buf, 1, sizeof(buf) - 1, fp);
+    (void)fclose(fp);
+    buf[n] = '\0';
+    p = buf;
+    while ((p = strstr(p, needle)) != NULL) {
+        count++;
+        p += len;
+    }
+    return count;
+}
+
 static int fixture_write(const char *rel, const char *content)
 {
     char path[PATH_MAX];
@@ -243,6 +269,20 @@ static void test_version_help_paths(void)
     }
     char *argv_configfile_eq[] = {(char *)"vuurmuur_script", optarg_conf,
             (char *)"--list-paths", NULL};
+    char *argv_paths_before_config[] = {(char *)"vuurmuur_script",
+            (char *)"--list-paths", (char *)"--configfile", custom_conf, NULL};
+    char *argv_paths_version[] = {(char *)"vuurmuur_script",
+            (char *)"--list-paths", (char *)"--version", NULL};
+    char *argv_version_paths[] = {(char *)"vuurmuur_script",
+            (char *)"--version", (char *)"--list-paths", NULL};
+    char *argv_devices[] = {(char *)"vuurmuur_script",
+            (char *)"--list-devices", NULL};
+    char *argv_devices_verbose[] = {(char *)"vuurmuur_script", (char *)"-v",
+            (char *)"--list-devices", NULL};
+    char *argv_devices_version[] = {(char *)"vuurmuur_script",
+            (char *)"--version", (char *)"--list-devices", NULL};
+    char *argv_devices_conf[] = {(char *)"vuurmuur_script", (char *)"-c",
+            custom_conf, (char *)"--list-devices", NULL};
 
     rc = run_script(argv_version, out, sizeof(out));
     (void)tap_int_eq("version exits 0", rc, 0);
@@ -260,6 +300,7 @@ static void test_version_help_paths(void)
             "help prints the usage line");
     (void)tap_ok(out_has(out, "--block <name>"), "help lists --block");
     (void)tap_ok(out_has(out, "--list-blocked"), "help lists --list-blocked");
+    (void)tap_ok(out_has(out, "--list-devices"), "help lists --list-devices");
 
     rc = run_script(argv_version_short, out, sizeof(out));
     (void)tap_int_eq("-V without an argument exits 1", rc, 1);
@@ -289,6 +330,50 @@ static void test_version_help_paths(void)
     (void)tap_int_eq("--configfile=<file> exits 0", rc, 0);
     (void)tap_ok(out_has_line(out, expect),
             "--configfile=<file> sets the configfile");
+
+    rc = run_script(argv_paths_before_config, out, sizeof(out));
+    (void)tap_int_eq("--list-paths before -c exits 0", rc, 0);
+    (void)tap_ok(out_has_line(out, expect),
+            "--list-paths before -c still honors the configfile");
+
+    rc = run_script(argv_paths_version, out, sizeof(out));
+    (void)tap_int_eq("--list-paths --version exits 0", rc, 0);
+    (void)tap_ok(out_has(out, "Vuurmuur_script "),
+            "--list-paths --version prints the version");
+    (void)tap_ok(!out_has(out, "CONFIGFILE "),
+            "--list-paths --version does not print paths");
+
+    rc = run_script(argv_version_paths, out, sizeof(out));
+    (void)tap_int_eq("--version --list-paths exits 0", rc, 0);
+    (void)tap_ok(out_has(out, "Vuurmuur_script "),
+            "--version --list-paths prints the version");
+    (void)tap_ok(!out_has(out, "CONFIGFILE "),
+            "--version --list-paths does not print paths");
+
+    rc = run_script(argv_devices, out, sizeof(out));
+    (void)tap_int_eq("--list-devices exits 0", rc, 0);
+    (void)tap_ok(out_has(out, "lo "), "--list-devices lists loopback");
+    (void)tap_ok(!out_has(out, "Usage: "), "--list-devices does not print help");
+
+    rc = run_script(argv_devices_verbose, out, sizeof(out));
+    (void)tap_int_eq("-v --list-devices exits 0", rc, 0);
+    (void)tap_ok(out_has(out, "lo "),
+            "-v --list-devices lists loopback");
+    (void)tap_ok(!out_has(out, "Usage: "),
+            "-v --list-devices does not print help");
+
+    rc = run_script(argv_devices_version, out, sizeof(out));
+    (void)tap_int_eq("--version --list-devices exits 0", rc, 0);
+    (void)tap_ok(out_has(out, "lo "),
+            "--version --list-devices lists loopback");
+    (void)tap_ok(!out_has(out, "Usage: "),
+            "--version --list-devices does not print help");
+
+    rc = run_script(argv_devices_conf, out, sizeof(out));
+    (void)tap_int_eq("-c FILE --list-devices exits 0", rc, 0);
+    (void)tap_ok(out_has(out, "lo "), "-c FILE --list-devices lists loopback");
+    (void)tap_ok(!out_has(out, "Usage: "),
+            "-c FILE --list-devices does not print help");
 }
 
 static void test_lists_and_prints(void)
@@ -1538,6 +1623,739 @@ static void test_service_range_consistency(void)
             "the appended RANGE entry is written");
 }
 
+/* -P must reject a variable name that is not valid for the object type,
+ * just like -M does, instead of silently printing nothing and exiting 0. */
+static void test_print_invalid_variable(void)
+{
+    char out[OUT_SIZE];
+    char *argv_rule_comment[] = {(char *)"vuurmuur_script", (char *)"-P",
+            (char *)"-r", (char *)"rules", (char *)"-V", (char *)"COMMENT",
+            NULL};
+    char *argv_rule_typo[] = {(char *)"vuurmuur_script", (char *)"-P",
+            (char *)"-r", (char *)"rules", (char *)"-V", (char *)"RUL", NULL};
+    char *argv_rule_rule[] = {(char *)"vuurmuur_script", (char *)"-P",
+            (char *)"-r", (char *)"rules", (char *)"-V", (char *)"RULE", NULL};
+    char *argv_rule_any[] = {(char *)"vuurmuur_script", (char *)"-P",
+            (char *)"-r", (char *)"rules", (char *)"-V", (char *)"any", NULL};
+    char *argv_rule_default[] = {(char *)"vuurmuur_script", (char *)"-P",
+            (char *)"-r", (char *)"rules", NULL};
+    char *argv_svc_foo[] = {(char *)"vuurmuur_script", (char *)"-P",
+            (char *)"-s", (char *)"http", (char *)"-V", (char *)"FOO", NULL};
+    char *argv_svc_comment[] = {(char *)"vuurmuur_script", (char *)"-P",
+            (char *)"-s", (char *)"http", (char *)"-V", (char *)"COMMENT",
+            NULL};
+    int rc;
+
+    rc = run_script(argv_rule_comment, out, sizeof(out));
+    (void)tap_int_eq("print rule unknown COMMENT exits 1", rc, 1);
+    (void)tap_ok(!out_has(out, "RULE="),
+            "print rule unknown COMMENT prints nothing");
+
+    rc = run_script(argv_rule_typo, out, sizeof(out));
+    (void)tap_int_eq("print rule typo RUL exits 1", rc, 1);
+    (void)tap_ok(!out_has(out, "RULE="), "print rule typo RUL prints nothing");
+
+    rc = run_script(argv_rule_rule, out, sizeof(out));
+    (void)tap_int_eq("print rule RULE exits 0", rc, 0);
+    (void)tap_ok(out_has(out, "RULE=\"accept service http from lan to dmz\""),
+            "print rule RULE shows the rule");
+
+    rc = run_script(argv_rule_any, out, sizeof(out));
+    (void)tap_int_eq("print rule any exits 0", rc, 0);
+    (void)tap_ok(out_has(out, "RULE=\"accept service http from lan to dmz\""),
+            "print rule any shows the rule");
+
+    rc = run_script(argv_rule_default, out, sizeof(out));
+    (void)tap_int_eq("print rule default exits 0", rc, 0);
+    (void)tap_ok(out_has(out, "RULE=\"accept service http from lan to dmz\""),
+            "print rule default shows the rule");
+
+    rc = run_script(argv_svc_foo, out, sizeof(out));
+    (void)tap_int_eq("print service unknown FOO exits 1", rc, 1);
+    (void)tap_ok(!out_has(out, "TCP="),
+            "print service unknown FOO prints nothing");
+
+    rc = run_script(argv_svc_comment, out, sizeof(out));
+    (void)tap_int_eq("print service COMMENT exits 0", rc, 0);
+    (void)tap_ok(out_has_line(out, "COMMENT=\"HTTP\""),
+            "print service COMMENT still works");
+}
+
+/* -S '' with -O must clear scalar variables the backend can store empty. */
+static void test_clear_scalar_variables(void)
+{
+    char out[OUT_SIZE];
+    char *argv_host_active[] = {(char *)"vuurmuur_script", (char *)"-M",
+            (char *)"-o", (char *)"pc1.dmznet.dmz", (char *)"-V",
+            (char *)"ACTIVE", (char *)"-O", (char *)"-S", (char *)"",
+            (char *)"--no-apply", NULL};
+    char *argv_host_ip[] = {(char *)"vuurmuur_script", (char *)"-M",
+            (char *)"-o", (char *)"pc1.dmznet.dmz", (char *)"-V",
+            (char *)"IPADDRESS", (char *)"-O", (char *)"-S", (char *)"",
+            (char *)"--no-apply", NULL};
+    char *argv_net_network[] = {(char *)"vuurmuur_script", (char *)"-M",
+            (char *)"-n", (char *)"home.lan", (char *)"-V", (char *)"NETWORK",
+            (char *)"-O", (char *)"-S", (char *)"", (char *)"--no-apply",
+            NULL};
+    char *argv_net_netmask[] = {(char *)"vuurmuur_script", (char *)"-M",
+            (char *)"-n", (char *)"home.lan", (char *)"-V", (char *)"NETMASK",
+            (char *)"-O", (char *)"-S", (char *)"", (char *)"--no-apply",
+            NULL};
+    char *argv_iface_ip[] = {(char *)"vuurmuur_script", (char *)"-M",
+            (char *)"-i", (char *)"lan", (char *)"-V", (char *)"IPADDRESS",
+            (char *)"-O", (char *)"-S", (char *)"", (char *)"--no-apply",
+            NULL};
+    char *argv_iface_virtual[] = {(char *)"vuurmuur_script", (char *)"-M",
+            (char *)"-i", (char *)"lan", (char *)"-V", (char *)"VIRTUAL",
+            (char *)"-O", (char *)"-S", (char *)"", (char *)"--no-apply",
+            NULL};
+    char *argv_svc_bcast_set[] = {(char *)"vuurmuur_script", (char *)"-M",
+            (char *)"-s", (char *)"http", (char *)"-V", (char *)"BROADCAST",
+            (char *)"-S", (char *)"yes", (char *)"--no-apply", NULL};
+    char *argv_svc_bcast_clear[] = {(char *)"vuurmuur_script", (char *)"-M",
+            (char *)"-s", (char *)"http", (char *)"-V", (char *)"BROADCAST",
+            (char *)"-O", (char *)"-S", (char *)"", (char *)"--no-apply",
+            NULL};
+    int rc;
+
+    rc = run_script(argv_host_active, out, sizeof(out));
+    (void)tap_int_eq("clear host ACTIVE exits 0", rc, 0);
+    (void)tap_ok(fixture_file_has("state/zones/dmz/networks/dmznet/hosts/pc1.host",
+                        "ACTIVE=\"\""),
+            "cleared host ACTIVE is empty on disk");
+
+    rc = run_script(argv_host_ip, out, sizeof(out));
+    (void)tap_int_eq("clear host IPADDRESS exits 0", rc, 0);
+    (void)tap_ok(fixture_file_has("state/zones/dmz/networks/dmznet/hosts/pc1.host",
+                        "IPADDRESS=\"\""),
+            "cleared host IPADDRESS is empty on disk");
+
+    rc = run_script(argv_net_network, out, sizeof(out));
+    (void)tap_int_eq("clear network NETWORK exits 0", rc, 0);
+    (void)tap_ok(fixture_file_has(
+                        "state/zones/lan/networks/home/network.config",
+                        "NETWORK=\"\""),
+            "cleared network NETWORK is empty on disk");
+
+    rc = run_script(argv_net_netmask, out, sizeof(out));
+    (void)tap_int_eq("clear network NETMASK exits 0", rc, 0);
+    (void)tap_ok(fixture_file_has(
+                        "state/zones/lan/networks/home/network.config",
+                        "NETMASK=\"\""),
+            "cleared network NETMASK is empty on disk");
+
+    rc = run_script(argv_iface_ip, out, sizeof(out));
+    (void)tap_int_eq("clear interface IPADDRESS exits 0", rc, 0);
+    (void)tap_ok(fixture_file_has("state/interfaces/lan.conf",
+                        "IPADDRESS=\"\""),
+            "cleared interface IPADDRESS is empty on disk");
+
+    rc = run_script(argv_iface_virtual, out, sizeof(out));
+    (void)tap_int_eq("clear interface VIRTUAL exits 0", rc, 0);
+    (void)tap_ok(fixture_file_has("state/interfaces/lan.conf", "VIRTUAL=\"\""),
+            "cleared interface VIRTUAL is empty on disk");
+
+    rc = run_script(argv_svc_bcast_set, out, sizeof(out));
+    (void)tap_int_eq("set service BROADCAST exits 0", rc, 0);
+    rc = run_script(argv_svc_bcast_clear, out, sizeof(out));
+    (void)tap_int_eq("clear service BROADCAST exits 0", rc, 0);
+    (void)tap_ok(fixture_file_has("state/services/http", "BROADCAST=\"\""),
+            "cleared service BROADCAST is empty on disk");
+}
+
+/* IPv6 host/network/interface variables are real backend fields and must be
+ * valid for -M/-P like their IPv4 counterparts. */
+static void test_ipv6_variables(void)
+{
+    char out[OUT_SIZE];
+    char *argv_host_set[] = {(char *)"vuurmuur_script", (char *)"-M",
+            (char *)"-o", (char *)"pc1.dmznet.dmz", (char *)"-V",
+            (char *)"IPV6ADDRESS", (char *)"-S", (char *)"2001:db8:1::5",
+            (char *)"--no-apply", NULL};
+    char *argv_host_bad[] = {(char *)"vuurmuur_script", (char *)"-v",
+            (char *)"-M", (char *)"-o", (char *)"pc1.dmznet.dmz", (char *)"-V",
+            (char *)"IPV6ADDRESS", (char *)"-S", (char *)"notanipv6",
+            (char *)"--no-apply", NULL};
+    char *argv_host_print[] = {(char *)"vuurmuur_script", (char *)"-P",
+            (char *)"-o", (char *)"pc1.dmznet.dmz", (char *)"-V",
+            (char *)"IPV6ADDRESS", NULL};
+    char *argv_iface_set[] = {(char *)"vuurmuur_script", (char *)"-M",
+            (char *)"-i", (char *)"lan", (char *)"-V", (char *)"IPV6ADDRESS",
+            (char *)"-S", (char *)"2001:db8:9::1", (char *)"--no-apply", NULL};
+    char *argv_iface_bad[] = {(char *)"vuurmuur_script", (char *)"-v",
+            (char *)"-M", (char *)"-i", (char *)"lan", (char *)"-V",
+            (char *)"IPV6ADDRESS", (char *)"-S", (char *)"notanipv6",
+            (char *)"--no-apply", NULL};
+    char *argv_iface_print[] = {(char *)"vuurmuur_script", (char *)"-P",
+            (char *)"-i", (char *)"lan", (char *)"-V", (char *)"IPV6ADDRESS",
+            NULL};
+    char *argv_net_set_net[] = {(char *)"vuurmuur_script", (char *)"-M",
+            (char *)"-n", (char *)"home.lan", (char *)"-V",
+            (char *)"IPV6NETWORK", (char *)"-S", (char *)"2001:db8:1::",
+            (char *)"--no-apply", NULL};
+    char *argv_net_set_cidr[] = {(char *)"vuurmuur_script", (char *)"-M",
+            (char *)"-n", (char *)"home.lan", (char *)"-V", (char *)"IPV6CIDR",
+            (char *)"-S", (char *)"64", (char *)"--no-apply", NULL};
+    char *argv_net_bad_net[] = {(char *)"vuurmuur_script", (char *)"-v",
+            (char *)"-M", (char *)"-n", (char *)"home.lan", (char *)"-V",
+            (char *)"IPV6NETWORK", (char *)"-S", (char *)"notanipv6",
+            (char *)"--no-apply", NULL};
+    char *argv_net_bad_cidr[] = {(char *)"vuurmuur_script", (char *)"-v",
+            (char *)"-M", (char *)"-n", (char *)"home.lan", (char *)"-V",
+            (char *)"IPV6CIDR", (char *)"-S", (char *)"129", (char *)"--no-apply",
+            NULL};
+    char *argv_net_print_net[] = {(char *)"vuurmuur_script", (char *)"-P",
+            (char *)"-n", (char *)"home.lan", (char *)"-V",
+            (char *)"IPV6NETWORK", NULL};
+    char *argv_net_print_cidr[] = {(char *)"vuurmuur_script", (char *)"-P",
+            (char *)"-n", (char *)"home.lan", (char *)"-V", (char *)"IPV6CIDR",
+            NULL};
+    char *argv_host_v4[] = {(char *)"vuurmuur_script", (char *)"-M",
+            (char *)"-o", (char *)"pc1.dmznet.dmz", (char *)"-V",
+            (char *)"IPADDRESS", (char *)"-S", (char *)"10.9.9.9",
+            (char *)"--no-apply", NULL};
+    int rc;
+
+    rc = run_script(argv_host_set, out, sizeof(out));
+    (void)tap_int_eq("host IPV6ADDRESS modify exits 0", rc, 0);
+    rc = run_script(argv_host_print, out, sizeof(out));
+    (void)tap_int_eq("host IPV6ADDRESS print exits 0", rc, 0);
+    (void)tap_ok(out_has_line(out, "IPV6ADDRESS=\"2001:db8:1::5\""),
+            "host IPV6ADDRESS prints back the value");
+    rc = run_script(argv_host_bad, out, sizeof(out));
+    (void)tap_int_eq("host invalid IPV6ADDRESS exits 1", rc, 1);
+    (void)tap_ok(out_has(out, "not a valid value for variable 'IPV6ADDRESS'"),
+            "host invalid IPV6ADDRESS is rejected");
+
+    rc = run_script(argv_iface_set, out, sizeof(out));
+    (void)tap_int_eq("interface IPV6ADDRESS modify exits 0", rc, 0);
+    rc = run_script(argv_iface_print, out, sizeof(out));
+    (void)tap_int_eq("interface IPV6ADDRESS print exits 0", rc, 0);
+    (void)tap_ok(out_has_line(out, "IPV6ADDRESS=\"2001:db8:9::1\""),
+            "interface IPV6ADDRESS prints back the value");
+    rc = run_script(argv_iface_bad, out, sizeof(out));
+    (void)tap_int_eq("interface invalid IPV6ADDRESS exits 1", rc, 1);
+
+    rc = run_script(argv_net_set_net, out, sizeof(out));
+    (void)tap_int_eq("network IPV6NETWORK modify exits 0", rc, 0);
+    rc = run_script(argv_net_set_cidr, out, sizeof(out));
+    (void)tap_int_eq("network IPV6CIDR modify exits 0", rc, 0);
+    rc = run_script(argv_net_print_net, out, sizeof(out));
+    (void)tap_int_eq("network IPV6NETWORK print exits 0", rc, 0);
+    (void)tap_ok(out_has_line(out, "IPV6NETWORK=\"2001:db8:1::\""),
+            "network IPV6NETWORK prints back the value");
+    rc = run_script(argv_net_print_cidr, out, sizeof(out));
+    (void)tap_int_eq("network IPV6CIDR print exits 0", rc, 0);
+    (void)tap_ok(out_has_line(out, "IPV6CIDR=\"64\""),
+            "network IPV6CIDR prints back the value");
+    rc = run_script(argv_net_bad_net, out, sizeof(out));
+    (void)tap_int_eq("network invalid IPV6NETWORK exits 1", rc, 1);
+    rc = run_script(argv_net_bad_cidr, out, sizeof(out));
+    (void)tap_int_eq("network invalid IPV6CIDR exits 1", rc, 1);
+
+    rc = run_script(argv_host_v4, out, sizeof(out));
+    (void)tap_int_eq("IPv4 IPADDRESS control still exits 0", rc, 0);
+    (void)tap_ok(fixture_file_has(
+                        "state/zones/dmz/networks/dmznet/hosts/pc1.host",
+                        "IPADDRESS=\"10.9.9.9\""),
+            "IPv4 IPADDRESS control still writes the value");
+}
+
+/* -L NAME has to filter by the exact object name, not list every object of
+ * that type or all siblings in the parent scope. */
+static void test_list_name_filtering(void)
+{
+    char out[OUT_SIZE];
+    char *argv_create_host2[] = {(char *)"vuurmuur_script", (char *)"-C",
+            (char *)"-o", (char *)"pc2.dmznet.dmz", (char *)"--no-apply", NULL};
+    char *argv_create_group2[] = {(char *)"vuurmuur_script", (char *)"-C",
+            (char *)"-g", (char *)"grp2.dmznet.dmz", (char *)"--no-apply", NULL};
+    char *argv_zone_lan[] = {(char *)"vuurmuur_script", (char *)"-L",
+            (char *)"-z", (char *)"lan", NULL};
+    char *argv_zone_missing[] = {(char *)"vuurmuur_script", (char *)"-L",
+            (char *)"-z", (char *)"absent", NULL};
+    char *argv_svc_http[] = {(char *)"vuurmuur_script", (char *)"-L",
+            (char *)"-s", (char *)"http", NULL};
+    char *argv_svc_missing[] = {(char *)"vuurmuur_script", (char *)"-L",
+            (char *)"-s", (char *)"absent", NULL};
+    char *argv_iface_lan[] = {(char *)"vuurmuur_script", (char *)"-L",
+            (char *)"-i", (char *)"lan", NULL};
+    char *argv_iface_missing[] = {(char *)"vuurmuur_script", (char *)"-L",
+            (char *)"-i", (char *)"absent", NULL};
+    char *argv_rule_blocklist[] = {(char *)"vuurmuur_script", (char *)"-L",
+            (char *)"-r", (char *)"blocklist", NULL};
+    char *argv_rule_rules[] = {(char *)"vuurmuur_script", (char *)"-L",
+            (char *)"-r", (char *)"rules", NULL};
+    char *argv_net_home[] = {(char *)"vuurmuur_script", (char *)"-L",
+            (char *)"-n", (char *)"home.lan", NULL};
+    char *argv_net_missing[] = {(char *)"vuurmuur_script", (char *)"-L",
+            (char *)"-n", (char *)"absent.lan", NULL};
+    char *argv_host_pc1[] = {(char *)"vuurmuur_script", (char *)"-L",
+            (char *)"-o", (char *)"pc1.dmznet.dmz", NULL};
+    char *argv_host_missing[] = {(char *)"vuurmuur_script", (char *)"-L",
+            (char *)"-o", (char *)"ghost.dmznet.dmz", NULL};
+    char *argv_group_grp1[] = {(char *)"vuurmuur_script", (char *)"-L",
+            (char *)"-g", (char *)"grp1.dmznet.dmz", NULL};
+    char *argv_group_missing[] = {(char *)"vuurmuur_script", (char *)"-L",
+            (char *)"-g", (char *)"ghost.dmznet.dmz", NULL};
+    char *argv_zone_any[] = {(char *)"vuurmuur_script", (char *)"-L",
+            (char *)"-z", (char *)"any", NULL};
+    char *argv_host_any[] = {(char *)"vuurmuur_script", (char *)"-L",
+            (char *)"-o", (char *)"any", NULL};
+    char *argv_net_any[] = {(char *)"vuurmuur_script", (char *)"-L",
+            (char *)"-n", (char *)"any", NULL};
+    int rc;
+
+    rc = run_script(argv_create_host2, out, sizeof(out));
+    (void)tap_int_eq("list filter setup: create second host exits 0", rc, 0);
+    rc = run_script(argv_create_group2, out, sizeof(out));
+    (void)tap_int_eq("list filter setup: create second group exits 0", rc, 0);
+
+    rc = run_script(argv_zone_lan, out, sizeof(out));
+    (void)tap_int_eq("list named zone exits 0", rc, 0);
+    (void)tap_ok(out_has_line(out, "lan"), "named zone list includes lan");
+    (void)tap_ok(!out_has_line(out, "dmz"),
+            "named zone list excludes other zones");
+
+    rc = run_script(argv_zone_missing, out, sizeof(out));
+    (void)tap_int_eq("list missing zone exits 3", rc, 3);
+    (void)tap_ok(!out_has_line(out, "lan"),
+            "listing a missing zone prints no zones");
+
+    rc = run_script(argv_svc_http, out, sizeof(out));
+    (void)tap_int_eq("list named service exits 0", rc, 0);
+    (void)tap_ok(out_has_line(out, "http"),
+            "named service list includes http");
+    (void)tap_ok(!out_has_line(out, "https"),
+            "named service list excludes other services");
+
+    rc = run_script(argv_svc_missing, out, sizeof(out));
+    (void)tap_int_eq("list missing service exits 3", rc, 3);
+
+    rc = run_script(argv_iface_lan, out, sizeof(out));
+    (void)tap_int_eq("list named interface exits 0", rc, 0);
+    (void)tap_ok(out_has_line(out, "lan"),
+            "named interface list includes lan");
+    (void)tap_ok(!out_has_line(out, "dmz"),
+            "named interface list excludes other interfaces");
+
+    rc = run_script(argv_iface_missing, out, sizeof(out));
+    (void)tap_int_eq("list missing interface exits 3", rc, 3);
+
+    rc = run_script(argv_rule_blocklist, out, sizeof(out));
+    (void)tap_int_eq("list named ruleset exits 0", rc, 0);
+    (void)tap_ok(out_has_line(out, "blocklist"),
+            "named ruleset list includes blocklist");
+    (void)tap_ok(!out_has_line(out, "rules"),
+            "named ruleset list excludes other rulesets");
+
+    rc = run_script(argv_rule_rules, out, sizeof(out));
+    (void)tap_int_eq("list rules ruleset exits 0", rc, 0);
+    (void)tap_ok(out_has_line(out, "rules"),
+            "named rules ruleset list includes rules");
+    (void)tap_ok(!out_has_line(out, "blocklist"),
+            "named rules ruleset list excludes blocklist");
+
+    rc = run_script(argv_net_home, out, sizeof(out));
+    (void)tap_int_eq("list named network exits 0", rc, 0);
+    (void)tap_ok(out_has_line(out, "home.lan"),
+            "named network list includes home.lan");
+    (void)tap_ok(!out_has_line(out, "dmznet.dmz"),
+            "named network list excludes sibling networks");
+
+    rc = run_script(argv_net_missing, out, sizeof(out));
+    (void)tap_int_eq("list missing network exits 3", rc, 3);
+
+    rc = run_script(argv_host_pc1, out, sizeof(out));
+    (void)tap_int_eq("list named host exits 0", rc, 0);
+    (void)tap_ok(out_has_line(out, "pc1.dmznet.dmz"),
+            "named host list includes pc1");
+    (void)tap_ok(!out_has_line(out, "pc2.dmznet.dmz"),
+            "named host list excludes sibling hosts");
+
+    rc = run_script(argv_host_missing, out, sizeof(out));
+    (void)tap_int_eq("list missing host exits 3", rc, 3);
+
+    rc = run_script(argv_group_grp1, out, sizeof(out));
+    (void)tap_int_eq("list named group exits 0", rc, 0);
+    (void)tap_ok(out_has_line(out, "grp1.dmznet.dmz"),
+            "named group list includes grp1");
+    (void)tap_ok(!out_has_line(out, "grp2.dmznet.dmz"),
+            "named group list excludes sibling groups");
+
+    rc = run_script(argv_group_missing, out, sizeof(out));
+    (void)tap_int_eq("list missing group exits 3", rc, 3);
+
+    rc = run_script(argv_zone_any, out, sizeof(out));
+    (void)tap_int_eq("list any zone exits 0", rc, 0);
+    (void)tap_ok(out_has_line(out, "lan") && out_has_line(out, "dmz"),
+            "list any zone still lists all zones");
+
+    rc = run_script(argv_host_any, out, sizeof(out));
+    (void)tap_int_eq("list any host exits 0", rc, 0);
+    (void)tap_ok(out_has_line(out, "pc1.dmznet.dmz") &&
+                        out_has_line(out, "pc2.dmznet.dmz"),
+            "list any host still lists all hosts");
+
+    rc = run_script(argv_net_any, out, sizeof(out));
+    (void)tap_int_eq("list any network exits 0", rc, 0);
+    (void)tap_ok(out_has_line(out, "home.lan") &&
+                        out_has_line(out, "dmznet.dmz"),
+            "list any network still lists all networks");
+}
+
+/* Malformed blocklist lines must be skipped with a warning instead of
+ * aborting every listing/unblock with exit 6, and the unblock audit line has
+ * to name the removed entry rather than the last one read. */
+static void test_blocklist_malformed_and_audit(void)
+{
+    char out[OUT_SIZE];
+    char *argv_list[] = {(char *)"vuurmuur_script", (char *)"--list-blocked",
+            NULL};
+    char *argv_unblock[] = {(char *)"vuurmuur_script", (char *)"-v",
+            (char *)"--unblock", (char *)"1.2.3.4", (char *)"--no-apply", NULL};
+    char *argv_unblock2[] = {(char *)"vuurmuur_script", (char *)"--unblock",
+            (char *)"5.6.7.8", (char *)"--no-apply", NULL};
+    char *argv_block_empty[] = {(char *)"vuurmuur_script", (char *)"--block",
+            (char *)"", (char *)"--no-apply", NULL};
+    int rc;
+
+    rc = fixture_write("state/rules/blocklist.conf",
+            "RULE=\"block 1.2.3.4\"\nRULE=\"block 5.6.7.8\"\n");
+    (void)tap_int_eq("blocklist fixture is written", rc, 0);
+
+    rc = run_script(argv_list, out, sizeof(out));
+    (void)tap_int_eq("list-blocked with two entries exits 0", rc, 0);
+    (void)tap_ok(out_has_line(out, "1.2.3.4") &&
+                        out_has_line(out, "5.6.7.8"),
+            "list-blocked shows both entries");
+
+    rc = run_script(argv_unblock, out, sizeof(out));
+    (void)tap_int_eq("unblock first of two entries exits 0", rc, 0);
+    (void)tap_ok(out_has(out, "item 'block 1.2.3.4' removed"),
+            "unblock audit names the removed first entry");
+    (void)tap_ok(!out_has(out, "item 'block 5.6.7.8' removed"),
+            "unblock audit does not name the last entry read");
+    (void)tap_ok(fixture_file_lacks("state/rules/blocklist.conf", "1.2.3.4"),
+            "unblock removed the requested entry");
+    (void)tap_ok(fixture_file_has("state/rules/blocklist.conf", "5.6.7.8"),
+            "unblock kept the other entry");
+
+    rc = fixture_write("state/rules/blocklist.conf",
+            "RULE=\"block 5.6.7.8\"\n"
+            "RULE=\"block\"\n"
+            "RULE=\"block \"\n"
+            "RULE=\"not-a-block-rule\"\n"
+            "RULE=\"block 9.9.9.9\"\n");
+    (void)tap_int_eq("malformed blocklist fixture is written", rc, 0);
+
+    rc = run_script(argv_list, out, sizeof(out));
+    (void)tap_int_eq("list-blocked with malformed entries exits 0", rc, 0);
+    (void)tap_ok(out_has_line(out, "5.6.7.8") &&
+                        out_has_line(out, "9.9.9.9"),
+            "list-blocked still shows the valid entries");
+    (void)tap_ok(!out_has(out, "Error (6)"),
+            "list-blocked does not abort with exit 6");
+    (void)tap_ok(!out_has_line(out, "block-rule"),
+            "a long non-block line is not blindly stripped");
+
+    rc = run_script(argv_unblock2, out, sizeof(out));
+    (void)tap_int_eq("unblock beside malformed entries exits 0", rc, 0);
+    (void)tap_ok(fixture_file_lacks("state/rules/blocklist.conf", "5.6.7.8"),
+            "unblock beside malformed entries removes the target");
+    (void)tap_ok(fixture_file_has("state/rules/blocklist.conf", "9.9.9.9"),
+            "unblock beside malformed entries keeps valid entries");
+
+    rc = run_script(argv_block_empty, out, sizeof(out));
+    (void)tap_int_eq("block with an empty target exits 1", rc, 1);
+}
+
+/* The daemon and TUI create a missing blocklist on load; the script commands
+ * have to work on a fresh tree without rules/blocklist.conf too. */
+static void test_blocklist_fresh_tree(void)
+{
+    char out[OUT_SIZE];
+    char path[PATH_MAX];
+    char *argv_block[] = {(char *)"vuurmuur_script", (char *)"--block",
+            (char *)"198.51.100.20", (char *)"--no-apply", NULL};
+    char *argv_list[] = {(char *)"vuurmuur_script", (char *)"--list-blocked",
+            NULL};
+    char *argv_unblock[] = {(char *)"vuurmuur_script", (char *)"--unblock",
+            (char *)"198.51.100.20", (char *)"--no-apply", NULL};
+    char *argv_modify[] = {(char *)"vuurmuur_script", (char *)"-M",
+            (char *)"-r", (char *)"blocklist", (char *)"-V", (char *)"RULE",
+            (char *)"-S", (char *)"block 10.0.0.9", (char *)"-A",
+            (char *)"--no-apply", NULL};
+    int rc;
+
+    if (fixture_path(path, sizeof(path), "state/rules/blocklist.conf") < 0) {
+        (void)tap_ok(0, "fresh blocklist path fits");
+        return;
+    }
+    (void)unlink(path);
+    (void)tap_ok(!fixture_has_file("state/rules/blocklist.conf"),
+            "fresh tree starts without blocklist.conf");
+
+    rc = run_script(argv_block, out, sizeof(out));
+    (void)tap_int_eq("block on a fresh tree exits 0", rc, 0);
+    (void)tap_ok(fixture_file_has("state/rules/blocklist.conf",
+                        "RULE=\"block 198.51.100.20\""),
+            "block on a fresh tree creates blocklist.conf");
+    rc = run_script(argv_list, out, sizeof(out));
+    (void)tap_int_eq("list-blocked after fresh block exits 0", rc, 0);
+    (void)tap_ok(out_has_line(out, "198.51.100.20"),
+            "list-blocked shows the fresh block entry");
+
+    (void)unlink(path);
+    rc = run_script(argv_list, out, sizeof(out));
+    (void)tap_int_eq("list-blocked on a fresh tree exits 0", rc, 0);
+    (void)tap_ok(fixture_has_file("state/rules/blocklist.conf"),
+            "list-blocked on a fresh tree creates the empty blocklist");
+
+    (void)unlink(path);
+    rc = run_script(argv_unblock, out, sizeof(out));
+    (void)tap_int_eq("unblock on a fresh tree exits 1 not 2", rc, 1);
+
+    (void)unlink(path);
+    rc = run_script(argv_modify, out, sizeof(out));
+    (void)tap_int_eq("modify blocklist on a fresh tree exits 0", rc, 0);
+    (void)tap_ok(fixture_file_has("state/rules/blocklist.conf",
+                        "RULE=\"block 10.0.0.9\""),
+            "modify blocklist on a fresh tree writes the entry");
+}
+
+/* HELPER becomes a raw iptables --helper argument, so only a bounded token
+ * without whitespace, quotes or shell metacharacters may be stored. */
+static void test_helper_validation(void)
+{
+    char out[OUT_SIZE];
+    char long_helper[40] = "";
+    char *argv_space[] = {(char *)"vuurmuur_script", (char *)"-v",
+            (char *)"-M", (char *)"-s", (char *)"http", (char *)"-V",
+            (char *)"HELPER", (char *)"-S", (char *)"ftp x", (char *)"--no-apply",
+            NULL};
+    char *argv_quote[] = {(char *)"vuurmuur_script", (char *)"-M",
+            (char *)"-s", (char *)"http", (char *)"-V", (char *)"HELPER",
+            (char *)"-S", (char *)"ftp\"x", (char *)"--no-apply", NULL};
+    char *argv_semi[] = {(char *)"vuurmuur_script", (char *)"-M",
+            (char *)"-s", (char *)"http", (char *)"-V", (char *)"HELPER",
+            (char *)"-S", (char *)"ftp;id", (char *)"--no-apply", NULL};
+    char *argv_long[] = {(char *)"vuurmuur_script", (char *)"-M",
+            (char *)"-s", (char *)"http", (char *)"-V", (char *)"HELPER",
+            (char *)"-S", long_helper, (char *)"--no-apply", NULL};
+    char *argv_valid[] = {(char *)"vuurmuur_script", (char *)"-M",
+            (char *)"-s", (char *)"http", (char *)"-V", (char *)"HELPER",
+            (char *)"-S", (char *)"ftp", (char *)"--no-apply", NULL};
+    char *argv_clear[] = {(char *)"vuurmuur_script", (char *)"-M",
+            (char *)"-s", (char *)"http", (char *)"-V", (char *)"HELPER",
+            (char *)"-O", (char *)"-S", (char *)"", (char *)"--no-apply", NULL};
+    int rc;
+
+    memset(long_helper, 'a', sizeof(long_helper) - 1);
+    long_helper[sizeof(long_helper) - 1] = '\0';
+
+    rc = run_script(argv_space, out, sizeof(out));
+    (void)tap_int_eq("HELPER with whitespace exits 1", rc, 1);
+    (void)tap_ok(out_has(out, "not a valid value for variable 'HELPER'"),
+            "HELPER with whitespace is rejected");
+    (void)tap_ok(fixture_file_lacks("state/services/http", "HELPER=\"ftp x\""),
+            "invalid HELPER is not written");
+
+    rc = run_script(argv_quote, out, sizeof(out));
+    (void)tap_int_eq("HELPER with a quote exits 1", rc, 1);
+    rc = run_script(argv_semi, out, sizeof(out));
+    (void)tap_int_eq("HELPER with a semicolon exits 1", rc, 1);
+    rc = run_script(argv_long, out, sizeof(out));
+    (void)tap_int_eq("32-byte HELPER exits 1", rc, 1);
+
+    rc = run_script(argv_valid, out, sizeof(out));
+    (void)tap_int_eq("valid HELPER exits 0", rc, 0);
+    (void)tap_ok(fixture_file_has("state/services/http", "HELPER=\"ftp\""),
+            "valid HELPER is written");
+
+    rc = run_script(argv_clear, out, sizeof(out));
+    (void)tap_int_eq("clearing HELPER exits 0", rc, 0);
+    (void)tap_ok(fixture_file_has("state/services/http", "HELPER=\"\""),
+            "clear HELPER writes an empty value");
+}
+
+/* A group MEMBER has to resolve to an existing host in the group's network
+ * and appending an existing member must not write a duplicate line. */
+static void test_group_member_validation(void)
+{
+    char out[OUT_SIZE];
+    char *argv_ghost[] = {(char *)"vuurmuur_script", (char *)"-v",
+            (char *)"-M", (char *)"-g", (char *)"grp1.dmznet.dmz",
+            (char *)"-V", (char *)"MEMBER", (char *)"-O", (char *)"-S",
+            (char *)"ghosthost", (char *)"--no-apply", NULL};
+    char *argv_dup[] = {(char *)"vuurmuur_script", (char *)"-v",
+            (char *)"-M", (char *)"-g", (char *)"grp1.dmznet.dmz",
+            (char *)"-V", (char *)"MEMBER", (char *)"-A", (char *)"-S",
+            (char *)"pc1", (char *)"--no-apply", NULL};
+    char *argv_create_host[] = {(char *)"vuurmuur_script", (char *)"-C",
+            (char *)"-o", (char *)"pc2.dmznet.dmz", (char *)"--no-apply", NULL};
+    char *argv_append[] = {(char *)"vuurmuur_script", (char *)"-M",
+            (char *)"-g", (char *)"grp1.dmznet.dmz", (char *)"-V",
+            (char *)"MEMBER", (char *)"-A", (char *)"-S", (char *)"pc2",
+            (char *)"--no-apply", NULL};
+    int rc;
+
+    rc = run_script(argv_ghost, out, sizeof(out));
+    (void)tap_int_eq("unknown group member exits nonzero", rc != 0, 1);
+    (void)tap_ok(fixture_file_lacks(
+                        "state/zones/dmz/networks/dmznet/groups/grp1.group",
+                        "ghosthost"),
+            "unknown group member is not written");
+    (void)tap_ok(fixture_file_has(
+                        "state/zones/dmz/networks/dmznet/groups/grp1.group",
+                        "MEMBER=\"pc1\""),
+            "unknown group member leaves the existing member");
+
+    rc = run_script(argv_dup, out, sizeof(out));
+    (void)tap_int_eq("duplicate group member append exits nonzero", rc != 0, 1);
+    (void)tap_int_eq("duplicate group member stays single",
+            fixture_file_count(
+                    "state/zones/dmz/networks/dmznet/groups/grp1.group",
+                    "MEMBER=\"pc1\""),
+            1);
+
+    rc = run_script(argv_create_host, out, sizeof(out));
+    (void)tap_int_eq("group member setup: create host exits 0", rc, 0);
+    rc = run_script(argv_append, out, sizeof(out));
+    (void)tap_int_eq("appending an existing host exits 0", rc, 0);
+    (void)tap_int_eq("appended host member is stored once",
+            fixture_file_count(
+                    "state/zones/dmz/networks/dmznet/groups/grp1.group",
+                    "MEMBER=\"pc2\""),
+            1);
+}
+
+/* Rename collision errors must name the requested target, and a failed
+ * service rename must display the positive error code. */
+static void test_rename_error_messages(void)
+{
+    char out[OUT_SIZE];
+    char *argv_zone[] = {(char *)"vuurmuur_script", (char *)"-v",
+            (char *)"-R", (char *)"-z", (char *)"lan", (char *)"-S",
+            (char *)"dmz", NULL};
+    char *argv_net[] = {(char *)"vuurmuur_script", (char *)"-v",
+            (char *)"-R", (char *)"-n", (char *)"home.lan", (char *)"-S",
+            (char *)"dmznet.dmz", NULL};
+    char *argv_host[] = {(char *)"vuurmuur_script", (char *)"-v",
+            (char *)"-R", (char *)"-o", (char *)"pc1.dmznet.dmz",
+            (char *)"-S", (char *)"grp1.dmznet.dmz", NULL};
+    char *argv_group[] = {(char *)"vuurmuur_script", (char *)"-v",
+            (char *)"-R", (char *)"-g", (char *)"grp1.dmznet.dmz",
+            (char *)"-S", (char *)"pc1.dmznet.dmz", NULL};
+    char *argv_service[] = {(char *)"vuurmuur_script", (char *)"-v",
+            (char *)"-R", (char *)"-s", (char *)"http", (char *)"-S",
+            (char *)"web", NULL};
+    char services_dir[PATH_MAX];
+    int rc;
+
+    rc = run_script(argv_zone, out, sizeof(out));
+    (void)tap_int_eq("zone rename collision exits 4", rc, 4);
+    (void)tap_ok(out_has(out, "zone 'dmz' already exists"),
+            "zone collision names the target");
+    (void)tap_ok(!out_has(out, "zone 'lan' already exists"),
+            "zone collision does not name the source");
+
+    rc = run_script(argv_net, out, sizeof(out));
+    (void)tap_int_eq("network rename collision exits 4", rc, 4);
+    (void)tap_ok(out_has(out, "network 'dmznet.dmz' already exists"),
+            "network collision names the target");
+
+    rc = run_script(argv_host, out, sizeof(out));
+    (void)tap_int_eq("host rename collision exits 4", rc, 4);
+    (void)tap_ok(out_has(out, "host 'grp1.dmznet.dmz' already exists"),
+            "host collision names the target");
+
+    rc = run_script(argv_group, out, sizeof(out));
+    (void)tap_int_eq("group rename collision exits 4", rc, 4);
+    (void)tap_ok(out_has(out, "group 'pc1.dmznet.dmz' already exists"),
+            "group collision names the target");
+
+    if (geteuid() == 0) {
+        (void)fprintf(stdout,
+                "# skipping service rename failure check as root\n");
+        return;
+    }
+    if (fixture_path(services_dir, sizeof(services_dir), "state/services") <
+                    0 ||
+            chmod(services_dir, 0500) != 0) {
+        (void)tap_ok(0, "service rename failure: making services directory "
+                        "read-only");
+        return;
+    }
+    rc = run_script(argv_service, out, sizeof(out));
+    (void)tap_int_eq("service rename with read-only directory fails", rc, 2);
+    (void)tap_ok(out_has(out, "Error (2): renaming service 'http' failed"),
+            "service rename failure displays the positive error code");
+    (void)tap_ok(!out_has(out, "Error (-2)"),
+            "service rename failure does not display a negative error code");
+    (void)tap_ok(fixture_has_file("state/services/http"),
+            "failed service rename keeps the original file");
+    (void)chmod(services_dir, 0700);
+}
+
+/* -c FILE must also select the config root used by the backend plugin, not
+ * just the main config file. */
+static void test_configfile_tree(void)
+{
+    char out[OUT_SIZE];
+    char conf[PATH_MAX];
+    char expect[PATH_MAX + 32];
+    char saved[PATH_MAX] = "";
+    const char *saved_env = getenv("VUURMUUR_SYSCONFDIR");
+    char *argv_paths_after[] = {(char *)"vuurmuur_script",
+            (char *)"--list-paths", (char *)"-c", conf, NULL};
+    char *argv_paths_before[] = {(char *)"vuurmuur_script", (char *)"-c", conf,
+            (char *)"--list-paths", NULL};
+    char *argv_list[] = {(char *)"vuurmuur_script", (char *)"-c", conf,
+            (char *)"-L", (char *)"-s", (char *)"any", NULL};
+    char *argv_create[] = {(char *)"vuurmuur_script", (char *)"-c", conf,
+            (char *)"-C", (char *)"-s", (char *)"altprobe", (char *)"--no-apply",
+            NULL};
+    int rc;
+
+    if (snprintf(conf, sizeof(conf), "%s/vuurmuur/config.conf", fx.root) >=
+            (int)sizeof(conf)) {
+        (void)tap_ok(0, "alternate config path fits");
+        return;
+    }
+    if (saved_env != NULL)
+        (void)strlcpy(saved, saved_env, sizeof(saved));
+    unsetenv("VUURMUUR_SYSCONFDIR");
+
+    rc = run_script(argv_paths_after, out, sizeof(out));
+    (void)tap_int_eq("-c FILE --list-paths exits 0", rc, 0);
+    (void)snprintf(expect, sizeof(expect), "SYSCONFDIR %s", fx.root);
+    (void)tap_ok(out_has_line(out, expect),
+            "-c derives SYSCONFDIR from the configfile path");
+    (void)snprintf(expect, sizeof(expect), "CONFIGFILE %s", conf);
+    (void)tap_ok(out_has_line(out, expect),
+            "-c FILE --list-paths reports the requested configfile");
+
+    rc = run_script(argv_paths_before, out, sizeof(out));
+    (void)tap_int_eq("-c FILE before --list-paths exits 0", rc, 0);
+    (void)snprintf(expect, sizeof(expect), "SYSCONFDIR %s", fx.root);
+    (void)tap_ok(out_has_line(out, expect),
+            "-c before --list-paths reports the same SYSCONFDIR");
+
+    rc = run_script(argv_list, out, sizeof(out));
+    (void)tap_int_eq("-c FILE backend listing exits 0", rc, 0);
+    (void)tap_ok(out_has_line(out, "http") && out_has_line(out, "https"),
+            "-c FILE reads the backend tree from the config path");
+
+    rc = run_script(argv_create, out, sizeof(out));
+    (void)tap_int_eq("-c FILE create exits 0", rc, 0);
+    (void)tap_ok(fixture_has_file("state/services/altprobe"),
+            "-c FILE writes to the backend tree from the config path");
+
+    if (saved_env != NULL)
+        (void)setenv("VUURMUUR_SYSCONFDIR", saved, 1);
+}
+
 int main(void)
 {
     script_bin = getenv("VUURMUUR_SCRIPT_BIN");
@@ -1654,6 +2472,70 @@ int main(void)
         return EXIT_FAILURE;
     }
     test_service_range_consistency();
+    fixture_close();
+
+    if (fixture_open() != 0) {
+        (void)fprintf(stderr, "fixture setup failed\n");
+        return EXIT_FAILURE;
+    }
+    test_print_invalid_variable();
+    test_list_name_filtering();
+    fixture_close();
+
+    if (fixture_open() != 0) {
+        (void)fprintf(stderr, "fixture setup failed\n");
+        return EXIT_FAILURE;
+    }
+    test_clear_scalar_variables();
+    fixture_close();
+
+    if (fixture_open() != 0) {
+        (void)fprintf(stderr, "fixture setup failed\n");
+        return EXIT_FAILURE;
+    }
+    test_ipv6_variables();
+    fixture_close();
+
+    if (fixture_open() != 0) {
+        (void)fprintf(stderr, "fixture setup failed\n");
+        return EXIT_FAILURE;
+    }
+    test_blocklist_malformed_and_audit();
+    fixture_close();
+
+    if (fixture_open() != 0) {
+        (void)fprintf(stderr, "fixture setup failed\n");
+        return EXIT_FAILURE;
+    }
+    test_blocklist_fresh_tree();
+    fixture_close();
+
+    if (fixture_open() != 0) {
+        (void)fprintf(stderr, "fixture setup failed\n");
+        return EXIT_FAILURE;
+    }
+    test_helper_validation();
+    fixture_close();
+
+    if (fixture_open() != 0) {
+        (void)fprintf(stderr, "fixture setup failed\n");
+        return EXIT_FAILURE;
+    }
+    test_group_member_validation();
+    fixture_close();
+
+    if (fixture_open() != 0) {
+        (void)fprintf(stderr, "fixture setup failed\n");
+        return EXIT_FAILURE;
+    }
+    test_rename_error_messages();
+    fixture_close();
+
+    if (fixture_open() != 0) {
+        (void)fprintf(stderr, "fixture setup failed\n");
+        return EXIT_FAILURE;
+    }
+    test_configfile_tree();
     fixture_close();
 
     return tap_finish() != 0 ? 1 : 0;

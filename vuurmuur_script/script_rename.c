@@ -209,16 +209,16 @@ int script_rename(struct vuurmuur_script *vr_script)
         if (found == TRUE) {
             if (vr_script->type == VRMR_TYPE_ZONE)
                 vrmr_error(VRS_ERR_ALREADY_EXISTS, VR_ERR,
-                        "zone '%s' already exists.", vr_script->name);
+                        "zone '%s' already exists.", vr_script->set);
             else if (vr_script->type == VRMR_TYPE_NETWORK)
                 vrmr_error(VRS_ERR_ALREADY_EXISTS, VR_ERR,
-                        "network '%s' already exists.", vr_script->name);
+                        "network '%s' already exists.", vr_script->set);
             else if (vr_script->type == VRMR_TYPE_HOST)
                 vrmr_error(VRS_ERR_ALREADY_EXISTS, VR_ERR,
-                        "host '%s' already exists.", vr_script->name);
+                        "host '%s' already exists.", vr_script->set);
             else if (vr_script->type == VRMR_TYPE_GROUP)
                 vrmr_error(VRS_ERR_ALREADY_EXISTS, VR_ERR,
-                        "group '%s' already exists.", vr_script->name);
+                        "group '%s' already exists.", vr_script->set);
 
             return (VRS_ERR_ALREADY_EXISTS);
         }
@@ -680,7 +680,7 @@ int script_rename(struct vuurmuur_script *vr_script)
     } else if (vr_script->type == VRMR_TYPE_SERVICE) {
         if (vr_script->vctx.sf->rename(vr_script->vctx.serv_backend,
                     vr_script->name, vr_script->set, VRMR_TYPE_SERVICE) < 0) {
-            vrmr_error(-VRS_ERR_COMMAND_FAILED, VR_ERR,
+            vrmr_error(VRS_ERR_COMMAND_FAILED, VR_ERR,
                     "renaming service '%s' failed", vr_script->name);
             retval = VRS_ERR_COMMAND_FAILED;
             goto out;

@@ -592,7 +592,7 @@ int create_rule_input(struct vrmr_config *conf, struct rule_scratch *rule,
                     VR_CAP(rule->ipv, iptcap->target_ct, iptcap->target_ip6_ct) == TRUE &&
                     VR_CAP(rule->ipv, iptcap->match_connmark, iptcap->match_ip6_connmark) == TRUE))) {
         snprintf(cmd, sizeof(cmd),
-                "%s %s %s %s %s %s %s -m connmark --mark 0 -j CT --helper %s",
+                "%s %s %s %s %s %s %s -m connmark --mark 0 -j CT --helper \"%s\"",
                 input_device, rule->proto, rule->temp_src, rule->temp_src_port,
                 rule->temp_dst, rule->temp_dst_port, rule->from_mac,
                 rule->helper);
@@ -1054,7 +1054,7 @@ int create_rule_output(struct vrmr_config *conf, struct rule_scratch *rule,
                     (VR_CAP(rule->ipv, iptcap->table_raw, iptcap->table_ip6_raw) == TRUE &&
                     VR_CAP(rule->ipv, iptcap->target_ct, iptcap->target_ip6_ct) == TRUE &&
                     VR_CAP(rule->ipv, iptcap->match_connmark, iptcap->match_ip6_connmark) == TRUE))) {
-        snprintf(cmd, sizeof(cmd), "%s %s %s %s %s %s -j CT --helper %s",
+        snprintf(cmd, sizeof(cmd), "%s %s %s %s %s %s -j CT --helper \"%s\"",
                 output_device, rule->proto, rule->temp_src, rule->temp_src_port,
                 rule->temp_dst, rule->temp_dst_port, rule->helper);
 
@@ -1521,7 +1521,7 @@ int create_rule_forward(struct vrmr_config *conf, struct rule_scratch *rule,
                     (VR_CAP(rule->ipv, iptcap->table_raw, iptcap->table_ip6_raw) == TRUE &&
                     VR_CAP(rule->ipv, iptcap->target_ct, iptcap->target_ip6_ct) == TRUE &&
                     VR_CAP(rule->ipv, iptcap->match_connmark, iptcap->match_ip6_connmark) == TRUE))) {
-        snprintf(cmd, sizeof(cmd), "%s %s %s %s %s %s %s -j CT --helper %s",
+        snprintf(cmd, sizeof(cmd), "%s %s %s %s %s %s %s -j CT --helper \"%s\"",
                 input_device, rule->proto, rule->temp_src, rule->temp_src_port,
                 rule->temp_dst, rule->temp_dst_port, rule->from_mac,
                 rule->helper);

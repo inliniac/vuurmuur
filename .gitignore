@@ -153,6 +153,9 @@ tests/unit/startup.trs
 tests/unit/script-apply
 tests/unit/script-apply.log
 tests/unit/script-apply.trs
+tests/unit/script-devices
+tests/unit/script-devices.log
+tests/unit/script-devices.trs
 tests/unit/config-init
 tests/unit/config-write
 tests/unit/ipc-shmid

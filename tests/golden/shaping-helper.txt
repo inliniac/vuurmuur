@@ -48,7 +48,7 @@ write: /proc/sys/net/ipv4/tcp_syncookies = 1
 :OUTPUT ACCEPT [0:0]
 --flush PREROUTING
 --flush OUTPUT
--A PREROUTING -i eth0 -p tcp -m tcp --syn -s 10.0.0.0/255.255.255.0   -d 10.0.0.1/255.255.255.255 --dport 21  -m connmark --mark 0 -j CT --helper ftp
+-A PREROUTING -i eth0 -p tcp -m tcp --syn -s 10.0.0.0/255.255.255.0   -d 10.0.0.1/255.255.255.255 --dport 21  -m connmark --mark 0 -j CT --helper "ftp"
 COMMIT
 *mangle
 :PREROUTING ACCEPT [0:0]

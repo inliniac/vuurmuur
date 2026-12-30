@@ -40,6 +40,142 @@ static void catch_sighup(/*@unused@*/ int signo ATTR_UNUSED)
     sighup_recv = TRUE;
 }
 
+static int script_stderrprint_error(
+        int errorlevel, const char *head, char *fmt, ...)
+{
+    va_list ap;
+    char long_str[VRMR_MAX_LOGRULE_SIZE] = "";
+
+    va_start(ap, fmt);
+    vsnprintf(long_str, sizeof(long_str), fmt, ap);
+    va_end(ap);
+
+    fprintf(stderr, "%s (%d): %s\n", head, errorlevel, long_str);
+    fflush(stderr);
+
+    return (0);
+}
+
+static int script_stderrprint_warning(const char *head, char *fmt, ...)
+{
+    va_list ap;
+    char long_str[VRMR_MAX_LOGRULE_SIZE] = "";
+
+    va_start(ap, fmt);
+    vsnprintf(long_str, sizeof(long_str), fmt, ap);
+    va_end(ap);
+
+    fprintf(stderr, "%s: %s\n", head, long_str);
+    fflush(stderr);
+
+    return (0);
+}
+
+/* --list-devices is a machine-readable listing: diagnostics go to stderr so
+ * they cannot be mistaken for a device line. */
+static void script_handle_list_devices(void)
+{
+    vrprint.error = script_stderrprint_error;
+    vrprint.warning = script_stderrprint_warning;
+
+    if (script_list_devices() < 0)
+        exit(VRS_ERR_INTERNAL);
+    exit(EXIT_SUCCESS);
+}
+
+/* Recognize --list-devices before vrmr_init() so it stays a no-config fast
+ * path like the wizard expects, while accepting it anywhere in the options. */
+static int script_has_list_devices(int argc, char *argv[],
+        const char *optstring, struct option long_options[])
+{
+    int opt = 0, longopt_index = 0, found = 0;
+    int saved_opterr = opterr;
+
+    opterr = 0;
+    optind = 0;
+    while ((opt = getopt_long(
+                    argc, argv, optstring, long_options, &longopt_index)) >= 0) {
+        if (opt == 'h' || opt == '?') {
+            found = 0;
+            break;
+        }
+        if (opt == 0 && long_options[longopt_index].flag == NULL &&
+                strcmp(long_options[longopt_index].name, "list-devices") == 0) {
+            found = 1;
+            break;
+        }
+    }
+    optind = 0;
+    opterr = saved_opterr;
+    return (found);
+}
+
+/* When -c selects another tree, the backend configuration has to come from
+ * the same tree instead of the compiled-in etcdir. The datadir/plugdir stay
+ * build-time values. */
+static int script_derive_etcdir(struct vrmr_config *conf)
+{
+    char path[sizeof(conf->configfile)] = "";
+    char *slash = NULL;
+    size_t len = 0;
+
+    if (strlcpy(path, conf->configfile, sizeof(path)) >= sizeof(path))
+        return (-1);
+
+    len = strlen(path);
+    while (len > 1 && path[len - 1] == '/')
+        path[--len] = '\0';
+
+    slash = strrchr(path, '/');
+    if (slash == NULL)
+        (void)strlcpy(path, ".", sizeof(path));
+    else if (slash == path)
+        slash[1] = '\0';
+    else
+        *slash = '\0';
+
+    slash = strrchr(path, '/');
+    if (slash != NULL && strcmp(slash + 1, "vuurmuur") == 0) {
+        if (slash == path)
+            path[1] = '\0';
+        else
+            *slash = '\0';
+    } else if (slash == NULL && strcmp(path, "vuurmuur") == 0) {
+        (void)strlcpy(path, ".", sizeof(path));
+    }
+
+    if (strlcpy(conf->etcdir, path, sizeof(conf->etcdir)) >=
+            sizeof(conf->etcdir))
+        return (-1);
+    return (0);
+}
+
+/* The daemon and TUI create a missing blocklist when they load; the script
+ * has to do the same so fresh wizard trees can use the blocklist commands. */
+static int script_ensure_blocklist(struct vuurmuur_script *vr_script)
+{
+    char name[1024] = "";
+    int type = 0;
+    char found = FALSE;
+
+    while (vr_script->vctx.rf->list(vr_script->vctx.rule_backend, name, &type,
+                   VRMR_BT_RULES) != NULL) {
+        if (strcmp(name, "blocklist") == 0)
+            found = TRUE;
+    }
+
+    if (found == TRUE)
+        return (0);
+
+    if (vr_script->vctx.rf->add(
+                vr_script->vctx.rule_backend, "blocklist", VRMR_TYPE_RULE) < 0) {
+        vrmr_error(VRS_ERR_COMMAND_FAILED, VR_ERR,
+                "creating the blocklist ruleset failed");
+        return (-1);
+    }
+    return (0);
+}
+
 int main(int argc, char *argv[])
 {
     int retval = 0, result = 0;
@@ -49,6 +185,7 @@ int main(int argc, char *argv[])
 
     static char optstring[] = "CRDMPLB:AOo:g:n:z:s:i:r:V:S:hc:d:v";
     static int version_flag = 0;
+    static int list_paths_flag = 0;
     static int apply_flag = 0;
     static int no_apply_flag = 0;
     static int reload_flag = 0;
@@ -66,7 +203,8 @@ int main(int argc, char *argv[])
             {"print", 0, NULL, 'P'}, {"list", 0, NULL, 'L'},
 
             {"block", 1, NULL, 0}, {"unblock", 1, NULL, 0},
-            {"list-blocked", 0, NULL, 0}, {"list-paths", 0, NULL, 0},
+            {"list-blocked", 0, NULL, 0}, {"list-devices", 0, NULL, 0},
+            {"list-paths", 0, NULL, 0},
 
             /* object name */
             {"variable", 1, NULL, 'V'}, {"set", 1, NULL, 'S'},
@@ -134,10 +272,8 @@ int main(int argc, char *argv[])
 
     /* handle commandline options that don't require a config so they can be
      * used by the wizard. */
-    if (argc > 1 && strcmp(argv[1], "--list-devices") == 0) {
-        script_list_devices();
-        exit(EXIT_SUCCESS);
-    }
+    if (script_has_list_devices(argc, argv, optstring, long_options))
+        script_handle_list_devices();
 
     if (vrmr_init(&vr_script.vctx, "vuurmuur_scrp") < 0)
         exit(VRS_ERR_INTERNAL);
@@ -243,14 +379,12 @@ int main(int argc, char *argv[])
                     vr_script.cmd = CMD_LBL;
                     break;
                 } else if (strcmp(long_options[longopt_index].name,
+                                   "list-devices") == 0) {
+                    script_handle_list_devices();
+                } else if (strcmp(long_options[longopt_index].name,
                                    "list-paths") == 0) {
-                    printf("SYSCONFDIR %s\n", vr_script.vctx.conf.etcdir);
-                    printf("VUURMUURCONFDIR %s/vuurmuur\n",
-                            vr_script.vctx.conf.etcdir);
-                    printf("CONFIGFILE %s\n", vr_script.vctx.conf.configfile);
-                    printf("PLUGINDIR %s\n", vr_script.vctx.conf.plugdir);
-                    printf("DATADIR %s\n", vr_script.vctx.conf.datadir);
-                    exit(EXIT_SUCCESS);
+                    list_paths_flag = 1;
+                    break;
                 } else {
                     vrmr_error(VRS_ERR_COMMANDLINE, VR_ERR,
                             "unknown option '%s'. See --help for valid "
@@ -272,6 +406,13 @@ int main(int argc, char *argv[])
                     vrmr_error(VRS_ERR_COMMANDLINE, VR_ERR,
                             "configfile (-c): argument too long (max: %d).",
                             (int)sizeof(vr_script.vctx.conf.configfile) - 1);
+                    exit(VRS_ERR_COMMANDLINE);
+                }
+                if (script_derive_etcdir(&vr_script.vctx.conf) < 0) {
+                    vrmr_error(VRS_ERR_COMMANDLINE, VR_ERR,
+                            "configfile (-c): could not derive the config "
+                            "directory from '%s'.",
+                            optarg);
                     exit(VRS_ERR_COMMANDLINE);
                 }
                 break;
@@ -342,6 +483,8 @@ int main(int argc, char *argv[])
                                 "or ipaddress.\n");
                 fprintf(stdout, "     --list-blocked\t\tlist the hosts/group "
                                 "and ipaddresses that are blocked.\n");
+                fprintf(stdout, "     --list-devices\t\tlist network "
+                                "devices.\n");
                 fprintf(stdout, "     --reload\t\t\tmake Vuurmuur reload it's "
                                 "config\n");
                 fprintf(stdout, "\n");
@@ -560,6 +703,15 @@ int main(int argc, char *argv[])
         fprintf(stdout, "Vuurmuur_script %s\n", version_string);
         fprintf(stdout, "%s\n", VUURMUUR_COPYRIGHT);
         exit(VRS_SUCCESS);
+    }
+
+    if (list_paths_flag == 1) {
+        printf("SYSCONFDIR %s\n", vr_script.vctx.conf.etcdir);
+        printf("VUURMUURCONFDIR %s/vuurmuur\n", vr_script.vctx.conf.etcdir);
+        printf("CONFIGFILE %s\n", vr_script.vctx.conf.configfile);
+        printf("PLUGINDIR %s\n", vr_script.vctx.conf.plugdir);
+        printf("DATADIR %s\n", vr_script.vctx.conf.datadir);
+        exit(EXIT_SUCCESS);
     }
 
     /* --block and --unblock synthesize the variable, value and ruleset while
@@ -818,25 +970,42 @@ int main(int argc, char *argv[])
             retval = script_delete(&vr_script);
         }
     } else if (vr_script.cmd == CMD_MOD || vr_script.cmd == CMD_BLK) {
+        int block_error = 0;
+
+        if (vr_script.cmd == CMD_BLK ||
+                (vr_script.type == VRMR_TYPE_RULE &&
+                        strcmp(vr_script.name, "blocklist") == 0)) {
+            if (script_ensure_blocklist(&vr_script) < 0) {
+                block_error = 1;
+            }
+        }
+
         /* workaround for the problem that we don't want to append into
          * append into an empty list then using --block */
-        if (vr_script.cmd == CMD_BLK) {
+        if (vr_script.cmd == CMD_BLK && block_error == 0) {
             /* append or overwrite mode (fix ticket #49) */
-            if ((vr_script.vctx.rf->ask(vr_script.vctx.rule_backend,
-                         "blocklist", "RULE", vr_script.bdat,
-                         sizeof(vr_script.bdat), VRMR_TYPE_RULE, 1) == 1)) {
+            result = vr_script.vctx.rf->ask(vr_script.vctx.rule_backend,
+                    "blocklist", "RULE", vr_script.bdat,
+                    sizeof(vr_script.bdat), VRMR_TYPE_RULE, 1);
+            if (result == 1) {
                 /* we got a rule from the backend so we have to append */
                 vr_script.overwrite = FALSE;
-            } else {
+            } else if (result == 0) {
                 /* there are no rules in the backend so we overwrite */
                 vr_script.overwrite = TRUE;
+            } else {
+                vrmr_error(VRS_ERR_COMMAND_FAILED, VR_ERR,
+                        "reading the blocklist failed");
+                block_error = 1;
             }
 
             /* switch to mod here */
             vr_script.cmd = CMD_MOD;
         }
 
-        if (strcasecmp(vr_script.name, "any") == 0) {
+        if (block_error == 1) {
+            retval = VRS_ERR_COMMAND_FAILED;
+        } else if (strcasecmp(vr_script.name, "any") == 0) {
             vrmr_error(VRS_ERR_COMMANDLINE, VR_ERR,
                     "cannot use command 'modify' on object 'any'.");
             retval = VRS_ERR_COMMANDLINE;
@@ -877,21 +1046,34 @@ int main(int argc, char *argv[])
             retval = script_rename(&vr_script);
         }
     } else if (vr_script.cmd == CMD_UBL) {
-        retval = script_unblock(&vr_script);
-    } else if (vr_script.cmd == CMD_LBL) {
-        while ((result = vr_script.vctx.rf->ask(vr_script.vctx.rule_backend,
-                        "blocklist", "RULE", vr_script.bdat,
-                        sizeof(vr_script.bdat), VRMR_TYPE_RULE, 1)) == 1) {
-            vrmr_rules_encode_rule(vr_script.bdat, sizeof(vr_script.bdat));
-            str = remove_leading_part(vr_script.bdat);
-            printf("%s\n", str);
-            free(str);
-        }
-        /* check the result */
-        if (result == 0)
-            retval = 0;
-        else
+        if (script_ensure_blocklist(&vr_script) < 0)
             retval = VRS_ERR_COMMAND_FAILED;
+        else
+            retval = script_unblock(&vr_script);
+    } else if (vr_script.cmd == CMD_LBL) {
+        if (script_ensure_blocklist(&vr_script) < 0) {
+            retval = VRS_ERR_COMMAND_FAILED;
+        } else {
+            while ((result = vr_script.vctx.rf->ask(vr_script.vctx.rule_backend,
+                            "blocklist", "RULE", vr_script.bdat,
+                            sizeof(vr_script.bdat), VRMR_TYPE_RULE, 1)) == 1) {
+                vrmr_rules_encode_rule(vr_script.bdat, sizeof(vr_script.bdat));
+                str = remove_leading_part(vr_script.bdat);
+                if (str == NULL) {
+                    vrmr_warning("Warning",
+                            "ignoring malformed blocklist rule '%s'.",
+                            vr_script.bdat);
+                    continue;
+                }
+                printf("%s\n", str);
+                free(str);
+            }
+            /* check the result */
+            if (result == 0)
+                retval = 0;
+            else
+                retval = VRS_ERR_COMMAND_FAILED;
+        }
     } else if (vr_script.cmd == CMD_RLD) {
         retval = VRS_SUCCESS;
     } else {

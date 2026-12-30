@@ -164,6 +164,7 @@ int script_refs_blocklist_uses(struct vuurmuur_script *, const char *name);
 
 int backend_check(int, char *, char *, char, const char *,
         struct vrmr_regex *);
+int backend_check_variable_name(int, const char *);
 
 char *remove_leading_part(char *input);
 

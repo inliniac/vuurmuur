@@ -1683,6 +1683,7 @@ int vrmr_init_services(struct vrmr_ctx *, /*@out@*/ struct vrmr_services *,
 int vrmr_insert_service(struct vrmr_ctx *, struct vrmr_services *, char *);
 void *vrmr_search_service(const struct vrmr_services *, const char *);
 int vrmr_read_service(struct vrmr_ctx *, char *, struct vrmr_service *);
+int vrmr_validate_helper(const char *);
 void vrmr_services_print_list(const struct vrmr_services *);
 int vrmr_split_portrange(char *, int *, int *);
 int vrmr_process_portrange(const char *, const char *, struct vrmr_service *);

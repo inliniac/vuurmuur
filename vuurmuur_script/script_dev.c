@@ -22,7 +22,7 @@
 #include <net/if.h>    /* used for getting interface info from the system */
 #include <sys/ioctl.h> /* used for getting interface info from the system */
 
-/* vrmr_create_broadcast_ip
+/* create_network_ip
 
     For broadcasting protocols we need an ipaddress to broadcast to.
     This function creates this ipaddress.
@@ -53,7 +53,7 @@ static int create_network_ip(
     vrmr_debug(HIGH, "netmask = %s", inet_ntoa(mask));
 
     if (inet_aton(ipaddress, &ip) == 0) {
-        vrmr_error(-1, "Error", "invalid ipaddress: '%s'", netmask);
+        vrmr_error(-1, "Error", "invalid ipaddress: '%s'", ipaddress);
         return (-1);
     }
     vrmr_debug(HIGH, "ipaddress = %s", inet_ntoa(ip));
@@ -92,6 +92,7 @@ int script_list_devices(void)
          network[16] = "";
     struct sockaddr *sa = NULL;
     struct sockaddr_in *sin = NULL;
+    int had_error = 0;
 
     /* open a socket for ioctl */
     int sockfd = socket(AF_INET, SOCK_DGRAM, 0);
@@ -129,6 +130,14 @@ int script_list_devices(void)
 
     ifr_ptr = ifc.ifc_req;
     for (int n = 0; n < ifc.ifc_len; n += sizeof(struct ifreq)) {
+        int addr_ok = 0, netmask_ok = 0;
+
+        /* never carry one interface's address fields into the next entry */
+        ipaddress[0] = '\0';
+        netmask[0] = '\0';
+        broadcast[0] = '\0';
+        network[0] = '\0';
+
         vrmr_debug(HIGH, "ifr_ptr->ifr_name: '%s'.", ifr_ptr->ifr_name);
 
         if (strlcpy(ifr_struct.ifr_name, ifr_ptr->ifr_name,
@@ -163,9 +172,11 @@ int script_list_devices(void)
                 return (-1);
             }
 
+            addr_ok = 1;
             /* print to the screen */
             printf("%s ", ipaddress);
         } else {
+            had_error = 1;
             /* print to the screen */
             printf("error ");
         }
@@ -176,7 +187,7 @@ int script_list_devices(void)
 
             /* get the ipaddress into a string */
             if (inet_ntop(AF_INET, &sin->sin_addr, netmask,
-                        (socklen_t)sizeof(ipaddress)) == NULL) {
+                        (socklen_t)sizeof(netmask)) == NULL) {
                 vrmr_error(-1, "Error",
                         "getting ipaddress for device '%s' failed: %s",
                         ifr_ptr->ifr_name, strerror(errno));
@@ -185,19 +196,23 @@ int script_list_devices(void)
                 return (-1);
             }
 
+            netmask_ok = 1;
             /* print to the screen */
             printf("%s ", netmask);
         } else {
+            had_error = 1;
             /* print to the screen */
             printf("error ");
         }
 
         /* network address */
-        if (create_network_ip(ipaddress, netmask, network, sizeof(network)) ==
-                0) {
+        if (addr_ok && netmask_ok &&
+                create_network_ip(ipaddress, netmask, network,
+                        sizeof(network)) == 0) {
             /* print to the screen */
             printf("%s ", network);
         } else {
+            had_error = 1;
             /* print to the screen */
             printf("error ");
         }
@@ -208,7 +223,7 @@ int script_list_devices(void)
 
             /* get the ipaddress into a string */
             if (inet_ntop(AF_INET, &sin->sin_addr, broadcast,
-                        (socklen_t)sizeof(ipaddress)) == NULL) {
+                        (socklen_t)sizeof(broadcast)) == NULL) {
                 vrmr_error(-1, "Error",
                         "getting broadcast for device '%s' failed: %s",
                         ifr_ptr->ifr_name, strerror(errno));
@@ -220,6 +235,7 @@ int script_list_devices(void)
             /* print to the screen */
             printf("%s ", broadcast);
         } else {
+            had_error = 1;
             /* print to the screen */
             printf("error ");
         }
@@ -232,5 +248,5 @@ int script_list_devices(void)
 
     (void)close(sockfd);
     free(ifc.ifc_buf);
-    return (0);
+    return (had_error ? -1 : 0);
 }

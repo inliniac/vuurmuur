@@ -2393,6 +2393,13 @@ static int edit_service_save(struct service_edit_ctx *ctx)
                     tmp.helper, field_buffer(ctx->fields[i], 0),
                     sizeof(tmp.helper));
 
+            if (vrmr_validate_helper(tmp.helper) < 0) {
+                vrmr_error(-1, VR_ERR,
+                        gettext("invalid value for protocol helper"));
+                retval = -1;
+                goto fail;
+            }
+
             if (vctx->sf->tell(vctx->serv_backend, tmp.name, "HELPER",
                         tmp.helper, 1, VRMR_TYPE_SERVICE) < 0) {
                 vrmr_error(-1, VR_ERR, gettext("saving to backend failed"));

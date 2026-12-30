@@ -20,101 +20,90 @@
 
 #include "vuurmuur_script.h"
 
+static int script_list_matches(const struct vuurmuur_script *vr_script,
+        const char *name)
+{
+    return strcasecmp(vr_script->name, "any") == 0 ||
+           strcmp(name, vr_script->name) == 0;
+}
+
+static void script_list_missing_error(int type, const char *name)
+{
+    if (type == VRMR_TYPE_ZONE)
+        vrmr_error(VRS_ERR_NOT_FOUND, VR_ERR, "zone '%s' doesn't exist.", name);
+    else if (type == VRMR_TYPE_NETWORK)
+        vrmr_error(
+                VRS_ERR_NOT_FOUND, VR_ERR, "network '%s' doesn't exist.", name);
+    else if (type == VRMR_TYPE_HOST)
+        vrmr_error(VRS_ERR_NOT_FOUND, VR_ERR, "host '%s' doesn't exist.", name);
+    else if (type == VRMR_TYPE_GROUP)
+        vrmr_error(
+                VRS_ERR_NOT_FOUND, VR_ERR, "group '%s' doesn't exist.", name);
+    else if (type == VRMR_TYPE_SERVICE)
+        vrmr_error(VRS_ERR_NOT_FOUND, VR_ERR, "service '%s' doesn't exist.",
+                name);
+    else if (type == VRMR_TYPE_INTERFACE)
+        vrmr_error(VRS_ERR_NOT_FOUND, VR_ERR, "interface '%s' doesn't exist.",
+                name);
+    else if (type == VRMR_TYPE_RULE)
+        vrmr_error(VRS_ERR_NOT_FOUND, VR_ERR, "ruleset '%s' doesn't exist.",
+                name);
+}
+
 int script_list(struct vuurmuur_script *vr_script)
 {
-    char back_zone[VRMR_MAX_ZONE] = "", back_net[VRMR_MAX_NETWORK] = "",
-         back_host[VRMR_MAX_HOST] = "";
+    char found = FALSE;
+    int only_any = strcasecmp(vr_script->name, "any") == 0;
 
-    if (vr_script->type == VRMR_TYPE_ZONE) {
+    if (vr_script->type == VRMR_TYPE_ZONE ||
+            vr_script->type == VRMR_TYPE_NETWORK ||
+            vr_script->type == VRMR_TYPE_HOST ||
+            vr_script->type == VRMR_TYPE_GROUP) {
         while (vr_script->vctx.zf->list(vr_script->vctx.zone_backend,
                        vr_script->bdat, &vr_script->zonetype,
                        VRMR_BT_ZONES) != NULL) {
-            if (vr_script->zonetype == vr_script->type) {
+            if (vr_script->zonetype == vr_script->type &&
+                    script_list_matches(vr_script, vr_script->bdat)) {
                 printf("%s\n", vr_script->bdat);
-            }
-        }
-    } else if (vr_script->type == VRMR_TYPE_NETWORK) {
-        while (vr_script->vctx.zf->list(vr_script->vctx.zone_backend,
-                       vr_script->bdat, &vr_script->zonetype,
-                       VRMR_BT_ZONES) != NULL) {
-            if (vr_script->zonetype == vr_script->type) {
-                if (strcmp(vr_script->name, "any") != 0) {
-                    /* validate and split the new name */
-                    if (vrmr_validate_zonename(vr_script->bdat, 0, back_zone,
-                                back_net, back_host,
-                                vr_script->vctx.reg.zonename,
-                                VRMR_VERBOSE) != 0) {
-                        vrmr_error(VRS_ERR_INTERNAL, VR_INTERR,
-                                "invalid name '%s' returned from backend",
-                                vr_script->name);
-                        return (VRS_ERR_INTERNAL);
-                    }
-                    vrmr_debug(HIGH,
-                            "name: '%s': host/group '%s', net '%s', zone '%s'.",
-                            vr_script->bdat, back_host, back_net, back_zone);
-
-                    if (strcmp(back_zone, vr_script->name_zone) == 0) {
-                        printf("%s\n", vr_script->bdat);
-                    }
-                } else {
-                    printf("%s\n", vr_script->bdat);
-                }
-            }
-        }
-    } else if (vr_script->type == VRMR_TYPE_HOST ||
-               vr_script->type == VRMR_TYPE_GROUP) {
-        while (vr_script->vctx.zf->list(vr_script->vctx.zone_backend,
-                       vr_script->bdat, &vr_script->zonetype,
-                       VRMR_BT_ZONES) != NULL) {
-            if (vr_script->zonetype == vr_script->type) {
-                if (strcmp(vr_script->name, "any") != 0) {
-                    /* validate and split the new name */
-                    if (vrmr_validate_zonename(vr_script->bdat, 0, back_zone,
-                                back_net, back_host,
-                                vr_script->vctx.reg.zonename,
-                                VRMR_VERBOSE) != 0) {
-                        vrmr_error(VRS_ERR_INTERNAL, VR_INTERR,
-                                "invalid name '%s' returned from backend",
-                                vr_script->name);
-                        return (VRS_ERR_INTERNAL);
-                    }
-                    vrmr_debug(HIGH,
-                            "name: '%s': host/group '%s', net '%s', zone '%s'.",
-                            vr_script->bdat, back_host, back_net, back_zone);
-
-                    if (strcmp(back_zone, vr_script->name_zone) == 0 &&
-                            (vr_script->name_net[0] == '\0' ||
-                                    strcmp(back_net, vr_script->name_net) ==
-                                            0)) {
-                        printf("%s\n", vr_script->bdat);
-                    }
-                } else {
-                    printf("%s\n", vr_script->bdat);
-                }
+                found = TRUE;
             }
         }
     } else if (vr_script->type == VRMR_TYPE_SERVICE) {
         while (vr_script->vctx.sf->list(vr_script->vctx.serv_backend,
                        vr_script->bdat, &vr_script->zonetype,
                        VRMR_BT_SERVICES) != NULL) {
-            printf("%s\n", vr_script->bdat);
+            if (script_list_matches(vr_script, vr_script->bdat)) {
+                printf("%s\n", vr_script->bdat);
+                found = TRUE;
+            }
         }
     } else if (vr_script->type == VRMR_TYPE_INTERFACE) {
         while (vr_script->vctx.af->list(vr_script->vctx.ifac_backend,
                        vr_script->bdat, &vr_script->zonetype,
                        VRMR_BT_INTERFACES) != NULL) {
-            printf("%s\n", vr_script->bdat);
+            if (script_list_matches(vr_script, vr_script->bdat)) {
+                printf("%s\n", vr_script->bdat);
+                found = TRUE;
+            }
         }
     } else if (vr_script->type == VRMR_TYPE_RULE) {
         while (vr_script->vctx.rf->list(vr_script->vctx.rule_backend,
                        vr_script->bdat, &vr_script->zonetype,
                        VRMR_BT_RULES) != NULL) {
-            printf("%s\n", vr_script->bdat);
+            if (script_list_matches(vr_script, vr_script->bdat)) {
+                printf("%s\n", vr_script->bdat);
+                found = TRUE;
+            }
         }
     } else {
         vrmr_error(VRS_ERR_INTERNAL, VR_INTERR, "unknown type %d.",
                 vr_script->type);
         return (VRS_ERR_INTERNAL);
+    }
+
+    if (!only_any && found == FALSE) {
+        script_list_missing_error(vr_script->type, vr_script->name);
+        return (VRS_ERR_NOT_FOUND);
     }
 
     return (0);
