@@ -21,8 +21,7 @@ BuildRoot:	%{_tmppath}/%{name}-%{version}-root
 Packager:	Victor Julien <victor@vuurmuur.org>
 Source0:	%{name}-%{version}.tar.gz
 Requires:	iptables, libnetfilter_log, libnetfilter_conntrack, libmnl, ncurses
-BuildRequires:	gcc make autoconf automake libtool gettext-devel ncurses-devel \
-		libmnl-devel libnetfilter_conntrack-devel libnetfilter_log-devel
+BuildRequires:	gcc make autoconf automake libtool gettext-devel ncurses-devel libmnl-devel libnetfilter_conntrack-devel libnetfilter_log-devel
 
 %define	root_prefix ${RPM_BUILD_ROOT}%{root_prefix_vm}
 %define	conf_prefix ${RPM_BUILD_ROOT}%{conf_prefix_vm}
