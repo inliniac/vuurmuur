@@ -277,7 +277,8 @@ check_PROGRAMS += unit/script-apply
 unit_script_devices_SOURCES = unit/script_devices.c \
 	$(top_srcdir)/vuurmuur_script/script_dev.c lib/tap.c lib/tap.h
 unit_script_devices_LDADD = $(LIBVUURMUUR_LDADD)
-unit_script_devices_LDFLAGS = -Wl,--wrap=socket -Wl,--wrap=ioctl
+unit_script_devices_LDFLAGS = -Wl,--wrap=socket -Wl,--wrap=ioctl \
+	-Wl,--wrap=__ioctl_time64
 
 check_PROGRAMS += unit/script-devices
 

@@ -13,6 +13,12 @@ fi
 LC_ALL=C
 export LC_ALL
 
+if ! command -v file >/dev/null 2>&1; then
+    echo "1..1"
+    echo "ok 1 - searchlog tests skipped: file command not available # SKIP"
+    exit 0
+fi
+
 TOP="${abs_srcdir}/.."
 SCRIPT="${TOP}/scripts/vuurmuur-searchlog.sh"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/vrmr-searchlog.XXXXXX")

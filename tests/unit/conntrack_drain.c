@@ -154,8 +154,15 @@ int main(void)
 
         (void)tap_int_eq("conntrack-drain: raw SO_RCVTIMEO query succeeds",
                 getsockopt(sock_fd, SOL_SOCKET, SO_RCVTIMEO, &tv, &tvlen), 0);
-        (void)tap_ok(tv.tv_sec == 0 && tv.tv_usec == 1000,
-                "conntrack-drain: SO_RCVTIMEO is set to 1 ms");
+        {
+            long long timeout_us = (long long)tv.tv_sec * 1000000LL +
+                                   (long long)tv.tv_usec;
+
+            /* Kernels round socket timeouts to timer ticks; accept the
+             * requested 1 ms plus jiffy granularity up to 100 ms. */
+            (void)tap_ok(timeout_us >= 1000 && timeout_us <= 100000,
+                    "conntrack-drain: SO_RCVTIMEO is set to a short timeout");
+        }
     }
 
     /* an empty socket reports idle */

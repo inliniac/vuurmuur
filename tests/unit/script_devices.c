@@ -147,15 +147,12 @@ int __wrap_socket(int domain, int type, int protocol)
     return 42;
 }
 
-int __wrap_ioctl(int fd, unsigned long request, ...)
+static int wrap_ioctl_impl(int fd, unsigned long request, va_list ap)
 {
-    va_list ap;
     void *arg = NULL;
 
     (void)fd;
-    va_start(ap, request);
     arg = va_arg(ap, void *);
-    va_end(ap);
 
     if (scenario == SCEN_CONF_FAIL && request == SIOCGIFCONF) {
         errno = EPERM;
@@ -217,6 +214,29 @@ int __wrap_ioctl(int fd, unsigned long request, ...)
 
     errno = ENOTTY;
     return -1;
+}
+
+int __wrap_ioctl(int fd, unsigned long request, ...)
+{
+    va_list ap;
+    int rc = 0;
+
+    va_start(ap, request);
+    rc = wrap_ioctl_impl(fd, request, ap);
+    va_end(ap);
+    return rc;
+}
+
+/* glibc time64 redirects ioctl() to __ioctl_time64 on 32-bit targets. */
+int __wrap___ioctl_time64(int fd, unsigned long request, ...)
+{
+    va_list ap;
+    int rc = 0;
+
+    va_start(ap, request);
+    rc = wrap_ioctl_impl(fd, request, ap);
+    va_end(ap);
+    return rc;
 }
 
 static void reset_capture(void)

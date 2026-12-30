@@ -39,6 +39,15 @@ int ioctl(int fd, unsigned long request, ...)
     errno = EPERM;
     return -1;
 }
+
+/* glibc time64 redirects ioctl() to __ioctl_time64 on 32-bit targets. */
+int __ioctl_time64(int fd, unsigned long request, ...)
+{
+    (void)fd;
+    (void)request;
+    errno = EPERM;
+    return -1;
+}
 CEOF
 
 "${CC}" -shared -fPIC -O2 -o "${TMP}/nosock.so" "${TMP}/nosock.c"
