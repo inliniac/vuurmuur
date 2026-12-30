@@ -8,11 +8,11 @@ LOGNAME="$1"
 DIRNAME="$2"
 SEARCHSTRING="$3"
 
-CAT="`which cat`"
-ZCAT="`which zcat`"
-GREP="`which grep`"
-SORT="`which sort`"
-FILE="`which file`"
+CAT="`command -v cat`"
+ZCAT="`command -v zcat`"
+GREP="`command -v grep`"
+SORT="`command -v sort`"
+FILE="`command -v file`"
 
 # check for cat
 if [ ! -f "$CAT" ]; then

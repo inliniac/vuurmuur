@@ -392,10 +392,17 @@ else
 fi
 
 # The Latin-1/KOI8-R help copies and the UTF-8 copies must stay in sync.
-sync_ok=0
-iconv -f iso-8859-1 -t utf-8 "${H_FR}" | cmp -s - "${H_FR8}" || sync_ok=1
-iconv -f koi8-r -t utf-8 "${H_RU}" | cmp -s - "${H_RU8}" || sync_ok=1
-result "legacy-encoded and UTF-8 help files carry the same text" "${sync_ok}"
+# Skip the comparison when the host's iconv lacks one of the legacy charsets.
+if ! printf 'x' | iconv -f iso-8859-1 -t utf-8 >/dev/null 2>&1 ||
+        ! printf 'x' | iconv -f koi8-r -t utf-8 >/dev/null 2>&1; then
+    n=$((n + 1))
+    echo "ok ${n} - legacy-encoded and UTF-8 help files carry the same text # SKIP iconv lacks legacy charset"
+else
+    sync_ok=0
+    iconv -f iso-8859-1 -t utf-8 "${H_FR}" | cmp -s - "${H_FR8}" || sync_ok=1
+    iconv -f koi8-r -t utf-8 "${H_RU}" | cmp -s - "${H_RU8}" || sync_ok=1
+    result "legacy-encoded and UTF-8 help files carry the same text" "${sync_ok}"
+fi
 
 writer_keys=$(awk '
     /^int vrmr_write_configfile/ { f = 1; next }
