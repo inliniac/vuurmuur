@@ -325,7 +325,10 @@ static int traffic_write_day(struct vrmr_traffic *traffic,
     if (n < 0 || (size_t)n >= sizeof(tmp))
         return -1;
 
+    /* 0177 gives the 0600 we want and satisfies the secure temp check. */
+    mode_t previous_umask = umask(0177);
     fd = mkstemp(tmp);
+    (void)umask(previous_umask);
     if (fd < 0)
         return -1;
     fp = fdopen(fd, "w");
@@ -446,45 +449,47 @@ static int traffic_prune_dir(const char *base, time_t now)
             return 0;
         return -1;
     }
+    int base_fd = dirfd(dir);
+    if (base_fd < 0) {
+        (void)closedir(dir);
+        return -1;
+    }
 
     while ((de = readdir(dir)) != NULL) {
-        char devpath[PATH_MAX];
-        struct stat st;
         DIR *devdir = NULL;
         struct dirent *de2 = NULL;
-        int n;
+        int dfd;
 
         if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0)
             continue;
-        n = snprintf(devpath, sizeof(devpath), "%s/%s", base_copy, de->d_name);
-        if (n < 0 || (size_t)n >= sizeof(devpath))
+        /* Open relative to the already-open base and refuse symlinks, so a
+         * swap between a path check and opendir cannot redirect pruning. */
+        dfd = openat(base_fd, de->d_name,
+                O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        if (dfd < 0) {
+            if (errno == ENOENT || errno == ENOTDIR || errno == ELOOP)
+                continue;
+            ret = -1;
             continue;
-        if (lstat(devpath, &st) != 0 || !S_ISDIR(st.st_mode))
-            continue;
-
-        devdir = opendir(devpath);
+        }
+        devdir = fdopendir(dfd);
         if (devdir == NULL) {
+            (void)close(dfd);
             ret = -1;
             continue;
         }
         while ((de2 = readdir(devdir)) != NULL) {
             int fy = 0, fm = 0, fd = 0;
-            char filepath[PATH_MAX];
-            int m;
 
             if (!traffic_date_name_parse(de2->d_name, &fy, &fm, &fd))
                 continue;
             if (traffic_date_cmp(fy, fm, fd, cut_year, cut_month, cut_day) >= 0)
                 continue;
-            m = snprintf(filepath, sizeof(filepath), "%s/%s", devpath,
-                    de2->d_name);
-            if (m < 0 || (size_t)m >= sizeof(filepath))
-                continue;
-            if (unlink(filepath) < 0 && errno != ENOENT)
+            if (unlinkat(dfd, de2->d_name, 0) < 0 && errno != ENOENT)
                 ret = -1;
         }
         (void)closedir(devdir);
-        (void)rmdir(devpath);
+        (void)unlinkat(base_fd, de->d_name, AT_REMOVEDIR);
     }
     (void)closedir(dir);
     return ret;

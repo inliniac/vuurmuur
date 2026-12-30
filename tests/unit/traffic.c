@@ -278,7 +278,18 @@ static void test_64bit_packets_and_all_devices(void)
             " idle0: 5 1 0 0 0 0 0 0 6 2 0 0 0 0 0 0\n");
     tap_int_eq("traffic: second sample reads fixture", r, 0);
     tap_int_eq("traffic: delta sample", vrmr_traffic_sample(t, t0 + 1), 0);
-    tap_int_eq("traffic: flush writes day files", vrmr_traffic_flush(t), 0);
+    {
+        mode_t before = umask(0);
+        tap_int_eq("traffic: flush writes day files", vrmr_traffic_flush(t), 0);
+        mode_t after = umask(before);
+        tap_int_eq("traffic: flush restores the process umask", (long)after, 0);
+        char day[PATH_MAX];
+        struct stat st;
+
+        day_path(&fx, "eth0", 2026, 12, 27, day, sizeof(day));
+        tap_int_eq("traffic: day file mode stays 0600 under zero umask",
+                stat(day, &st) == 0 && (st.st_mode & 0777) == 0600, 1);
+    }
 
     tap_int_eq("traffic: reader totals 64-bit bytes and packets",
             vrmr_traffic_read_days(&vrmr_test_ctx.conf, "eth0", 2026, 12, 27,
@@ -577,6 +588,41 @@ static void test_prune(void)
     (void)strlcat(path, "/olddev", sizeof(path));
     tap_int_eq("traffic: empty expired device directory removed",
             path_exists(path), 0);
+
+    /* a symlinked device entry is not followed when pruning */
+    {
+        char linkpath[PATH_MAX + 64], target[PATH_MAX + 64];
+        char inside[PATH_MAX + 64];
+        FILE *fp = NULL;
+
+        (void)strlcpy(linkpath, fx.traffic, sizeof(linkpath));
+        if (strlcat(linkpath, "/linkdev", sizeof(linkpath)) >=
+                        sizeof(linkpath) ||
+                strlcpy(target, fx.root, sizeof(target)) >= sizeof(target) ||
+                strlcat(target, "/targetdev", sizeof(target)) >=
+                        sizeof(target))
+            tap_ok(0, "traffic: symlink prune path too long");
+        if (mkdir(target, 0700) == 0 && symlink(target, linkpath) == 0) {
+            (void)strlcpy(inside, target, sizeof(inside));
+            (void)strlcat(inside, "/2024-01-01", sizeof(inside));
+            fp = fopen(inside, "w");
+            if (fp != NULL) {
+                (void)fputs("0 1 1 1 1\n", fp);
+                (void)fclose(fp);
+            }
+            tap_int_eq("traffic: prune with symlink device succeeds",
+                    vrmr_traffic_prune(&vrmr_test_ctx.conf, now), 0);
+            tap_int_eq("traffic: symlink device entry is kept",
+                    path_is_symlink(linkpath), 1);
+            tap_int_eq("traffic: symlink target is not pruned",
+                    path_exists(inside), 1);
+            (void)unlink(inside);
+            (void)unlink(linkpath);
+            (void)rmdir(target);
+        } else {
+            tap_ok(0, "traffic: symlink prune fixture setup");
+        }
+    }
 
     /* the daemon's first sample runs the same prune */
     (void)write_day_file(&fx, "eth0", 2024, 6, 1, "0 1 1 1 1\n");
