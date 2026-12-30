@@ -1905,7 +1905,7 @@ msgstr "Выберите интерфейс ('Any' для отмены фильтра)"
 
 #: vuurmuur_conf/rules_form.c:4030
 msgid "no 'to' zone, please select one first."
-msgstr "нет исх. зоны, выберите хоть одну сначала."
+msgstr "нет зоны назначения, выберите хоть одну сначала."
 
 #: vuurmuur_conf/rules_form.c:4161
 msgid "Set Via interface"

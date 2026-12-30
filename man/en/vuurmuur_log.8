@@ -84,8 +84,9 @@ One line per logged packet. This is what the logviewer reads.
 .I <logdir>/connections.log\fR, \fI<logdir>/connnew.log
 Connection state records, from the connection tracking subsystem.
 .TP
-.I <logdir>/vuurmuur.log\fR, \fI<logdir>/error.log\fR, \fI<logdir>/debug.log
-General, error and \fB\-d\fR output. Throughout, \fI<logdir>\fR is the
+.I <logdir>/vuurmuur.log\fR, \fI<logdir>/error.log\fR, \fI<logdir>/debug.log\fR, \fI<logdir>/audit.log
+General, error, \fB\-d\fR output and configuration changes. Throughout,
+\fI<logdir>\fR is the
 .B LOGDIR
 setting of the configuration file, \fI/var/log/vuurmuur\fR unless that setting
 says otherwise.
@@ -99,10 +100,13 @@ with the protocol as a number, and the interfaces are recorded as
 .B VUURMUUR_SYSCONFDIR
 Overrides the compiled-in configuration directory: the config file is then
 .IR $VUURMUUR_SYSCONFDIR /vuurmuur/config.conf
-and the textdir backend's object tree moves with it, because the backend finds
-it through the configuration. A warning is logged whenever the variable is in
-use. Note that \fBLOGDIR\fR is read from that file, so the daemon starts
-writing where the relocated configuration tells it to.
+and the plugin configuration is read from
+.IR $VUURMUUR_SYSCONFDIR /vuurmuur/plugins/ .
+The textdir backend's object tree does not move with it: its root is the
+\fBLOCATION\fR key in \fItextdir.conf\fR, which the shipped configuration sets
+to an absolute path. A warning is logged whenever the variable is in use. Note
+that \fBLOGDIR\fR is read from that file, so the daemon starts writing where
+the relocated configuration tells it to.
 .SH HISTORY
 The \fB\-s\fR and \fB\-N\fR letters are accepted and do nothing. This program's
 option switch has no \fBdefault:\fR arm, so a misspelled flag leaves the logger

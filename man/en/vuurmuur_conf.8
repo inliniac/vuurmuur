@@ -52,8 +52,9 @@ the wizard did, or whether it could be started at all.
 .SH FILES
 .TP
 .I /etc/vuurmuur/vuurmuur_conf.conf
-The GUI's own settings: which log files to show, logview buffer size, advanced
-mode and background colour. Traffic volume history is collected by the
+The GUI's own settings: \fBADVANCED_MODE\fR, \fBMAINMENU_STATUS\fR,
+\fBNEWRULE_LOG\fR, \fBNEWRULE_LOGLIMIT\fR, \fBLOGVIEW_BUFSIZE\fR and
+\fBBACKGROUND\fR. Traffic volume history is collected by the
 .BR vuurmuur (8)
 daemon.
 .TP
@@ -65,13 +66,17 @@ directory and the backend. The directory is fixed at build time unless
 .TP
 .I <datadir>/help/vuurmuur.hlp
 The context sensitive help shown on \fBF12\fR. Which help file is used is chosen
-from \fBLC_ALL\fR, \fBLC_CTYPE\fR or \fBLANG\fR, in that order, so a translated
-install picks
+by gettext from \fBLC_ALL\fR, \fBLC_MESSAGES\fR or \fBLANG\fR, in that order,
+so a translated install picks
 .IR vuurmuur-<lang> .hlp
-instead.
+instead. The UTF-8 variant
+.IR vuurmuur-<lang> .UTF-8.hlp
+is chosen from the character encoding of the locale (reported for
+\fBLC_ALL\fR, \fBLC_CTYPE\fR or \fBLANG\fR).
 .TP
-.I <logdir>/debug.log\fR, \fI<logdir>/error.log
-Where \fB\-d\fR output and errors end up, \fI<logdir>\fR being the
+.I <logdir>/debug.log\fR, \fI<logdir>/error.log\fR, \fI<logdir>/vuurmuur.log\fR, \fI<logdir>/audit.log
+Where \fB\-d\fR output, errors, general messages and configuration changes end
+up, \fI<logdir>\fR being the
 .B LOGDIR
 setting of the configuration file, \fI/var/log/vuurmuur\fR unless that setting
 says otherwise.
@@ -80,10 +85,14 @@ says otherwise.
 .B VUURMUUR_SYSCONFDIR
 Overrides the compiled-in configuration directory: the config file is then
 .IR $VUURMUUR_SYSCONFDIR /vuurmuur/config.conf
-and the textdir backend's object tree moves with it, because the backend finds
-it through the configuration. A warning is logged whenever the variable is in
-use. \fBLC_ALL\fR, \fBLC_CTYPE\fR and \fBLANG\fR select the help file, as
-described under FILES.
+and the plugin configuration is read from
+.IR $VUURMUUR_SYSCONFDIR /vuurmuur/plugins/ .
+The textdir backend's object tree does not move with it: its root is the
+\fBLOCATION\fR key in \fItextdir.conf\fR, which the shipped configuration sets
+to an absolute path. A warning is logged whenever the variable is in use.
+\fBLC_ALL\fR, \fBLC_MESSAGES\fR and \fBLANG\fR select the message and
+help-file language, and \fBLC_CTYPE\fR selects the UTF-8 or narrow help
+variant, as described under FILES.
 .SH NOTES
 vuurmuur_conf registers no signal handlers. If it is killed rather than quit,
 the "configuration tool connected" flag in the daemons' shared memory table is

@@ -54,9 +54,9 @@ Set the variable named by \fB\-V\fR on the named object to the value of
 \fB\-S\fR.
 .TP
 \fB\-L\fR, \fB\-\-list\fR
-List objects of the given type. Without an object option, or with
-.IR any ,
-it lists everything of that type.
+List objects of the given type. An object type option is required; with
+.IR any
+as its name, it lists everything of that type.
 .TP
 \fB\-P\fR, \fB\-\-print\fR
 Print the variables of one object.
@@ -174,8 +174,9 @@ Replace the value of a multiple-valued variable. This is the default.
 .SH "PRINT OPTIONS"
 .TP
 .B \-\-rule-numbers
-With \fB\-P \-V RULE\fR, prefix each rule with its number, which is what
-\fB\-\-unblock\fR and a rule delete need.
+With \fB\-P \-V RULE\fR, prefix each rule with its line number for display.
+\fB\-\-unblock\fR matches the exact rule text, and \fB\-D \-r\fR deletes the
+whole \fBrules\fR or \fBblocklist\fR rule set rather than one numbered rule.
 .SH "OTHER OPTIONS"
 .TP
 \fB\-h\fR, \fB\-\-help\fR
@@ -226,8 +227,10 @@ internal error
 .PP
 An option the parser does not recognise at all, or a missing or unusable
 option argument, is a command-line error: the tool prints an error message and
-exits 1 instead of printing the help. A letter that is in the option string
-but has no handler, such as \fB\-B\fR, is reported the same way.
+exits 1 instead of printing the help. The \fB\-B\fR letter is declared with a
+required argument (\fBB:\fR) but has no handler: bare \fB\-B\fR takes the
+missing-argument path and exits 1, and \fB\-B\fR \fIarg\fR takes the
+unknown-option path and also exits 1.
 .SH EXAMPLES
 .TP
 .B Give a list of all groups:
@@ -285,14 +288,18 @@ otherwise.
 .B VUURMUUR_SYSCONFDIR
 Overrides the compiled-in configuration directory: the config file is then
 .IR $VUURMUUR_SYSCONFDIR /vuurmuur/config.conf
-and the textdir backend's object tree moves with it, because the backend finds
-it through the configuration. A warning is logged whenever the variable is in
-use. Setting it makes the tool read a different tree from the one the daemons
-use, which is the point when pointing at a scratch install and the hazard when
-it is forgotten.
+and the plugin configuration is read from
+.IR $VUURMUUR_SYSCONFDIR /vuurmuur/plugins/ .
+The textdir backend's object tree does not move with it: its root is the
+\fBLOCATION\fR key in \fItextdir.conf\fR, which the shipped configuration sets
+to an absolute path. A warning is logged whenever the variable is in use.
+Setting it makes the tool read a different configuration from the one the
+daemons use, which is the point when pointing at a scratch install and the
+hazard when it is forgotten.
 .SH HISTORY
-The \fB\-B\fR letter is in the option string but has no handler: it is reported
-as an unknown option and the tool exits 1, so it is a candidate for removal.
+The \fB\-B\fR letter is declared with a required argument but has no handler;
+both the bare form and a form with an argument exit 1, so it is a candidate for
+removal.
 The debug handler also prints
 \fIvuurmuur: debugging enabled.\fR from inside this program, in \fBmain()\fR of
 \fIvuurmuur_script/vuurmuur_script.c\fR, which matters when the question

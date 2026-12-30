@@ -30,6 +30,9 @@ CHECK_IPV6="Yes"
 # Location of the modprobe-command (full path).
 MODPROBE="/sbin/modprobe"
 
+# Maximum permissions for config and log files and directories.
+MAX_PERMISSION="0700"
+
 # Load modules if needed? (yes/no)
 LOAD_MODULES="Yes"
 
@@ -53,6 +56,24 @@ LOG_POLICY_LIMIT="20"
 
 # LOG_BLOCKLIST enables/disables logging of items on the blocklist.
 LOG_BLOCKLIST="Yes"
+
+# LOG_INVALID enables/disables logging of INVALID traffic.
+LOG_INVALID="Yes"
+
+# LOG_NO_SYN enables/disables logging of new tcp packets without the SYN flag set.
+LOG_NO_SYN="Yes"
+
+# LOG_PROBES enables/disables logging of probes (packets used in portscans).
+LOG_PROBES="Yes"
+
+# LOG_FRAG enables/disables logging of fragmented packets.
+LOG_FRAG="Yes"
+
+# DROP_INVALID enables/disables dropping of packets marked INVALID by conntrack.
+DROP_INVALID="Yes"
+
+# CONNTRACK_ACCOUNTING enables/disables conntrack accounting used in connection logging and viewer.
+CONNTRACK_ACCOUNTING="Yes"
 
 # SYN_LIMIT sets the maximum number of SYN-packets per second.
 USE_SYN_LIMIT="Yes"

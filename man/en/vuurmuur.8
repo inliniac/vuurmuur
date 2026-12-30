@@ -21,9 +21,11 @@ Without
 .B \-D
 (or
 .BR \-l )
-vuurmuur loads the ruleset once and then exits. This is the mode
-.B \-b
-and the init scripts use for a single (re)load.
+vuurmuur loads the ruleset once and then exits. The shipped init scripts start
+vuurmuur with
+.B \-D
+so it stays resident; \fB\-b\fR only writes a generated shell script to
+stdout.
 .SH "CUSTOM CHAINS"
 The
 .B chain
@@ -149,8 +151,9 @@ What iptables-restore wrote to its error stream while loading the ruleset.
 .I /tmp/vuurmuur-shape-XXXXXX
 The generated traffic shaping script, when shaping is configured.
 .TP
-.I <logdir>/vuurmuur.log\fR, \fI<logdir>/error.log\fR, \fI<logdir>/debug.log
-The three logs vuurmuur writes itself, where \fI<logdir>\fR is the
+.I <logdir>/vuurmuur.log\fR, \fI<logdir>/error.log\fR, \fI<logdir>/debug.log\fR, \fI<logdir>/audit.log
+The logs vuurmuur writes itself: general messages, errors, \fB\-d\fR output
+and configuration changes (\fIaudit.log\fR), where \fI<logdir>\fR is the
 .B LOGDIR
 setting from the configuration file, \fI/var/log/vuurmuur\fR unless that setting
 says otherwise.
@@ -159,21 +162,29 @@ says otherwise.
 .B VUURMUUR_SYSCONFDIR
 Overrides the compiled-in configuration directory: the config file is then
 .IR $VUURMUUR_SYSCONFDIR /vuurmuur/config.conf
-and the textdir backend's object tree moves with it, because the backend finds
-it through the configuration. A warning is logged whenever the variable is in
-use. The same variable applies to
+and the plugin configuration is read from
+.IR $VUURMUUR_SYSCONFDIR /vuurmuur/plugins/ .
+The textdir backend's object tree does not move with it: its root is the
+\fBLOCATION\fR key in \fItextdir.conf\fR, which the shipped configuration sets
+to an absolute path. A warning is logged whenever the variable is in use. The
+same variable applies to
 .BR vuurmuur_conf (8),
 .BR vuurmuur_log (8)
 and
 .BR vuurmuur_script (8),
-so a run with it set can load rules from a tree the running daemons never see.
+so a run with it set can use a configuration the running daemons never see.
 .SH HISTORY
 Vuurmuur writes no syslog output: it keeps its own log files, and
 .BR vuurmuur_log (8)
 reads packets from the netfilter log target rather than from a system log. The
-\fB\-L\fR and \fB\-X\fR letters from the 0.5.x releases are still in the option
-string with no handler and no \fBdefault:\fR arm, so they are accepted silently
-and do nothing. The long form \fB\-\-loglevel\fR is gone from the option table,
+\fB\-X\fR letter from the 0.5.x releases is still in the option string with no
+handler, so it is accepted silently and does nothing. \fB\-L\fR is still
+declared as \fBL:\fR, so it takes an argument that is ignored: a following
+token, even \fB\-V\fR, is consumed as its argument, and when the argument is
+missing getopt prints \fIoption requires an argument \-\- \'L\'\fR on stderr
+and the run continues. The option switch has an empty \fBdefault:\fR arm (its
+error print is commented out), so unknown options are ignored after getopt's
+own diagnostic. The long form \fB\-\-loglevel\fR is gone from the option table,
 so it does reach the error path: \fBvuurmuur: unrecognized option\fR appears on
 stderr and the run then continues with whatever else was given.
 .SH "REPORTING BUGS"

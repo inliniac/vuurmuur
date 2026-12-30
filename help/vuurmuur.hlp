@@ -67,8 +67,9 @@ and writes the traffic log to the directory set by 'LOGDIR'. See
 Vuurmuur does some logging itself: debug.log for debug messages, vuurmuur.log
 for general information, error.log for errors and traffic.log for the
 traffic. In the audit.log all changes to the firewall configuration are
-logged. The administrator must set the directory where those logfiles are
-stored. Please note: the files can get pretty big, so it is adviced to use some
+logged. vuurmuur_log writes the connection state records to connections.log
+and connnew.log. The administrator must set the directory where those logfiles
+are stored. Please note: the files can get pretty big, so it is adviced to use some
 form of logrotation. Furthermore, it is adviced to use a separate partition or
 disk for logging.
 
@@ -139,7 +140,8 @@ Config Plugins
 
 Vuurmuur loads its configuration information through the use of
 plugins. Currently only one plugin is developed: 'textdir'. So choose textdir
-for the services, zones, interfaces.
+for the services, zones, interfaces and rules. The rules backend is set by the
+RULES_BACKEND key in config.conf.
 
 
 Keys:
@@ -324,7 +326,7 @@ Class-A: 10.0.0.0/8.
 Class-B: 172.16.0.0/12.
 Class-C: 192.168.0.0/16.
 Class-D: 224.0.0.0/4.
-Class-E: 240.0.0.0/5.
+Class-E: 240.0.0.0/4.
 
 Test-net: 192.0.2.0/24.
 Link local net: 169.254.0.0/16.
@@ -853,8 +855,9 @@ killed. Next to this, the ipaddresses can also be added to the blocklist, in
 which case all connections will be killed for these ips as well, and the
 changes will be loaded to the system too.
 
-Note: connection killing requires the 'conntrack' tool to be installed. This
-requires at least Linux kernel version 2.6.14.
+Note: connection killing uses libnetfilter_conntrack, which Vuurmuur is built
+against, and the kernel conntrack netlink interface. No external 'conntrack'
+command is needed.
 
 
 Keys:
@@ -909,9 +912,9 @@ current speed of downloading and uploading of the interfaces.
 In the Configuration all settings of Vuurmuur can be changed.
 
 After making changes in the Zones, Interfaces, Services, Rules or Configuration
-you need to 'Apply Changes' before they will be effective. This will send a
-signal to Vuurmuur (the rule-creating program), and Vuurmuur-log (the
-log-parsing program) to refresh.
+you need to 'Apply Changes' before they will be effective. This asks Vuurmuur
+(the rule-creating program) and Vuurmuur-log (the log-parsing program) to
+reload over shared memory and waits up to 60 seconds for both to answer.
 
 
 Keys:
@@ -981,8 +984,7 @@ be grouped to:
 
 Keys:
 
-m: manage connections
-
+m/M/k: manage connections
 c: sort connections by their connection status.
 i: sort connections by their direction.
 
@@ -1001,7 +1003,10 @@ r: toggle packets/sec rates (p/s, Kp/s, Mp/s) alongside the totals.
    Packet rates are shown by default when the terminal is at least 100
    columns wide; r overrides that until leaving the screen.
 d: draw connection details.
-f: filter.
+f/F: filter. Enter clears the filter.
+p/space: pause.
+h/H/?: help.
+q/Q/ESC: quit.
 
 F10: quit.
 F12: help.
@@ -1035,8 +1040,9 @@ killed. Next to this, the ipaddresses can also be added to the blocklist, in
 which case all connections will be killed for these ips as well, and the
 changes will be loaded to the system too.
 
-Note: connection killing requires the 'conntrack' tool to be installed. This
-requires at least Linux kernel version 2.6.14.
+Note: connection killing uses libnetfilter_conntrack, which Vuurmuur is built
+against, and the kernel conntrack netlink interface. No external 'conntrack'
+command is needed.
 
 
 Keys:

@@ -184,7 +184,8 @@ within the sandbox owner).
 `gen/help-coverage.sh` is not a tier: it runs no code from this tree. It scans the `:[KEY]:`
 patterns in `vuurmuur_conf/*.c` - text, not parsed literals, so a key named in a comment also
 demands text, which is the safe direction - and requires a section with a non-empty body for
-each in `help/vuurmuur.hlp`. `gen/docs-consistency.sh` checks the shipped man pages, GUI help
+each in every help file installed from `help/Makefile.am` (English and the shipped translations),
+not only `help/vuurmuur.hlp`. `gen/docs-consistency.sh` checks the shipped man pages, GUI help
 and sample config against the code whose behavior they describe, and `gen/build-manifest.sh`
 checks the README/EXTRA_DIST service, script, test-fixture and gettext support-file manifests
 that decide what install and dist actually ship. The

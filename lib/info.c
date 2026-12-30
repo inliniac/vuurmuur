@@ -1152,7 +1152,7 @@ int vrmr_get_danger_info(const char *danger, const char *source,
         } else if (strcasecmp(source, "class-e") == 0) {
             danger_struct->solution = VRMR_PROT_IPTABLES;
             strcpy(danger_struct->source_ip.ipaddress, "240.0.0.0");
-            strcpy(danger_struct->source_ip.netmask, "248.0.0.0");
+            strcpy(danger_struct->source_ip.netmask, "240.0.0.0");
         } else if (strcasecmp(source, "test-net") == 0) {
             danger_struct->solution = VRMR_PROT_IPTABLES;
             strcpy(danger_struct->source_ip.ipaddress, "192.0.2.0");

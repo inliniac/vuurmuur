@@ -17,11 +17,15 @@ export LC_ALL
 TOP="${abs_srcdir}/.."
 H_EN="${TOP}/help/vuurmuur.hlp"
 H_FR="${TOP}/help/vuurmuur-fr.hlp"
+H_FR8="${TOP}/help/vuurmuur-fr.UTF-8.hlp"
 H_RU8="${TOP}/help/vuurmuur-ru.UTF-8.hlp"
 H_RU="${TOP}/help/vuurmuur-ru.hlp"
 M_SCRIPT="${TOP}/man/en/vuurmuur_script.8"
 M_SCRIPT_RU="${TOP}/man/ru/vuurmuur_script.8"
 M_VUURMUUR="${TOP}/man/en/vuurmuur.8"
+M_VUURMUUR_RU="${TOP}/man/ru/vuurmuur.8"
+M_CONF="${TOP}/man/en/vuurmuur_conf.8"
+M_LOG="${TOP}/man/en/vuurmuur_log.8"
 
 n=0
 fails=0
@@ -31,7 +35,7 @@ result() {
     if [ "$2" -eq 0 ]; then pass "$1"; else fail "$1"; fi
 }
 
-echo "1..21"
+echo "1..41"
 
 # 49: -V belongs to --variable, only --version prints the version.
 if ! grep -Fq -- '\fB\-V\fR, \fB\-\-version\fR' "${M_SCRIPT}" &&
@@ -214,8 +218,200 @@ else
     result "vuurmuur_script man pages no longer document a PLUGINDIR leftover" 1
 fi
 
-if [ "${n}" -ne 21 ]; then
-    echo "# internal error: ran ${n} checks, plan said 21" >&2
+
+# 60: VUURMUUR_SYSCONFDIR relocates the plugin config, not the textdir tree.
+env_object=0
+for f in "${M_VUURMUUR}" "${M_CONF}" "${M_LOG}" "${M_SCRIPT}"; do
+    grep -Fq "object tree moves with it" "$f" && env_object=1
+    grep -Fq "LOCATION" "$f" || env_object=1
+done
+result "VUURMUUR_SYSCONFDIR man pages name LOCATION as the textdir root" "${env_object}"
+
+# 61: --list requires an object type option.
+if ! grep -Fq "Without an object option" "${M_SCRIPT}" &&
+        grep -Fq "type option not set" \
+            "${TOP}/vuurmuur_script/vuurmuur_script.c"; then
+    result "vuurmuur_script(8) --list requires an object type" 0
+else
+    result "vuurmuur_script(8) --list requires an object type" 1
+fi
+
+# 62: the init scripts start the daemon with -D, not -b.
+init_d=0
+for f in scripts/vuurmuur-initd.sh scripts/rc.vuurmuur \
+        debian/vuurmuur.init scripts/vuurmuur-initd.sh.suse; do
+    grep -Fq -- "-D" "${TOP}/${f}" || init_d=1
+done
+if [ "${init_d}" -eq 0 ] &&
+        ! grep -Fq "and the init scripts use for a single" "${M_VUURMUUR}"; then
+    result "vuurmuur(8) says init scripts use -D and -b only emits a script" 0
+else
+    result "vuurmuur(8) says init scripts use -D and -b only emits a script" 1
+fi
+
+# 63: audit.log, config summary, --rule-numbers, RU synopsis, LC_MESSAGES.
+logs_ok=0
+grep -Fq "audit.log" "${M_VUURMUUR}" || logs_ok=1
+grep -Fq "audit.log" "${M_LOG}" || logs_ok=1
+grep -Fq "connections.log" "${H_EN}" || logs_ok=1
+grep -Fq "connnew.log" "${H_EN}" || logs_ok=1
+result "man pages list audit.log and GUI help lists connection logs" "${logs_ok}"
+
+conf_summary=0
+for k in ADVANCED_MODE MAINMENU_STATUS NEWRULE_LOG NEWRULE_LOGLIMIT \
+        LOGVIEW_BUFSIZE BACKGROUND; do
+    grep -Fq "${k}" "${M_CONF}" || conf_summary=1
+done
+grep -Fq "which log files to show" "${M_CONF}" && conf_summary=1
+grep -Fq "iptraf" "${M_CONF}" && conf_summary=1
+result "vuurmuur_conf(8) lists the real vuurmuur_conf.conf keys" "${conf_summary}"
+
+if ! grep -Fq "and a rule delete need" "${M_SCRIPT}" &&
+        grep -Fq "matches the exact rule text" "${M_SCRIPT}"; then
+    result "vuurmuur_script(8) no longer claims --unblock or delete need rule numbers" 0
+else
+    result "vuurmuur_script(8) no longer claims --unblock or delete need rule numbers" 1
+fi
+
+if grep -Fq '[\-bCdDfFhKklnVtv]' "${M_VUURMUUR}" &&
+        grep -Fq '[\-bCdDfFhKklnVtv]' "${M_VUURMUUR_RU}" &&
+        ! grep -Fq '[\-bCcDfFhKklnVtv]' "${M_VUURMUUR_RU}"; then
+    result "Russian vuurmuur(8) synopsis matches the English option letters" 0
+else
+    result "Russian vuurmuur(8) synopsis matches the English option letters" 1
+fi
+
+if grep -Fq "LC_MESSAGES" "${M_CONF}" &&
+        grep -Fq "gettext" "${M_CONF}"; then
+    result "vuurmuur_conf(8) documents LC_MESSAGES for help language selection" 0
+else
+    result "vuurmuur_conf(8) documents LC_MESSAGES for help language selection" 1
+fi
+
+# 84: the sample documents every key the parser reads.
+undocumented_keys=$(printf '%s\n' "${parser_keys}" | while IFS= read -r k; do
+    [ -n "$k" ] || continue
+    printf '%s\n' "${sample_keys}" | grep -qx -- "$k" || printf '%s\n' "$k"
+done)
+if [ -z "${undocumented_keys}" ]; then
+    result "every parser key is present in config.conf.sample" 0
+else
+    result "every parser key is present in config.conf.sample" 1
+fi
+
+# 85: Apply Changes is a shared-memory handshake, not a signal.
+apply_ok=0
+grep -Fq "This will send a" "${H_EN}" && apply_ok=1
+grep -Fq "shared memory" "${H_EN}" || apply_ok=1
+grep -Fq "60 seconds" "${H_EN}" || apply_ok=1
+grep -Fq "enverra un signal" "${H_FR8}" && apply_ok=1
+grep -Fq "mémoire partagée" "${H_FR8}" || apply_ok=1
+grep -Fq "сигнал обновления" "${H_RU8}" && apply_ok=1
+grep -Fq "разделяемую память" "${H_RU8}" || apply_ok=1
+result "GUI help describes Apply Changes as a shared-memory handshake" "${apply_ok}"
+
+# 86: every help file documents the Rules Backend field.
+plugins_ok=0
+for f in "${H_EN}" "${H_FR8}" "${H_RU8}"; do
+    grep -Fq "RULES_BACKEND" "$f" || plugins_ok=1
+done
+result "Plugins help documents the RULES_BACKEND field in every help file" "${plugins_ok}"
+
+# 111: connection killing uses libnetfilter_conntrack, not the conntrack CLI.
+conntrack_ok=0
+for f in "${H_EN}" "${H_FR8}" "${H_RU8}"; do
+    grep -Fq "requires the 'conntrack' tool" "$f" && conntrack_ok=1
+    grep -Fq "2.6.14" "$f" && conntrack_ok=1
+    grep -Fq "libnetfilter_conntrack" "$f" || conntrack_ok=1
+done
+grep -Fq "check if the conntrack tool is set" \
+    "${TOP}/vuurmuur_conf/statevent.c" && conntrack_ok=1
+result "help describes libnetfilter_conntrack instead of the conntrack CLI tool" "${conntrack_ok}"
+
+# 276: Connections help keys and the Class-E CIDR example.
+connkeys_ok=0
+for f in "${H_EN}" "${H_FR8}" "${H_RU8}"; do
+    grep -Fq "m/M/k" "$f" || connkeys_ok=1
+    if ! grep -Fq "p/space" "$f" && ! grep -Fq "p/Espace" "$f" &&
+            ! grep -Fq "p/Пробел" "$f"; then
+        connkeys_ok=1
+    fi
+    if ! grep -Fq "q/Q/ESC" "$f" && ! grep -Fq "q/Q/Échap" "$f"; then
+        connkeys_ok=1
+    fi
+done
+result "Connections help documents the pause, manage-alias and quit keys" "${connkeys_ok}"
+
+classe_ok=0
+for f in "${H_EN}" "${H_FR8}" "${H_RU8}"; do
+    grep -Fq "240.0.0.0/4" "$f" || classe_ok=1
+done
+grep -A3 'strcasecmp(source, "class-e")' "${TOP}/lib/info.c" |
+    grep -Fq '"240.0.0.0"' || classe_ok=1
+result "Class-E uses 240.0.0.0/4 in help and in the danger source" "${classe_ok}"
+
+# 404: translated Config General help explains permissions, not an old method.
+oldmethod_ok=0
+for f in "${H_FR8}" "${H_RU8}"; do
+    grep -Fq "vieille méthode" "$f" && oldmethod_ok=1
+    grep -Fq "старый метод" "$f" && oldmethod_ok=1
+    grep -Fq "chmod(1)" "$f" || oldmethod_ok=1
+done
+result "translated Config General help drops the old-method text and explains permissions" "${oldmethod_ok}"
+
+# 405: the removed markiptstate option is gone from every help file.
+obsolete_ok=0
+for f in "${H_EN}" "${H_FR8}" "${H_RU8}"; do
+    grep -Eqi "Snort_inline|IptState|markiptstate" "$f" && obsolete_ok=1
+done
+result "help files no longer document the removed markiptstate option" "${obsolete_ok}"
+
+# 407: Russian from-zone and to-zone warnings are distinct.
+ru_from=$(awk '/^msgid "no from zone, please select one first\."$/ {
+        getline; print; exit }' "${TOP}/po/ru.po")
+ru_to=$(awk '/^msgid "no .to. zone, please select one first\."$/ {
+        getline; print; exit }' "${TOP}/po/ru.po")
+if [ -n "${ru_from}" ] && [ -n "${ru_to}" ] &&
+        [ "${ru_from}" != "${ru_to}" ]; then
+    result "Russian catalog distinguishes the from-zone and to-zone warnings" 0
+else
+    result "Russian catalog distinguishes the from-zone and to-zone warnings" 1
+fi
+
+# 408: French "details" is not translated as "delete failed".
+fr_details=$(awk '/^msgid "details"$/ { getline; print; exit }' \
+    "${TOP}/po/fr.po")
+fr_delete=$(awk '/^msgid "delete failed"$/ { getline; print; exit }' \
+    "${TOP}/po/fr.po")
+if [ -n "${fr_details}" ] && [ -n "${fr_delete}" ] &&
+        [ "${fr_details}" != "${fr_delete}" ] &&
+        ! printf '%s\n' "${fr_details}" | grep -Fq "supprimer"; then
+    result "French catalog translates details separately from delete failed" 0
+else
+    result "French catalog translates details separately from delete failed" 1
+fi
+
+# The Latin-1/KOI8-R help copies and the UTF-8 copies must stay in sync.
+sync_ok=0
+iconv -f iso-8859-1 -t utf-8 "${H_FR}" | cmp -s - "${H_FR8}" || sync_ok=1
+iconv -f koi8-r -t utf-8 "${H_RU}" | cmp -s - "${H_RU8}" || sync_ok=1
+result "legacy-encoded and UTF-8 help files carry the same text" "${sync_ok}"
+
+writer_keys=$(awk '
+    /^int vrmr_write_configfile/ { f = 1; next }
+    f && /^}/ { f = 0 }
+    f && /fprintf\(fp, "/ {
+        if (match($0, /"[A-Z0-9_]+=/))
+            print substr($0, RSTART + 1, RLENGTH - 2)
+    }' "${TOP}/lib/config.c" | sort -u)
+if [ "${writer_keys}" = "${sample_keys}" ]; then
+    result "vrmr_write_configfile() writes exactly the keys of config.conf.sample" 0
+else
+    result "vrmr_write_configfile() writes exactly the keys of config.conf.sample" 1
+fi
+
+if [ "${n}" -ne 41 ]; then
+    echo "# internal error: ran ${n} checks, plan said 41" >&2
     exit 1
 fi
 if [ "${fails}" -gt 0 ]; then

@@ -528,7 +528,7 @@ msgstr "Compte"
 
 #: vuurmuur_conf/conn_sec.c:546
 msgid "details"
-msgstr "échec pour supprimer"
+msgstr "détails"
 
 #. TRANSLATORS: max 5 chars.
 #: vuurmuur_conf/conn_sec.c:744 vuurmuur_conf/conn_sec.c:792

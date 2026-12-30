@@ -683,7 +683,7 @@ static int se_conn_menu_key(struct ui_view *view, struct ui_app *app, int ch)
             switch (act) {
                 case 1: /* kill */
                 {
-                    /* check if the conntrack tool is set */
+                    /* confirm, then kill via the conntrack API */
                     if (con->cnt == 1) {
                         if (confirm(gettext("Kill connection"),
                                     gettext("Are you sure?"),
@@ -718,7 +718,7 @@ static int se_conn_menu_key(struct ui_view *view, struct ui_app *app, int ch)
                 }
 
                 case 2: /* kill all src ip */
-                    /* check if the conntrack tool is set */
+                    /* confirm, then kill via the conntrack API */
                     if (confirm(gettext("Kill connections"),
                                 gettext("Are you sure?"),
                                 vccnf.color_win_note,
@@ -739,7 +739,7 @@ static int se_conn_menu_key(struct ui_view *view, struct ui_app *app, int ch)
                     break;
 
                 case 4:
-                    /* check if the conntrack tool is set */
+                    /* confirm, then kill via the conntrack API */
                     if (confirm(gettext("Kill connections"),
                                 gettext("Are you sure?"),
                                 vccnf.color_win_note,
@@ -754,7 +754,7 @@ static int se_conn_menu_key(struct ui_view *view, struct ui_app *app, int ch)
                     break;
 
                 case 5:
-                    /* check if the conntrack tool is set */
+                    /* confirm, then kill via the conntrack API */
                     if (confirm(gettext("Kill connections"),
                                 gettext("Are you sure?"),
                                 vccnf.color_win_note,

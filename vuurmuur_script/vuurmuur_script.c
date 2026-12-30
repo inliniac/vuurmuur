@@ -111,7 +111,7 @@ static int script_has_list_devices(int argc, char *argv[],
 }
 
 /* When -c selects another tree, the backend configuration has to come from
- * the same tree instead of the compiled-in etcdir. The datadir/plugdir stay
+ * the same tree instead of the compiled-in etcdir. The datadir helpers stay
  * build-time values. */
 static int script_derive_etcdir(struct vrmr_config *conf)
 {

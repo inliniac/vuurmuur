@@ -6,11 +6,15 @@ Vuurmuur a besoin des chemins vers les commandes 'iptables' et
 'iptables-restore'. Veuillez préciser ici les chemins absolus.
 
 
-Depuis la version 0.5.57 de Vuurmuur, l'introduction d'une nouvelle
-méthode de création des règles, utilisant la commande
-iptables-restore, a permis de créer plus rapidement des règles. Si
-vous avez des problèmes, ou si vous préférez l'ancienne manière, vous
-pouvez utiliser la vieille méthode.
+Vuurmuur vérifie que tous les fichiers de configuration et de journaux qu'il
+utilise, ainsi que leurs répertoires, n'ont pas des permissions trop larges.
+Vous pouvez indiquer ici les permissions maximales qu'un répertoire peut
+avoir. Cette valeur s'applique aussi aux fichiers, mais sans les bits "x".
+Tout fichier ou répertoire ayant plus de bits de permission que la valeur
+indiquée sera ramené à cette valeur (moins les bits "x" pour les fichiers).
+Les fichiers et répertoires ayant moins de permissions que cette valeur ne
+sont pas modifiés. La valeur est un mode octal. Voir chmod(1) pour la
+signification exacte de ce mode.
 
 Touches:
 
@@ -96,6 +100,21 @@ Touches:
 
 :[END]:
 
+:[VUURMUUR:CONFIG:CONNTRACK]:
+Configuration > Conntrack
+
+
+Vuurmuur utilise largement le sous-système conntrack de Linux. Si conntrack
+considère un paquet comme invalide, il sera supprimé par défaut. Vous pouvez
+désactiver ce comportement ici.
+
+Touches:
+
+<F10>/<Q>: Retour.
+
+:[END]:
+
+
 :[VUURMUUR:CONFIG:MODULES]:
 Configuration > Modules
 
@@ -123,8 +142,9 @@ Configuration > Plugins
 Vuurmuur charge ses informations de configuration à travers
 l'utilisation de plugins. Actuellement un seul de ses plugins est
 développé: 'textdir'. Choisissez donc textdir pour les services,
-zones, interfaces. Définissez donc le chemin des plugins, et de leur
-fichier de configuration.
+zones, interfaces et règles. Le backend des règles se configure par la clé
+RULES_BACKEND dans config.conf. Définissez donc le chemin des plugins, et de
+leur fichier de configuration.
 
 
 Touches:
@@ -321,7 +341,7 @@ Classe-A: 10.0.0.0/8.
 Classe-B: 172.16.0.0/12.
 Classe-C: 192.168.0.0/16.
 Classe-D: 224.0.0.0/4.
-Classe-E: 240.0.0.0/5.
+Classe-E: 240.0.0.0/4.
 
 Test-net: 192.0.2.0/24.
 Link local net: 169.254.0.0/16.
@@ -552,6 +572,63 @@ Touches:
 
 :[END]:
 
+:[VUURMUUR:INTERFACES:SHAPE]:
+Mise en forme du trafic
+
+
+La mise en forme du trafic peut être activée ou désactivée par interface.
+Dans l'interface, la bande passante maximale entrante et sortante doit être
+saisie. Ces réglages sont utilisés dans les règles.
+
+La bande passante se définit en kilobits par seconde (kbit) et en megabits
+par seconde (mbit).
+
+Touches:
+
+<F10>: Retour.
+<F12>: Aide.
+
+:[END]:
+
+
+:[VUURMUUR:INTERFACES:TCPMSS]:
+Limitation de la MSS TCP
+
+
+Certaines connexions ne supportent pas un paquet TCP de pleine taille en
+sortie. Sur une liaison qui ajoute ses propres en-têtes, comme PPPoE, le
+paquet devient trop grand pour le chemin, et la connexion se fige d'une
+manière qui ressemble à un problème de pare-feu.
+
+Ici, vous pouvez demander à Vuurmuur de limiter la MSS des nouvelles
+connexions TCP sortantes sur cette interface au MTU du chemin. Il ajoute une
+règle à la chaîne forward pour le paquet SYN de chaque connexion quittant
+cette interface, pour IPv4 et, quand IPv6 est activé sur l'interface, pour
+IPv6 également. La règle modifie la MSS, elle ne bloque rien, elle n'a donc
+pas besoin de place dans votre ensemble de règles.
+
+Cet écran n'est accessible que pour une vraie interface : une interface
+virtuelle n'a pas de limitation MSS propre, la touche qui l'ouvre n'y fait
+donc rien.
+
+La limitation est effectuée par la cible TCPMSS de votre noyau, dans le module
+xt_TCPMSS ou ipt_TCPMSS, et par ip6t_TCPMSS pour IPv6. Vuurmuur les recherche
+pendant la construction de l'ensemble de règles et ignore la limitation quand
+la cible est absente. Rien n'arrive dans le journal dans ce cas, mais le
+script que 'vuurmuur -b' écrit contient une ligne
+'# No support for IPv4 TCPMSS target.', afin que les deux façons dont la
+limitation peut ne rien faire restent distinguables. Si vous savez que la
+cible est présente et que la vérification ne la voit pas, démarrez Vuurmuur
+avec -t pour ignorer toutes les vérifications de capacités.
+
+Touches:
+
+<F10>: Retour.
+<F12>: Aide.
+
+:[END]:
+
+
 :[VUURMUUR:RULES]:
 Règles
 
@@ -680,6 +757,38 @@ Touches:
 
 :[END]:
 
+:[VUURMUUR:RULES:SHAPE]:
+Mise en forme du trafic
+
+
+Dans la fenêtre de mise en forme du trafic, les réglages de mise en forme par
+règle peuvent être configurés. Il y a 5 réglages :
+
+Débit garanti entrant et Débit garanti sortant. Ces réglages définissent la
+bande passante garantie à la règle. Si elle n'est pas entièrement utilisée,
+elle est partagée avec les autres règles. Si le débit garanti est
+sursouscrit, une valeur inférieure est utilisée et un avertissement est écrit
+dans le journal.
+
+Débit maximum entrant et Débit maximum sortant. Ces réglages définissent la
+bande passante maximale utilisée pour une règle.
+
+Toutes les options ci-dessus peuvent être définies en : kilobits par seconde
+(kbit), megabits par seconde (mbit), kilo-octets par seconde (kbps) et
+méga-octets par seconde (mbps).
+
+La priorité définit l'ordre entre les règles de mise en forme. 1 est la
+priorité la plus haute, 255 la plus basse. Si elle n'est pas définie (ou 0),
+la priorité 3 est utilisée.
+
+Touches:
+
+<F10>: Retour.
+<F12>: Aide.
+
+:[END]:
+
+
 :[VUURMUUR:LOGVIEW]:
 Rapports
 
@@ -753,6 +862,46 @@ Si une recherche a été lancée, elle peut être stoppée en appuyant sur
 
 :[END]:
 
+:[VUURMUUR:LOGVIEW:MANAGE]:
+Gérer les rapports
+
+
+Affiche les rapports courants en entrée, en sortie et à travers le pare-feu
+dans un menu. Le même regroupement et/ou filtrage que l'écran parent est
+appliqué. En appuyant sur Entrée, le menu d'actions s'ouvre.
+
+Touches:
+
+<Entrée>: menu d'actions
+<F10>: Retour.
+<F12>: Aide.
+
+:[END]:
+
+:[VUURMUUR:LOGVIEW:ACTIONS]:
+Actions sur les rapports
+
+
+Les actions sur les rapports permettent d'effectuer plusieurs actions sur un
+rapport, la première étant de rompre la connexion associée au rapport.
+De plus, les connexions de toutes les adresses IP source et/ou destination du
+rapport peuvent être rompues. Ces adresses IP peuvent aussi être ajoutées à
+la liste noire ; dans ce cas, toutes les connexions de ces adresses seront
+également rompues, et les modifications seront chargées dans le système.
+
+Note : la rupture des connexions utilise libnetfilter_conntrack, avec lequel
+Vuurmuur est compilé, et l'interface netlink conntrack du noyau. Aucune
+commande externe 'conntrack' n'est nécessaire.
+
+Touches:
+
+<Entrée>: effectuer l'action
+<F10>: Retour.
+<F12>: Aide.
+
+:[END]:
+
+
 :[VUURMUUR:GENERAL]:
 Aide Générale pour Vuurmuur
 
@@ -802,9 +951,10 @@ Dans 'Configuration (Vuurmuur)' les paramètres de Vuurmuur peuvent
 Après avoir fait des modifications dans les Zones, Interfaces,
 Services, Règles ou les paramètres, vous devez 'Appliquer les
 Modifications' avant que ces changements ne soient effectifs. Ceci
-enverra un signal à Vuurmuur (le programme de création des règles),
-ainsi qu'un Vuurmuur_log (le programme de traitements des rapports)
-pour qu'ils se mettent à jour.
+demande à Vuurmuur (le programme de création des règles) et à
+Vuurmuur_log (le programme de traitement des rapports) de se recharger
+par la mémoire partagée et attend leur réponse pendant 60 secondes au
+maximum.
 
 
 Touches:
@@ -829,5 +979,96 @@ Touches:
 <F10>: retour.
 <F12>: aide.
 
+
+:[END]:
+
+
+:[VUURMUUR:CONNECTIONS]:
+Visionneuse de connexions
+
+
+Affiche les connexions courantes en entrée, en sortie et à travers le
+pare-feu.
+
+Le regroupement (optionnel) des connexions se fait par service, source et
+destination. Si une adresse IP est inconnue et affichée comme le réseau
+auquel elle appartient (voir la touche 'u' ci-dessous), elle peut être
+regroupée dans ce réseau. Exemple ci-dessous.
+
+Non regroupées :
+http 1.2.3.4 -> webserver.local.lan.
+http 4.3.2.1 -> webserver.local.lan.
+
+Si une adresse IP inconnue est affichée comme le réseau auquel elle
+appartient, elle sera regroupée :
+2: http internet.ext -> webserver.local.lan.
+
+Touches:
+
+m/M/k: gérer les connexions
+c: trier les connexions par état de connexion.
+i: trier les connexions par direction.
+
+g: regrouper les connexions similaires
+u: afficher les adresses IP inconnues comme le réseau auquel elles appartiennent.
+a: afficher les données de comptabilité (si disponible, selon le noyau).
+   Les totaux cumulés sont affichés avec les débits en octets/s (B/s, K/s,
+   M/s, G/s) dans les deux directions. La flèche gauche va vers le client
+   (serveur vers client) ; la flèche droite vers le serveur (client vers
+   serveur). Les débits sont en octets par seconde, pas en bits. Sur les
+   terminaux 256 couleurs, les totaux sont bleu clair et les débits vert
+   clair ; sinon totaux et débits sont blancs. Les débits de paquets sont
+   violets dans les deux modes. Totaux, débits et débits de paquets sont en
+   gras lorsqu'ils ont changé depuis le précédent échantillonnage.
+r: basculer l'affichage des paquets/s (p/s, Kp/s, Mp/s) avec les totaux.
+   Les débits de paquets sont affichés par défaut quand le terminal fait au
+   moins 100 colonnes ; r remplace ce choix jusqu'à quitter l'écran.
+d: afficher les détails des connexions.
+f/F: filtrer. Entrée efface le filtre.
+p/Espace: pause.
+h/H/?: aide.
+q/Q/Échap: quitter.
+
+<F10>: quitter.
+<F12>: aide.
+
+:[END]:
+
+:[VUURMUUR:CONNECTIONS:MANAGE]:
+Gérer les connexions
+
+
+Affiche les connexions courantes en entrée, en sortie et à travers le
+pare-feu dans un menu. Le même regroupement et/ou filtrage que l'écran
+parent est appliqué. En appuyant sur Entrée, le menu d'actions s'ouvre.
+
+Touches:
+
+<Entrée>: menu d'actions
+<F10>: quitter.
+<F12>: aide.
+
+:[END]:
+
+:[VUURMUUR:CONNECTIONS:ACTIONS]:
+Actions sur les connexions
+
+
+Les actions sur les connexions permettent d'effectuer plusieurs actions sur
+une connexion, la première étant de rompre la connexion. De plus, les
+connexions de toutes les adresses IP source et/ou destination de la connexion
+peuvent être rompues. Ces adresses IP peuvent aussi être ajoutées à la liste
+noire ; dans ce cas, toutes les connexions de ces adresses seront également
+rompues, et les modifications seront chargées dans le système.
+
+Note : la rupture des connexions utilise libnetfilter_conntrack, avec lequel
+Vuurmuur est compilé, et l'interface netlink conntrack du noyau. Aucune
+commande externe 'conntrack' n'est nécessaire.
+
+Touches:
+
+<Entrée>: effectuer l'action
+<F10>: quitter.
+<F12>: aide.
 
 :[END]:
