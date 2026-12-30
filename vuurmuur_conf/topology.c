@@ -887,11 +887,18 @@ static int prefix_rank(
         if (bits < 0 || bits > 128 ||
                 inet_pton(AF_INET6, net->ipv6.net6, &v6) != 1)
             return -1;
-        int bytes = bits / 8, tail = bits % 8;
-        if (memcmp(&v6, &ip->v6, (size_t)bytes) != 0 ||
-                (tail != 0 && ((v6.s6_addr[bytes] ^ ip->v6.s6_addr[bytes]) >>
-                                      (8 - tail)) != 0))
-            return -1;
+        /* Compare byte by byte with a constant bound so /128 never indexes
+         * one past the 16-byte address. */
+        for (int i = 0; i < 16; i++) {
+            int remain = bits - i * 8;
+            unsigned char mask;
+
+            if (remain <= 0)
+                break;
+            mask = remain >= 8 ? 0xff : (unsigned char)(0xff << (8 - remain));
+            if (((v6.s6_addr[i] ^ ip->v6.s6_addr[i]) & mask) != 0)
+                return -1;
+        }
         return bits + 1;
     }
     return -1;
