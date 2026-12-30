@@ -164,6 +164,10 @@ static int oldrules_create_custom_chains_family(struct vrmr_rules *rules,
     for (d_node = rules->custom_chain_list.top; d_node; d_node = d_node->next) {
         if (!(chain = d_node->data)) {
             vrmr_error(-1, "Internal Error", "NULL pointer");
+            (void)vrmr_list_cleanup(&rules->system_chain_filter);
+            (void)vrmr_list_cleanup(&rules->system_chain_mangle);
+            (void)vrmr_list_cleanup(&rules->system_chain_nat);
+            (void)vrmr_list_cleanup(&rules->system_chain_raw);
             return (-1);
         }
 
@@ -2744,10 +2748,12 @@ static int clear_vuurmuur_iptables_rules_ipv4(struct vrmr_config *conf)
     char cmd[VRMR_MAX_PIPE_COMMAND] = "";
 
     assert(conf);
+    memset(&rules, 0, sizeof(rules));
 
     /* get the current chains */
     if (vrmr_rules_get_system_chains(&rules, conf, VRMR_IPV4) < 0) {
         vrmr_error(-1, "Error", "getting the current chains failed");
+        (void)vrmr_rules_cleanup_list(&rules);
         return (-1);
     }
 
@@ -2761,6 +2767,7 @@ static int clear_vuurmuur_iptables_rules_ipv4(struct vrmr_config *conf)
         for (d_node = chains[table]; d_node; d_node = d_node->next) {
             if (!(chainname = d_node->data)) {
                 vrmr_error(-1, "Internal Error", "NULL pointer");
+                (void)vrmr_rules_cleanup_list(&rules);
                 return (-1);
             }
 
@@ -2805,6 +2812,7 @@ static int clear_vuurmuur_iptables_rules_ipv4(struct vrmr_config *conf)
     if (result < 0)
         retval = -1;
 
+    (void)vrmr_rules_cleanup_list(&rules);
     return (retval);
 }
 
@@ -2831,10 +2839,12 @@ static int clear_vuurmuur_iptables_rules_ipv6(struct vrmr_config *conf)
     char cmd[VRMR_MAX_PIPE_COMMAND] = "";
 
     assert(conf);
+    memset(&rules, 0, sizeof(rules));
 
     /* get the current chains */
     if (vrmr_rules_get_system_chains(&rules, conf, VRMR_IPV6) < 0) {
         vrmr_error(-1, "Error", "getting the current chains failed");
+        (void)vrmr_rules_cleanup_list(&rules);
         return (-1);
     }
 
@@ -2847,6 +2857,7 @@ static int clear_vuurmuur_iptables_rules_ipv6(struct vrmr_config *conf)
         for (d_node = chains[table]; d_node; d_node = d_node->next) {
             if (!(chainname = d_node->data)) {
                 vrmr_error(-1, "Internal Error", "NULL pointer");
+                (void)vrmr_rules_cleanup_list(&rules);
                 return (-1);
             }
 
@@ -2891,6 +2902,7 @@ static int clear_vuurmuur_iptables_rules_ipv6(struct vrmr_config *conf)
     if (result < 0)
         retval = -1;
 
+    (void)vrmr_rules_cleanup_list(&rules);
     return (retval);
 }
 #endif

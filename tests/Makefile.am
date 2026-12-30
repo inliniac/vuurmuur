@@ -304,6 +304,36 @@ unit_iptcap_LDADD = $(LIBVUURMUUR_LDADD)
 
 check_PROGRAMS += unit/iptcap
 
+unit_network_lookup_SOURCES = unit/network_lookup.c lib/tap.c lib/tap.h \
+	lib/vrmr_test.c lib/vrmr_test.h
+unit_network_lookup_LDADD = $(LIBVUURMUUR_LDADD)
+
+check_PROGRAMS += unit/network-lookup
+
+unit_interface_rule_SOURCES = unit/interface_rule.c lib/tap.c lib/tap.h \
+	lib/vrmr_test.c lib/vrmr_test.h
+unit_interface_rule_LDADD = $(LIBVUURMUUR_LDADD)
+
+check_PROGRAMS += unit/interface-rule
+
+unit_interface_check_SOURCES = unit/interface_check.c lib/tap.c lib/tap.h \
+	lib/vrmr_test.c lib/vrmr_test.h
+unit_interface_check_LDADD = $(LIBVUURMUUR_LDADD)
+
+check_PROGRAMS += unit/interface-check
+
+unit_rules_chains_SOURCES = unit/rules_chains.c lib/tap.c lib/tap.h \
+	lib/vrmr_test.c lib/vrmr_test.h
+unit_rules_chains_LDADD = $(LIBVUURMUUR_LDADD)
+
+check_PROGRAMS += unit/rules-chains
+
+unit_textdir_rename_SOURCES = unit/textdir_rename.c lib/tap.c lib/tap.h \
+	lib/vrmr_test.c lib/vrmr_test.h
+unit_textdir_rename_LDADD = $(LIBVUURMUUR_LDADD)
+
+check_PROGRAMS += unit/textdir-rename
+
 # conntrack_read() drains a bounded batch instead of one datagram per pass
 unit_conntrack_drain_SOURCES = unit/conntrack_drain.c lib/tap.c lib/tap.h \
 	lib/vrmr_test.c lib/vrmr_test.h
@@ -487,7 +517,8 @@ TESTS = unit/rules-parse unit/rules-options unit/firewall-name unit/lineread \
 	unit/startup unit/rules-runtime \
 	unit/config-init unit/config-write unit/ipc-shmid unit/network-rule \
 	unit/vrmr-load unit/config-robustness unit/rules-lock \
-	unit/iptcap unit/conntrack-drain \
+	unit/iptcap unit/conntrack-drain unit/network-lookup unit/interface-rule \
+	unit/interface-check unit/rules-chains unit/textdir-rename \
 	tui/conf-smoke tui/conf-windows tui/conf-modals tui/conf-resize \
 	tui/pty-resize script/script-cli gen/ruleset.sh gen/help-coverage.sh \
 	gen/docs-consistency.sh gen/build-manifest.sh gen/installer-cli.sh \

@@ -129,10 +129,10 @@ static int netdev_fixture_setup(
 
 struct iface_stats {
     const char *name;
-    uint32_t recv_bytes;
-    uint32_t recv_packets;
-    uint32_t trans_bytes;
-    uint32_t trans_packets;
+    uint64_t recv_bytes;
+    uint64_t recv_packets;
+    uint64_t trans_bytes;
+    uint64_t trans_packets;
 };
 
 static const char netdev_prefix_shared[] = NETDEV_HEADER
@@ -161,16 +161,16 @@ static void test_proc_dev_prefix_stats(void)
     }
 
     for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
-        uint32_t rx = 0, rxp = 0, tx = 0, txp = 0;
+        uint64_t rx = 0, rxp = 0, tx = 0, txp = 0;
         int r = vrmr_get_iface_stats(cases[i].name, &rx, &rxp, &tx, &txp);
 
         t_ok(r == 0 && rx == cases[i].recv_bytes &&
                 rxp == cases[i].recv_packets &&
                 tx == cases[i].trans_bytes &&
                 txp == cases[i].trans_packets,
-                "%s: own counters (r=%d rx=%" PRIu32 "/%" PRIu32
-                " tx=%" PRIu32 "/%" PRIu32 ", want %" PRIu32 "/%" PRIu32
-                " %" PRIu32 "/%" PRIu32 ")",
+                "%s: own counters (r=%d rx=%" PRIu64 "/%" PRIu64
+                " tx=%" PRIu64 "/%" PRIu64 ", want %" PRIu64 "/%" PRIu64
+                " %" PRIu64 "/%" PRIu64 ")",
                 cases[i].name, r, rx, rxp, tx, txp, cases[i].recv_bytes,
                 cases[i].recv_packets, cases[i].trans_bytes,
                 cases[i].trans_packets);
@@ -189,7 +189,7 @@ static void test_proc_dev_probe_absent(void)
             "  eth0.100: 777 77 0 0 0 0 0 0 888 88 0 0 0 0 0 0\n"
             "  eth10: 333 33 0 0 0 0 0 0 444 44 0 0 0 0 0 0\n";
     struct netdev_fixture fx;
-    uint32_t rx = 99, rxp = 99, tx = 99, txp = 99;
+    uint64_t rx = 99, rxp = 99, tx = 99, txp = 99;
     int r;
 
     if (netdev_fixture_setup(&fx, netdev_longer_only) != 0) {
@@ -207,7 +207,7 @@ static void test_proc_dev_probe_absent(void)
     r = vrmr_get_iface_stats("eth1", &rx, &rxp, &tx, &txp);
     t_ok(r == 1 && rx == 0 && rxp == 0 && tx == 0 && txp == 0,
             "eth1: absent counters report not-found, not eth10's "
-            "(r=%d rx=%" PRIu32 " tx=%" PRIu32 ")",
+            "(r=%d rx=%" PRIu64 " tx=%" PRIu64 ")",
             r, rx, tx);
 
     r = vrmr_get_iface_stats("eth10", NULL, NULL, NULL, NULL);
@@ -223,9 +223,10 @@ static void test_proc_dev_legacy_line(void)
     static const char netdev_legacy[] = NETDEV_HEADER
             "eth2:999 99 0 0 0 0 0 0 1000 10 0 0 0 0 0 0\n"
             "  eth0:0:999 99 0 0 0 0 0 0 1000 10 0 0 0 0 0 0\n"
+            "  eth0:1055472756 4679465 1 2 3 4 5 6 987654321 123456 7 8 9 10 11 12\n"
             "  eth20: 333 33 0 0 0 0 0 0 444 44 0 0 0 0 0 0\n";
     struct netdev_fixture fx;
-    uint32_t rx = 0, rxp = 0, tx = 0, txp = 0;
+    uint64_t rx = 0, rxp = 0, tx = 0, txp = 0;
     int r;
 
     if (netdev_fixture_setup(&fx, netdev_legacy) != 0) {
@@ -237,8 +238,8 @@ static void test_proc_dev_legacy_line(void)
      * still everything before the first colon */
     r = vrmr_get_iface_stats("eth2", &rx, &rxp, &tx, &txp);
     t_ok(r == 0 && rx == 999 && rxp == 99 && tx == 1000 && txp == 10,
-            "eth2: legacy line counters (r=%d rx=%" PRIu32 "/%" PRIu32
-            " tx=%" PRIu32 "/%" PRIu32 ")",
+            "eth2: legacy line counters (r=%d rx=%" PRIu64 "/%" PRIu64
+            " tx=%" PRIu64 "/%" PRIu64 ")",
             r, rx, rxp, tx, txp);
 
     memset(&rx, 0, sizeof(rx));
@@ -247,9 +248,44 @@ static void test_proc_dev_legacy_line(void)
     memset(&txp, 0, sizeof(txp));
     r = vrmr_get_iface_stats("eth0:0", &rx, &rxp, &tx, &txp);
     t_ok(r == 0 && rx == 999 && rxp == 99 && tx == 1000 && txp == 10,
-            "eth0:0: legacy line counters (r=%d rx=%" PRIu32 "/%" PRIu32
-            " tx=%" PRIu32 "/%" PRIu32 ")",
+            "eth0:0: legacy line counters (r=%d rx=%" PRIu64 "/%" PRIu64
+            " tx=%" PRIu64 "/%" PRIu64 ")",
             r, rx, rxp, tx, txp);
+
+    memset(&rx, 0, sizeof(rx));
+    memset(&rxp, 0, sizeof(rxp));
+    memset(&tx, 0, sizeof(tx));
+    memset(&txp, 0, sizeof(txp));
+    r = vrmr_get_iface_stats("eth0", &rx, &rxp, &tx, &txp);
+    t_ok(r == 0 && rx == 1055472756 && rxp == 4679465 &&
+                    tx == 987654321 && txp == 123456,
+            "padded eth0 legacy line counters (r=%d rx=%" PRIu64 "/%" PRIu64
+            " tx=%" PRIu64 "/%" PRIu64 ")",
+            r, rx, rxp, tx, txp);
+
+    netdev_fixture_cleanup(&fx);
+}
+
+/* Counters above 4 GiB must survive the public API in full. */
+static void test_proc_dev_large_counters(void)
+{
+    static const char netdev_large[] = NETDEV_HEADER
+            "  eth0: 5000000000 5000000000 0 0 0 0 0 0 8589934592 4294967296 0 0 0 0 0 0\n";
+    struct netdev_fixture fx;
+    uint64_t rx = 0, rxp = 0, tx = 0, txp = 0;
+    int r;
+
+    if (netdev_fixture_setup(&fx, netdev_large) != 0) {
+        t_ok(0, "/proc/net/dev large counter fixture setup failed");
+        return;
+    }
+
+    r = vrmr_get_iface_stats("eth0", &rx, &rxp, &tx, &txp);
+    t_ok(r == 0 && rx == 5000000000ULL && rxp == 5000000000ULL &&
+                    tx == 8589934592ULL && txp == 4294967296ULL,
+            "64-bit counters are not truncated (r=%d rx=%" PRIu64
+            " tx=%" PRIu64 ")",
+            r, rx, tx);
 
     netdev_fixture_cleanup(&fx);
 }
@@ -279,6 +315,38 @@ static void test_forward_counters(void)
             tx_packets == 222 && tx_bytes == 2220,
             "counters of the first rules in the chain are read "
             "(r=%d rx=%" PRIu64 "/%" PRIu64 " tx=%" PRIu64 "/%" PRIu64 ")",
+            r, rx_packets, rx_bytes, tx_packets, tx_bytes);
+
+    vrmr_test_sandbox_teardown();
+}
+
+static void test_forward_overlong_and_short(void)
+{
+    char root[PATH_MAX];
+    struct vrmr_config cfg;
+    uint64_t rx_packets = 0, rx_bytes = 0, tx_packets = 0, tx_bytes = 0;
+    int r;
+
+    memset(&cfg, 0, sizeof(cfg));
+    (void)strlcpy(cfg.iptables_location, "/sbin/iptables",
+            sizeof(cfg.iptables_location));
+
+    if (vrmr_test_sandbox_setup(
+                fixtures_root(root, sizeof(root)), "overlong") != 0) {
+        t_ok(0, "overlong fixture sandbox setup failed");
+        return;
+    }
+
+    /* the first line has an overlong opt token and must be skipped without
+     * overflowing; the second is valid; the short third line must not reuse
+     * the parsed fields of the second */
+    r = vrmr_get_iface_stats_from_ipt(&cfg, "eth1", "FORWARD",
+            &rx_packets, &rx_bytes, &tx_packets, &tx_bytes);
+    t_ok(r == 0 && tx_packets == 222 && tx_bytes == 2220 &&
+                    rx_packets == 0 && rx_bytes == 0,
+            "overlong and short counter lines are rejected cleanly "
+            "(r=%d rx=%" PRIu64 "/%" PRIu64 " tx=%" PRIu64 "/%" PRIu64
+            ")",
             r, rx_packets, rx_bytes, tx_packets, tx_bytes);
 
     vrmr_test_sandbox_teardown();
@@ -319,8 +387,10 @@ int main(void)
 
     test_proc_dev_prefix_stats();
     test_proc_dev_probe_absent();
+    test_proc_dev_large_counters();
     test_proc_dev_legacy_line();
     test_forward_counters();
+    test_forward_overlong_and_short();
     test_headerless_listing();
 
     return (tap_finish() != 0) ? 1 : 0;

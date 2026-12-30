@@ -20,13 +20,14 @@
 
 #include "textdir_plugin.h"
 
-/* Match the whole key, so RULE does not match a key that merely starts with
- * the same characters. */
+/* Match the whole key case-insensitively, mirroring ask_textdir(), so RULE
+ * does not match a key that merely starts with the same characters and a
+ * lowercase key in a hand-edited file can still be overwritten. */
 static int textdir_line_matches_key(const char *line, const char *key)
 {
     size_t key_len = strlen(key);
 
-    return strncmp(line, key, key_len) == 0 && line[key_len] == '=';
+    return strncasecmp(line, key, key_len) == 0 && line[key_len] == '=';
 }
 
 /* A key with an empty value is a placeholder seeded by add_textdir(). */

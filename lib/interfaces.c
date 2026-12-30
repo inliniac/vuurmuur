@@ -1286,8 +1286,8 @@ int vrmr_netdev_parse_line(const char *line, struct vrmr_netdev_entry *entry)
         -1: error
          1: int not found
 */
-int vrmr_get_iface_stats(const char *iface_name, uint32_t *recv_bytes,
-        uint32_t *recv_packets, uint32_t *trans_bytes, uint32_t *trans_packets)
+int vrmr_get_iface_stats(const char *iface_name, uint64_t *recv_bytes,
+        uint64_t *recv_packets, uint64_t *trans_bytes, uint64_t *trans_packets)
 {
     char proc_net_dev[PATH_MAX] = "";
     char line[512] = "";
@@ -1330,16 +1330,14 @@ int vrmr_get_iface_stats(const char *iface_name, uint32_t *recv_bytes,
         if (!recv_bytes && !trans_bytes && !recv_packets && !trans_packets)
             break;
 
-        /* the public API is uint32_t; keep the historical truncation here
-         * while the traffic store uses the 64-bit parser directly */
         if (recv_bytes != NULL)
-            *recv_bytes = (uint32_t)entry.recv_bytes;
+            *recv_bytes = entry.recv_bytes;
         if (trans_bytes != NULL)
-            *trans_bytes = (uint32_t)entry.trans_bytes;
+            *trans_bytes = entry.trans_bytes;
         if (recv_packets != NULL)
-            *recv_packets = (uint32_t)entry.recv_packets;
+            *recv_packets = entry.recv_packets;
         if (trans_packets != NULL)
-            *trans_packets = (uint32_t)entry.trans_packets;
+            *trans_packets = entry.trans_packets;
 
         /* device names are unique in /proc/net/dev; stop at the exact
          * match so a later line cannot overwrite the counters */
@@ -1415,9 +1413,43 @@ int vrmr_get_iface_stats_from_ipt(struct vrmr_config *cfg,
         }
 
         /*            pack byte tg pr op in ou sr ds */
-        sscanf(line, "%" PRIu64 " %" PRIu64 " %s %s %s %s %s %s %s", &packets,
-                &bytes, target, proto, options, interface_in, interface_out,
-                source, dest);
+        char tok_target[256] = "", tok_proto[256] = "",
+             tok_options[256] = "", tok_in[256] = "", tok_out[256] = "",
+             tok_source[256] = "", tok_dest[256] = "";
+        uint64_t line_packets = 0, line_bytes = 0;
+        int fields = 0;
+
+        fields = sscanf(line,
+                "%" SCNu64 " %" SCNu64
+                " %255s %255s %255s %255s %255s %255s %255s",
+                &line_packets, &line_bytes, tok_target, tok_proto,
+                tok_options, tok_in, tok_out, tok_source, tok_dest);
+        if (fields != 9)
+            continue;
+
+        /* reject tokens that do not fit instead of letting sscanf write past
+         * the fixed buffers or silently accepting a truncated field */
+        if (strlen(tok_target) >= sizeof(target) ||
+                strlen(tok_proto) >= sizeof(proto) ||
+                strlen(tok_options) >= sizeof(options) ||
+                strlen(tok_in) >= sizeof(interface_in) ||
+                strlen(tok_out) >= sizeof(interface_out) ||
+                strlen(tok_source) >= sizeof(source) ||
+                strlen(tok_dest) >= sizeof(dest)) {
+            vrmr_debug(MEDIUM,
+                    "ignoring malformed iptables counter line: '%s'", line);
+            continue;
+        }
+
+        packets = line_packets;
+        bytes = line_bytes;
+        (void)strlcpy(target, tok_target, sizeof(target));
+        (void)strlcpy(proto, tok_proto, sizeof(proto));
+        (void)strlcpy(options, tok_options, sizeof(options));
+        (void)strlcpy(interface_in, tok_in, sizeof(interface_in));
+        (void)strlcpy(interface_out, tok_out, sizeof(interface_out));
+        (void)strlcpy(source, tok_source, sizeof(source));
+        (void)strlcpy(dest, tok_dest, sizeof(dest));
 
         vrmr_debug(HIGH,
                 "%s: tgt %s: iin: %s oin: %s packets: %" PRIu64
@@ -1753,19 +1785,38 @@ int vrmr_interfaces_get_rules(
     char currule[VRMR_MAX_RULE_LENGTH] = "";
     struct vrmr_rule *rule_ptr = NULL;
     struct vrmr_list_node *d_node = NULL;
+    unsigned int orig_len = 0;
+    int ask_result = 0;
 
     /* safety */
     assert(iface_ptr);
 
+    orig_len = iface_ptr->ProtectList.len;
+
     /* get all rules from the backend */
-    while ((vctx->af->ask(vctx->ifac_backend, iface_ptr->name, "RULE", currule,
-                   sizeof(currule), VRMR_TYPE_INTERFACE, 1)) == 1) {
+    while ((ask_result = vctx->af->ask(vctx->ifac_backend, iface_ptr->name,
+                    "RULE", currule, sizeof(currule), VRMR_TYPE_INTERFACE,
+                    1)) == 1) {
         /* get mem */
-        if (!(rule_ptr = vrmr_rule_malloc()))
+        if (!(rule_ptr = vrmr_rule_malloc())) {
+            while (iface_ptr->ProtectList.len > orig_len) {
+                if (vrmr_list_remove_bot(&iface_ptr->ProtectList) < 0)
+                    break;
+            }
             return (-1);
+        }
 
         /* copy name */
-        (void)strlcpy(rule_ptr->who, iface_ptr->name, sizeof(rule_ptr->who));
+        if (strlcpy(rule_ptr->who, iface_ptr->name, sizeof(rule_ptr->who)) >=
+                sizeof(rule_ptr->who)) {
+            vrmr_error(-1, "Internal Error", "buffer too small");
+            free(rule_ptr);
+            while (iface_ptr->ProtectList.len > orig_len) {
+                if (vrmr_list_remove_bot(&iface_ptr->ProtectList) < 0)
+                    break;
+            }
+            return (-1);
+        }
 
         vrmr_debug(HIGH, "currule: '%s'.", currule);
 
@@ -1774,14 +1825,33 @@ int vrmr_interfaces_get_rules(
             vrmr_error(-1, "Internal Error",
                     "vrmr_interfaces_rule_parse_line() failed");
             free(rule_ptr);
-        } else {
-            /* append to list */
-            if (vrmr_list_append(&iface_ptr->ProtectList, rule_ptr) == NULL) {
-                vrmr_error(-1, "Internal Error", "vrmr_list_append() failed");
-                free(rule_ptr);
-                return (-1);
+            while (iface_ptr->ProtectList.len > orig_len) {
+                if (vrmr_list_remove_bot(&iface_ptr->ProtectList) < 0)
+                    break;
             }
+            return (-1);
         }
+
+        /* append to list */
+        if (vrmr_list_append(&iface_ptr->ProtectList, rule_ptr) == NULL) {
+            vrmr_error(-1, "Internal Error", "vrmr_list_append() failed");
+            free(rule_ptr);
+            while (iface_ptr->ProtectList.len > orig_len) {
+                if (vrmr_list_remove_bot(&iface_ptr->ProtectList) < 0)
+                    break;
+            }
+            return (-1);
+        }
+    }
+
+    if (ask_result < 0) {
+        vrmr_error(-1, "Error", "reading protect rules for interface '%s' "
+                "failed", iface_ptr->name);
+        while (iface_ptr->ProtectList.len > orig_len) {
+            if (vrmr_list_remove_bot(&iface_ptr->ProtectList) < 0)
+                break;
+        }
+        return (-1);
     }
 
     if (vrmr_debug_level >= HIGH) {
@@ -1818,6 +1888,22 @@ int vrmr_interfaces_check(struct vrmr_interface *iface_ptr)
         vrmr_warning("Warning", "the interface '%s' does not have a device.",
                 iface_ptr->name);
         retval = 0;
+    } else if (iface_ptr->device_virtual == FALSE &&
+            !vrmr_iface_probe_use_config()) {
+        int probed = vrmr_get_iface_stats(
+                iface_ptr->device, NULL, NULL, NULL, NULL);
+
+        if (probed < 0) {
+            vrmr_error(-1, "Internal Error", "vrmr_get_iface_stats() failed");
+            return (-1);
+        }
+        if (probed == 1) {
+            vrmr_warning("Warning",
+                    "the interface '%s' has device '%s', which does not "
+                    "exist.",
+                    iface_ptr->name, iface_ptr->device);
+            retval = 0;
+        }
     }
 
     if (iface_ptr->dynamic == TRUE) {

@@ -1412,7 +1412,7 @@ static int ruleset_clear_interface_counters(struct vrmr_interfaces *interfaces)
 
 static int ruleset_store_failed_set(const char *file)
 {
-    char failed_ruleset_path[32] = "";
+    char failed_ruleset_path[PATH_MAX] = "";
     int result = 0;
     size_t size = 0;
 
@@ -1543,6 +1543,28 @@ static int load_ruleset_stage_unlink(struct ruleset_stage *st, int ipv)
     return (retval);
 }
 
+/* Remove temp files left by a failed stage. A path already renamed to
+ * `.failed' by ruleset_store_failed_set() no longer exists, so ENOENT is not
+ * an error here. */
+static void load_ruleset_stage_remove_files(struct ruleset_stage *st, int ipv)
+{
+    if (st->ruleset_path[0] != '\0') {
+        if (unlink(st->ruleset_path) == -1 && errno != ENOENT)
+            vrmr_error(-1, "Error", "removing tempfile failed: %s",
+                    strerror(errno));
+    }
+    if (st->result_path[0] != '\0') {
+        if (unlink(st->result_path) == -1 && errno != ENOENT)
+            vrmr_error(-1, "Error", "removing tempfile failed: %s",
+                    strerror(errno));
+    }
+    if (ipv == VRMR_IPV4 && st->shape_path[0] != '\0') {
+        if (unlink(st->shape_path) == -1 && errno != ENOENT)
+            vrmr_error(-1, "Error", "removing tempfile failed: %s",
+                    strerror(errno));
+    }
+}
+
 /** \internal
  *
  *  \brief generate the ruleset and shape script for one family
@@ -1662,8 +1684,15 @@ static int load_ruleset_prepare(struct vrmr_ctx *vctx, int ipv,
 fail:
     (void)ruleset_clear_interface_counters(&vctx->interfaces);
     load_ruleset_stage_destroy(st);
+    (void)vrmr_list_cleanup(&vctx->rules.custom_chain_list);
+    (void)vrmr_list_cleanup(&vctx->rules.system_chain_filter);
+    (void)vrmr_list_cleanup(&vctx->rules.system_chain_mangle);
+    (void)vrmr_list_cleanup(&vctx->rules.system_chain_nat);
+    (void)vrmr_list_cleanup(&vctx->rules.system_chain_raw);
     if (failed_path != NULL)
         (void)ruleset_store_failed_set(failed_path);
+    if (cmdline.keep_file == FALSE)
+        load_ruleset_stage_remove_files(st, ipv);
     return (-1);
 }
 
@@ -1743,6 +1772,8 @@ int load_ruleset(struct vrmr_ctx *vctx)
         return (-1);
     if (vrmr_stop_requested) {
         load_ruleset_stage_destroy(&v4);
+        if (cmdline.keep_file == FALSE)
+            load_ruleset_stage_remove_files(&v4, VRMR_IPV4);
         return (-1);
     }
 
@@ -1750,11 +1781,17 @@ int load_ruleset(struct vrmr_ctx *vctx)
     vrmr_info("Info", "loading ipv6 ruleset");
     if (load_ruleset_prepare(vctx, VRMR_IPV6, &v6) != 0) {
         load_ruleset_stage_destroy(&v4);
+        if (cmdline.keep_file == FALSE)
+            load_ruleset_stage_remove_files(&v4, VRMR_IPV4);
         return (-1);
     }
     if (vrmr_stop_requested) {
         load_ruleset_stage_destroy(&v4);
         load_ruleset_stage_destroy(&v6);
+        if (cmdline.keep_file == FALSE) {
+            load_ruleset_stage_remove_files(&v4, VRMR_IPV4);
+            load_ruleset_stage_remove_files(&v6, VRMR_IPV6);
+        }
         return (-1);
     }
 #endif
@@ -1845,5 +1882,11 @@ fail:
 #ifdef IPV6_ENABLED
     load_ruleset_stage_destroy(&v6);
 #endif
+    if (cmdline.keep_file == FALSE) {
+        load_ruleset_stage_remove_files(&v4, VRMR_IPV4);
+#ifdef IPV6_ENABLED
+        load_ruleset_stage_remove_files(&v6, VRMR_IPV6);
+#endif
+    }
     return (-1);
 }

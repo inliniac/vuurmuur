@@ -186,3 +186,8 @@ tests/unit/config-robustness.trs
 tests/unit/rules-lock
 tests/unit/rules-lock.log
 tests/unit/rules-lock.trs
+tests/unit/network-lookup
+tests/unit/interface-rule
+tests/unit/interface-check
+tests/unit/rules-chains
+tests/unit/textdir-rename

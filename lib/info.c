@@ -1325,9 +1325,13 @@ char *vrmr_get_network_for_ipv4(
                      */
                     high = ntohl(broad.s_addr);
 
-                    /* include the broadcastaddress, so current <= high */
-                    if ((current > low) && (current <= high)) {
-                        if (best_so_far == 0 || (high - low) < best_so_far) {
+                    /* the network address and broadcastaddress are part of
+                     * the range (a /31 and /32 have no other hosts) */
+                    if ((current >= low) && (current <= high)) {
+                        /* a /32 has high == low, so its size is 0: use the
+                         * pointer, not the size, to tell 'nothing chosen' */
+                        if (best_so_far_ptr == NULL ||
+                                (high - low) < best_so_far) {
                             best_so_far = high - low;
                             best_so_far_ptr = zone_ptr;
                         }

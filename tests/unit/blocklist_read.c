@@ -166,6 +166,20 @@ static void expect_lines(const char *what, const char * const *lines,
     (void)vrmr_list_cleanup(&blocklist.list);
 }
 
+static void test_failed_read_cleans_partial_list(void)
+{
+    struct vrmr_blocklist blocklist;
+    int r = 0;
+
+    r = read_with((const int[]){1, 1, -1, 0}, NULL, 1, &blocklist);
+    (void)tap_int_eq("partial read: the read still reports failure", r, -1);
+    (void)tap_int_eq("partial read: no partial entry survives the error",
+            (long)blocklist.list.len, 0);
+    (void)tap_is_null("partial read: the list head is cleared",
+            blocklist.list.top);
+    (void)vrmr_list_cleanup(&blocklist.list);
+}
+
 static void test_parse(void)
 {
     const char *valid[] = {"block 1.2.3.4\n", NULL};
@@ -350,6 +364,7 @@ int main(void)
             read_once((const int[]){-1, 0, 0, 0}), -1);
 
     test_parse();
+    test_failed_read_cleans_partial_list();
     test_ambiguous_ipv4();
     test_empty_item();
     test_duplicates();

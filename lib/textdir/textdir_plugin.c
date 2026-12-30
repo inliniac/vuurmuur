@@ -1035,7 +1035,7 @@ static int rename_textdir_unlocked(void *backend, const char *name,
          new_net_name[VRMR_MAX_NETWORK] = "", new_host_name[VRMR_MAX_HOST] = "";
     char old_zone_name[VRMR_MAX_ZONE] = "", old_net_name[VRMR_MAX_NETWORK] = "",
          old_host_name[VRMR_MAX_HOST] = "";
-    char new_file_location[256] = "", old_file_location[256] = "";
+    char new_file_location[512] = "", old_file_location[512] = "";
 
     assert(backend && name && newname);
 

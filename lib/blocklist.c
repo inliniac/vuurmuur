@@ -405,6 +405,7 @@ int vrmr_blocklist_init_list_refs(struct vrmr_ctx *vctx,
                 0) {
             vrmr_error(-1, "Internal Error", "rf->add() failed");
             blocklist->load_failed = TRUE;
+            (void)vrmr_list_cleanup(&blocklist->list);
             return (-1);
         }
     }
@@ -457,6 +458,7 @@ int vrmr_blocklist_init_list_refs(struct vrmr_ctx *vctx,
                 0) {
             vrmr_error(-1, "Error", "adding to the blocklist failed");
             blocklist->load_failed = TRUE;
+            (void)vrmr_list_cleanup(&blocklist->list);
             return (-1);
         }
     }
@@ -466,6 +468,7 @@ int vrmr_blocklist_init_list_refs(struct vrmr_ctx *vctx,
     if (r < 0) {
         vrmr_error(-1, "Error", "reading the blocklist failed");
         blocklist->load_failed = TRUE;
+        (void)vrmr_list_cleanup(&blocklist->list);
         return (-1);
     }
 

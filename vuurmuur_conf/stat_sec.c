@@ -709,7 +709,8 @@ static int status_section_refresh(
          send_host[11] = "", recv_net[11] = "", send_net[11] = "",
          recv_speed[9] = "", send_speed[9] = "";
 
-    uint32_t recv_bytes = 0, trans_bytes = 0, delta_bytes = 0, speed_bytes = 0;
+    uint64_t recv_bytes = 0, trans_bytes = 0, delta_bytes = 0;
+    double speed_bytes = 0;
     float load_s = 0, load_m = 0, load_l = 0;
 
     struct shadow_ifac_ *shadow_ptr = NULL;
@@ -718,7 +719,7 @@ static int status_section_refresh(
     struct vrmr_list_node *shadow_node = NULL;
 
     double elapse = 0;
-    float correction = 0;
+    double correction = 0;
 
     (void)view;
     ctx->slept_us = 0;
@@ -889,50 +890,57 @@ static int status_section_refresh(
         /* this the correction value */
         correction = elapse;
 
-        /* this is the value to be corrected */
-        delta_bytes = (shadow_ptr->cur_recv_bytes -
-                       shadow_ptr->prev_recv_bytes);
+        /* this is the value to be corrected: a counter reset reads as zero
+         * instead of underflowing into a huge delta */
+        delta_bytes = shadow_ptr->cur_recv_bytes >=
+                               shadow_ptr->prev_recv_bytes
+                               ? shadow_ptr->cur_recv_bytes -
+                                         shadow_ptr->prev_recv_bytes
+                               : 0;
         /* now we correct it */
-        speed_bytes = (delta_bytes / correction);
+        speed_bytes = correction > 0 ? (double)delta_bytes / correction : 0;
 
-        vrmr_debug(HIGH, "bytes: %d, corrections: %f", (int)speed_bytes,
+        vrmr_debug(HIGH, "bytes: %.0f, corrections: %f", speed_bytes,
                 correction);
 
         /* calculating the current connection speed */
         if (iface_ptr->up == TRUE) {
             if (shadow_ptr->calc == 1)
                 snprintf(recv_speed, sizeof(recv_speed), "calc");
-            else if ((speed_bytes / 1024) < 1)
-                snprintf(recv_speed, sizeof(recv_speed), "%5d b",
-                        (int)speed_bytes);
-            else if ((speed_bytes / 1024) >= 1024)
+            else if (speed_bytes < 1024)
+                snprintf(recv_speed, sizeof(recv_speed), "%5.0f b",
+                        speed_bytes);
+            else if (speed_bytes >= 1024 * 1024)
                 snprintf(recv_speed, sizeof(recv_speed), "%5.1f mb",
-                        (float)speed_bytes / (1024 * 1024));
+                        speed_bytes / (1024 * 1024));
             else
                 snprintf(recv_speed, sizeof(recv_speed), "%5.1f kb",
-                        (float)speed_bytes / 1024);
+                        speed_bytes / 1024);
         } else {
             snprintf(recv_speed, sizeof(recv_speed), "%5s", "-");
         }
 
         /* this is the value to be corrected */
-        delta_bytes = (shadow_ptr->cur_send_bytes -
-                       shadow_ptr->prev_send_bytes);
+        delta_bytes = shadow_ptr->cur_send_bytes >=
+                               shadow_ptr->prev_send_bytes
+                               ? shadow_ptr->cur_send_bytes -
+                                         shadow_ptr->prev_send_bytes
+                               : 0;
         /* now we correct it */
-        delta_bytes = (delta_bytes / correction);
+        speed_bytes = correction > 0 ? (double)delta_bytes / correction : 0;
 
         if (iface_ptr->up == TRUE) {
             if (shadow_ptr->calc == 1)
                 snprintf(send_speed, sizeof(send_speed), "calc");
-            else if ((delta_bytes / 1024) < 1)
-                snprintf(send_speed, sizeof(send_speed), "%5d b",
-                        (int)delta_bytes);
-            else if ((delta_bytes / 1024) >= 1024)
+            else if (speed_bytes < 1024)
+                snprintf(send_speed, sizeof(send_speed), "%5.0f b",
+                        speed_bytes);
+            else if (speed_bytes >= 1024 * 1024)
                 snprintf(send_speed, sizeof(send_speed), "%5.1f mb",
-                        (float)delta_bytes / (1024 * 1024));
+                        speed_bytes / (1024 * 1024));
             else
                 snprintf(send_speed, sizeof(send_speed), "%5.1f kb",
-                        (float)delta_bytes / 1024);
+                        speed_bytes / 1024);
         } else {
             snprintf(send_speed, sizeof(send_speed), "%5s", "-");
         }

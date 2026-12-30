@@ -1735,6 +1735,21 @@ int vrmr_rules_cleanup_list(struct vrmr_rules *rules)
     if (vrmr_list_cleanup(&rules->helpers) < 0)
         return (-1);
 
+    if (vrmr_list_cleanup(&rules->custom_chain_list) < 0)
+        return (-1);
+
+    if (vrmr_list_cleanup(&rules->system_chain_filter) < 0)
+        return (-1);
+
+    if (vrmr_list_cleanup(&rules->system_chain_mangle) < 0)
+        return (-1);
+
+    if (vrmr_list_cleanup(&rules->system_chain_nat) < 0)
+        return (-1);
+
+    if (vrmr_list_cleanup(&rules->system_chain_raw) < 0)
+        return (-1);
+
     return (0);
 }
 
@@ -3043,11 +3058,14 @@ int vrmr_rules_get_custom_chains(struct vrmr_rules *rules)
 
     assert(rules);
 
+    /* free what a previous call left behind before resetting the header */
+    (void)vrmr_list_cleanup(&rules->custom_chain_list);
     vrmr_list_setup(&rules->custom_chain_list, free);
 
     for (d_node = rules->list.top; d_node; d_node = d_node->next) {
         if (!(rule_ptr = d_node->data)) {
             vrmr_error(-1, "Internal Error", "NULL pointer");
+            (void)vrmr_list_cleanup(&rules->custom_chain_list);
             return (-1);
         }
 
@@ -3056,6 +3074,7 @@ int vrmr_rules_get_custom_chains(struct vrmr_rules *rules)
                 if (vrmr_validate_chainname(rule_ptr->opt->chain) < 0) {
                     vrmr_error(-1, "Error", "invalid chain name '%s'",
                             rule_ptr->opt->chain);
+                    (void)vrmr_list_cleanup(&rules->custom_chain_list);
                     return (-1);
                 }
                 /* see if the chain is already in our list */
@@ -3067,6 +3086,7 @@ int vrmr_rules_get_custom_chains(struct vrmr_rules *rules)
                 if (str == NULL) {
                     vrmr_error(
                             -1, "Error", "strdup failed: %s", strerror(errno));
+                    (void)vrmr_list_cleanup(&rules->custom_chain_list);
                     return (-1);
                 }
 
@@ -3074,6 +3094,7 @@ int vrmr_rules_get_custom_chains(struct vrmr_rules *rules)
                     vrmr_error(
                             -1, "Internal Error", "vrmr_list_append() failed");
                     free(str);
+                    (void)vrmr_list_cleanup(&rules->custom_chain_list);
                     return (-1);
                 }
             }
@@ -3165,42 +3186,53 @@ static bool iptcap_table_enabled(struct vrmr_config *cnf,
 int vrmr_rules_get_system_chains_caps(struct vrmr_rules *rules,
         struct vrmr_config *cnf, int ipv, const struct vrmr_iptcaps *iptcaps)
 {
+    int retval = 0;
+
     assert(cnf && rules);
 
-    /* initialize the lists */
+    /* free what a previous call left behind before resetting the headers */
+    (void)vrmr_list_cleanup(&rules->system_chain_filter);
+    (void)vrmr_list_cleanup(&rules->system_chain_mangle);
+    (void)vrmr_list_cleanup(&rules->system_chain_nat);
+    (void)vrmr_list_cleanup(&rules->system_chain_raw);
+
+    /* initialize the lists; every list owns its strdup'd chain names */
     vrmr_list_setup(&rules->system_chain_filter, free);
     vrmr_list_setup(&rules->system_chain_mangle, free);
-    if (ipv == VRMR_IPV4) {
-        vrmr_list_setup(&rules->system_chain_nat, free);
-    }
-    /* raw is queried for both families, so it is set up for both: the list owns
-     * strdup'd chain names and without a destructor they leak one per name */
+    vrmr_list_setup(&rules->system_chain_nat, free);
     vrmr_list_setup(&rules->system_chain_raw, free);
 
     if (cnf->iptables_location[0] == '\0') {
         vrmr_error(-1, "Internal Error", "cnf->iptables_location is empty");
-        return (-1);
+        retval = -1;
+        goto cleanup;
     }
 
     if (vrmr_rules_get_system_chains_per_table(
-                "filter", &rules->system_chain_filter, cnf, ipv) < 0)
-        return (-1);
+                "filter", &rules->system_chain_filter, cnf, ipv) < 0) {
+        retval = -1;
+        goto cleanup;
+    }
 
     if (iptcap_table_enabled(cnf, iptcaps,
                 iptcaps != NULL &&
                         (ipv == VRMR_IPV6 ? iptcaps->table_ip6_mangle
                                           : iptcaps->table_mangle))) {
         if (vrmr_rules_get_system_chains_per_table(
-                    "mangle", &rules->system_chain_mangle, cnf, ipv) < 0)
-            return (-1);
+                    "mangle", &rules->system_chain_mangle, cnf, ipv) < 0) {
+            retval = -1;
+            goto cleanup;
+        }
     }
 
     if (ipv == VRMR_IPV4 &&
             iptcap_table_enabled(cnf, iptcaps,
                     iptcaps != NULL && iptcaps->table_nat)) {
         if (vrmr_rules_get_system_chains_per_table(
-                    "nat", &rules->system_chain_nat, cnf, ipv) < 0)
-            return (-1);
+                    "nat", &rules->system_chain_nat, cnf, ipv) < 0) {
+            retval = -1;
+            goto cleanup;
+        }
     }
 
     /* a disabled raw table leaves the list empty: the ruleset generator
@@ -3210,11 +3242,20 @@ int vrmr_rules_get_system_chains_caps(struct vrmr_rules *rules,
                         (ipv == VRMR_IPV6 ? iptcaps->table_ip6_raw
                                           : iptcaps->table_raw))) {
         if (vrmr_rules_get_system_chains_per_table(
-                    "raw", &rules->system_chain_raw, cnf, ipv) < 0)
-            return (-1);
+                    "raw", &rules->system_chain_raw, cnf, ipv) < 0) {
+            retval = -1;
+            goto cleanup;
+        }
     }
 
     return (0);
+
+cleanup:
+    (void)vrmr_list_cleanup(&rules->system_chain_filter);
+    (void)vrmr_list_cleanup(&rules->system_chain_mangle);
+    (void)vrmr_list_cleanup(&rules->system_chain_nat);
+    (void)vrmr_list_cleanup(&rules->system_chain_raw);
+    return (retval);
 }
 
 int vrmr_rules_get_system_chains(

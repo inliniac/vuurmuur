@@ -370,6 +370,30 @@ static void test_append_prefix_match(void)
                    "MEMBER_EXTRA=\"foo\"\n");
 }
 
+static void test_lowercase_key_roundtrip(void)
+{
+    char after[1024] = "";
+    char answer[64] = "";
+    int r = 0;
+
+    if (write_target_contents("active=\"No\"\n", 0640) != 0) {
+        (void)tap_ok(0, "the lowercase-key fixture can be written");
+        return;
+    }
+
+    r = tell_textdir(&tb, "rules", "ACTIVE", "1", 1, VRMR_TYPE_RULE);
+    (void)tap_int_eq("overwriting a lowercase key succeeds", r, 0);
+    (void)read_target(after, sizeof(after));
+    (void)tap_str_eq("the lowercase key is replaced instead of duplicated",
+            after, "ACTIVE=\"1\"\n");
+
+    answer[0] = '\0';
+    r = ask_textdir(&tb, "rules", "ACTIVE", answer, sizeof(answer),
+            VRMR_TYPE_RULE, 0);
+    (void)tap_int_eq("the updated value is readable", r, 1);
+    (void)tap_str_eq("the updated value is the written one", answer, "1");
+}
+
 static void test_existing_long_line_preserved(void)
 {
     char content[700];
@@ -478,6 +502,7 @@ int main(void)
     test_missing_final_newline();
     test_value_validation();
     test_append_prefix_match();
+    test_lowercase_key_roundtrip();
     test_existing_long_line_preserved();
 
     cleanup_tree();

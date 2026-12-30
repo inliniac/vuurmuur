@@ -1276,18 +1276,23 @@ int vrmr_init_config(struct vrmr_config *cnf)
             cnf, "MODULES_WAIT_TIME", answer, cnf->configfile, sizeof(answer));
     if (result == 1) {
         /* ok, found */
-        result = atoi(answer);
-        if (result < 0) {
+        long int wait_time = 0;
+        char *endptr = NULL;
+
+        errno = 0;
+        wait_time = strtol(answer, &endptr, 10);
+        if (answer[0] == '\0' || endptr == answer || *endptr != '\0' ||
+                errno == ERANGE || wait_time < 0 ||
+                wait_time > VRMR_MAX_MODULES_WAITTIME) {
             vrmr_warning("Warning",
-                    "A negative MODULES_WAIT_TIME (%d) can not be used, using "
-                    "default (%d).",
-                    result, VRMR_DEFAULT_MODULES_WAITTIME);
+                    "Invalid MODULES_WAIT_TIME '%s', using default (%d).",
+                    answer, VRMR_DEFAULT_MODULES_WAITTIME);
             cnf->modules_wait_time = VRMR_DEFAULT_MODULES_WAITTIME;
 
             retval = VRMR_CNF_W_ILLEGAL_VAR;
         } else {
             /* 1/10 th of second */
-            cnf->modules_wait_time = (unsigned int)result;
+            cnf->modules_wait_time = (unsigned int)wait_time;
         }
     } else if (result == 0) {
         /* ignore missing, use default */

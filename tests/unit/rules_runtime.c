@@ -26,6 +26,7 @@
 
 #include "config.h"
 
+#include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1151,6 +1152,74 @@ static void test_bw_overflow_load(void)
     }
 }
 
+/* Finding 130: a failed shaping ruleset must be preserved as .failed even for
+ * the production-shaped tempfile path, and the other staged tempfiles must be
+ * cleaned up on the failure path. */
+static int count_tmp_files(const char *dir, char *failed, size_t failed_size)
+{
+    DIR *d = opendir(dir);
+    struct dirent *de = NULL;
+    int count = 0;
+
+    if (failed != NULL && failed_size > 0)
+        failed[0] = '\0';
+    if (d == NULL)
+        return -1;
+
+    while ((de = readdir(d)) != NULL) {
+        size_t n = strlen(de->d_name);
+
+        if (strcmp(de->d_name, ".") == 0 ||
+                strcmp(de->d_name, "..") == 0)
+            continue;
+        count++;
+        if (failed != NULL && failed_size > 0 && n > 7 &&
+                strcmp(de->d_name + n - 7, ".failed") == 0) {
+            (void)strlcpy(failed, de->d_name, failed_size);
+        }
+    }
+    (void)closedir(d);
+    return count;
+}
+
+static void test_failed_shape_preserved_and_temps_cleaned(void)
+{
+    char tmpdir[PATH_MAX] = "";
+    char failed[PATH_MAX] = "";
+    const char *sb = NULL;
+    int r = 0, n = 0;
+
+    if (setup_case("simple") != 0)
+        return;
+    (void)analyze_all_rules(&vctx, &vctx.rules);
+
+    sb = getenv("VUURMUUR_SYSCONFDIR");
+    if (sb == NULL ||
+            snprintf(tmpdir, sizeof(tmpdir), "%s/tmp", sb) >=
+                    (int)sizeof(tmpdir)) {
+        t_ok(0, "failed shape: sandbox tmpdir is available");
+        teardown_case();
+        return;
+    }
+
+    vrmr_test_effects_reset();
+    record_reset("/bin/bash ");
+    vrmr_set_exec_ops(&runtime_ops);
+    r = load_ruleset(&vctx);
+    vrmr_set_exec_ops(NULL);
+
+    t_ok(r == -1, "failed shape: load_ruleset reports the failure (%d)", r);
+    n = count_tmp_files(tmpdir, failed, sizeof(failed));
+    t_ok(n == 1, "failed shape: no staged tempfile is left behind (%d)",
+            n);
+    t_ok(strstr(failed, "vuurmuur-shape-") != NULL &&
+                    strstr(failed, ".failed") != NULL,
+            "failed shape: the shape script is preserved as .failed ('%s')",
+            failed);
+
+    teardown_case();
+}
+
 /* Finding 382: creating an empty custom chain for a CHAIN rule must be
  * reported instead of being a silent no-op. */
 static void test_empty_custom_chain_warning(void)
@@ -1207,6 +1276,7 @@ int main(void)
     test_redirect_dccp_sctp_generation();
     test_invalid_bw_unit();
     test_bw_overflow_load();
+    test_failed_shape_preserved_and_temps_cleaned();
     test_empty_custom_chain_warning();
 
     return tap_finish();

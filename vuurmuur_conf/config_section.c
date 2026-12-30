@@ -968,7 +968,6 @@ static void edit_modconfig_init(struct modconfig_view_ctx *ctx,
 static void edit_modconfig_save(struct modconfig_view_ctx *ctx)
 {
     struct vrmr_config *conf = &ctx->draft;
-    int interval = 0;
     size_t i = 0;
 
     /* check for changed fields */
@@ -997,13 +996,19 @@ static void edit_modconfig_save(struct modconfig_view_ctx *ctx)
                     conf->load_modules ? STR_YES : STR_NO);
         } else if (ctx->ui.fields[i] == ctx->waittimefld) {
             /* synlimit */
+            char *endptr = NULL;
+            long newwait = 0;
+
             copy_field2buf(ctx->number,
                     field_buffer(ctx->ui.fields[i], 0),
                     sizeof(ctx->number));
 
-            interval = atoi(ctx->number);
-            if (interval >= 0) {
-                conf->modules_wait_time = (unsigned int)interval;
+            errno = 0;
+            newwait = strtol(ctx->number, &endptr, 10);
+            if (ctx->number[0] != '\0' && endptr != ctx->number &&
+                    *endptr == '\0' && errno != ERANGE && newwait >= 0 &&
+                    newwait <= VRMR_MAX_MODULES_WAITTIME) {
+                conf->modules_wait_time = (unsigned int)newwait;
 
                 config_audit_queue("'modules wait time' %s '%u'.", STR_IS_NOW_SET_TO,
                         conf->modules_wait_time);

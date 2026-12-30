@@ -488,40 +488,12 @@ char *list_textdir(
                         vrmr_debug(
                                 HIGH, "network name: %s.", dir_entry_p->d_name);
 
-                        // open the hostdir
-                        if (snprintf(hostdir_location, sizeof(hostdir_location),
-                                    "%s/%s/hosts", netdir_location,
-                                    dir_entry_p->d_name) >=
-                                (int)sizeof(hostdir_location)) {
-                            return list_failed(ENAMETOOLONG);
-                        }
-                        vrmr_debug(HIGH, "opening host dir: %s.",
-                                hostdir_location);
-
-                        /* this is allowed to fail, if it does, is will be NULL,
-                         * and will be detected above */
-                        tb->host_p =
-                                vuurmuur_tryopendir(tb->cfg, hostdir_location);
-
-                        /* open the groupdir */
-                        if (snprintf(groupdir_location,
-                                    sizeof(groupdir_location), "%s/%s/groups",
-                                    netdir_location, dir_entry_p->d_name) >=
-                                (int)sizeof(groupdir_location)) {
-                            return list_failed(ENAMETOOLONG);
-                        }
-                        vrmr_debug(HIGH, "opening group dir: %s.",
-                                groupdir_location);
-
-                        /* this is allowed to fail, if it does, is will be NULL,
-                         * and will be detected above */
-                        tb->group_p =
-                                vuurmuur_tryopendir(tb->cfg, groupdir_location);
-
                         snprintf(cur_zonename, sizeof(cur_zonename), "%s.%s",
                                 tb->cur_network, tb->cur_zone);
 
-                        /* lets check against regex */
+                        /* validate the network before opening its children, so
+                         * a network with a missing config cannot leave hosts
+                         * and groups of a parent that is never listed */
                         if (vrmr_validate_zonename(cur_zonename, 1, NULL, NULL,
                                     NULL, tb->zonename_reg, VRMR_QUIET) == 0) {
                             // determine the location of the file
@@ -538,6 +510,38 @@ char *list_textdir(
                                         VRMR_STATOK_QUIET,
                                         VRMR_STATOK_MUST_EXIST)) {
                                 free(file_location);
+
+                                // open the hostdir
+                                if (snprintf(hostdir_location,
+                                            sizeof(hostdir_location),
+                                            "%s/%s/hosts", netdir_location,
+                                            dir_entry_p->d_name) >=
+                                        (int)sizeof(hostdir_location)) {
+                                    return list_failed(ENAMETOOLONG);
+                                }
+                                vrmr_debug(HIGH, "opening host dir: %s.",
+                                        hostdir_location);
+
+                                /* this is allowed to fail, if it does, it
+                                 * will be NULL and be detected above */
+                                tb->host_p = vuurmuur_tryopendir(
+                                        tb->cfg, hostdir_location);
+
+                                // open the groupdir
+                                if (snprintf(groupdir_location,
+                                            sizeof(groupdir_location),
+                                            "%s/%s/groups", netdir_location,
+                                            dir_entry_p->d_name) >=
+                                        (int)sizeof(groupdir_location)) {
+                                    return list_failed(ENAMETOOLONG);
+                                }
+                                vrmr_debug(HIGH, "opening group dir: %s.",
+                                        groupdir_location);
+
+                                /* this is allowed to fail, if it does, it
+                                 * will be NULL and be detected above */
+                                tb->group_p = vuurmuur_tryopendir(
+                                        tb->cfg, groupdir_location);
 
                                 vrmr_debug(HIGH,
                                         "list_textdir: '%s' ('%s', '%s').",
@@ -581,20 +585,6 @@ char *list_textdir(
 
                         vrmr_debug(HIGH, "zone name: %s.", dir_entry_p->d_name);
 
-                        // open the networkdir
-                        if (snprintf(netdir_location, sizeof(netdir_location),
-                                    "%s/%s/networks", dir_location,
-                                    dir_entry_p->d_name) >=
-                                (int)sizeof(netdir_location)) {
-                            return list_failed(ENAMETOOLONG);
-                        }
-                        vrmr_debug(HIGH, "opening: %s.", netdir_location);
-
-                        /* this is allowed to fail, if it does, is will be NULL,
-                         * and will be detected above */
-                        tb->network_p =
-                                vuurmuur_tryopendir(tb->cfg, netdir_location);
-
                         // lets check against regex
                         if (vrmr_validate_zonename(dir_entry_p->d_name, 1, NULL,
                                     NULL, NULL, tb->zonename_reg,
@@ -613,6 +603,22 @@ char *list_textdir(
                                         VRMR_STATOK_QUIET,
                                         VRMR_STATOK_MUST_EXIST)) {
                                 free(file_location);
+
+                                // open the networkdir only for a valid zone
+                                if (snprintf(netdir_location,
+                                            sizeof(netdir_location),
+                                            "%s/%s/networks", dir_location,
+                                            dir_entry_p->d_name) >=
+                                        (int)sizeof(netdir_location)) {
+                                    return list_failed(ENAMETOOLONG);
+                                }
+                                vrmr_debug(HIGH, "opening: %s.",
+                                        netdir_location);
+
+                                /* this is allowed to fail, if it does, it
+                                 * will be NULL and be detected above */
+                                tb->network_p = vuurmuur_tryopendir(
+                                        tb->cfg, netdir_location);
 
                                 vrmr_debug(HIGH, "zone '%s'.", tb->cur_zone);
 

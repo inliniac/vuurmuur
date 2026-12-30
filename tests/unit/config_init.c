@@ -47,7 +47,8 @@ static struct vrmr_config base_conf;
 
 static void write_config_ex(const char *services, const char *zones,
         const char *ifaces, const char *rules, int include_sysctl,
-        const char *logdir_value, const char *check_ipv6)
+        const char *logdir_value, const char *check_ipv6,
+        const char *wait_time)
 {
     FILE *fp = NULL;
 
@@ -91,9 +92,9 @@ static void write_config_ex(const char *services, const char *zones,
                 "TC=\"/sbin/tc\"\n"
                 "MODPROBE=\"/sbin/modprobe\"\n"
                 "LOAD_MODULES=\"Yes\"\n"
-                "MODULES_WAIT_TIME=\"0\"\n"
                 "MAX_PERMISSION=\"0700\"\n",
             fp);
+    (void)fprintf(fp, "MODULES_WAIT_TIME=\"%s\"\n", wait_time);
     if (include_sysctl)
         (void)fputs("SYSCTL=\"/sbin/sysctl\"\n", fp);
     (void)fprintf(fp, "LOGDIR=\"%s\"\n", logdir_value);
@@ -113,7 +114,19 @@ static int init_config_ex(const char *services, const char *zones,
         const char *logdir_value, const char *check_ipv6)
 {
     write_config_ex(services, zones, ifaces, rules, include_sysctl,
-            logdir_value, check_ipv6);
+            logdir_value, check_ipv6, "0");
+
+    vrmr_test_ctx.conf = base_conf;
+    (void)strlcpy(vrmr_test_ctx.conf.configfile, config_path,
+            sizeof(vrmr_test_ctx.conf.configfile));
+
+    return vrmr_init_config(&vrmr_test_ctx.conf);
+}
+
+static int init_config_wait(const char *wait_time)
+{
+    write_config_ex("textdir", "textdir", "textdir", "textdir", 1, logdir,
+            NULL, wait_time);
 
     vrmr_test_ctx.conf = base_conf;
     (void)strlcpy(vrmr_test_ctx.conf.configfile, config_path,
@@ -190,7 +203,8 @@ static void test_empty_backend_reload(void)
     (void)strlcpy(saved_log, vrmr_test_ctx.conf.vuurmuurlog_location,
             sizeof(saved_log));
 
-    write_config_ex("", "textdir", "textdir", "textdir", 0, logdir, NULL);
+    write_config_ex("", "textdir", "textdir", "textdir", 0, logdir, NULL,
+            "0");
     r = vrmr_reload_config(&vrmr_test_ctx.conf);
     (void)tap_ok(r < VRMR_CNF_OK,
             "config-init: reload rejects an empty backend name");
@@ -198,6 +212,54 @@ static void test_empty_backend_reload(void)
             vrmr_test_ctx.conf.serv_backend_name, "textdir");
     (void)tap_str_eq("config-init: failed reload keeps the old log paths",
             vrmr_test_ctx.conf.vuurmuurlog_location, saved_log);
+}
+
+static void test_modules_wait_time_parsing(void)
+{
+    static const char *const valid[] = {"0", "1", "3600"};
+    static const long valid_values[] = {0, 1, 3600};
+    static const char *const invalid[] = {"-1", "3601", "429496", "500000",
+            "2147483648", "99999999999", "12abc", ""};
+    size_t i = 0;
+
+    for (i = 0; i < sizeof(valid) / sizeof(valid[0]); i++) {
+        int r = init_config_wait(valid[i]);
+        char what[128] = "";
+
+        (void)snprintf(what, sizeof(what),
+                "config-init: MODULES_WAIT_TIME=%s is accepted", valid[i]);
+        (void)tap_int_eq(what, r, VRMR_CNF_OK);
+        (void)snprintf(what, sizeof(what),
+                "config-init: MODULES_WAIT_TIME=%s keeps its value", valid[i]);
+        (void)tap_int_eq(what, (long)vrmr_test_ctx.conf.modules_wait_time,
+                valid_values[i]);
+    }
+
+    for (i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
+        int r = init_config_wait(invalid[i]);
+        char what[128] = "";
+
+        (void)snprintf(what, sizeof(what),
+                "config-init: invalid MODULES_WAIT_TIME %s is a warning",
+                invalid[i]);
+        (void)tap_int_eq(what, r, VRMR_CNF_W_ILLEGAL_VAR);
+        (void)snprintf(what, sizeof(what),
+                "config-init: invalid MODULES_WAIT_TIME %s uses the default",
+                invalid[i]);
+        (void)tap_int_eq(what, (long)vrmr_test_ctx.conf.modules_wait_time,
+                VRMR_DEFAULT_MODULES_WAITTIME);
+    }
+
+    (void)tap_int_eq("modules wait: 0 tenths is 0 us",
+            (long)vrmr_modules_wait_microseconds(0), 0);
+    (void)tap_int_eq("modules wait: 1 tenth is 100000 us",
+            (long)vrmr_modules_wait_microseconds(1), 100000);
+    (void)tap_int_eq("modules wait: max does not wrap",
+            (long)vrmr_modules_wait_microseconds(VRMR_MAX_MODULES_WAITTIME),
+            (long)VRMR_MAX_MODULES_WAITTIME * 100000);
+    (void)tap_int_eq("modules wait: an out-of-range field is clamped",
+            (long)vrmr_modules_wait_microseconds(500000),
+            (long)VRMR_MAX_MODULES_WAITTIME * 100000);
 }
 
 static void test_backends_load_empty_name(void)
@@ -255,7 +317,7 @@ static void test_broken_logdir(void)
             sizeof(saved_log));
 
     write_config_ex("textdir", "textdir", "textdir", "textdir", 1,
-            broken_logdir, NULL);
+            broken_logdir, NULL, "0");
     r = vrmr_reload_config(&vrmr_test_ctx.conf);
     (void)tap_ok(r < VRMR_CNF_OK,
             "config-init: reload rejects a broken LOGDIR");
@@ -377,6 +439,7 @@ int main(void)
     test_empty_backend_reload();
     test_broken_logdir();
     test_check_ipv6_parsing();
+    test_modules_wait_time_parsing();
     test_backends_load_empty_name();
 
     vrmr_test_teardown();

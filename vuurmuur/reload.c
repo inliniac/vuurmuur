@@ -1630,6 +1630,7 @@ int reload_blocklist(struct vrmr_ctx *vctx, struct vrmr_config *cfg,
     if (vrmr_blocklist_init_list_refs(vctx, cfg, zones, new_blocklist,
                 /*load_ips*/ TRUE, /*no_refcnt*/ TRUE, &referenced) < 0) {
         vrmr_error(-1, "Error", "reading the blocklist failed");
+        vrmr_list_cleanup(&new_blocklist->list);
         vrmr_list_cleanup(&referenced);
         free(new_blocklist);
         return (-1);

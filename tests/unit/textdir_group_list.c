@@ -283,6 +283,104 @@ static void test_group_listing(void)
     tap_int_eq("textdir group: backend closes", rc, 0);
 }
 
+/* Finding 339: a network whose network.config is missing is skipped, but its
+ * hosts must not be listed as children of a parent that is not in the
+ * listing. The same applies to a zone whose zone.config is missing. */
+static void test_phantom_children_not_listed(void)
+{
+    struct vrmr_config cfg;
+    struct textdir_backend tb;
+    struct listing list;
+    char path[PATH_MAX];
+
+    if (snprintf(path, sizeof(path), "%s/zones/okzone", root) >=
+                    (int)sizeof(path) ||
+            mkdir_p(path) != 0 ||
+            snprintf(path, sizeof(path), "%s/zones/okzone/zone.config",
+                    root) >= (int)sizeof(path) ||
+            write_file(path, "ACTIVE=\"Yes\"\n") != 0 ||
+            snprintf(path, sizeof(path),
+                    "%s/zones/okzone/networks/good", root) >=
+                    (int)sizeof(path) ||
+            mkdir_p(path) != 0 ||
+            snprintf(path, sizeof(path),
+                    "%s/zones/okzone/networks/good/network.config", root) >=
+                    (int)sizeof(path) ||
+            write_file(path, "ACTIVE=\"Yes\"\n") != 0 ||
+            snprintf(path, sizeof(path),
+                    "%s/zones/okzone/networks/good/hosts", root) >=
+                    (int)sizeof(path) ||
+            mkdir_p(path) != 0 ||
+            snprintf(path, sizeof(path),
+                    "%s/zones/okzone/networks/good/hosts/h.host", root) >=
+                    (int)sizeof(path) ||
+            write_file(path, "ACTIVE=\"Yes\"\n") != 0 ||
+            snprintf(path, sizeof(path),
+                    "%s/zones/okzone/networks/bad", root) >=
+                    (int)sizeof(path) ||
+            mkdir_p(path) != 0 ||
+            snprintf(path, sizeof(path),
+                    "%s/zones/okzone/networks/bad/hosts", root) >=
+                    (int)sizeof(path) ||
+            mkdir_p(path) != 0 ||
+            snprintf(path, sizeof(path),
+                    "%s/zones/okzone/networks/bad/hosts/h.host", root) >=
+                    (int)sizeof(path) ||
+            write_file(path, "ACTIVE=\"Yes\"\n") != 0 ||
+            snprintf(path, sizeof(path), "%s/zones/brokenzone", root) >=
+                    (int)sizeof(path) ||
+            mkdir_p(path) != 0 ||
+            snprintf(path, sizeof(path),
+                    "%s/zones/brokenzone/networks/amp", root) >=
+                    (int)sizeof(path) ||
+            mkdir_p(path) != 0 ||
+            snprintf(path, sizeof(path),
+                    "%s/zones/brokenzone/networks/amp/network.config",
+                    root) >= (int)sizeof(path) ||
+            write_file(path, "ACTIVE=\"Yes\"\n") != 0 ||
+            snprintf(path, sizeof(path),
+                    "%s/zones/brokenzone/networks/amp/hosts", root) >=
+                    (int)sizeof(path) ||
+            mkdir_p(path) != 0 ||
+            snprintf(path, sizeof(path),
+                    "%s/zones/brokenzone/networks/amp/hosts/x.host", root) >=
+                    (int)sizeof(path) ||
+            write_file(path, "ACTIVE=\"Yes\"\n") != 0) {
+        tap_ok(0, "textdir zones: temporary phantom tree can be created");
+        return;
+    }
+
+    (void)memset(&cfg, 0, sizeof(cfg));
+    (void)memset(&tb, 0, sizeof(tb));
+    cfg.max_permission = VRMR_ANY_PERMISSION;
+    (void)strlcpy(tb.textdirlocation, root, sizeof(tb.textdirlocation));
+    tb.cfg = &cfg;
+
+    tap_int_eq("textdir zones: backend opens", open_textdir(&tb, 0,
+            VRMR_BT_ZONES), 0);
+    collect_listing(&tb, &list);
+
+    tap_int_eq("textdir zones: valid zone is listed",
+            count_entry(&list, "okzone", VRMR_TYPE_ZONE), 1);
+    tap_int_eq("textdir zones: valid network is listed",
+            count_entry(&list, "good.okzone", VRMR_TYPE_NETWORK), 1);
+    tap_int_eq("textdir zones: valid host is listed",
+            count_entry(&list, "h.good.okzone", VRMR_TYPE_HOST), 1);
+    tap_int_eq("textdir zones: network with missing config is not listed",
+            count_any(&list, "bad.okzone"), 0);
+    tap_int_eq("textdir zones: child of missing network is not listed",
+            count_any(&list, "h.bad.okzone"), 0);
+    tap_int_eq("textdir zones: zone with missing config is not listed",
+            count_any(&list, "brokenzone"), 0);
+    tap_int_eq("textdir zones: network of missing zone is not listed",
+            count_any(&list, "amp.brokenzone"), 0);
+    tap_int_eq("textdir zones: host of missing zone is not listed",
+            count_any(&list, "x.amp.brokenzone"), 0);
+
+    tap_int_eq("textdir zones: backend closes", close_textdir(&tb,
+            VRMR_BT_ZONES), 0);
+}
+
 int main(void)
 {
     const char *tmp = getenv("TMPDIR");
@@ -305,6 +403,7 @@ int main(void)
     }
 
     test_group_listing();
+    test_phantom_children_not_listed();
 
     vrmr_test_teardown();
     vrmr_set_trusted_owner(0, 0);

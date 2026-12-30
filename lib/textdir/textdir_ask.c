@@ -181,8 +181,8 @@ int ask_textdir(void *backend, const char *name, const char *question,
         if (len >= max_answer) {
             vrmr_error(-1, "Error",
                     "buffer overrun when reading file '%s', question '%s': len "
-                    "%u, max: %u",
-                    file_location, question, (int)len, (int)max_answer);
+                    "%zu, max: %zu",
+                    file_location, question, len, max_answer);
 
             free(file_location);
             fclose(tb->file);

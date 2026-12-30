@@ -27,6 +27,18 @@
 #include "vuurmuur.h"
 #include "vrmr_exec_priv.h"
 
+/* Convert MODULES_WAIT_TIME (tenths of a second) to microseconds without the
+ * 32-bit wrap of the old multiplication. The parse already rejects values
+ * above VRMR_MAX_MODULES_WAITTIME, this clamp also protects callers that
+ * fill the struct directly. */
+uint64_t vrmr_modules_wait_microseconds(unsigned int modules_wait_time)
+{
+    uint64_t usec = (uint64_t)modules_wait_time * 100000;
+    uint64_t max_usec = (uint64_t)VRMR_MAX_MODULES_WAITTIME * 100000;
+
+    return usec > max_usec ? max_usec : usec;
+}
+
 static int iptcap_get_one_cap_from_proc(
         const char *procpath, const char *request)
 {
@@ -146,10 +158,18 @@ static int iptcap_check_cap(struct vrmr_config *cnf, const char *procpath,
 
     /* sleep for a short time if requested */
     if (cnf->modules_wait_time > 0 && !vrmr_stop_requested) {
-        vrmr_debug(LOW, "after loading the module, usleep for %lu.",
-                (unsigned long)(cnf->modules_wait_time * 100000));
+        uint64_t wait_usec =
+                vrmr_modules_wait_microseconds(cnf->modules_wait_time);
+        struct timespec ts;
 
-        usleep(cnf->modules_wait_time * 100000);
+        vrmr_debug(LOW, "after loading the module, waiting %" PRIu64 " us.",
+                wait_usec);
+
+        ts.tv_sec = (time_t)(wait_usec / 1000000);
+        ts.tv_nsec = (long)((wait_usec % 1000000) * 1000);
+        while (nanosleep(&ts, &ts) == -1 && errno == EINTR &&
+                !vrmr_stop_requested)
+            ;
     }
 
     if (vrmr_stop_requested)

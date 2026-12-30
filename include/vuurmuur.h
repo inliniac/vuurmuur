@@ -188,6 +188,8 @@
 
 #define VRMR_DEFAULT_LOAD_MODULES TRUE  /* default we load modules */
 #define VRMR_DEFAULT_MODULES_WAITTIME 0 /* default we don't wait */
+/* upper bound for MODULES_WAIT_TIME in tenths of a second: 3600 = 360 s */
+#define VRMR_MAX_MODULES_WAITTIME 3600
 
 #define VRMR_DEFAULT_MAX_PERMISSION 0700 /* default only allow user rwx */
 
@@ -1900,7 +1902,7 @@ int vrmr_ins_iface_into_zonelist(
         struct vrmr_list *ifacelist, struct vrmr_list *zonelist);
 int vrmr_rem_iface_from_zonelist(struct vrmr_list *zonelist);
 int vrmr_get_iface_stats(
-        const char *, uint32_t *, uint32_t *, uint32_t *, uint32_t *);
+        const char *, uint64_t *, uint64_t *, uint64_t *, uint64_t *);
 
 /*
     traffic.c
@@ -1996,6 +1998,7 @@ int vrmr_list_cleanup(struct vrmr_list *ATTR_NONNULL);
 */
 int vrmr_load_iptcaps(
         struct vrmr_config *ATTR_NONNULL, struct vrmr_iptcaps *, bool);
+uint64_t vrmr_modules_wait_microseconds(unsigned int modules_wait_time);
 int vrmr_check_iptcaps(struct vrmr_config *ATTR_NONNULL,
         /*@out@*/ struct vrmr_iptcaps *, bool);
 int vrmr_load_ip6tcaps(

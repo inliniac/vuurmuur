@@ -1275,7 +1275,7 @@ static void move_rule_layout(
     // labels
     mvwprintw(ctx->win, 2, 2, gettext("Enter the new rule number:"));
     mvwprintw(ctx->win, 4, 2, gettext("Cur: %d, Min: 1, Max: %d"),
-            ctx->cur_rule, ctx->rules->list.len);
+            (int)ctx->cur_rule, (int)ctx->rules->list.len);
     if (ctx->invalid)
         mvwprintw(ctx->win, 3, 2, "%s",
                 gettext("Invalid rule number."));
@@ -5461,7 +5461,7 @@ static void edit_rule_normal_layout(
     edit_rule_normal_build_fields(ctx);
 
     snprintf(window_title, sizeof(window_title), gettext("Edit Rule: %d"),
-            ctx->rule_ptr->number);
+            (int)ctx->rule_ptr->number);
     ctx->win = create_newwin(
             height, width, starty, startx, window_title, vccnf.color_win);
     vrmr_fatal_if_null(ctx->win);
