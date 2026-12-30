@@ -50,16 +50,17 @@ fi
 # VRMR_LOCALEDIR because LOCALEDIR conflicts with intl/ in make distcheck.
 CPPFLAGS="${CPPFLAGS} -DVRMR_LOCALEDIR=\"${localedir}\""
 
-# shared dir option for rpm building
+# shared dir option for rpm building; the install directories and the
+# compiled-in DATADIR both come from this value so they cannot diverge
 AC_ARG_WITH(shareddir,
        [  --with-shareddir=DIR  vuurmuur shared dir (default $datadir/vuurmuur)],
-       [shareddir="$withval"],[shareddir=no])
+       [shareddir="$withval"],[shareddir="no"])
 
-if test "$shareddir" != "no"; then
-   CPPFLAGS="${CPPFLAGS} -DDATADIR=\"${shareddir}\""
-else
-   CPPFLAGS="${CPPFLAGS} -DDATADIR=\"${datadir}/vuurmuur\""
+if test "$shareddir" = "no" || test "x$shareddir" = "x"; then
+   shareddir='${datadir}/vuurmuur'
 fi
+AC_SUBST(shareddir)
+CPPFLAGS="${CPPFLAGS} -DDATADIR=\"${shareddir}\""
 
 # mnl lib
 AC_ARG_WITH(libmnl_includes,
@@ -127,11 +128,11 @@ if test "$NFLOG" = "no"; then
     exit 1
 fi
 
-AC_ARG_WITH(ncurses_includes,
+AC_ARG_WITH(libncurses_includes,
 	[  --with-libncurses-includes=DIR  libncurses includes directory],
 	[with_libncurses_includes="$withval"],[with_libncurses_includes=no])
 
-AC_ARG_WITH(ncurses_libraries,
+AC_ARG_WITH(libncurses_libraries,
 	[  --with-libncurses-libraries=DIR  libncurses library directory],
 	[with_libncurses_libraries="$withval"],[with_libncurses_libraries=no])
 
@@ -242,6 +243,7 @@ elif test "$widec" = "yes"; then
 
 	LCURS=""
 	WCURS=""
+	AC_CHECK_HEADERS(ncurses.h,, LCURS="no")
 	AC_CHECK_HEADERS(ncursesw/ncurses.h,, WCURS="no")
 	if test "$LCURS" = "no" && test "$WCURS" = "no"; then
 		echo

@@ -711,43 +711,73 @@ static void test_service_malformed_values(void)
     vrmr_test_sandbox_teardown();
 }
 
+static void copy_shipped_service(const char *src, const char *name)
+{
+    char path[PATH_MAX];
+    char rel[64];
+    char *content = NULL;
+
+    (void)snprintf(path, sizeof(path), "%s/../services/%s", src, name);
+    content = read_file(path);
+    if (content == NULL) {
+        t_ok(0, "could not read the shipped %s service", name);
+        return;
+    }
+    (void)snprintf(rel, sizeof(rel), "state/services/%s", name);
+    if (sb_write(rel, content) != 0)
+        t_ok(0, "could not install the shipped %s service", name);
+    free(content);
+}
+
 static void test_shipped_services(void)
 {
     const char *src = getenv("abs_srcdir");
-    char path[PATH_MAX];
-    char *content = NULL;
     struct vrmr_ctx vctx;
-    struct vrmr_service *sixxs = NULL, *pptp = NULL;
+    struct vrmr_service *sixxs = NULL, *pptp = NULL, *tinc = NULL;
     int rc = 0;
 
-    if (sandbox_begin("shipped sixxs/pptp services") != 0)
+    if (sandbox_begin("shipped sixxs/pptp/tinc services") != 0)
         return;
 
     if (src == NULL)
         src = ".";
-    (void)snprintf(path, sizeof(path), "%s/../services/sixxs", src);
-    content = read_file(path);
-    if (content == NULL || sb_write("state/services/sixxs", content) != 0)
-        t_ok(0, "could not install the shipped sixxs service");
-    free(content);
-
-    content = NULL;
-    (void)snprintf(path, sizeof(path), "%s/../services/pptp", src);
-    content = read_file(path);
-    if (content == NULL || sb_write("state/services/pptp", content) != 0)
-        t_ok(0, "could not install the shipped pptp service");
-    free(content);
+    copy_shipped_service(src, "sixxs");
+    copy_shipped_service(src, "pptp");
+    copy_shipped_service(src, "tinc");
 
     if (ctx_open(&vctx) == 0) {
         int proto6 = 0, proto47 = 0;
+        int sixxs_udp_hb = 0, sixxs_udp_ayiya = 0, sixxs_tcp = 0;
+        int tinc_tcp_ephemeral_src = 0, tinc_tcp_fixed_src = 0;
+        int tinc_udp_fixed_src = 0;
         struct vrmr_list_node *n = NULL;
 
         rc = vrmr_services_load(&vctx, &vctx.services, &vctx.reg);
         sixxs = find_service(&vctx.services, "sixxs");
         pptp = find_service(&vctx.services, "pptp");
+        tinc = find_service(&vctx.services, "tinc");
         t_ok(rc == 0, "shipped services load (%d)", rc);
         t_ok(sixxs != NULL && sixxs->active == TRUE,
                 "shipped sixxs service is active by default");
+        if (sixxs != NULL) {
+            for (n = sixxs->PortrangeList.top; n != NULL; n = n->next) {
+                struct vrmr_portdata *p = n->data;
+                if (p == NULL)
+                    continue;
+                if (p->protocol == 6)
+                    sixxs_tcp++;
+                if (p->protocol == 17 && p->dst_low == 3874 &&
+                        p->src_low == 1024 && p->src_high == 65535)
+                    sixxs_udp_hb++;
+                if (p->protocol == 17 && p->dst_low == 5072 &&
+                        p->src_low == 1024 && p->src_high == 65535)
+                    sixxs_udp_ayiya++;
+            }
+        }
+        t_ok(sixxs_udp_hb == 1 && sixxs_udp_ayiya == 1 && sixxs_tcp == 0,
+                "shipped sixxs has UDP 3874 heartbeat and UDP 5072 AYIYA "
+                "ranges only (hb=%d ayiya=%d tcp=%d)",
+                sixxs_udp_hb, sixxs_udp_ayiya, sixxs_tcp);
         if (pptp != NULL) {
             for (n = pptp->PortrangeList.top; n != NULL; n = n->next) {
                 struct vrmr_portdata *p = n->data;
@@ -764,6 +794,29 @@ static void test_shipped_services(void)
         t_ok(proto6 == 1 && proto47 == 1,
                 "shipped pptp has both TCP and GRE ranges (tcp=%d gre=%d)",
                 proto6, proto47);
+        if (tinc != NULL) {
+            for (n = tinc->PortrangeList.top; n != NULL; n = n->next) {
+                struct vrmr_portdata *p = n->data;
+                if (p == NULL)
+                    continue;
+                if (p->protocol == 6 && p->dst_low == 655 &&
+                        p->src_low == 1024 && p->src_high == 65535)
+                    tinc_tcp_ephemeral_src++;
+                if (p->protocol == 6 && p->dst_low == 655 &&
+                        p->src_low == 655 && p->src_high == 0)
+                    tinc_tcp_fixed_src++;
+                if (p->protocol == 17 && p->dst_low == 655 &&
+                        p->src_low == 655 && p->src_high == 0)
+                    tinc_udp_fixed_src++;
+            }
+        }
+        t_ok(tinc != NULL && tinc->active == TRUE,
+                "shipped tinc service is active by default");
+        t_ok(tinc_tcp_ephemeral_src == 1 && tinc_tcp_fixed_src == 0 &&
+                        tinc_udp_fixed_src == 1,
+                "shipped tinc accepts ephemeral TCP source ports and keeps "
+                "the fixed UDP source port (tcp=%d bad_tcp=%d udp=%d)",
+                tinc_tcp_ephemeral_src, tinc_tcp_fixed_src, tinc_udp_fixed_src);
         ctx_close(&vctx);
     }
     vrmr_test_sandbox_teardown();

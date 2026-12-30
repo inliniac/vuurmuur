@@ -709,7 +709,6 @@ int main(int argc, char *argv[])
         printf("SYSCONFDIR %s\n", vr_script.vctx.conf.etcdir);
         printf("VUURMUURCONFDIR %s/vuurmuur\n", vr_script.vctx.conf.etcdir);
         printf("CONFIGFILE %s\n", vr_script.vctx.conf.configfile);
-        printf("PLUGINDIR %s\n", vr_script.vctx.conf.plugdir);
         printf("DATADIR %s\n", vr_script.vctx.conf.datadir);
         exit(EXIT_SUCCESS);
     }

@@ -1475,15 +1475,6 @@ static int vrmr_pre_init_config(struct vrmr_config *cnf)
     }
     // printf("cnf->configfile %s\n", cnf->configfile);
 
-    /* set the plugin location */
-    if (strlcpy(cnf->plugdir, xstr(PLUGINDIR), sizeof(cnf->plugdir)) >=
-            sizeof(cnf->plugdir)) {
-        vrmr_error(-1, "Error",
-                "buffer too small for plugdir supplied at compile-time");
-        return (-1);
-    }
-    // printf("cnf->libdir %s\n", cnf->libdir);
-
     /* set the datadir location; the test harness points help/scripts at a
      * sandbox with this override */
     const char *datadir_loc = getenv("VUURMUUR_DATADIR");

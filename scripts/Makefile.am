@@ -1,4 +1,4 @@
-scriptsdir = $(datadir)/vuurmuur/scripts
+scriptsdir = $(shareddir)/scripts
 scripts_DATA = vuurmuur-config-setup.sh vuurmuur-initd.sh vuurmuur-initd.sh.suse vuurmuur-logrotate rc.vuurmuur
 
 vcscriptsdir = $(scriptsdir)

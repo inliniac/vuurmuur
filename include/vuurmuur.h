@@ -519,8 +519,6 @@ struct vrmr_config {
     char etcdir[256];
     /* datadir */
     char datadir[256];
-    /* libdir */
-    char plugdir[256];
     /* configfile */
     char configfile[256];
 

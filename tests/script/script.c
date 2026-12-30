@@ -319,6 +319,8 @@ static void test_version_help_paths(void)
     (void)snprintf(expect, sizeof(expect), "DATADIR %s/share", fx.root);
     (void)tap_ok(out_has_line(out, expect),
             "list-paths reports the sandbox datadir");
+    (void)tap_ok(!out_has(out, "PLUGINDIR"),
+            "list-paths drops the obsolete PLUGINDIR field");
 
     rc = run_script(argv_configfile, out, sizeof(out));
     (void)tap_int_eq("--configfile <file> exits 0", rc, 0);

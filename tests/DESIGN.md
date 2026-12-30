@@ -34,7 +34,7 @@ and stays manual or moves to a privileged VM job.
 |---|---|---|---|
 | D1 | Hard root gate | `vuurmuur/vuurmuur.c:284`, `vuurmuur_script/vuurmuur_script.c:97` | exits with "you are not root" |
 | D2 | Config/log/temp files must be **owned by uid/gid 0** | `lib/io.c:167` in `vrmr_stat_ok()` (used by `vuurmuur_fopen`/`opendir`) | every open fails as non-root |
-| D3 | `SYSCONFDIR` / `DATADIR` / `PLUGINDIR` baked at compile time | `lib/config.c:1343,1361,1370` | cannot point at a fixture tree |
+| D3 | `SYSCONFDIR` / `DATADIR` baked at compile time | `lib/config.c:1343,1361,1370` | cannot point at a fixture tree |
 | D4 | Backend root from `$etcdir/vuurmuur/plugins/textdir.conf` | `lib/textdir/textdir_plugin.c:1101-1113` | needs a writable system etc |
 | D5 | Rule load and every per-rule command: `popen()`/`execv()` of `iptables-restore`, `ip6tables-restore`, `/bin/bash`, `tc` | `vuurmuur/createrule.c` (61 sites, the bulk), `vuurmuur/rules.c` (26 sites, first `:110`), `vuurmuur/ruleset.c:1141,1187`, `lib/iptcap.c` (17 via `libvuurmuur_exec_command`, first `:85`), `vuurmuur/shape.c:144` | needs root + real binaries |
 | D5b | Two commands **parse iptables stdout** | `lib/rules.c:2818` (`iptables -t X -nL` chain listing, in `vrmr_rules_get_system_chains_per_table` at `:2799`), `lib/interfaces.c:1171` (`iptables -vnL <chain> --exact` counters) | need canned output, not just a no-op sink |

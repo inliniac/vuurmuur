@@ -149,7 +149,8 @@ vrmr-load        exported vrmr_load: an interface load failure is propagated
                  and leaves no partially inserted interfaces
 config-robustness malformed backend booleans, device names, IPV6CIDR and
                  service RANGE/HELPER/BROADCAST values deactivate one object
-                 instead of aborting the load; shipped sixxs/pptp are usable
+                 instead of aborting the load; shipped sixxs, pptp and tinc
+                 have the services their protocols require
 rules-lock       vrmr_rules_file_open: a failed rules-file open removes the
                  lock it created and the next open does not wait
 

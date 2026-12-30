@@ -507,6 +507,9 @@ check_PROGRAMS += unit/rules-lock
 # automake does not export srcdir to test programs, and the binaries live under
 # the libtool wrapper: the .sh finds the fixtures and execs the program
 AM_TESTS_ENVIRONMENT = abs_srcdir="$(abs_srcdir)"; export abs_srcdir; \
+	abs_top_builddir="$(abs_top_builddir)"; export abs_top_builddir; \
+	VUURMUUR_BIN="$(abs_top_builddir)/vuurmuur/vuurmuur"; export VUURMUUR_BIN; \
+	VUURMUUR_LOG_BIN="$(abs_top_builddir)/vuurmuur_log/vuurmuur_log"; export VUURMUUR_LOG_BIN; \
 	VUURMUUR_CONF_BIN="$(abs_top_builddir)/vuurmuur_conf/vuurmuur_conf"; export VUURMUUR_CONF_BIN; \
 	VUURMUUR_SCRIPT_BIN="$(abs_top_builddir)/vuurmuur_script/vuurmuur_script"; export VUURMUUR_SCRIPT_BIN; \
 	VUURMUUR_BIN="$(abs_top_builddir)/vuurmuur/vuurmuur"; export VUURMUUR_BIN; \
@@ -536,6 +539,7 @@ TESTS = unit/rules-parse unit/rules-options unit/firewall-name unit/lineread \
 	gen/help-encoding.sh gen/list-devices-failure.sh \
 	gen/ruleset-harness.sh gen/po-formats.sh \
 	gen/searchlog.sh gen/config-setup.sh gen/wizard.sh gen/init-scripts.sh \
+	gen/man-encoding.sh gen/package-rpm.sh gen/cli-options.sh \
 	script/vuurmuur-log-cli.sh script/vuurmuur-bash-cli.sh
 
 EXTRA_DIST = DESIGN.md unit/README tui/README script/README gen/ruleset.sh gen/help-coverage.sh \
@@ -543,6 +547,7 @@ EXTRA_DIST = DESIGN.md unit/README tui/README script/README gen/ruleset.sh gen/h
 	gen/help-encoding.sh gen/list-devices-failure.sh \
 	gen/ruleset-harness.sh gen/po-formats.sh \
 	gen/searchlog.sh gen/config-setup.sh gen/wizard.sh gen/init-scripts.sh \
+	gen/man-encoding.sh gen/package-rpm.sh gen/cli-options.sh \
 	script/vuurmuur-log-cli.sh script/vuurmuur-bash-cli.sh \
 	cases/common/etc/state/interfaces/dmz.conf \
 	cases/common/etc/state/interfaces/lan.conf \

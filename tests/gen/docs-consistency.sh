@@ -31,7 +31,7 @@ result() {
     if [ "$2" -eq 0 ]; then pass "$1"; else fail "$1"; fi
 }
 
-echo "1..20"
+echo "1..21"
 
 # 49: -V belongs to --variable, only --version prints the version.
 if ! grep -Fq -- '\fB\-V\fR, \fB\-\-version\fR' "${M_SCRIPT}" &&
@@ -205,8 +205,17 @@ else
     result "vuurmuur_conf(8) documents the wizard root gate as user id 0" 1
 fi
 
-if [ "${n}" -ne 20 ]; then
-    echo "# internal error: ran ${n} checks, plan said 20" >&2
+# 289: --list-paths no longer reports the obsolete PLUGINDIR field.
+if ! grep -Fq "PLUGINDIR" "${M_SCRIPT}" &&
+        ! grep -Fq "PLUGINDIR" "${M_SCRIPT_RU}" &&
+        ! grep -Fq "leftover from before the backends" "${M_SCRIPT}"; then
+    result "vuurmuur_script man pages no longer document a PLUGINDIR leftover" 0
+else
+    result "vuurmuur_script man pages no longer document a PLUGINDIR leftover" 1
+fi
+
+if [ "${n}" -ne 21 ]; then
+    echo "# internal error: ran ${n} checks, plan said 21" >&2
     exit 1
 fi
 if [ "${fails}" -gt 0 ]; then

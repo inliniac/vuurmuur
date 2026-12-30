@@ -231,7 +231,7 @@ int main(int argc, char *argv[])
     pid_t pid;
     int optch;
     static char optstring[] = "hc:vnd:VsKN";
-    int verbose = 0, nodaemon = 0;
+    int verbose = 0, nodaemon = 0, configfile_set = 0;
     struct option prog_opts[] = {
             {"help", no_argument, NULL, 'h'},
             {"verbose", no_argument, &verbose, 1},
@@ -289,9 +289,6 @@ int main(int argc, char *argv[])
 
             case 'c':
                 /* config file */
-                if (vctx.conf.verbose_out == TRUE)
-                    fprintf(stdout, "Using this configfile: %s\n", optarg);
-
                 if (strlcpy(vctx.conf.configfile, optarg,
                             sizeof(vctx.conf.configfile)) >=
                         sizeof(vctx.conf.configfile)) {
@@ -301,6 +298,7 @@ int main(int argc, char *argv[])
                             (int)sizeof(vctx.conf.configfile) - 1);
                     exit(EXIT_FAILURE);
                 }
+                configfile_set = 1;
                 break;
 
             case 'd':
@@ -344,6 +342,9 @@ int main(int argc, char *argv[])
                 exit(EXIT_FAILURE);
         }
     }
+
+    if (verbose && configfile_set)
+        fprintf(stdout, "Using this configfile: %s\n", vctx.conf.configfile);
 
     /* check if the pidfile already exists */
     if (vrmr_check_pidfile(PIDFILE, &pid) == -1)

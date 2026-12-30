@@ -1,5 +1,4 @@
 # textdir plugin
-libdir = @VUURMUUR_PLUGIN_DIR@
 noinst_LTLIBRARIES = libtextdir.la
 libtextdir_la_SOURCES = \
 textdir_ask.c \

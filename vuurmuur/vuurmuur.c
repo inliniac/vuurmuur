@@ -194,10 +194,6 @@ int main(int argc, char *argv[])
             case 'c':
 
                 /* config file */
-                if (cmdline.verbose_out == TRUE)
-                    diag_line(vctx.conf.bash_out,
-                            "Using this configfile: %s", optarg);
-
                 if (strlcpy(cmdline.configfile, optarg,
                             sizeof(cmdline.configfile)) >=
                         sizeof(cmdline.configfile)) {
@@ -333,6 +329,10 @@ int main(int argc, char *argv[])
                 break;
         }
     }
+
+    if (cmdline.configfile_set && cmdline.verbose_out)
+        diag_line(vctx.conf.bash_out, "Using this configfile: %s",
+                cmdline.configfile);
 
     // TODO: do an options sanity check (eg. bash and loop dont play together)
     exit_if_shutdown_requested();

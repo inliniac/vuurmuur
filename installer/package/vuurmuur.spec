@@ -21,6 +21,8 @@ BuildRoot:	%{_tmppath}/%{name}-%{version}-root
 Packager:	Victor Julien <victor@vuurmuur.org>
 Source0:	%{name}-%{version}.tar.gz
 Requires:	iptables, libnetfilter_log, libnetfilter_conntrack, libmnl, ncurses
+BuildRequires:	gcc make autoconf automake libtool gettext-devel ncurses-devel \
+		libmnl-devel libnetfilter_conntrack-devel libnetfilter_log-devel
 
 %define	root_prefix ${RPM_BUILD_ROOT}%{root_prefix_vm}
 %define	conf_prefix ${RPM_BUILD_ROOT}%{conf_prefix_vm}
@@ -64,6 +66,12 @@ mkdir -p -m 0700 %{conf_prefix}%{name}/plugins \
 		 %{conf_prefix}init.d \
 		 ${RPM_BUILD_ROOT}%{logdir} \
 		 %{root_prefix}
+chmod 0700 %{conf_prefix}%{name} \
+	   %{conf_prefix}%{name}/plugins \
+	   %{conf_prefix}%{name}/interfaces \
+	   %{conf_prefix}%{name}/services \
+	   %{conf_prefix}%{name}/zones \
+	   %{conf_prefix}%{name}/rules
 
 touch %{conf_prefix}%{name}/plugins/textdir.conf \
       %{conf_prefix}%{name}/rules/rules.conf \
@@ -115,13 +123,19 @@ sed -e 's|^\(IPTABLES=\).*|\1\"'$IPTABLES'\"|
 	s|^\(MODPROBE=\).*|\1\"'$MODPROBE'\"|
 	s|^\(LOGDIR=\).*|\1\"'%{logdir}'\"|
 	' ${RPM_BUILD_ROOT}%{share_prefix}%{name}/config/config.conf.sample > %{conf_prefix}%{name}/config.conf
+cp ${RPM_BUILD_ROOT}%{share_prefix}%{name}/config/vuurmuur_conf.conf.sample %{conf_prefix}%{name}/vuurmuur_conf.conf
 cp ${RPM_BUILD_ROOT}%{share_prefix}%{name}/services/* %{conf_prefix}%{name}/services/
 cp -r --preserve=mode ${RPM_BUILD_DIR}/%{name}-%{version}/installer/zones/* %{conf_prefix}%{name}/zones/
+find %{conf_prefix}%{name}/services %{conf_prefix}%{name}/zones -type d -exec chmod 0700 {} +
+find %{conf_prefix}%{name}/services %{conf_prefix}%{name}/zones -type f -exec chmod 0600 {} +
+install -d -m 0755 %{conf_prefix}logrotate.d
+install -m 0644 ${RPM_BUILD_ROOT}%{share_prefix}%{name}/scripts/vuurmuur-logrotate %{conf_prefix}logrotate.d/vuurmuur
 								  
 chmod 0744 %{conf_prefix}init.d/%{name}
 chmod 0600 %{conf_prefix}%{name}/rules/blocklist.conf \
 	   %{conf_prefix}%{name}/rules/rules.conf \
 	   %{conf_prefix}%{name}/plugins/textdir.conf \
+	   %{conf_prefix}%{name}/vuurmuur_conf.conf \
 	   %{conf_prefix}%{name}/config.conf
 
 %pre
@@ -131,7 +145,7 @@ chmod 0600 %{conf_prefix}%{name}/rules/blocklist.conf \
 #/etc/init.d/vuurmuur start > /dev/null 2>&1 || :
 
 %preun
-/etc/init.d/vuurmuurin stop > /dev/null 2>&1 || :
+/etc/init.d/%{name} stop > /dev/null 2>&1 || :
 chkconfig --del vuurmuur
 											   
 %postun
@@ -149,6 +163,8 @@ chkconfig --del vuurmuur
 %config(noreplace) %{conf_prefix_vm}%{name}/zones/
 %config(noreplace) %{conf_prefix_vm}%{name}/services/*
 %config(noreplace) %{conf_prefix_vm}%{name}/config.conf
+%config(noreplace) %{conf_prefix_vm}%{name}/vuurmuur_conf.conf
+%config(noreplace) /etc/logrotate.d/vuurmuur
 %config /etc/init.d/%{name}
 %{root_prefix_vm}include/vuurmuur.h
 %{root_prefix_vm}bin/%{name}

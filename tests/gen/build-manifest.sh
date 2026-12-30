@@ -31,7 +31,7 @@ check() {
     fi
 }
 
-echo "1..14"
+echo "1..22"
 
 # 106: all shipped service definitions are in services_DATA.
 services_listed=$(awk '
@@ -96,8 +96,62 @@ check "configure --help exposes --localedir and no legacy --with-localedir" \
            "$TOP/configure" --help | grep -q -- "--localedir=" &&
            ! "$TOP/configure" --help | grep -Eq -- "--with-(tmp)?localedir"'
 
-if [ "${n}" -ne 14 ]; then
-    echo "# internal error: ran ${n} checks, plan said 14" >&2
+# 270: --with-widec=yes has to check the plain ncurses.h header too, or the
+# "ncurses.h header not found" diagnostic is unreachable.
+check "configure.ac widec=yes branch checks plain and wide ncurses.h" \
+    awk '
+        /elif test "\$widec" = "yes"; then/ { inbranch = 1 }
+        inbranch && /AC_CHECK_HEADERS\(ncurses\.h,, LCURS="no"\)/ { plain = 1 }
+        inbranch && /AC_CHECK_HEADERS\(ncursesw\/ncurses\.h,, WCURS="no"\)/ {
+            wide = 1
+            exit !(plain && wide)
+        }
+        END { if (!wide) exit 1 }
+    ' "${TOP}/configure.ac"
+
+# 271: --with-shareddir drives both the install tree and the compiled-in path.
+check "configure.ac substitutes shareddir" \
+    sh -c 'grep -Eq "AC_SUBST\(\[?shareddir\]?\)" "$TOP/configure.ac"'
+check "data Makefiles install under \$(shareddir)" \
+    sh -c 'grep -Fq "\$(shareddir)/help" "$TOP/help/Makefile.am" &&
+           grep -Fq "\$(shareddir)/scripts" "$TOP/scripts/Makefile.am" &&
+           grep -Fq "\$(shareddir)/services" "$TOP/services/Makefile.am" &&
+           grep -Fq "\$(shareddir)/config" "$TOP/config/Makefile.am" &&
+           ! grep -Fq "\$(datadir)/vuurmuur/" "$TOP/help/Makefile.am" \
+               "$TOP/scripts/Makefile.am" "$TOP/services/Makefile.am" \
+               "$TOP/config/Makefile.am"'
+
+# 279: the AC_ARG_WITH names match the options advertised in --help.
+check "configure.ac accepts the documented --with-libncurses-* options" \
+    sh -c 'grep -q "AC_ARG_WITH(libncurses_includes," "$TOP/configure.ac" &&
+           grep -q "AC_ARG_WITH(libncurses_libraries," "$TOP/configure.ac" &&
+           ! grep -Eq "AC_ARG_WITH\(ncurses_(includes|libraries)," "$TOP/configure.ac"'
+
+# 287: textdir is a convenience library, so its Makefile has no stale plugin
+# libdir placeholder.
+check "lib/textdir/Makefile.am has no plugin libdir placeholder" \
+    sh -c '! grep -q "VUURMUUR_PLUGIN_DIR" "$TOP/lib/textdir/Makefile.am"'
+check "configured textdir Makefile has no plugin libdir placeholder" \
+    sh -c 'for f in "$1/lib/textdir/Makefile" "$1/lib/textdir/Makefile.in"; do
+             [ -f "$f" ] || continue
+             grep -q "@VUURMUUR_PLUGIN_DIR@" "$f" && exit 1
+           done
+           exit 0' sh "${abs_top_builddir:-}"
+
+# 289: the plugin split is gone, so neither the field nor --list-paths keeps it.
+check "obsolete PLUGINDIR field and print are gone" \
+    sh -c '! grep -Rq "plugdir\|PLUGINDIR" "$1/include/vuurmuur.h" \
+               "$1/lib/config.c" "$1/vuurmuur_script/vuurmuur_script.c"' \
+    sh "${TOP}"
+
+# 284: installer build-update precheck tracks the tools autogen.sh runs.
+check "installer precheck requires libtoolize and not gettextize" \
+    sh -c 'grep -Fq "CheckBinary \$LIBTOOLIZE" "$1/installer/install.sh" &&
+           ! grep -Fq "CheckBinary \$GETTEXTIZE" "$1/installer/install.sh"' \
+    sh "${TOP}"
+
+if [ "${n}" -ne 22 ]; then
+    echo "# internal error: ran ${n} checks, plan said 22" >&2
     exit 1
 fi
 if [ "${fails}" -gt 0 ]; then

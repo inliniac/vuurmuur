@@ -30,6 +30,7 @@ BIN="${WORK}/bin"
 OUT="${WORK}/out"
 CMD_LOG="${WORK}/cmds.log"
 MAKE_STAGE=1
+HIDE_BINS="tc"
 
 mkdir -p "${TREE}/installer" "${TREE}/config" "${TREE}/scripts" "${BIN}"
 cp "${TOP}/installer/install.sh" "${TREE}/installer/install.sh"
@@ -77,7 +78,27 @@ for arg in "$@"; do
 done
 exit 0
 EOF
-chmod +x "${BIN}/id" "${BIN}/gcc" "${BIN}/make" "${TREE}/configure"
+# The installer's own which lookup is steered by VRMR_HIDE_BINS so the
+# prerequisite checks can be exercised without depending on the host.
+cat > "${BIN}/which" <<'EOF'
+#!/bin/sh
+status=0
+for n in "$@"; do
+    case ",${VRMR_HIDE_BINS:-}," in
+        *",${n},"*) status=1; continue ;;
+    esac
+    p=$(command -v "$n") || { status=1; continue; }
+    printf '%s\n' "$p"
+done
+exit "${status}"
+EOF
+for tool in aclocal automake autoconf autoheader libtoolize gettextize; do
+    printf '#!/bin/sh\nexit 0\n' > "${BIN}/${tool}"
+    chmod +x "${BIN}/${tool}"
+done
+printf '#!/bin/sh\nexit 0\n' > "${TREE}/autogen.sh"
+chmod +x "${BIN}/id" "${BIN}/gcc" "${BIN}/make" "${BIN}/which" \
+    "${TREE}/configure" "${TREE}/autogen.sh"
 
 n=0
 fails=0
@@ -97,6 +118,7 @@ run_installer() {
             VRMR_ID_U="${VRMR_ID_U:-0}" VRMR_ID_G="${VRMR_ID_G:-0}" \
             VRMR_CMD_LOG="${CMD_LOG}" VRMR_CONFIGURE_LOG="${WORK}/prefix" \
             VRMR_SRC="${TREE}" VRMR_MAKE_STAGE="${MAKE_STAGE}" \
+            VRMR_HIDE_BINS="${HIDE_BINS}" \
             timeout 10 bash installer/install.sh "$@") > "${OUT}" 2>&1; then
         RC=0
     else
@@ -104,7 +126,7 @@ run_installer() {
     fi
 }
 
-echo "1..31"
+echo "1..39"
 
 # The only value-taking option must be documented.
 run_installer
@@ -168,6 +190,42 @@ check "completion message drops the unprefixed scripts dir" \
 check "the temp log is cleaned up on exit" \
     sh -c '! ls "$1"/vm_tmplog.* >/dev/null 2>&1' sh "${TREE}"
 
+# A missing tc is warned about and stays the empty sentinel that disables
+# shaping, while services and zones get the private file and directory modes.
+check "installer warns when tc is missing" \
+    grep -Fq "could not find the location of the 'tc' command" "${OUT}"
+check "missing tc leaves TC empty in config.conf" \
+    grep -Fxq 'TC=""' "${INST_ROOT}/etc/vuurmuur/config.conf"
+check "copied service files are 0600 under a 0700 directory" \
+    sh -c 'test "$(stat -c %a "$1/etc/vuurmuur/services")" = 700 &&
+           for f in "$1"/etc/vuurmuur/services/*; do
+               [ -f "$f" ] || continue
+               test "$(stat -c %a "$f")" = 600 || exit 1
+           done' sh "${INST_ROOT}"
+check "copied zone files are 0600 and zone dirs are 0700" \
+    sh -c 'for d in $(find "$1/etc/vuurmuur/zones" -type d); do
+               test "$(stat -c %a "$d")" = 700 || exit 1
+           done
+           for f in $(find "$1/etc/vuurmuur/zones" -type f); do
+               test "$(stat -c %a "$f")" = 600 || exit 1
+           done' sh "${INST_ROOT}"
+
+# Build updates need the libtoolize autogen.sh runs, not gettextize.
+BU_ROOT="${WORK}/bu"
+HIDE_BINS="tc,gettextize"
+run_installer --install --build-update --defaults --prefix "${BU_ROOT}"
+check "build update does not require gettextize" test "${RC}" -eq 0
+check "build update does not report missing gettextize" \
+    sh -c '! grep -Fq "gettextize" "$1"' sh "${OUT}"
+
+NO_LT_ROOT="${WORK}/nolt"
+HIDE_BINS="tc,libtoolize"
+run_installer --install --build-update --defaults --prefix "${NO_LT_ROOT}"
+check "a missing libtoolize fails the installer precheck" test "${RC}" -ne 0
+check "a missing libtoolize is reported before autogen" \
+    grep -Fq "The command 'libtoolize' was not found in the PATH." "${OUT}"
+HIDE_BINS="tc"
+
 # A failed service copy must stop the install instead of reporting success.
 FAIL_ROOT="${WORK}/fail"
 MAKE_STAGE=0
@@ -191,8 +249,8 @@ check "uid 0 with a non-zero gid passes the root gate" test "${RC}" -eq 0
 check "the uid 0 dry run reports the parsed prefix" \
     grep -Fq "installed into ${WORK}/gate/usr." "${OUT}"
 
-if [ "${n}" -ne 31 ]; then
-    echo "# internal error: ran ${n} checks, plan said 31" >&2
+if [ "${n}" -ne 39 ]; then
+    echo "# internal error: ran ${n} checks, plan said 39" >&2
     exit 1
 fi
 if [ "${fails}" -gt 0 ]; then

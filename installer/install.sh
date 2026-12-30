@@ -384,7 +384,7 @@ function CheckRequiredBins
         CheckBinary $AUTOMAKE
         CheckBinary $AUTOCONF
         CheckBinary $AUTOHEADER
-        CheckBinary $GETTEXTIZE
+        CheckBinary $LIBTOOLIZE
     fi
     CheckBinary gcc
     CheckBinary $MAKE
@@ -769,7 +769,8 @@ if [ "$INSTALL" = "1" ]; then
             ExitMessage "Error: copying service definitions from '$SHAREDDIR/vuurmuur/services' failed."
         fi
         chown -R root:root $ETCDIR/vuurmuur/services
-        chmod 0700 $ETCDIR/vuurmuur/services
+        find $ETCDIR/vuurmuur/services -type d -exec chmod 0700 {} +
+        find $ETCDIR/vuurmuur/services -type f -exec chmod 0600 {} +
     fi
 
     if [ ! -d "$ETCDIR/vuurmuur/zones" ]; then
@@ -781,7 +782,8 @@ if [ "$INSTALL" = "1" ]; then
             cp -r --preserve=mode ${FULL_PATH}/zones/* $ETCDIR/vuurmuur/zones
         fi
         chown -R root:root $ETCDIR/vuurmuur/zones
-        chmod 0700 $ETCDIR/vuurmuur/zones
+        find $ETCDIR/vuurmuur/zones -type d -exec chmod 0700 {} +
+        find $ETCDIR/vuurmuur/zones -type f -exec chmod 0600 {} +
     fi
 
     if [ ! -d "$ETCDIR/vuurmuur/rules" ]; then
@@ -853,7 +855,17 @@ if [ "$INSTALL" = "1" ]; then
         fi
 
         # seek tc
-        TCLOC="$(which tc 2>/dev/null || echo "")"
+        which tc &> /dev/null
+        RESULT=$?
+        if [ "$RESULT" = "0" ]; then
+            TCLOC=`which tc`
+        else
+            echo
+            echo "Warning: could not find the location of the 'tc' command. Traffic"
+            echo "shaping will be disabled until you install tc and set its path in the"
+            echo "Vuurmuur config."
+            TCLOC=""
+        fi
 
         # seek modprobe
         which modprobe &> /dev/null
