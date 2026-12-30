@@ -4805,8 +4805,8 @@ static void edit_rule_normal_draw(struct ui_view *view, struct ui_app *app)
             ui_status_print(
                     gettext("Unit for the limit: sec, min, hour, day."));
         else if (cur == ctx->widgets.burst_fld_ptr)
-            ui_status_print(gettext("Maximum new connections per second "
-                                        "(to prevent DoS), 0 for no limit."));
+            ui_status_print(gettext("Maximum initial burst of new "
+                    "connections before Rule Limit applies (1-9999)."));
         else if (cur == ctx->widgets.random_fld_ptr)
             ui_status_print(gettext("Randomize the source ports of "
                                              "NAT'd connections."));

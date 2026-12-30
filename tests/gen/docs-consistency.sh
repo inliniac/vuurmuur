@@ -31,7 +31,7 @@ result() {
     if [ "$2" -eq 0 ]; then pass "$1"; else fail "$1"; fi
 }
 
-echo "1..18"
+echo "1..20"
 
 # 49: -V belongs to --variable, only --version prints the version.
 if ! grep -Fq -- '\fB\-V\fR, \fB\-\-version\fR' "${M_SCRIPT}" &&
@@ -185,8 +185,28 @@ else
     result "stale LOG_TCP_OPTIONS and RULE_NFLOG are gone from config and headers" 1
 fi
 
-if [ "${n}" -ne 18 ]; then
-    echo "# internal error: ran ${n} checks, plan said 18" >&2
+# 115: the Burst status describes a burst bucket, not a per-second rate.
+if ! grep -Fq "Maximum new connections per second" \
+        "${TOP}/vuurmuur_conf/rules_form.c" &&
+        grep -Fq "Maximum initial burst of new " \
+            "${TOP}/vuurmuur_conf/rules_form.c" &&
+        grep -Fq "connections before Rule Limit applies (1-9999)." \
+            "${TOP}/vuurmuur_conf/rules_form.c"; then
+    result "the burst status describes the burst bucket and its 1-9999 range" 0
+else
+    result "the burst status describes the burst bucket and its 1-9999 range" 1
+fi
+
+# 269: the wizard root gate is documented as a user id, not a group id.
+if grep -Fq "a user id of 0" "${TOP}/man/en/vuurmuur_conf.8" &&
+        ! grep -Fq "group id of 0" "${TOP}/man/en/vuurmuur_conf.8"; then
+    result "vuurmuur_conf(8) documents the wizard root gate as user id 0" 0
+else
+    result "vuurmuur_conf(8) documents the wizard root gate as user id 0" 1
+fi
+
+if [ "${n}" -ne 20 ]; then
+    echo "# internal error: ran ${n} checks, plan said 20" >&2
     exit 1
 fi
 if [ "${fails}" -gt 0 ]; then

@@ -44,7 +44,11 @@ cp "${TOP}/scripts/vuurmuur-wizard.sh" "${TREE}/scripts/vuurmuur-wizard.sh"
 
 cat > "${BIN}/id" <<'EOF'
 #!/bin/sh
-if [ "$1" = "-g" ]; then echo 0; else exec /usr/bin/id "$@"; fi
+case "$1" in
+    -u) echo "${VRMR_ID_U:-0}" ;;
+    -g) echo "${VRMR_ID_G:-0}" ;;
+    *) exec /usr/bin/id "$@" ;;
+esac
 EOF
 cat > "${BIN}/gcc" <<'EOF'
 #!/bin/sh
@@ -90,6 +94,7 @@ check() {
 run_installer() {
     : > "${CMD_LOG}"
     if (cd "${TREE}" && env PATH="${BIN}:${PATH}" GIT=/bin/true \
+            VRMR_ID_U="${VRMR_ID_U:-0}" VRMR_ID_G="${VRMR_ID_G:-0}" \
             VRMR_CMD_LOG="${CMD_LOG}" VRMR_CONFIGURE_LOG="${WORK}/prefix" \
             VRMR_SRC="${TREE}" VRMR_MAKE_STAGE="${MAKE_STAGE}" \
             timeout 10 bash installer/install.sh "$@") > "${OUT}" 2>&1; then
@@ -99,7 +104,7 @@ run_installer() {
     fi
 }
 
-echo "1..27"
+echo "1..31"
 
 # The only value-taking option must be documented.
 run_installer
@@ -173,8 +178,21 @@ check "a failed service copy does not report Installation Complete" \
 check "a failed service copy reports the copy failure" \
     grep -Fq "copying service definitions" "${OUT}"
 
-if [ "${n}" -ne 27 ]; then
-    echo "# internal error: ran ${n} checks, plan said 27" >&2
+# The root gate has to test the user id, not the primary group id: a non-root
+# user in group 0 must be refused and uid 0 in another group must pass.
+VRMR_ID_U=1000 VRMR_ID_G=0 run_installer --dryrun --defaults
+check "a gid 0 user with a non-root uid is refused" test "${RC}" -ne 0
+check "the refused gid 0 user gets the root error" \
+    grep -Fq "requires to be run as user root" "${OUT}"
+
+VRMR_ID_U=0 VRMR_ID_G=1000 run_installer --dryrun --install --defaults \
+    --prefix "${WORK}/gate"
+check "uid 0 with a non-zero gid passes the root gate" test "${RC}" -eq 0
+check "the uid 0 dry run reports the parsed prefix" \
+    grep -Fq "installed into ${WORK}/gate/usr." "${OUT}"
+
+if [ "${n}" -ne 31 ]; then
+    echo "# internal error: ran ${n} checks, plan said 31" >&2
     exit 1
 fi
 if [ "${fails}" -gt 0 ]; then

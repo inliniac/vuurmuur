@@ -52,7 +52,7 @@ BUILDUPDATE="0"
 DISABLE_IPV6="0"
 
 ID_PROG="$(which id 2>/dev/null || echo /usr/bin/id)"
-if [ "`$ID_PROG -g`" != "0" ]; then
+if [ "`$ID_PROG -u`" != "0" ]; then
     echo "Error: this script requires to be run as user root."
     exit 1
 fi

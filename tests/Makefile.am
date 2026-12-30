@@ -535,12 +535,14 @@ TESTS = unit/rules-parse unit/rules-options unit/firewall-name unit/lineread \
 	gen/docs-consistency.sh gen/build-manifest.sh gen/installer-cli.sh \
 	gen/help-encoding.sh gen/list-devices-failure.sh \
 	gen/ruleset-harness.sh gen/po-formats.sh \
+	gen/searchlog.sh gen/config-setup.sh gen/wizard.sh gen/init-scripts.sh \
 	script/vuurmuur-log-cli.sh script/vuurmuur-bash-cli.sh
 
 EXTRA_DIST = DESIGN.md unit/README tui/README script/README gen/ruleset.sh gen/help-coverage.sh \
 	gen/docs-consistency.sh gen/build-manifest.sh gen/installer-cli.sh \
 	gen/help-encoding.sh gen/list-devices-failure.sh \
 	gen/ruleset-harness.sh gen/po-formats.sh \
+	gen/searchlog.sh gen/config-setup.sh gen/wizard.sh gen/init-scripts.sh \
 	script/vuurmuur-log-cli.sh script/vuurmuur-bash-cli.sh \
 	cases/common/etc/state/interfaces/dmz.conf \
 	cases/common/etc/state/interfaces/lan.conf \

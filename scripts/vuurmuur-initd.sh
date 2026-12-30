@@ -99,8 +99,13 @@ case "$1" in
         rc=0
         echo "Starting firewall: Vuurmuur:"
 
-        # check if vuurmuur is configured
-        IFNUM=`$VUURMUUR_LOCATION/vuurmuur_script --list --interface any | wc -l`
+        # check if vuurmuur is configured; errors also go to stdout,
+        # so trust the exit status before counting interfaces
+        if ! INTERFACES=$("$VUURMUUR_LOCATION/vuurmuur_script" --list --interface any); then
+            echo "FAILED: could not read the Vuurmuur configuration."
+            exit 1
+        fi
+        IFNUM=$(printf '%s\n' "$INTERFACES" | grep -c .)
         if [ "$IFNUM" = "0" ]; then
             echo "FAILED: please configure Vuurmuur first by defining at least one interface."
             exit 1
@@ -142,7 +147,9 @@ case "$1" in
             rc=1
         fi
 
-        echo "Starting firewall: Vuurmuur: done"
+        if [ "$rc" = "0" ]; then
+            echo "Starting firewall: Vuurmuur: done"
+        fi
         exit "$rc"
         ;;
     stop)
@@ -152,7 +159,9 @@ case "$1" in
         stop_one vuurmuur /var/run/vuurmuur.pid || rc=1
         printf '\tVuurmuur_log:\t'
         stop_one vuurmuur_log /var/run/vuurmuur_log.pid || rc=1
-        echo "Stopping firewall Vuurmuur: done."
+        if [ "$rc" = "0" ]; then
+            echo "Stopping firewall Vuurmuur: done."
+        fi
         exit "$rc"
         ;;
     force-reload|restart)

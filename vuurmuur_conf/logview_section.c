@@ -1603,8 +1603,8 @@ static int logview_key(struct ui_view *view, struct ui_app *app, int ch)
 
                         if (snprintf(ctx->search_string,
                                     sizeof(ctx->search_string),
-                                    "/bin/bash %s/vuurmuur-searchlog.sh %s "
-                                    "%s/ '%s' 2>/dev/null",
+                                    "/bin/bash '%s/vuurmuur-searchlog.sh' "
+                                    "'%s' '%s/' '%s' 2>/dev/null",
                                     vccnf.scripts_location, ctx->logname,
                                     ctx->vctx->conf
                                             .vuurmuur_logdir_location,

@@ -127,7 +127,7 @@ function SelectInternetInterfaceSetup
         DEV=`echo $line | cut -d ' ' -f 1`
         if [ $DEV != "lo" ]; then
             IP=`echo $line | cut -d ' ' -f 2`
-            MASK=`echo $line | cut -d ' ' -f 5`
+            MASK=`echo $line | cut -d ' ' -f 3`
             NET=`echo $line | cut -d ' ' -f 4`
 
             echo -n "$DEV \"$IP $NET/$MASK \" OFF \\" >> $TMPCMD
@@ -169,7 +169,7 @@ function SelectLanInterfaceSetup
         DEV=`echo $line | cut -d ' ' -f 1`
         if [ $DEV != "lo" ]; then
             IP=`echo $line | cut -d ' ' -f 2`
-            MASK=`echo $line | cut -d ' ' -f 5`
+            MASK=`echo $line | cut -d ' ' -f 3`
             NET=`echo $line | cut -d ' ' -f 4`
 
             echo -n "$DEV \"$IP $NET/$MASK \" OFF \\" >> $TMPCMD
@@ -193,7 +193,7 @@ function DisplayInitialWarning
 {
     # give the user a chance to get out safely
     dialog --backtitle "$BACKTITLE" --title "[ WELCOME ]" \
-	    --yesno "Welcome to the vuurmuur setup wizard version $VERSION.\n\nYou can use this wizard to create a very basic setup in Vuurmuur. All more advanced configuration should be done using the 'vuurmuur_conf' program. You can re-run the wizard at any later time by executing 'vuurmuur_conf --wizard'.\n\nThis wizard will OVERWRITE your current configuration. Are you sure you want this?" \
+	    --yesno "Welcome to the vuurmuur setup wizard version $VERSION.\n\nYou can use this wizard to create a very basic setup in Vuurmuur. All more advanced configuration should be done using the 'vuurmuur_conf' program. You can re-run the wizard at any later time by executing 'vuurmuur_conf --wizard'.\n\nThis wizard will create or modify the Vuurmuur configuration. Are you sure you want this?" \
 	    $HEIGHT $WIDTH 2> $TMP
     if [ $? != 0 ]; then
 	    exit 0
@@ -501,34 +501,40 @@ function SelectIncomingInternetRules
 function CreateBasicConfig
 {
     SRCDIR=$($VMS --list-paths | grep DATADIR | awk '{print $2}')
-    if test ! -d ${SRCDIR}; then
+    if test ! -d "${SRCDIR}"; then
         echo "Error: can't setup config: $SRCDIR missing"
         exit 1
     fi
-    echo "SRCFILE $SRCFILE"
     SRCFILE="${SRCDIR}/config/config.conf.sample"
-    if test ! -f ${SRCFILE}; then
+    if test ! -f "${SRCFILE}"; then
         echo "Error: can't setup config: $SRCFILE missing"
         exit 1
     fi
     ETCDIR=$($VMS --list-paths | grep VUURMUURCONFDIR | awk '{print $2}')
-    if test ! -d ${ETCDIR}; then
-        install -m 700 -d ${ETCDIR}
-        install -m 700 -d "${ETCDIR}/zones"
-        install -m 700 -d "${ETCDIR}/services"
-        install -m 700 -d "${ETCDIR}/interfaces"
-        install -m 700 -d "${ETCDIR}/rules"
+    if test ! -d "${ETCDIR}"; then
+        install -m 700 -d "${ETCDIR}"
     fi
-    if test ! -d "${ETCDIR}/plugins"; then
-        install -m 700 -d "${ETCDIR}/plugins"
-    fi
+    for backend_dir in zones services interfaces rules plugins; do
+        if test ! -d "${ETCDIR}/${backend_dir}"; then
+            install -m 700 -d "${ETCDIR}/${backend_dir}"
+        fi
+    done
     if test ! -f "${ETCDIR}/plugins/textdir.conf"; then
         echo "LOCATION=${ETCDIR}" > "${ETCDIR}/plugins/textdir.conf"
+        chmod 600 "${ETCDIR}/plugins/textdir.conf"
     fi
 
+    for service_file in "${SRCDIR}/services"/*; do
+        test -f "${service_file}" || continue
+        service_name=${service_file##*/}
+        if test ! -e "${ETCDIR}/services/${service_name}"; then
+            install -m 600 "${service_file}" "${ETCDIR}/services/${service_name}"
+        fi
+    done
+
     CONFIGFILE=$($VMS --list-paths | grep CONFIGFILE | awk '{print $2}')
-    if test ! -f ${CONFIGFILE}; then
-        install -m 600 ${SRCFILE} "${ETCDIR}/config.conf"
+    if test ! -f "${CONFIGFILE}"; then
+        install -m 600 "${SRCFILE}" "${CONFIGFILE}"
     fi
 }
 
@@ -543,10 +549,13 @@ DIALOG=`which dialog` || {
 }
 
 ID_PROG="$(which id 2>/dev/null || echo /usr/bin/id)"
-if [ "`$ID_PROG -g`" != "0" ]; then
+if [ "`$ID_PROG -u`" != "0" ]; then
     echo "Error: this script requires to be run as user root."
     exit 1
 fi
+
+InitTempfiles
+DisplayInitialWarning
 
 CreateBasicConfig
 
@@ -557,9 +566,6 @@ if [ $SELFTESTR -ne 0 ]; then
     echo $SELFTEST
     exit 1
 fi
-
-InitTempfiles
-DisplayInitialWarning
 
 CreateZones
 

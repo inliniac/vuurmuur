@@ -20,7 +20,7 @@
 
 # define useful functions
 exit_message() {
-	echo $1
+	echo "$1"
 	exit 1
 }
 
@@ -53,7 +53,7 @@ fi
 # test for the existence of the ETCDIR
 if [ ! -d "$ETCDIR" ]; then
 	# create it
-	mkdir -p -m 0700 $ETCDIR || exit_message "error creating $ETCDIR"
+	mkdir -p -m 0700 "$ETCDIR" || exit_message "error creating $ETCDIR"
 fi
 
 # test for the configfile
@@ -124,15 +124,27 @@ DIR="$ETCDIR/textdir/services"
 if [ ! -d "$DIR" ]; then
 	# create it
 	mkdir -p -m 0700 "$DIR" || exit_message "error creating $DIR"
-
-	# see if we can find the sample services
-	if [ ! -d "$SERVICES" ]; then
-		exit_message "error: sample services not found"
-	fi
-
-	cp --recursive $SERVICES/* $DIR/ || exit_message "error copying $SERVICES"
-	chmod --recursive 0600 $DIR || exit_message "error chmodding $DIR"
 fi
+
+# see if we can find the sample services
+if [ ! -d "$SERVICES" ]; then
+	exit_message "error: sample services not found"
+fi
+
+# copy missing sample services without overwriting existing user files
+for service_file in "$SERVICES"/*; do
+	[ -f "$service_file" ] || continue
+	service_name=${service_file##*/}
+	if [ ! -e "$DIR/$service_name" ]; then
+		cp -- "$service_file" "$DIR/$service_name" || exit_message "error copying $SERVICES"
+	fi
+done
+
+# keep the directory traversable and the service files private
+for service_file in "$DIR"/*; do
+	[ -f "$service_file" ] || continue
+	chmod 0600 "$service_file" || exit_message "error chmodding $service_file"
+done
 
 # exitcode 0 so the caller knows we are ok.
 exit 0
