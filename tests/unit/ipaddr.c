@@ -165,6 +165,14 @@ int main(void)
     (void)tap_int_eq("ipv4: a netmask that is not an address",
             vrmr_check_ipv4address("10.1.2.0", "nonsense", "10.1.2.5", 1),
             -1);
+    /* a missing network or netmask means the membership check is skipped */
+    (void)tap_int_eq("ipv4: null network checks only the address",
+            vrmr_check_ipv4address(NULL, "255.255.255.0", "10.1.2.5", 1), 1);
+    (void)tap_int_eq("ipv4: null netmask checks only the address",
+            vrmr_check_ipv4address("10.1.2.0", NULL, "10.1.2.5", 1), 1);
+    (void)tap_int_eq("ipv4: null network still rejects an invalid address",
+            vrmr_check_ipv4address(NULL, "255.255.255.0", "not-an-ip", 1),
+            -1);
 
     /* the MAC gate: only six colon separated hex octets are a MAC */
     (void)tap_int_eq("mac: lowercase hex octets are valid",

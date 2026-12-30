@@ -909,8 +909,9 @@ int vrmr_check_ipv4address(const char *network, const char *netmask,
     } else {
         vrmr_debug(HIGH, "ipaddress = %s", inet_ntoa(ip));
 
-        /* if were only checking ipaddress we are happy now. */
-        if (!network && !netmask)
+        /* if either network parameter is missing we cannot check membership,
+         * so only the address validity above is verified. */
+        if (network == NULL || netmask == NULL)
             return (1);
     }
 
