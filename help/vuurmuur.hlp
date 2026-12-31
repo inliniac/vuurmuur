@@ -933,16 +933,16 @@ F11: apply changes.
 F12: help.
 
 The read-only Topology view (press t in the main menu) shows which interfaces
-are attached to each network. When a VIA reference resolves, an inline path
-above the zone map shows the firewall, its directly attached transit network,
-and the dependent network in that order. Solid lines mark direct attachments;
-dotted links mark configured VIA steps. Long paths wrap without depending on
-which side of the zone map the networks occupy.
+are attached to each network. With resolved VIA references, the main map
+places transit and dependent network cards together, even across zones.
+Each network appears once, with its fully qualified name. Solid lines mark
+direct attachments; dotted links mark configured VIA steps. Long branches
+wrap within the map. Where no wire fits, the VIA label remains visible.
 
-The zone map retains the network's VIA labels. An unresolved label means the
-named target provides no usable continuation. The side panes show compact
-VIA labels; +N counts additional targets. The Interfaces pane shows the
-selected interface's direct and inherited associations when it has both.
+An unresolved label means the named target provides no usable continuation.
+The side panes retain the compact zone map and VIA labels; +N counts
+additional targets. The Interfaces pane shows the selected interface's
+direct and inherited associations when it has both.
 
 Network boxes show IPv4 and IPv6 prefixes. Each firewall port lists its
 addresses below the interface name: 4 marks IPv4 (green), and 6 marks IPv6
