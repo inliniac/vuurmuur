@@ -1406,6 +1406,212 @@ static void test_reload_progress_reset(void)
     vrmr_test_sandbox_teardown();
 }
 
+static void test_reload_via(void)
+{
+    struct vrmr_zone *world;
+    struct vrmr_list *eff;
+    int rc;
+
+    begin_case("via network reload", "via-network");
+    if (load_context() < 0) {
+        vrmr_test_sandbox_teardown();
+        return;
+    }
+    world = find_zone("world.inet");
+    eff = vrmr_zones_effective_interface_list(world);
+    t_ok(world != NULL && world->active == TRUE &&
+                    eff != NULL && eff->len == 1,
+            "via reload: world.inet starts active with its VIA interface");
+    vrmr_test_effects_reset();
+    rc = apply_changes(&vctx, &vctx.reg);
+    t_ok(rc == 0, "via reload: unchanged reload succeeds (%d)", rc);
+    t_ok(render_has("-i eth0 -o eth2"),
+            "via reload: rules use the VIA interface");
+
+    replace_rel("state/zones/inet/networks/world/network.config",
+            "VIA=\"modem.inet\"", "VIA=\"\"");
+    vrmr_test_effects_reset();
+    rc = apply_changes(&vctx, &vctx.reg);
+    t_ok(rc == 0, "via reload: removing VIA succeeds (%d)", rc);
+    world = find_zone("world.inet");
+    t_ok(world != NULL && world->active == FALSE &&
+                    (world->status == VRMR_ST_DEACTIVATED ||
+                            world->status == VRMR_ST_CHANGED),
+            "via reload: world.inet is deactivated without interfaces");
+    t_ok(!render_has("-i eth0 -o eth2"),
+            "via reload: rules no longer use the VIA interface");
+
+    replace_rel("state/zones/inet/networks/world/network.config",
+            "VIA=\"\"", "VIA=\"modem.inet\"");
+    vrmr_test_effects_reset();
+    rc = apply_changes(&vctx, &vctx.reg);
+    t_ok(rc == 0, "via reload: restoring VIA succeeds (%d)", rc);
+    world = find_zone("world.inet");
+    eff = vrmr_zones_effective_interface_list(world);
+    t_ok(world != NULL && world->active == TRUE &&
+                    (world->status == VRMR_ST_ACTIVATED ||
+                            world->status == VRMR_ST_CHANGED) &&
+                    eff != NULL && eff->len == 1,
+            "via reload: VIA interfaces are recomputed");
+    t_ok(render_has("-i eth0 -o eth2"),
+            "via reload: rules use the VIA interface again");
+    /* changing VIA to a different active network while staying active must
+     * be detected by the ViaList diff and recompute effective interfaces */
+    append_rel("state/zones/inet/networks/world/network.config",
+            "VIA=\"dmznet.dmz\"\n");
+    vrmr_test_effects_reset();
+    rc = apply_changes(&vctx, &vctx.reg);
+    t_ok(rc == 0, "via reload: adding a second VIA succeeds (%d)", rc);
+    world = find_zone("world.inet");
+    eff = vrmr_zones_effective_interface_list(world);
+    t_ok(world != NULL && world->status == VRMR_ST_CHANGED &&
+                    world->active == TRUE && eff != NULL && eff->len == 2,
+            "via reload: second VIA network is resolved");
+    t_ok(render_has("-i eth0 -o eth1"),
+            "via reload: rules use the second VIA network's interface");
+
+    replace_rel("state/zones/inet/networks/world/network.config",
+            "VIA=\"dmznet.dmz\"\n", "");
+    vrmr_test_effects_reset();
+    rc = apply_changes(&vctx, &vctx.reg);
+    t_ok(rc == 0, "via reload: removing the second VIA succeeds (%d)", rc);
+    t_ok(!render_has("-i eth0 -o eth1"),
+            "via reload: rules no longer use the removed VIA interface");
+
+    /* self-VIA must not resolve against the stale live object on reload */
+    replace_rel("state/zones/inet/networks/world/network.config",
+            "VIA=\"modem.inet\"", "VIA=\"world.inet\"");
+    vrmr_test_effects_reset();
+    rc = apply_changes(&vctx, &vctx.reg);
+    t_ok(rc == 0, "via reload: self-VIA succeeds (%d)", rc);
+    world = find_zone("world.inet");
+    eff = vrmr_zones_effective_interface_list(world);
+    t_ok(world != NULL && world->active == FALSE &&
+                    eff != NULL && eff->len == 0,
+            "via reload: self-VIA is rejected and the network deactivated");
+
+    unload_context();
+    vrmr_test_sandbox_teardown();
+}
+
+/* A VIA-only network enumerated before its transit must be reactivated when
+ * the transit becomes active on reload. */
+static void test_reload_via_reactivation(void)
+{
+    struct vrmr_zone *child, *transit;
+    struct vrmr_list *eff;
+    int rc;
+
+    begin_case("via reactivation", "via-network");
+    if (load_context() < 0) {
+        vrmr_test_sandbox_teardown();
+        return;
+    }
+    child = find_zone("aa-child.inet");
+    transit = find_zone("zz-transit.inet");
+    t_ok(child != NULL && child->active == FALSE,
+            "via reactivation: child starts inactive with inactive transit");
+    t_ok(transit != NULL && transit->active == FALSE,
+            "via reactivation: transit starts inactive");
+
+    replace_rel("state/zones/inet/networks/zz-transit/network.config",
+            "ACTIVE=\"No\"", "ACTIVE=\"Yes\"");
+    vrmr_test_effects_reset();
+    rc = apply_changes(&vctx, &vctx.reg);
+    t_ok(rc == 0, "via reactivation: activating transit succeeds (%d)", rc);
+    child = find_zone("aa-child.inet");
+    transit = find_zone("zz-transit.inet");
+    eff = vrmr_zones_effective_interface_list(child);
+    t_ok(transit != NULL && transit->active == TRUE,
+            "via reactivation: transit is now active");
+    t_ok(child != NULL && child->active == TRUE &&
+                    eff != NULL && eff->len == 1,
+            "via reactivation: child is reactivated with its VIA interface");
+
+    replace_rel("state/zones/inet/networks/zz-transit/network.config",
+            "ACTIVE=\"Yes\"", "ACTIVE=\"No\"");
+    vrmr_test_effects_reset();
+    rc = apply_changes(&vctx, &vctx.reg);
+    t_ok(rc == 0, "via reactivation: deactivating transit succeeds (%d)", rc);
+    child = find_zone("aa-child.inet");
+    eff = vrmr_zones_effective_interface_list(child);
+    t_ok(child != NULL && child->active == FALSE &&
+                    eff != NULL && eff->len == 0,
+            "via reactivation: child is deactivated with no effective iface");
+
+    unload_context();
+    vrmr_test_sandbox_teardown();
+}
+
+static int (*orig_zf_ask)(void *, const char *, const char *, char *, size_t,
+        enum vrmr_objecttypes, int);
+static int world_active_asks = 0;
+
+static int fail_second_world_active_ask(void *backend, const char *name,
+        const char *question, char *answer, size_t max_answer,
+        enum vrmr_objecttypes type, int multi)
+{
+    if (strcmp(name, "world.inet") == 0 && strcmp(question, "ACTIVE") == 0 &&
+            ++world_active_asks == 2)
+        return (-1);
+    return orig_zf_ask(
+            backend, name, question, answer, max_answer, type, multi);
+}
+
+static void test_reload_via_active_ask_error(void)
+{
+    struct vrmr_zone *world;
+    int rc;
+
+    begin_case("via ACTIVE ask error", "via-network");
+    if (load_context() < 0) {
+        vrmr_test_sandbox_teardown();
+        return;
+    }
+    world = find_zone("world.inet");
+    t_ok(world != NULL && world->active == TRUE,
+            "via ACTIVE ask error: world.inet starts active");
+
+    orig_zf_ask = vctx.zf->ask;
+    world_active_asks = 0;
+    vctx.zf->ask = fail_second_world_active_ask;
+    rc = apply_changes(&vctx, &vctx.reg);
+    vctx.zf->ask = orig_zf_ask;
+
+    t_ok(rc < 0, "via ACTIVE ask error: reload fails (%d)", rc);
+    t_ok(world_active_asks == 2,
+            "via ACTIVE ask error: the final-pass ACTIVE read failed");
+    world = find_zone("world.inet");
+    t_ok(world != NULL && world->active == TRUE,
+            "via ACTIVE ask error: previous active state is kept");
+    unload_context();
+    vrmr_test_sandbox_teardown();
+}
+
+/* Initial load: a VIA target deactivated by validation must not contribute
+ * interfaces to its dependents. */
+static void test_load_via_inactive_target(void)
+{
+    struct vrmr_zone *transit, *child;
+    struct vrmr_list *eff;
+
+    begin_case("via inactive target at load", "via-inactive-target");
+    if (load_context() < 0) {
+        vrmr_test_sandbox_teardown();
+        return;
+    }
+    transit = find_zone("transit.inet");
+    child = find_zone("child.lan");
+    eff = vrmr_zones_effective_interface_list(child);
+    t_ok(transit != NULL && transit->active == FALSE,
+            "via load: transit deactivated by inactive parent");
+    t_ok(child != NULL && child->active == FALSE &&
+                    eff != NULL && eff->len == 0,
+            "via load: dependent of deactivated transit is inactive");
+    unload_context();
+    vrmr_test_sandbox_teardown();
+}
+
 int main(void)
 {
     test_deleted_objects();
@@ -1424,6 +1630,10 @@ int main(void)
     test_interface_proc_cleanup();
     test_malformed_service_range_reload();
     test_reload_progress_reset();
+    test_reload_via();
+    test_reload_via_reactivation();
+    test_reload_via_active_ask_error();
+    test_load_via_inactive_target();
 
     return tap_finish();
 }

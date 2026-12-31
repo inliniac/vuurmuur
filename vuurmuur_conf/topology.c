@@ -350,6 +350,13 @@ static void draw_link(WINDOW *win, const struct topology_firewall *fw,
             !from_left, link->iface);
 }
 
+/* Topology shows the interfaces a network is reachable through, whether
+ * attached directly or inherited via VIA=. */
+static const struct vrmr_list *topology_ifaces(const struct vrmr_zone *net)
+{
+    return (vrmr_zones_effective_interface_list((struct vrmr_zone *)net));
+}
+
 /* Zone objects are stored in hierarchy order: zone, network, hosts/groups,
  * next network, etc. Enumerate each object's span instead of scanning the
  * entire configuration for each card. */
@@ -371,8 +378,11 @@ static int zone_width(
             struct topology_addresses addr = {0};
             network_addresses(object, &addr);
             width = MAX(width, (int)MAX(strlen(addr.v4), strlen(addr.v6)) + 8);
-            if (object->InterfaceList.len == 0)
+            const struct vrmr_list *ifaces = topology_ifaces(object);
+            if (ifaces == NULL || ifaces->len == 0)
                 width = MAX(width, (int)strlen(gettext("No interface")) + 8);
+            if (object->ViaList.len > 0)
+                width = MAX(width, (int)strlen(gettext("via")) + 14);
             previous_badge = 0;
         } else if (is_endpoint(object)) {
             *has_hosts = true;
@@ -433,7 +443,9 @@ static size_t zone_box(const struct topology_zone *card, bool show_hosts,
         size_t addresses = address_lines(win, win != NULL ? (int)row : 0,
                 nx + inset, nw - 2 * inset, false, false, &addr);
         size_t ports = 0;
-        for (const struct vrmr_list_node *node_if = net->InterfaceList.top;
+        const struct vrmr_list *ifaces = topology_ifaces(net);
+        for (const struct vrmr_list_node *node_if =
+                        ifaces != NULL ? ifaces->top : NULL;
                 node_if != NULL; node_if = node_if->next) {
             const struct vrmr_interface *iface = node_if->data;
             if (routes != NULL)
@@ -451,6 +463,20 @@ static size_t zone_box(const struct topology_zone *card, bool show_hosts,
             if (win != NULL)
                 label_at(
                         win, (int)row, nx + 2, nw - 4, gettext("No interface"));
+            row++;
+        }
+        if (net->ViaList.len > 0) {
+            const struct vrmr_list_node *vnode = net->ViaList.top;
+            const char *via = vnode != NULL ? vnode->data : NULL;
+
+            if (win != NULL && via != NULL) {
+                char label_via[LABEL_SIZE];
+
+                snprintf(label_via, sizeof(label_via), "%s: %s%s",
+                        gettext("via"), via,
+                        net->ViaList.len > 1 ? " ..." : "");
+                label_at(win, (int)row, nx + 2, nw - 4, label_via);
+            }
             row++;
         }
 
@@ -767,8 +793,11 @@ static void topology_layout_pane(struct topology_pane *ctx, struct ui_rect area)
         const struct vrmr_zone *object = node->data;
         if (object->type == VRMR_TYPE_ZONE)
             count++;
-        else if (object->type == VRMR_TYPE_NETWORK)
-            link_count += object->InterfaceList.len;
+        else if (object->type == VRMR_TYPE_NETWORK) {
+            const struct vrmr_list *ifaces = topology_ifaces(object);
+
+            link_count += ifaces != NULL ? ifaces->len : 0;
+        }
     }
     struct topology_zone *cards = calloc(MAX((size_t)1, count), sizeof(*cards));
     vrmr_fatal_alloc("calloc", cards);

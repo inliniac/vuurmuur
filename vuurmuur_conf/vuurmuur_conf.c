@@ -901,6 +901,10 @@ int startup_screen(struct vrmr_ctx *vctx, struct vrmr_rules *rules,
         vrmr_error(-1, VR_ERR, "%s", gettext("intializing the zones failed."));
         return (-1);
     }
+    if (vrmr_zones_resolve_via(zones) < 0) {
+        vrmr_error(-1, VR_ERR, "%s", gettext("resolving VIA networks failed."));
+        return (-1);
+    }
     /* TRANSLATORS: max 40 characters */
     werase(startup_print_win);
     wprintw(startup_print_win, "%s... %s", STR_INIT_ZONES, STR_COK);

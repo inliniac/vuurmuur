@@ -202,6 +202,22 @@ int script_print(struct vuurmuur_script *vr_script)
                 printf("INTERFACE=\"\"\n");
         }
 
+        /* VIA */
+        if (strcasecmp(vr_script->var, "any") == 0 ||
+                strcmp(vr_script->var, "VIA") == 0) {
+            result = 0;
+
+            while (vr_script->vctx.zf->ask(vr_script->vctx.zone_backend,
+                           vr_script->name, "VIA", vr_script->bdat,
+                           sizeof(vr_script->bdat), VRMR_TYPE_NETWORK,
+                           1) == 1) {
+                printf("VIA=\"%s\"\n", vr_script->bdat);
+                result = 1;
+            }
+            if (result == 0)
+                printf("VIA=\"\"\n");
+        }
+
         /* Rules */
         if (strcasecmp(vr_script->var, "any") == 0 ||
                 strcmp(vr_script->var, "RULE") == 0) {

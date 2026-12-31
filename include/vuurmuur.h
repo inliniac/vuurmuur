@@ -889,6 +889,11 @@ struct vrmr_zone {
     int active_interfaces;
     struct vrmr_list InterfaceList;
 
+    /* networks reached through this network (VIA=), and the derived
+     * effective interface list (direct + transitive VIA, no refcnt) */
+    struct vrmr_list ViaList;
+    struct vrmr_list EffectiveInterfaceList;
+
     /* protect rules for the network */
     struct vrmr_list ProtectList;
 
@@ -1657,6 +1662,13 @@ int vrmr_zones_network_rem_iface(struct vrmr_ctx *, struct vrmr_zone *, char *);
 int vrmr_zones_network_get_interfaces(
         struct vrmr_ctx *, struct vrmr_zone *, struct vrmr_interfaces *);
 int vrmr_zones_network_save_interfaces(struct vrmr_ctx *, struct vrmr_zone *);
+int vrmr_zones_network_get_via(struct vrmr_ctx *, struct vrmr_zone *);
+int vrmr_zones_network_save_via(struct vrmr_ctx *, struct vrmr_zone *);
+int vrmr_zones_resolve_via(struct vrmr_zones *);
+int vrmr_zones_network_resolve_via(struct vrmr_zones *, struct vrmr_zone *);
+int vrmr_zones_network_resolve_via_overlay(struct vrmr_zones *,
+        struct vrmr_zone *);
+struct vrmr_list *vrmr_zones_effective_interface_list(struct vrmr_zone *);
 int vrmr_zones_network_get_protectrules(struct vrmr_ctx *, struct vrmr_zone *);
 int vrmr_zones_group_rem_member(struct vrmr_ctx *, struct vrmr_zone *, char *);
 int vrmr_zones_group_add_member(

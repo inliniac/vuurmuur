@@ -162,7 +162,9 @@ struct zones_section_state {
         WINDOW *sub;
         MENU *menu;
         ITEM **items;
+        char **item_labels; /* owned via menu items */
         size_t n_items;
+        size_t n_labels;
 
         ITEM *top, *bot;
         PANEL *panel_top[1];
@@ -3426,6 +3428,166 @@ static void zones_section_menu_groups(struct zones_section_state *state,
     zones_set_status(app, gettext("Ready."));
 }
 
+/* Snapshot of a network's ViaList before a rename rewrites it. */
+struct via_rename_snapshot {
+    struct vrmr_zone *net;
+    char **values;
+    size_t count;
+};
+
+static void via_rename_snapshots_free(struct via_rename_snapshot *snaps,
+        size_t count)
+{
+    for (size_t i = 0; i < count; i++) {
+        for (size_t j = 0; j < snaps[i].count; j++)
+            free(snaps[i].values[j]);
+        free(snaps[i].values);
+    }
+    free(snaps);
+}
+
+static void via_rename_snapshots_restore(struct vrmr_ctx *vctx,
+        struct via_rename_snapshot *snaps, size_t count)
+{
+    for (size_t i = 0; i < count; i++) {
+        (void)vrmr_list_cleanup(&snaps[i].net->ViaList);
+        for (size_t j = 0; j < snaps[i].count; j++) {
+            char *copy = NULL;
+
+            if (snaps[i].values[j] == NULL)
+                continue;
+            copy = strdup(snaps[i].values[j]);
+            if (copy != NULL &&
+                    vrmr_list_append(&snaps[i].net->ViaList, copy) == NULL)
+                free(copy);
+        }
+        (void)vrmr_zones_network_save_via(vctx, snaps[i].net);
+    }
+}
+
+static bool via_value_matches(const char *value, int type, const char *old_name)
+{
+    if (value == NULL)
+        return (false);
+    if (type == VRMR_TYPE_NETWORK)
+        return (strcmp(value, old_name) == 0);
+
+    const char *dot = strrchr(value, '.');
+    return (dot != NULL && strcmp(dot + 1, old_name) == 0);
+}
+
+static int via_replace_value(const char *value, int type,
+        const char *new_name, char *out, size_t out_size)
+{
+    if (type == VRMR_TYPE_NETWORK) {
+        return (strlcpy(out, new_name, out_size) >= out_size ? -1 : 0);
+    }
+
+    const char *dot = strrchr(value, '.');
+    if (dot == NULL)
+        return (-1);
+    size_t prefix = (size_t)(dot - value) + 1;
+    if (prefix + strlen(new_name) >= out_size)
+        return (-1);
+    memcpy(out, value, prefix);
+    out[prefix] = '\0';
+    return (strlcpy(out + prefix, new_name, out_size - prefix) >=
+                    out_size - prefix
+            ? -1
+            : 0);
+}
+
+/* Rewrite VIA= references after renaming a network or zone. */
+static int zones_rename_via_refs(struct vrmr_ctx *vctx,
+        struct vrmr_zones *zones, int type, const char *old_name,
+        const char *new_name, struct via_rename_snapshot **snaps_out,
+        size_t *count_out)
+{
+    struct via_rename_snapshot *snaps = NULL;
+    size_t count = 0;
+
+    *snaps_out = NULL;
+    *count_out = 0;
+
+    for (struct vrmr_list_node *node = zones->list.top; node;
+            node = node->next) {
+        struct vrmr_zone *net = node->data;
+        int net_changed = 0;
+
+        if (net == NULL || net->type != VRMR_TYPE_NETWORK)
+            continue;
+
+        for (struct vrmr_list_node *vnode = net->ViaList.top; vnode;
+                vnode = vnode->next) {
+            if (via_value_matches(vnode->data, type, old_name)) {
+                net_changed = 1;
+                break;
+            }
+        }
+        if (!net_changed)
+            continue;
+
+        struct via_rename_snapshot *grown =
+                realloc(snaps, (count + 1) * sizeof(*snaps));
+        if (grown == NULL) {
+            via_rename_snapshots_free(snaps, count);
+            return (-1);
+        }
+        snaps = grown;
+        snaps[count].net = net;
+        snaps[count].count = net->ViaList.len;
+        snaps[count].values = calloc(snaps[count].count, sizeof(char *));
+        if (snaps[count].values == NULL) {
+            via_rename_snapshots_free(snaps, count);
+            return (-1);
+        }
+        size_t j = 0;
+        for (struct vrmr_list_node *vnode = net->ViaList.top; vnode;
+                vnode = vnode->next, j++) {
+            snaps[count].values[j] = strdup(vnode->data);
+            if (snaps[count].values[j] == NULL) {
+                snaps[count].count = j;
+                via_rename_snapshots_free(snaps, count + 1);
+                return (-1);
+            }
+        }
+        count++;
+
+        for (struct vrmr_list_node *vnode = net->ViaList.top; vnode;
+                vnode = vnode->next) {
+            char replacement[VRMR_MAX_HOST_NET_ZONE] = "";
+
+            if (!via_value_matches(vnode->data, type, old_name))
+                continue;
+            if (via_replace_value(vnode->data, type, new_name,
+                        replacement, sizeof(replacement)) < 0) {
+                via_rename_snapshots_free(snaps, count);
+                return (-1);
+            }
+            char *copy = strdup(replacement);
+
+            if (copy == NULL) {
+                via_rename_snapshots_free(snaps, count);
+                return (-1);
+            }
+            free(vnode->data);
+            vnode->data = copy;
+        }
+    }
+
+    for (size_t i = 0; i < count; i++) {
+        if (vrmr_zones_network_save_via(vctx, snaps[i].net) < 0) {
+            via_rename_snapshots_restore(vctx, snaps, count);
+            via_rename_snapshots_free(snaps, count);
+            return (-1);
+        }
+    }
+
+    *snaps_out = snaps;
+    *count_out = count;
+    return (0);
+}
+
 /* rename a network or a zone */
 static int zones_rename_network_zone(struct vrmr_ctx *vctx,
         struct vrmr_zones *zones, struct vrmr_rules *rules,
@@ -3446,6 +3608,8 @@ static int zones_rename_network_zone(struct vrmr_ctx *vctx,
     char target_old_zone_name[VRMR_MAX_ZONE] = "";
     struct bl_rename_change *bl_changes = NULL;
     size_t bl_count = 0;
+    struct via_rename_snapshot *via_snaps = NULL;
+    size_t via_snap_count = 0;
     int blocklist_changed = 0, rules_changed = 0;
 
     /* safety */
@@ -3722,7 +3886,14 @@ static int zones_rename_network_zone(struct vrmr_ctx *vctx,
             goto rollback;
         }
     }
+    if (zones_rename_via_refs(vctx, zones, type, old_name, new_name_ptr,
+                &via_snaps, &via_snap_count) < 0) {
+        vrmr_error(-1, VR_ERR, "%s", gettext("saving VIA networks failed."));
+        goto rollback;
+    }
+    (void)vrmr_zones_resolve_via(zones);
 
+    via_rename_snapshots_free(via_snaps, via_snap_count);
     free(zsnaps);
     free(rsnaps);
     blocklist_changes_free(bl_changes, bl_count);
@@ -3735,6 +3906,9 @@ static int zones_rename_network_zone(struct vrmr_ctx *vctx,
     return (0);
 
 rollback:
+    if (via_snap_count > 0)
+        via_rename_snapshots_restore(vctx, via_snaps, via_snap_count);
+    via_rename_snapshots_free(via_snaps, via_snap_count);
     if (rules_changed == 1) {
         for (size_t i = 0; i < rsnap_count; i++) {
             (void)strlcpy(rsnaps[i].rule->from, rsnaps[i].from,
@@ -3804,72 +3978,161 @@ static void rollback_added_interface(struct vrmr_zone *zone_ptr,
     }
 }
 
-static int edit_zone_network_interfaces_newiface(struct vrmr_ctx *vctx,
-        struct vrmr_interfaces *interfaces, struct vrmr_zone *zone_ptr)
+/* Add an interface or a VIA network from one integrated selection menu.
+ * Interface entries are labelled "Interface: <name>" and network entries
+ * "Via Network: <name>". */
+static int edit_zone_network_add_access(struct vrmr_ctx *vctx,
+        struct vrmr_zones *zones, struct vrmr_interfaces *interfaces,
+        struct vrmr_zone *zone_ptr)
 {
     struct vrmr_list_node *d_node = NULL;
-    const char **choices;
+    const char **choices = NULL;
     char *choice_ptr = NULL;
-    size_t n_choices = 0, i = 0, old_iface_count = 0;
-    struct vrmr_interface *iface_ptr = NULL;
+    size_t n_choices = 0, n_ifaces = 0, n_nets = 0, i = 0;
+    size_t old_iface_count = 0;
     int result = 0;
 
-    /* safety */
     vrmr_fatal_if_null(zone_ptr);
     vrmr_fatal_if_null(interfaces);
+    vrmr_fatal_if_null(zones);
 
-    /* check if there are interfaces defined to choose from */
-    if ((n_choices = interfaces->list.len) == 0) {
-        vrmr_warning(VR_WARN, "%s", gettext("no interfaces found. Please define an "
-                                      "interface first."));
+    n_ifaces = interfaces->list.len;
+    for (d_node = zones->list.top; d_node; d_node = d_node->next) {
+        const struct vrmr_zone *net = d_node->data;
+
+        if (net != NULL && net->type == VRMR_TYPE_NETWORK &&
+                strcmp(net->name, zone_ptr->name) != 0)
+            n_nets++;
+    }
+    n_choices = n_ifaces + n_nets;
+    if (n_choices == 0) {
+        vrmr_warning(VR_WARN, "%s",
+                gettext("no interfaces or networks found. Please define "
+                        "one first."));
         return (0);
     }
 
-    /* get some mem */
-    choices = calloc(n_choices + 1, VRMR_MAX_INTERFACE);
+    const char *iface_prefix = gettext("Interface: ");
+    const char *via_prefix = gettext("Via Network: ");
+    size_t iface_prefix_len = strlen(iface_prefix);
+    size_t via_prefix_len = strlen(via_prefix);
+
+    choices = calloc(n_choices + 1, sizeof(char *));
     vrmr_fatal_alloc("calloc", choices);
 
-    /* load the interfaces */
-    for (i = n_choices - 1, d_node = interfaces->list.bot; d_node;
-            d_node = d_node->prev) {
-        vrmr_fatal_if_null(d_node->data);
-        iface_ptr = d_node->data;
-        choices[i] = iface_ptr->name;
-        i--;
+    i = 0;
+    for (d_node = interfaces->list.top; d_node; d_node = d_node->next) {
+        const struct vrmr_interface *iface_ptr = d_node->data;
+        char *label = NULL;
+
+        if (iface_ptr == NULL)
+            continue;
+        label = malloc(iface_prefix_len + VRMR_MAX_INTERFACE + 1);
+        vrmr_fatal_alloc("malloc", label);
+        (void)snprintf(label, iface_prefix_len + VRMR_MAX_INTERFACE + 1,
+                "%s%s", iface_prefix, iface_ptr->name);
+        choices[i++] = label;
+    }
+    for (d_node = zones->list.top; d_node; d_node = d_node->next) {
+        const struct vrmr_zone *net = d_node->data;
+        char *label = NULL;
+
+        if (net == NULL || net->type != VRMR_TYPE_NETWORK ||
+                strcmp(net->name, zone_ptr->name) == 0)
+            continue;
+        label = malloc(via_prefix_len + VRMR_MAX_HOST_NET_ZONE + 1);
+        vrmr_fatal_alloc("malloc", label);
+        (void)snprintf(label, via_prefix_len + VRMR_MAX_HOST_NET_ZONE + 1,
+                "%s%s", via_prefix, net->name);
+        choices[i++] = label;
     }
 
-    /* ask the user to select an interface */
-    if (!(choice_ptr = selectbox(gettext("New interface"),
-                  gettext("Select an interface"), n_choices, choices, 1,
-                  NULL))) {
-        /* no choice */
-        free(choices);
-        return (0);
-    }
-
-    /* cleanup */
+    choice_ptr = selectbox(gettext("New interface or Via network"),
+            gettext("Select an interface or Via network"), n_choices, choices,
+            1, NULL);
+    for (i = 0; i < n_choices; i++)
+        free((void *)choices[i]);
     free(choices);
+    if (choice_ptr == NULL)
+        return (0);
 
-    /* add the int */
-    old_iface_count = zone_ptr->InterfaceList.len;
-    result = vrmr_zones_network_add_iface(interfaces, zone_ptr, choice_ptr);
-    if (result < 0) {
+    if (strncmp(choice_ptr, iface_prefix, iface_prefix_len) == 0) {
+        const char *name = choice_ptr + iface_prefix_len;
+
+        old_iface_count = zone_ptr->InterfaceList.len;
+        result = vrmr_zones_network_add_iface(interfaces, zone_ptr,
+                (char *)name);
+        if (result < 0) {
+            free(choice_ptr);
+            return (-1);
+        }
+        if (vrmr_zones_network_save_interfaces(vctx, zone_ptr) < 0) {
+            if (zone_ptr->InterfaceList.len > old_iface_count)
+                rollback_added_interface(zone_ptr, name);
+            vrmr_error(-1, VR_ERR, "%s",
+                    gettext("saving the interfaces failed."));
+            free(choice_ptr);
+            return (-1);
+        }
+        vrmr_audit("%s '%s' %s: %s: '%s'.", STR_INTERFACE, zone_ptr->name,
+                STR_HAS_BEEN_CHANGED, STR_AN_IFACE_HAS_BEEN_ADDED, name);
+    } else if (strncmp(choice_ptr, via_prefix, via_prefix_len) == 0) {
+        const char *name = choice_ptr + via_prefix_len;
+        struct vrmr_list_node *vnode = NULL;
+        struct vrmr_zone draft = *zone_ptr;
+        struct vrmr_list rebuilt;
+        int found = 0;
+
+        for (vnode = zone_ptr->ViaList.top; vnode; vnode = vnode->next) {
+            if (vnode->data != NULL && strcmp(vnode->data, name) == 0) {
+                found = 1;
+                break;
+            }
+        }
+        if (!found) {
+            vrmr_list_setup(&rebuilt, free);
+            for (vnode = zone_ptr->ViaList.top; vnode;
+                    vnode = vnode->next) {
+                char *copy = NULL;
+
+                if (vnode->data == NULL)
+                    continue;
+                copy = strdup(vnode->data);
+                if (copy == NULL ||
+                        vrmr_list_append(&rebuilt, copy) == NULL) {
+                    free(copy);
+                    vrmr_list_cleanup(&rebuilt);
+                    free(choice_ptr);
+                    return (-1);
+                }
+            }
+            char *copy = strdup(name);
+
+            if (copy == NULL || vrmr_list_append(&rebuilt, copy) == NULL) {
+                free(copy);
+                vrmr_list_cleanup(&rebuilt);
+                free(choice_ptr);
+                return (-1);
+            }
+            draft.ViaList = rebuilt;
+            if (vrmr_zones_network_save_via(vctx, &draft) < 0) {
+                vrmr_list_cleanup(&rebuilt);
+                vrmr_error(-1, VR_ERR, "%s",
+                        gettext("saving to backend failed"));
+                free(choice_ptr);
+                return (-1);
+            }
+            (void)vrmr_list_cleanup(&zone_ptr->ViaList);
+            zone_ptr->ViaList = rebuilt;
+            vrmr_audit("%s '%s' %s: Via Network '%s'.", STR_NETWORK,
+                    zone_ptr->name, STR_HAS_BEEN_CHANGED, name);
+        }
+    } else {
         free(choice_ptr);
         return (-1);
     }
 
-    /* save the new interface list */
-    if (vrmr_zones_network_save_interfaces(vctx, zone_ptr) < 0) {
-        if (zone_ptr->InterfaceList.len > old_iface_count)
-            rollback_added_interface(zone_ptr, choice_ptr);
-        vrmr_error(-1, VR_ERR, "%s", gettext("saving the interfaces failed."));
-        free(choice_ptr);
-        return (-1);
-    }
-
-    vrmr_audit("%s '%s' %s: %s: '%s'.", STR_INTERFACE, zone_ptr->name,
-            STR_HAS_BEEN_CHANGED, STR_AN_IFACE_HAS_BEEN_ADDED, choice_ptr);
-
+    vrmr_zones_resolve_via(zones);
     free(choice_ptr);
     return (0);
 }
@@ -3878,42 +4141,73 @@ static void edit_zone_network_interfaces_init(struct zones_section_state *state,
         struct vrmr_zone *zone_ptr)
 {
     struct vrmr_list_node *d_node = NULL;
-    struct vrmr_interface *iface_ptr = NULL;
-    int i = 0;
-    int height = 30,
-        width = 34, // max width of interface (32) + box (2)
-            startx = 5, starty = 5, max_height = 0;
+    const struct vrmr_interface *iface_ptr = NULL;
+    const char *iface_prefix = gettext("Interface: ");
+    const char *via_prefix = gettext("Via Network: ");
+    char label[VRMR_MAX_HOST_NET_ZONE + 32] = "";
+    int i = 0, height = 30, width = 0;
+    int startx = 2, starty = 5, max_height = 0, max_width = 0;
 
-    /* safety */
     vrmr_fatal_if_null(zone_ptr);
     vrmr_fatal_if(zone_ptr->type != VRMR_TYPE_NETWORK);
 
-    state->edit_iface.n_items = zone_ptr->InterfaceList.len;
+    state->edit_iface.n_items =
+            zone_ptr->InterfaceList.len + zone_ptr->ViaList.len;
 
     state->edit_iface.items = (ITEM **)calloc(
             state->edit_iface.n_items + 1, sizeof(ITEM *));
     vrmr_fatal_alloc("calloc", state->edit_iface.items);
+    state->edit_iface.item_labels = (char **)calloc(
+            state->edit_iface.n_items + 1, sizeof(char *));
+    vrmr_fatal_alloc("calloc", state->edit_iface.item_labels);
+    state->edit_iface.n_labels = 0;
 
     max_height = getmaxy(stdscr);
+    max_width = getmaxx(stdscr);
+    width = MIN(max_width - 4, 84);
+    if (width < 40)
+        width = 40;
+    startx = (max_width - width) / 2;
 
-    height = (int)(state->edit_iface.n_items +
-                   7); // 7 because: 3 above the list, 4 below
+    height = (int)(state->edit_iface.n_items + 7);
     if (height >= max_height - starty - 3) {
         height = max_height - 6;
         starty = 3;
     }
 
-    for (i = 0, d_node = zone_ptr->InterfaceList.top; d_node;
+    i = 0;
+    for (d_node = zone_ptr->InterfaceList.top; d_node;
             d_node = d_node->next, i++) {
-        vrmr_fatal_if_null(d_node->data);
         iface_ptr = d_node->data;
+        vrmr_fatal_if_null(iface_ptr);
+        char *item_label = NULL;
 
-        /* load all interfaces into memory */
-        state->edit_iface.items[i] = new_item(iface_ptr->name, NULL);
+        (void)snprintf(label, sizeof(label), "%s%s", iface_prefix,
+                iface_ptr->name);
+        item_label = strdup(label);
+        vrmr_fatal_alloc("strdup", item_label);
+        state->edit_iface.item_labels[state->edit_iface.n_labels++] =
+                item_label;
+        state->edit_iface.items[i] = new_item(item_label, NULL);
         vrmr_fatal_if_null(state->edit_iface.items[i]);
     }
-    state->edit_iface.items[state->edit_iface.n_items] =
-            (ITEM *)NULL;
+    for (d_node = zone_ptr->ViaList.top; d_node;
+            d_node = d_node->next, i++) {
+        const char *via_name = d_node->data;
+        char *item_label = NULL;
+
+        if (via_name == NULL)
+            continue;
+        (void)snprintf(label, sizeof(label), "%s%s", via_prefix, via_name);
+        item_label = strdup(label);
+        vrmr_fatal_alloc("strdup", item_label);
+        state->edit_iface.item_labels[state->edit_iface.n_labels++] =
+                item_label;
+        state->edit_iface.items[i] = new_item(item_label, NULL);
+        vrmr_fatal_if_null(state->edit_iface.items[i]);
+    }
+    state->edit_iface.n_items = (size_t)i;
+    state->edit_iface.items[state->edit_iface.n_items] = (ITEM *)NULL;
 
     if (state->edit_iface.n_items > 0) {
         state->edit_iface.top = state->edit_iface.items[0];
@@ -3945,7 +4239,7 @@ static void edit_zone_network_interfaces_init(struct zones_section_state *state,
 
     box(state->edit_iface.win, 0, 0);
     print_in_middle(state->edit_iface.win, 1, 0, width,
-            gettext("Interfaces"), vccnf.color_win);
+            gettext("Interfaces and Via Networks"), vccnf.color_win);
     mvwaddch(state->edit_iface.win, 2, 0, ACS_LTEE);
     mvwhline(state->edit_iface.win, 2, 1, ACS_HLINE, width - 2);
     mvwaddch(state->edit_iface.win, 2, width - 1, ACS_RTEE);
@@ -3960,26 +4254,6 @@ static void edit_zone_network_interfaces_init(struct zones_section_state *state,
     mvwprintw(state->edit_iface.win, height - 3, 2, "<INS> %s", STR_NEW);
     mvwprintw(
             state->edit_iface.win, height - 2, 2, "<DEL> %s", STR_REMOVE);
-
-    /* create the top and bottom fields */
-    state->edit_iface.win_top = newwin(1, 6, starty + 2, width - 6);
-    vrmr_fatal_if_null(state->edit_iface.win_top);
-    wbkgd(state->edit_iface.win_top, vccnf.color_win);
-    state->edit_iface.panel_top[0] =
-            new_panel(state->edit_iface.win_top);
-    /* TRANSLATORS: max 4 chars */
-    wprintw(state->edit_iface.win_top, "(%s)", gettext("more"));
-    hide_panel(state->edit_iface.panel_top[0]);
-
-    state->edit_iface.win_bot =
-            newwin(1, 6, starty + height - 4, width - 6);
-    vrmr_fatal_if_null(state->edit_iface.win_bot);
-    wbkgd(state->edit_iface.win_bot, vccnf.color_win);
-    state->edit_iface.panel_bot[0] =
-            new_panel(state->edit_iface.win_bot);
-    /* TRANSLATORS: max 4 chars */
-    wprintw(state->edit_iface.win_bot, "(%s)", gettext("more"));
-    hide_panel(state->edit_iface.panel_bot[0]);
 }
 
 static void edit_zone_network_interfaces_destroy(
@@ -4005,6 +4279,13 @@ static void edit_zone_network_interfaces_destroy(
         free(state->edit_iface.items);
         state->edit_iface.items = NULL;
     }
+    if (state->edit_iface.item_labels != NULL) {
+        for (i = 0; i < state->edit_iface.n_labels; i++)
+            free(state->edit_iface.item_labels[i]);
+        free(state->edit_iface.item_labels);
+        state->edit_iface.item_labels = NULL;
+    }
+    state->edit_iface.n_labels = 0;
     state->edit_iface.n_items = 0;
     state->edit_iface.top = NULL;
     state->edit_iface.bot = NULL;
@@ -4037,6 +4318,7 @@ static void edit_zone_network_interfaces_destroy(
 struct zones_network_ifaces_ctx {
     struct zones_section_state *state;
     struct vrmr_ctx *vctx;
+    struct vrmr_zones *zones;
     struct vrmr_interfaces *interfaces;
     struct vrmr_zone *zone_ptr;
     bool built;
@@ -4105,13 +4387,83 @@ static void zones_network_ifaces_draw(struct ui_view *view, struct ui_app *app)
         (void)hide_panel(state->edit_iface.panel_bot[0]);
 }
 
+/* Remove the selected interface or VIA network from the integrated list. */
+static int zones_network_ifaces_remove(struct zones_network_ifaces_ctx *ctx,
+        const char *item)
+{
+    const char *iface_prefix = gettext("Interface: ");
+    const char *via_prefix = gettext("Via Network: ");
+    size_t iface_len = strlen(iface_prefix);
+    size_t via_len = strlen(via_prefix);
+    struct vrmr_zone *net = ctx->zone_ptr;
+    struct vrmr_zone draft = *net;
+    struct vrmr_list rebuilt;
+    struct vrmr_list_node *node = NULL;
+    const char *name = NULL;
+    int is_via = 0;
+
+    if (strncmp(item, iface_prefix, iface_len) == 0) {
+        name = item + iface_len;
+    } else if (strncmp(item, via_prefix, via_len) == 0) {
+        name = item + via_len;
+        is_via = 1;
+    } else {
+        return (-1);
+    }
+
+    if (is_via) {
+        int found = 0;
+
+        for (node = net->ViaList.top; node; node = node->next) {
+            if (node->data != NULL && strcmp(node->data, name) == 0) {
+                found = 1;
+                break;
+            }
+        }
+        if (!found)
+            return (-1);
+
+        vrmr_list_setup(&rebuilt, free);
+        for (node = net->ViaList.top; node; node = node->next) {
+            char *copy = NULL;
+
+            if (node->data == NULL)
+                continue;
+            if (strcmp(node->data, name) == 0)
+                continue;
+            copy = strdup(node->data);
+            if (copy == NULL || vrmr_list_append(&rebuilt, copy) == NULL) {
+                free(copy);
+                vrmr_list_cleanup(&rebuilt);
+                return (-1);
+            }
+        }
+        draft.ViaList = rebuilt;
+        if (vrmr_zones_network_save_via(ctx->vctx, &draft) < 0) {
+            vrmr_list_cleanup(&rebuilt);
+            vrmr_error(-1, VR_ERR, "%s", gettext("saving to backend failed"));
+            return (-1);
+        }
+        (void)vrmr_list_cleanup(&net->ViaList);
+        net->ViaList = rebuilt;
+    } else {
+        if (vrmr_zones_network_rem_iface(ctx->vctx, net, (char *)name) < 0)
+            return (-1);
+    }
+
+    vrmr_audit("%s '%s' %s: %s '%s'.", STR_NETWORK, net->name,
+            STR_HAS_BEEN_CHANGED, STR_AN_IFACE_HAS_BEEN_REMOVED, item);
+    (void)vrmr_zones_resolve_via(ctx->zones);
+    return (0);
+}
+
 static int zones_network_ifaces_key(
         struct ui_view *view, struct ui_app *app, int ch)
 {
     struct zones_network_ifaces_ctx *ctx = view->ctx;
     struct zones_section_state *state = ctx->state;
     ITEM *cur = NULL;
-    char save_iface[VRMR_MAX_INTERFACE] = "";
+    char save_item[VRMR_MAX_HOST_NET_ZONE + 32] = "";
 
     switch (ch) {
         case 27:
@@ -4125,8 +4477,8 @@ static int zones_network_ifaces_key(
         case KEY_IC:
         case 'i':
         case 'I':
-            (void)edit_zone_network_interfaces_newiface(
-                    ctx->vctx, ctx->interfaces, ctx->zone_ptr);
+            (void)edit_zone_network_add_access(ctx->vctx, ctx->zones,
+                    ctx->interfaces, ctx->zone_ptr);
             ctx->force_rebuild = true;
             ctx->reset_select = true;
             ui_app_request_layout(app);
@@ -4137,15 +4489,11 @@ static int zones_network_ifaces_key(
         case 'D':
             cur = current_item(state->edit_iface.menu);
             if (cur) {
-                (void)strlcpy(save_iface, (char *)item_name(cur),
-                        sizeof(save_iface));
-                if (vrmr_zones_network_rem_iface(ctx->vctx, ctx->zone_ptr,
-                            (char *)item_name(cur)) < 0) {
+                (void)strlcpy(save_item, (char *)item_name(cur),
+                        sizeof(save_item));
+                if (zones_network_ifaces_remove(ctx, save_item) < 0) {
                     view->done = true;
                 } else {
-                    vrmr_audit("%s '%s' %s: %s '%s'.", STR_NETWORK,
-                            ctx->zone_ptr->name, STR_HAS_BEEN_CHANGED,
-                            STR_AN_IFACE_HAS_BEEN_REMOVED, save_iface);
                     ctx->force_rebuild = true;
                     ctx->reset_select = true;
                     ui_app_request_layout(app);
@@ -4224,7 +4572,7 @@ static const struct ui_view_ops zones_network_ifaces_ops = {
 };
 
 static void edit_zone_network_interfaces(struct zones_section_state *state,
-        struct vrmr_ctx *vctx,
+        struct vrmr_ctx *vctx, struct vrmr_zones *zones,
         struct vrmr_interfaces *interfaces, struct vrmr_zone *zone_ptr)
 {
     struct ui_app *app = ui_app_current();
@@ -4238,6 +4586,7 @@ static void edit_zone_network_interfaces(struct zones_section_state *state,
     memset(&ctx, 0, sizeof(ctx));
     ctx.state = state;
     ctx.vctx = vctx;
+    ctx.zones = zones;
     ctx.interfaces = interfaces;
     ctx.zone_ptr = zone_ptr;
 
@@ -4918,7 +5267,6 @@ static void edit_zone_network_init(struct zones_section_state *state,
     vrmr_fatal_if_null(state->edit_zone.sub);
     set_form_sub(state->edit_zone.form, state->edit_zone.sub);
     post_form(state->edit_zone.form);
-
     /* the labels */
     mvwprintw(state->edit_zone.win, 1, 2, "%s: %s", gettext("Name"),
             zone_ptr->name);
@@ -5263,7 +5611,8 @@ static void zones_edit_network_update_warning(struct zones_section_state *state,
 {
     if (state->network.warningfld == NULL || state->network.activefld == NULL)
         return;
-    if (zone_ptr->InterfaceList.len == 0) {
+    struct vrmr_list *ifaces = vrmr_zones_effective_interface_list(zone_ptr);
+    if (ifaces == NULL || ifaces->len == 0) {
         set_field_buffer_wrap(state->network.warningfld, 0,
                 gettext("Warning: no interfaces attached!"));
         field_opts_on(state->network.warningfld, O_VISIBLE);
@@ -5308,7 +5657,7 @@ static int zones_edit_network_enter(struct ui_view *view, struct ui_app *app)
     ctx->key_choices[1] = "F6";
     ctx->key_choices[2] = "F10";
     ctx->cmd_choices[0] = gettext("help");
-    ctx->cmd_choices[1] = gettext("interfaces");
+    ctx->cmd_choices[1] = gettext("interfaces/via");
     ctx->cmd_choices[2] = gettext("back");
     ctx->topbar.title = gettext("Network");
     ctx->topbar.keys = (const char **)ctx->key_choices;
@@ -5415,8 +5764,8 @@ static int zones_edit_network_key(
             case KEY_F(6):
             case 'e':
             case 'E':
-                edit_zone_network_interfaces(
-                        state, ctx->vctx, ctx->interfaces, ctx->zone_ptr);
+                edit_zone_network_interfaces(state, ctx->vctx, ctx->zones,
+                        ctx->interfaces, ctx->zone_ptr);
                 break;
 
             case KEY_DOWN:
@@ -5440,6 +5789,8 @@ static int zones_edit_network_key(
                     vrmr_error(-1, VR_ERR,
                             "%s", gettext("saving to backend failed"));
                     ctx->retval = -1;
+                } else {
+                    (void)vrmr_zones_resolve_via(ctx->zones);
                 }
                 view->done = true;
                 break;

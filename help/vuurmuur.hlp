@@ -288,7 +288,8 @@ Networks Section
 
 Networks are pretty complex objects. They are containers for hosts and
 groups, and can be edited themselves. Networks have 'interfaces' attached to
-them.
+them, and can reach other networks through 'VIA' (for example, world.inet
+reached via a modem network on the WAN interface).
 
 
 Keys:
@@ -313,10 +314,16 @@ groups, interfaces are assigned to them, they have a lot of options...
 The network address and the netmask are mandatory. For the internet use
 '0.0.0.0/0.0.0.0' for a class-c lan for example '192.168.1.0/255.255.255.0'.
 
-After this, at least one (active) interface needs be assigned to the
-network. To do this press F6 to see a list of the assiged interfaces. There
-press INS to add one. Make sure you created at least one interface before
-this.
+After this, at least one (active) interface needs to be available to the
+network, either assigned directly or reached through a VIA network. Press F6
+to manage both: the list shows 'Interface: <name>' entries for directly
+attached interfaces and 'Via Network: <name>' entries for transit networks.
+Press INS there to add either kind from the combined selection menu, and DEL
+to remove one. Make sure you created at least one interface or network
+first.
+
+Rule generation, anti-spoofing and shaping then use the interfaces of the
+VIA networks as well as any directly assigned interfaces.
 
 Especially if the network is external you may want to enable the anti-spoofing
 protection.
@@ -339,7 +346,7 @@ Note: the last three might interfere with DHCP.
 
 Keys:
 
-F6/E: edit interfaces.
+F6/E: edit interfaces and Via networks.
 F10/Q: back to Networks.
 
 :[END]:

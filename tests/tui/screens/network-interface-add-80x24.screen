@@ -1,20 +1,20 @@
 +- Network --------------------------------------------------------- tui-host -+
-| F12:help  F6:interfaces  F10:back                                            |
+| F12:help  F6:interfaces/via  F10:back                                        |
 ++----------------------------- Edit Zone: Network ---------------------------++
 +| Name: dmznet.dmz                                                           |+
 ||                                                                            ||
-|| Ac+--------------------------------+ofing                                  ||
-||> Y|           Interfaces           |                                       ||
-||   +--------------------------------+ Test-net       [ ]  DHCP Server   [ ] ||
-|| Ne|-dmz                +----- New interface -----+t [ ]  DHCP Client   [ ] ||
-||  1+--------------------|                         |. [ ]                    ||
-|| Ne| <INS> new          |   Select an interface   |. [ ]                    ||
-||  2| <DEL> remove       |                         |. [ ]                    ||
-|| IP+--------------------| -dmz                    |                         ||
-||                        |  lan                    |                         ||
-|| IPv6 CIDR              |                         |          Hosts      1   ||
-||  -1                    +-------------------------+          Groups     1   ||
-|| Comment                                                                    ||
+||+--------------------------------------------------------------------------+||
+|||                       Interfaces and Via Networks                        |||
+||+----------------+----- New interface or Via network -----+----------------+||
+|||-Interface: dmz |                                        |                |||
+||+----------------|   Select an interface or Via network   |----------------+||
+||| <INS> new      |                                        |                |||
+||| <DEL> remove   | -Interface: dmz                        |                |||
+||+----------------|  Interface: lan                        |----------------+||
+||                 |  Via Network: emptynet.dmz             |                 ||
+|| IPv6 CIDR       |  Via Network: home.lan                 |  Hosts      1   ||
+||  -1             |                                        |  Groups     1   ||
+|| Comment         +----------------------------------------+                 ||
 ||  dmz net                                                                   ||
 ||                                                                            ||
 ||                                                                            ||

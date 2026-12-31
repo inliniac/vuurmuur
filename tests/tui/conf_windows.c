@@ -461,20 +461,76 @@ static void case_zones(struct tui_session *s, const char *tests_dir, int update)
     (void)tui_session_expect(s, "Edit Zone: Network", "network edit opens");
     SNAP("network-edit");
     tui_session_send(s, TUI_F6);
-    (void)tui_session_expect(s, "Interfaces", "network interfaces opens");
+    (void)tui_session_expect(s, "Interfaces and Via Networks",
+            "integrated interfaces/Via list opens");
     SNAP("network-interfaces");
     tui_session_send(s, TUI_INS);
-    (void)tui_session_expect(
-            s, "Select an interface", "network interface chooser opens");
+    (void)tui_session_expect(s, "Select an interface or Via network",
+            "integrated interface/Via chooser opens");
     SNAP("network-interface-add");
-    close_dialog(s, "Select an interface");
+    close_dialog(s, "Select an interface or Via network");
     tui_session_send(s, TUI_F10);
-    (void)tui_session_wait_absent(s, "Interfaces", 2000);
+    (void)tui_session_wait_absent(s, "Interfaces and Via Networks", 2000);
     tui_session_quiet(s);
     tui_session_send(s, TUI_F10);
     (void)tui_session_wait_absent(s, "Edit Zone: Network", 2000);
     (void)tui_session_wait(s, "dmznet", 2000);
     tui_session_quiet(s);
+
+    /* integrated list: add a Via network with INS, remove it with DEL */
+    tui_session_send(s, "e");
+    (void)tui_session_expect(s, "Edit Zone: Network", "network edit reopens");
+    tui_session_send(s, TUI_F6);
+    (void)tui_session_expect(s, "Interfaces and Via Networks",
+            "integrated list opens");
+    tui_session_send(s, TUI_INS);
+    (void)tui_session_expect(s, "Select an interface or Via network",
+            "integrated chooser opens");
+    (void)tui_session_expect(s, "Via Network: home.lan",
+            "integrated chooser lists Via Network");
+    for (int i = 0; i < 3; i++) {
+        tui_session_send(s, TUI_DOWN);
+        tui_session_quiet(s);
+    }
+    tui_session_send(s, TUI_ENTER);
+    tui_session_quiet(s);
+    (void)tui_session_expect(s, "Via Network: home.lan",
+            "added Via network appears in the integrated list");
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_wait_absent(s, "Interfaces and Via Networks", 2000);
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_wait_absent(s, "Edit Zone: Network", 2000);
+    (void)tui_session_wait(s, "dmznet", 2000);
+    tui_session_send(s, TUI_UP);
+    tui_session_quiet(s);
+    (void)tui_session_file_contains(s,
+            "state/zones/dmz/networks/dmznet/network.config",
+            "VIA=\"home.lan\"",
+            "Via network added from integrated list is saved");
+
+    tui_session_send(s, "e");
+    (void)tui_session_expect(s, "Edit Zone: Network", "network edit reopens");
+    tui_session_send(s, TUI_F6);
+    (void)tui_session_expect(s, "Interfaces and Via Networks",
+            "integrated list reopens");
+    (void)tui_session_expect(s, "Via Network: home.lan",
+            "Via network is listed for removal");
+    tui_session_send(s, TUI_DOWN);
+    tui_session_quiet(s);
+    tui_session_send(s, TUI_DEL);
+    tui_session_quiet(s);
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_wait_absent(s, "Interfaces and Via Networks", 2000);
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_wait_absent(s, "Edit Zone: Network", 2000);
+    (void)tui_session_wait(s, "dmznet", 2000);
+    tui_session_send(s, TUI_UP);
+    tui_session_quiet(s);
+    (void)tui_session_file_contains(s,
+            "state/zones/dmz/networks/dmznet/network.config",
+            "VIA=\"\"",
+            "removed Via network is cleared in network.config");
+
 }
 
 static void case_hosts_groups(struct tui_session *s, const char *tests_dir,
@@ -972,6 +1028,37 @@ static int setup_topology_addresses(const char *root)
             "ACTIVE=\"Yes\"\nNETWORK=\"0.0.0.0\"\n"
             "NETMASK=\"0.0.0.0\"\nINTERFACE=\"lan\"\n",
             0);
+}
+
+/* dmznet reaches home.lan through its VIA reference, so its effective
+ * interface list (dmz + lan) is larger than its direct InterfaceList. */
+static int setup_topology_via(const char *root)
+{
+    char path[PATH_MAX] = "";
+
+    if (snprintf(path, sizeof(path),
+                "%s/state/zones/dmz/networks/dmznet/network.config",
+                root) >= (int)sizeof(path))
+        return -1;
+    return write_test_file(path, "VIA=\"home.lan\"\n", 1);
+}
+
+static void case_topology_via(struct tui_session *s, const char *tests_dir,
+        int update)
+{
+    (void)tests_dir;
+    (void)update;
+
+    tui_session_send(s, "t");
+    (void)tui_session_expect(s, "Network Topology", "via topology opens");
+    (void)tui_session_expect(s, "FIREWALL", "via topology shows firewall");
+    (void)tui_session_expect(s, "via: home.lan", "via topology shows VIA link");
+    (void)tui_session_expect(s, "lan (tui0) +",
+            "via topology draws the inherited LAN link");
+    SNAP("topology-via");
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_expect(s, "Main Menu", "F10 closes via topology");
+    tui_session_quiet(s);
 }
 
 static void case_topology(
@@ -1715,6 +1802,7 @@ int main(void)
             {"status", case_status, NULL},
             {"traffic-volume", case_traffic_volume, NULL},
             {"topology", case_topology, NULL},
+            {"topology-via", case_topology_via, setup_topology_via},
             {"topology-overflow", case_topology_overflow, setup_topology_overflow},
             {"topology-dense", case_topology_dense, setup_topology_dense},
             {"topology-live", case_topology_live, setup_topology_live},

@@ -1,0 +1,3 @@
+transit.inet is configured ACTIVE=Yes but its parent zone inet is inactive,
+so validation deactivates it. child.lan has VIA=transit.inet and no direct
+interface; it must also be deactivated rather than inheriting wan.

@@ -423,18 +423,23 @@ static int shaping_add_rate_to_list(
 }
 
 /* Resolve a rule endpoint to interfaces the same way rule creation does:
- * networks carry InterfaceList, zones expand to their child networks, and
- * hosts/groups use the parent network's interfaces. */
+ * networks carry effective interfaces (direct + VIA), zones expand to their
+ * child networks, and hosts/groups use the parent network's interfaces. */
 static int shaping_add_rate_to_zone(struct vrmr_zone *zone,
         struct vrmr_zones *zones, uint32_t rate, char *unit)
 {
     struct vrmr_list_node *d_node = NULL;
+    struct vrmr_list *ifaces = NULL;
 
     if (zone == NULL)
         return (0);
 
-    if (zone->type == VRMR_TYPE_NETWORK)
-        return (shaping_add_rate_to_list(&zone->InterfaceList, rate, unit));
+    if (zone->type == VRMR_TYPE_NETWORK || zone->type == VRMR_TYPE_HOST ||
+            zone->type == VRMR_TYPE_GROUP) {
+        ifaces = vrmr_zones_effective_interface_list(zone);
+        return (ifaces != NULL ? shaping_add_rate_to_list(ifaces, rate, unit)
+                               : 0);
+    }
 
     if (zone->type == VRMR_TYPE_ZONE) {
         for (d_node = zones->list.top; d_node != NULL;
@@ -443,18 +448,12 @@ static int shaping_add_rate_to_zone(struct vrmr_zone *zone,
 
             if (net_ptr != NULL && net_ptr->type == VRMR_TYPE_NETWORK &&
                     strcmp(net_ptr->zone_name, zone->name) == 0) {
-                if (shaping_add_rate_to_list(
-                            &net_ptr->InterfaceList, rate, unit) < 0)
+                ifaces = vrmr_zones_effective_interface_list(net_ptr);
+                if (ifaces != NULL &&
+                        shaping_add_rate_to_list(ifaces, rate, unit) < 0)
                     return (-1);
             }
         }
-        return (0);
-    }
-
-    if (zone->type == VRMR_TYPE_HOST || zone->type == VRMR_TYPE_GROUP) {
-        if (zone->network_parent != NULL)
-            return (shaping_add_rate_to_list(
-                    &zone->network_parent->InterfaceList, rate, unit));
         return (0);
     }
 

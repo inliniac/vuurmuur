@@ -234,6 +234,29 @@ int backend_check_network_interface(char *value, struct vrmr_regex *reg)
     return (VRS_ERR_COMMANDLINE);
 }
 
+/*  VIA (network)
+
+    A VIA value is a network name of the form 'network.zone'.
+*/
+int backend_check_network_via(char *value, struct vrmr_regex *reg)
+{
+    assert(value && reg);
+
+    /* empty is also possible for clearing */
+    if (value[0] == '\0')
+        return (0);
+
+    const char *dot = strchr(value, '.');
+    if (dot != NULL && strchr(dot + 1, '.') == NULL &&
+            regexec(reg->zonename, value, 0, NULL, 0) == 0)
+        return (0);
+
+    vrmr_error(VRS_ERR_COMMANDLINE, VR_ERR,
+            "'%s' is not a valid value for variable 'VIA' (expected "
+            "'network.zone')", value);
+    return (VRS_ERR_COMMANDLINE);
+}
+
 /*  RULE
 
 */

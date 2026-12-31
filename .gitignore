@@ -194,3 +194,6 @@ tests/unit/interface-rule
 tests/unit/interface-check
 tests/unit/rules-chains
 tests/unit/textdir-rename
+tests/unit/via-interfaces
+tests/unit/via-interfaces.log
+tests/unit/via-interfaces.trs

@@ -25,6 +25,11 @@
 #include "config.h"
 #include "vuurmuur.h"
 
+/* textdir reads 512 bytes per line; "VIA=\"\"\n" plus NUL take 8 bytes,
+ * leaving 504 bytes for the joined VIA= value. */
+#define VRMR_VIA_MAX_VALUE_LEN 504
+#define VRMR_VIA_READ_BUF_LEN (VRMR_VIA_MAX_VALUE_LEN + 8)
+
 /*  zones_split_zonename
 
     This function splits up the 'name' into host, network
@@ -397,6 +402,13 @@ int vrmr_read_zonedata(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
             if (result < 0) {
                 vrmr_error(-1, "Internal Error",
                         "vrmr_zones_network_get_interfaces() failed");
+                return (-1);
+            }
+
+            result = vrmr_zones_network_get_via(vctx, zone_ptr);
+            if (result < 0) {
+                vrmr_error(-1, "Internal Error",
+                        "vrmr_zones_network_get_via() failed");
                 return (-1);
             }
 
@@ -1473,6 +1485,303 @@ int vrmr_zones_network_save_interfaces(
     return (0);
 }
 
+/*  vrmr_zones_network_get_via
+
+    Reads the multi-valued VIA= network references from the backend.
+
+    Returncodes:
+         0: ok
+        -1: error
+*/
+int vrmr_zones_network_get_via(struct vrmr_ctx *vctx,
+        struct vrmr_zone *network_ptr)
+{
+    /* Read the full joined value (see VRMR_VIA_MAX_VALUE_LEN). */
+    char name[VRMR_VIA_READ_BUF_LEN] = "";
+    unsigned int orig_len = 0;
+    int ask_result = 0;
+
+    assert(vctx && network_ptr);
+    assert(network_ptr->type == VRMR_TYPE_NETWORK);
+
+    orig_len = network_ptr->ViaList.len;
+
+    /* Each VIA= line holds one or more comma-separated network.zone names;
+     * reading with multi=1 also stays compatible with older configs that
+     * stored one name per VIA= line. */
+    while ((ask_result = vctx->zf->ask(vctx->zone_backend, network_ptr->name,
+                   "VIA", name, sizeof(name), VRMR_TYPE_NETWORK, 1)) == 1) {
+        char buf[sizeof(name)] = "", *saveptr = NULL, *token = NULL;
+
+        (void)strlcpy(buf, name, sizeof(buf));
+        for (token = strtok_r(buf, ",", &saveptr); token != NULL;
+                token = strtok_r(NULL, ",", &saveptr)) {
+            char *copy = NULL;
+
+            if (*token == '\0')
+                continue;
+            copy = strdup(token);
+            if (copy == NULL) {
+                vrmr_error(-1, "Internal Error", "allocating memory failed");
+                ask_result = -1;
+                break;
+            }
+            if (vrmr_list_append(&network_ptr->ViaList, copy) == NULL) {
+                free(copy);
+                vrmr_error(-1, "Internal Error",
+                        "appending to the list failed");
+                ask_result = -1;
+                break;
+            }
+        }
+        if (ask_result < 0)
+            break;
+    }
+
+    if (ask_result < 0) {
+        vrmr_error(-1, "Error", "reading VIA networks for network '%s' failed",
+                network_ptr->name);
+
+        /* undo the entries added before the failure */
+        while (network_ptr->ViaList.len > orig_len)
+            (void)vrmr_list_remove_bot(&network_ptr->ViaList);
+        return (-1);
+    }
+
+    return (0);
+}
+
+int vrmr_zones_network_save_via(struct vrmr_ctx *vctx,
+        struct vrmr_zone *network_ptr)
+{
+    struct vrmr_list_node *d_node = NULL;
+    char *joined = NULL;
+    size_t len = 0, total = 0;
+    int result = 0;
+
+    assert(vctx && network_ptr);
+    assert(network_ptr->type == VRMR_TYPE_NETWORK);
+
+    /* Serialize the whole list into one VIA= value and issue a single
+     * overwrite tell(): each tell_textdir() is atomic, so a failure cannot
+     * leave a partially written VIA list on disk. */
+    for (d_node = network_ptr->ViaList.top; d_node; d_node = d_node->next) {
+        const char *target = d_node->data;
+        size_t tlen = 0;
+
+        if (target == NULL || strchr(target, ',') != NULL ||
+                strchr(target, '\n') != NULL || strchr(target, '\r') != NULL) {
+            vrmr_error(-1, "Internal Error", "invalid VIA network name");
+            return (-1);
+        }
+        tlen = strlen(target);
+        total += tlen + (d_node == network_ptr->ViaList.top ? 0 : 1);
+    }
+
+    if (total > VRMR_VIA_MAX_VALUE_LEN) {
+        vrmr_error(-1, "Error", "VIA list for network '%s' is too long",
+                network_ptr->name);
+        return (-1);
+    }
+
+    joined = malloc(total + 1);
+    if (joined == NULL) {
+        vrmr_error(-1, "Internal Error", "allocating memory failed");
+        return (-1);
+    }
+    for (d_node = network_ptr->ViaList.top; d_node; d_node = d_node->next) {
+        if (d_node != network_ptr->ViaList.top)
+            joined[len++] = ',';
+        len += strlcpy(joined + len, d_node->data, total + 1 - len);
+    }
+    joined[len] = '\0';
+
+    result = vctx->zf->tell(vctx->zone_backend, network_ptr->name, "VIA",
+            joined, 1, VRMR_TYPE_NETWORK);
+    free(joined);
+    if (result < 0) {
+        vrmr_error(-1, "Error", "writing to backend failed");
+        return (-1);
+    }
+    return (0);
+}
+
+static bool via_list_contains(const struct vrmr_list *list, const void *data)
+{
+    for (const struct vrmr_list_node *node = list->top; node;
+            node = node->next) {
+        if (node->data == data)
+            return (true);
+    }
+    return (false);
+}
+
+/* Depth-first collection of direct and transitive VIA interfaces.
+ * visiting is the current recursion stack, used to reject cycles. */
+static int via_collect_ifaces(struct vrmr_zones *zones,
+        const struct vrmr_zone *net, struct vrmr_list *out,
+        struct vrmr_list *visiting)
+{
+    const struct vrmr_list_node *node = NULL;
+
+    if (via_list_contains(visiting, net)) {
+        vrmr_warning("Warning",
+                "VIA cycle involving network '%s' ignored.", net->name);
+        return (0);
+    }
+    if (vrmr_list_append(visiting, net) == NULL) {
+        vrmr_error(-1, "Internal Error", "appending to the list failed");
+        return (-1);
+    }
+
+    for (node = net->InterfaceList.top; node; node = node->next) {
+        const struct vrmr_interface *iface = node->data;
+
+        if (iface != NULL && !via_list_contains(out, iface) &&
+                vrmr_list_append(out, iface) == NULL) {
+            (void)vrmr_list_remove_bot(visiting);
+            vrmr_error(-1, "Internal Error", "appending to the list failed");
+            return (-1);
+        }
+    }
+
+    for (node = net->ViaList.top; node; node = node->next) {
+        const char *target_name = node->data;
+        struct vrmr_zone *target = NULL;
+
+        if (target_name == NULL)
+            continue;
+
+        if (strcmp(target_name, net->name) == 0) {
+            vrmr_warning("Warning",
+                    "VIA self-reference in network '%s' ignored.", net->name);
+            continue;
+        }
+
+        target = vrmr_search_zonedata(zones, target_name);
+        if (target == NULL) {
+            vrmr_warning("Warning",
+                    "VIA network '%s' of network '%s' was not found.",
+                    target_name, net->name);
+            continue;
+        }
+        if (target->type != VRMR_TYPE_NETWORK) {
+            vrmr_warning("Warning",
+                    "VIA target '%s' of network '%s' is not a network.",
+                    target_name, net->name);
+            continue;
+        }
+        if (target->active == FALSE)
+            continue;
+
+        if (via_collect_ifaces(zones, target, out, visiting) < 0) {
+            (void)vrmr_list_remove_bot(visiting);
+            return (-1);
+        }
+    }
+
+    (void)vrmr_list_remove_bot(visiting);
+    return (0);
+}
+
+/*  vrmr_zones_resolve_via
+
+    Computes EffectiveInterfaceList for every network from its direct
+    interfaces and its transitive VIA= network references. Call once after
+    all zones have been loaded.
+
+    Returncodes:
+         0: ok
+        -1: error
+*/
+int vrmr_zones_network_resolve_via(struct vrmr_zones *zones,
+        struct vrmr_zone *net)
+{
+    struct vrmr_list visiting;
+    int result = 0;
+
+    assert(zones && net);
+    assert(net->type == VRMR_TYPE_NETWORK);
+
+    vrmr_list_setup(&visiting, NULL);
+    (void)vrmr_list_cleanup(&net->EffectiveInterfaceList);
+    if (via_collect_ifaces(zones, net, &net->EffectiveInterfaceList,
+                &visiting) < 0)
+        result = -1;
+    (void)vrmr_list_cleanup(&visiting);
+    return (result);
+}
+
+/* Resolve a temporary (not yet installed) reload zone against an object
+ * graph where it replaces the live zone with the same name, so self- and
+ * mutual references cannot resolve via stale live objects. */
+int vrmr_zones_network_resolve_via_overlay(struct vrmr_zones *zones,
+        struct vrmr_zone *net)
+{
+    struct vrmr_list_node *node = NULL;
+    void *saved = NULL;
+    int result = 0;
+
+    assert(zones && net);
+
+    for (node = zones->list.top; node; node = node->next) {
+        struct vrmr_zone *cur = node->data;
+
+        if (cur != NULL && strcmp(cur->name, net->name) == 0) {
+            saved = node->data;
+            node->data = net;
+            break;
+        }
+    }
+
+    result = vrmr_zones_network_resolve_via(zones, net);
+    if (saved != NULL)
+        node->data = saved;
+    return (result);
+}
+
+int vrmr_zones_resolve_via(struct vrmr_zones *zones)
+{
+    struct vrmr_list_node *node = NULL;
+
+    assert(zones);
+
+    for (node = zones->list.top; node; node = node->next) {
+        struct vrmr_zone *net = node->data;
+
+        if (net == NULL || net->type != VRMR_TYPE_NETWORK)
+            continue;
+        if (vrmr_zones_network_resolve_via(zones, net) < 0)
+            return (-1);
+    }
+
+    return (0);
+}
+
+/*  vrmr_zones_effective_interface_list
+
+    Interface list used by rules, protect rules, shaping, reload and the UI
+    for a network (or for a host/group via its parent network). Never modify
+    the returned list: it is owned by the network.
+*/
+struct vrmr_list *vrmr_zones_effective_interface_list(struct vrmr_zone *zone)
+{
+    if (zone == NULL)
+        return (NULL);
+
+    if (zone->type == VRMR_TYPE_HOST || zone->type == VRMR_TYPE_GROUP)
+        zone = zone->network_parent;
+
+    if (zone == NULL || zone->type != VRMR_TYPE_NETWORK)
+        return (NULL);
+
+    /* fallback for objects built without running the VIA resolution pass */
+    if (zone->EffectiveInterfaceList.len == 0 && zone->InterfaceList.len > 0)
+        return (&zone->InterfaceList);
+
+    return (&zone->EffectiveInterfaceList);
+}
+
 /*  Function for gathering the info for creation of the rule
     and for sanity checking the rule.
 
@@ -1891,7 +2200,7 @@ int vrmr_zones_check_network(struct vrmr_zone *zone_ptr)
     has_ipv6 = zone_ptr->ipv6.net6[0] != '\0' ||
                zone_ptr->ipv6.cidr6 != -1;
 
-    if (zone_ptr->InterfaceList.len == 0) {
+    if (vrmr_zones_effective_interface_list(zone_ptr)->len == 0) {
         vrmr_warning("Warning",
                 "network '%s' has no interfaces attached to it.",
                 zone_ptr->name);
@@ -2116,6 +2425,12 @@ int vrmr_zones_load(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
         return (-1);
     }
 
+    /* resolve VIA= network references before checking network validity */
+    if (vrmr_zones_resolve_via(zones) < 0) {
+        vrmr_error(-1, "Error", "Resolving VIA networks failed");
+        return (-1);
+    }
+
     /* loop through the zones */
     for (d_node = zones->list.top; d_node; d_node = d_node->next) {
         zone_ptr = d_node->data;
@@ -2157,6 +2472,28 @@ int vrmr_zones_load(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
                         zone_ptr->name);
                 zone_ptr->active = FALSE;
             }
+        }
+    }
+
+    /* Validation above may have deactivated networks that VIA dependents
+     * resolved against. Recompute and revalidate so inactive targets never
+     * contribute interfaces. */
+    if (vrmr_zones_resolve_via(zones) < 0) {
+        vrmr_error(-1, "Error", "Resolving VIA networks failed");
+        return (-1);
+    }
+    for (d_node = zones->list.top; d_node; d_node = d_node->next) {
+        struct vrmr_zone *net = d_node->data;
+
+        if (net == NULL || net->type != VRMR_TYPE_NETWORK ||
+                net->active != TRUE)
+            continue;
+        if (vrmr_zones_check_network(net) != 1) {
+            vrmr_info("Info",
+                    "Network '%s' has been deactivated because of previous "
+                    "warnings.",
+                    net->name);
+            net->active = FALSE;
         }
     }
 

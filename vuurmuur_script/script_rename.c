@@ -275,6 +275,8 @@ int script_rename(struct vuurmuur_script *vr_script)
     int backend_renamed = 0;
     int rules_touched = 0;
     int blocklist_touched = 0;
+    struct script_via_snapshot *via_snaps = NULL;
+    size_t via_snap_count = 0;
 
     if (vr_script->type == VRMR_TYPE_ZONE ||
             vr_script->type == VRMR_TYPE_NETWORK ||
@@ -377,6 +379,14 @@ int script_rename(struct vuurmuur_script *vr_script)
             retval = VRS_ERR_COMMAND_FAILED;
             goto out;
         }
+        if (script_refs_rewrite_via(vr_script, VRMR_TYPE_ZONE,
+                    vr_script->name, vr_script->set, &via_snaps,
+                    &via_snap_count) < 0) {
+            vrmr_error(VRS_ERR_COMMAND_FAILED, VR_ERR,
+                    "updating VIA references failed");
+            retval = VRS_ERR_COMMAND_FAILED;
+            goto out;
+        }
         if (changed == 1) {
             blocklist_touched = 1;
             if (vrmr_blocklist_save_list(&vr_script->vctx,
@@ -467,6 +477,14 @@ int script_rename(struct vuurmuur_script *vr_script)
                     vr_script->name, vr_script->set, &changed) < 0) {
             vrmr_error(VRS_ERR_COMMAND_FAILED, VR_ERR,
                     "updating blocklist references failed");
+            retval = VRS_ERR_COMMAND_FAILED;
+            goto out;
+        }
+        if (script_refs_rewrite_via(vr_script, VRMR_TYPE_NETWORK,
+                    vr_script->name, vr_script->set, &via_snaps,
+                    &via_snap_count) < 0) {
+            vrmr_error(VRS_ERR_COMMAND_FAILED, VR_ERR,
+                    "updating VIA references failed");
             retval = VRS_ERR_COMMAND_FAILED;
             goto out;
         }
@@ -831,9 +849,17 @@ out:
                         "rolling back blocklist references failed");
             }
         }
+        if (via_snap_count > 0) {
+            script_refs_rollback_via(
+                    vr_script, via_snaps, via_snap_count);
+            via_snaps = NULL;
+            via_snap_count = 0;
+        }
         if (backend_renamed)
             script_rename_rollback_backend(vr_script);
     }
+    if (via_snap_count > 0)
+        script_refs_via_snapshots_free(via_snaps, via_snap_count);
     if (refs_loaded)
         script_refs_free(vr_script, &refs);
     return (retval);

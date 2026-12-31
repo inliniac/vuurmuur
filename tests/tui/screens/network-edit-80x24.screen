@@ -1,5 +1,5 @@
 +- Network --------------------------------------------------------- tui-host -+
-| F12:help  F6:interfaces  F10:back                                            |
+| F12:help  F6:interfaces/via  F10:back                                        |
 ++----------------------------- Edit Zone: Network ---------------------------++
 +| Name: dmznet.dmz                                                           |+
 ||                                                                            ||

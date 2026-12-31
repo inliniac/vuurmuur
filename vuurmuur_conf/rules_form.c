@@ -5099,7 +5099,8 @@ static int edit_rule_normal_key(struct ui_view *view, struct ui_app *app, int ch
                                     }
 
                                     interfaces_list =
-                                            &network_ptr->InterfaceList;
+                                            vrmr_zones_effective_interface_list(
+                                                    network_ptr);
                                 }
                             }
                         }
@@ -5209,7 +5210,8 @@ static int edit_rule_normal_key(struct ui_view *view, struct ui_app *app, int ch
                                     }
 
                                     interfaces_list =
-                                            &network_ptr->InterfaceList;
+                                            vrmr_zones_effective_interface_list(
+                                                    network_ptr);
                                 }
                             }
                         }

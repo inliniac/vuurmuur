@@ -871,7 +871,9 @@ static void mm_check_status_zones(
                 }
             }
         } else if (zone_ptr->type == VRMR_TYPE_NETWORK) {
-            if (zone_ptr->InterfaceList.len == 0) {
+            struct vrmr_list *ifaces =
+                    vrmr_zones_effective_interface_list(zone_ptr);
+            if (ifaces == NULL || ifaces->len == 0) {
                 vuurmuur_status.zones = 0;
 
                 queue_status_msg(&vuurmuur_status.StatusList,

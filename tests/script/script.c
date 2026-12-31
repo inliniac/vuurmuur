@@ -2358,6 +2358,134 @@ static void test_configfile_tree(void)
         (void)setenv("VUURMUUR_SYSCONFDIR", saved, 1);
 }
 
+/* VIA= network references: validation, printing and rename rewriting. */
+static void test_via_network(void)
+{
+    char out[OUT_SIZE];
+    char *argv_create_zone[] = {(char *)"vuurmuur_script", (char *)"-C",
+            (char *)"-z", (char *)"viatst", NULL};
+    char *argv_create_modem[] = {(char *)"vuurmuur_script", (char *)"-C",
+            (char *)"-n", (char *)"modem.viatst", NULL};
+    char *argv_create_world[] = {(char *)"vuurmuur_script", (char *)"-C",
+            (char *)"-n", (char *)"world.viatst", NULL};
+    char *argv_set_via[] = {(char *)"vuurmuur_script", (char *)"-M",
+            (char *)"-n", (char *)"world.viatst", (char *)"-V", (char *)"VIA",
+            (char *)"-S", (char *)"modem.viatst", (char *)"-A", NULL};
+    char *argv_print_via[] = {(char *)"vuurmuur_script", (char *)"-P",
+            (char *)"-n", (char *)"world.viatst", (char *)"-V", (char *)"VIA",
+            NULL};
+    char *argv_bad_via1[] = {(char *)"vuurmuur_script", (char *)"-M",
+            (char *)"-n", (char *)"world.viatst", (char *)"-V", (char *)"VIA",
+            (char *)"-S", (char *)"modem", (char *)"-A", NULL};
+    char *argv_bad_via2[] = {(char *)"vuurmuur_script", (char *)"-M",
+            (char *)"-n", (char *)"world.viatst", (char *)"-V", (char *)"VIA",
+            (char *)"-S", (char *)"a.b.c", (char *)"-A", NULL};
+    char *argv_ren_net[] = {(char *)"vuurmuur_script", (char *)"-R",
+            (char *)"-n", (char *)"modem.viatst", (char *)"-S",
+            (char *)"uplink.viatst", NULL};
+    char *argv_ren_zone[] = {(char *)"vuurmuur_script", (char *)"-R",
+            (char *)"-z", (char *)"viatst", (char *)"-S", (char *)"extnet",
+            NULL};
+    int rc;
+
+    rc = run_script(argv_create_zone, out, sizeof(out));
+    (void)tap_int_eq("via setup: create zone exits 0", rc, 0);
+    rc = run_script(argv_create_modem, out, sizeof(out));
+    (void)tap_int_eq("via setup: create modem network exits 0", rc, 0);
+    rc = run_script(argv_create_world, out, sizeof(out));
+    (void)tap_int_eq("via setup: create world network exits 0", rc, 0);
+
+    rc = run_script(argv_bad_via1, out, sizeof(out));
+    (void)tap_int_eq("VIA without zone part is rejected", rc, 1);
+    rc = run_script(argv_bad_via2, out, sizeof(out));
+    (void)tap_int_eq("VIA with three name parts is rejected", rc, 1);
+
+    rc = run_script(argv_set_via, out, sizeof(out));
+    (void)tap_int_eq("setting VIA exits 0", rc, 0);
+    rc = run_script(argv_print_via, out, sizeof(out));
+    (void)tap_int_eq("printing VIA exits 0", rc, 0);
+    (void)tap_ok(out_has_line(out, "VIA=\"modem.viatst\""),
+            "the VIA value is printed");
+
+    rc = run_script(argv_ren_net, out, sizeof(out));
+    (void)tap_int_eq("renaming the VIA target network exits 0", rc, 0);
+    (void)tap_ok(fixture_file_has(
+                        "state/zones/viatst/networks/world/network.config",
+                        "VIA=\"uplink.viatst\""),
+            "the VIA reference follows the renamed network");
+
+    rc = run_script(argv_ren_zone, out, sizeof(out));
+    (void)tap_int_eq("renaming the VIA target zone exits 0", rc, 0);
+    (void)tap_ok(fixture_file_has(
+                        "state/zones/extnet/networks/world/network.config",
+                        "VIA=\"uplink.extnet\""),
+            "the VIA reference follows the renamed zone");
+}
+
+/* If a later VIA update during rename fails, earlier updates must be
+ * rolled back so no referencing network persists the new name. */
+static void test_via_rename_rollback(void)
+{
+    char out[OUT_SIZE];
+    char net_dir[PATH_MAX] = "";
+    char *argv_create_zone[] = {(char *)"vuurmuur_script", (char *)"-C",
+            (char *)"-z", (char *)"viaroll", NULL};
+    char *argv_create_modem[] = {(char *)"vuurmuur_script", (char *)"-C",
+            (char *)"-n", (char *)"modem.viaroll", NULL};
+    char *argv_create_world[] = {(char *)"vuurmuur_script", (char *)"-C",
+            (char *)"-n", (char *)"world.viaroll", NULL};
+    char *argv_create_world2[] = {(char *)"vuurmuur_script", (char *)"-C",
+            (char *)"-n", (char *)"world2.viaroll", NULL};
+    char *argv_set_via1[] = {(char *)"vuurmuur_script", (char *)"-M",
+            (char *)"-n", (char *)"world.viaroll", (char *)"-V", (char *)"VIA",
+            (char *)"-S", (char *)"modem.viaroll", (char *)"-A", NULL};
+    char *argv_set_via2[] = {(char *)"vuurmuur_script", (char *)"-M",
+            (char *)"-n", (char *)"world2.viaroll", (char *)"-V", (char *)"VIA",
+            (char *)"-S", (char *)"modem.viaroll", (char *)"-A", NULL};
+    char *argv_ren_modem[] = {(char *)"vuurmuur_script", (char *)"-R",
+            (char *)"-n", (char *)"modem.viaroll", (char *)"-S",
+            (char *)"uplink.viaroll", NULL};
+    int rc;
+
+    if (geteuid() == 0) {
+        (void)fprintf(stdout,
+                "# skipping read-only VIA rollback check as root\n");
+        return;
+    }
+
+    rc = run_script(argv_create_zone, out, sizeof(out));
+    (void)tap_int_eq("via rollback setup: create zone exits 0", rc, 0);
+    rc = run_script(argv_create_modem, out, sizeof(out));
+    (void)tap_int_eq("via rollback setup: create modem exits 0", rc, 0);
+    rc = run_script(argv_create_world, out, sizeof(out));
+    (void)tap_int_eq("via rollback setup: create world exits 0", rc, 0);
+    rc = run_script(argv_create_world2, out, sizeof(out));
+    (void)tap_int_eq("via rollback setup: create world2 exits 0", rc, 0);
+    rc = run_script(argv_set_via1, out, sizeof(out));
+    (void)tap_int_eq("via rollback setup: set VIA on world exits 0", rc, 0);
+    rc = run_script(argv_set_via2, out, sizeof(out));
+    (void)tap_int_eq("via rollback setup: set VIA on world2 exits 0", rc, 0);
+
+    if (fixture_path(net_dir, sizeof(net_dir),
+                "state/zones/viaroll/networks/world2") < 0 ||
+            chmod(net_dir, 0500) != 0) {
+        (void)tap_ok(0, "via rollback: making world2 directory read-only");
+        return;
+    }
+
+    rc = run_script(argv_ren_modem, out, sizeof(out));
+    (void)tap_int_eq("rename with failing VIA save fails", rc != 0, 1);
+    (void)tap_ok(fixture_file_has(
+                        "state/zones/viaroll/networks/world/network.config",
+                        "VIA=\"modem.viaroll\""),
+            "failed rename rolls back the earlier VIA update");
+    (void)tap_ok(fixture_has_file(
+                        "state/zones/viaroll/networks/modem/network.config"),
+            "failed rename rolls back the backend rename");
+
+    (void)chmod(net_dir, 0700);
+}
+
 int main(void)
 {
     script_bin = getenv("VUURMUUR_SCRIPT_BIN");
@@ -2538,6 +2666,14 @@ int main(void)
         return EXIT_FAILURE;
     }
     test_configfile_tree();
+    fixture_close();
+
+    if (fixture_open() != 0) {
+        (void)fprintf(stderr, "fixture setup failed\n");
+        return EXIT_FAILURE;
+    }
+    test_via_network();
+    test_via_rename_rollback();
     fixture_close();
 
     return tap_finish() != 0 ? 1 : 0;

@@ -476,6 +476,13 @@ unit_zones_membership_LDADD = $(LIBVUURMUUR_LDADD)
 
 check_PROGRAMS += unit/zones-membership
 
+# VIA= effective interface resolution (direct + transitive, dedup, cycles)
+unit_via_interfaces_SOURCES = unit/via_interfaces.c lib/tap.c lib/tap.h \
+	lib/vrmr_test.c lib/vrmr_test.h
+unit_via_interfaces_LDADD = $(LIBVUURMUUR_LDADD)
+
+check_PROGRAMS += unit/via-interfaces
+
 # network RULE parser/analyzer: only protect and accept are supported
 unit_network_rule_SOURCES = unit/network_rule.c lib/tap.c lib/tap.h \
 	lib/vrmr_test.c lib/vrmr_test.h
@@ -528,6 +535,7 @@ TESTS = unit/rules-parse unit/rules-options unit/firewall-name unit/lineread \
 	unit/textdir-open unit/textdir-add unit/textdir-names unit/textdir-lock \
 	unit/hash unit/regex-init \
 	unit/rules-read-stopped unit/zones-membership unit/pidfile unit/shm-lock \
+	unit/via-interfaces \
 	unit/script-apply unit/script-devices unit/ipc-sync unit/signals unit/reload unit/log-reload \
 	unit/startup unit/rules-runtime \
 	unit/config-init unit/config-write unit/ipc-shmid unit/network-rule \
@@ -669,6 +677,18 @@ EXTRA_DIST = DESIGN.md unit/README tui/README script/README gen/ruleset.sh gen/h
 	cases/virtdst/etc/state/rules/rules.conf \
 	cases/virtdst/etc/state/zones/lan/networks/home/network.config \
 	cases/virtdst/etc/state/zones/dmz/networks/dmznet/network.config \
+	cases/via-inactive-target/etc/state/interfaces/wan.conf \
+	cases/via-inactive-target/etc/state/rules/rules.conf \
+	cases/via-inactive-target/etc/state/zones/inet/zone.config \
+	cases/via-inactive-target/etc/state/zones/inet/networks/transit/network.config \
+	cases/via-inactive-target/etc/state/zones/lan/networks/child/network.config \
+	cases/via-network/etc/state/interfaces/wan.conf \
+	cases/via-network/etc/state/rules/rules.conf \
+	cases/via-network/etc/state/zones/inet/zone.config \
+	cases/via-network/etc/state/zones/inet/networks/modem/network.config \
+	cases/via-network/etc/state/zones/inet/networks/world/network.config \
+	cases/via-network/etc/state/zones/inet/networks/aa-child/network.config \
+	cases/via-network/etc/state/zones/inet/networks/zz-transit/network.config \
 	cases/bounce/etc/state/rules/rules.conf \
 	cases/bounce/etc/state/zones/dmz/networks/dmznet/hosts/hweb.host \
 	cases/bounce/etc/state/zones/lan/networks/home/hosts/hlocal.host \

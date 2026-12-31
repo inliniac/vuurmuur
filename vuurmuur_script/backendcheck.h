@@ -35,6 +35,7 @@ int backend_check_network_ipv6network(char *, struct vrmr_regex *);
 int backend_check_network_ipv6cidr(char *, struct vrmr_regex *);
 int backend_check_network_netmask(char *, struct vrmr_regex *);
 int backend_check_network_interface(char *, struct vrmr_regex *);
+int backend_check_network_via(char *, struct vrmr_regex *);
 int backend_check_network_rule(char *, struct vrmr_regex *);
 
 int backend_check_interface_ipaddress(char *, struct vrmr_regex *);
@@ -88,6 +89,7 @@ struct backend_vars_ {
                 backend_check_network_ipv6network},
         {VRMR_TYPE_NETWORK, "IPV6CIDR", 0, backend_check_network_ipv6cidr},
         {VRMR_TYPE_NETWORK, "INTERFACE", 1, backend_check_network_interface},
+        {VRMR_TYPE_NETWORK, "VIA", 1, backend_check_network_via},
         {VRMR_TYPE_NETWORK, "RULE", 1, backend_check_network_rule},
         {VRMR_TYPE_NETWORK, "COMMENT", 0, backend_check_comment},
 

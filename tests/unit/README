@@ -97,6 +97,9 @@ zones-membership group/network membership mutators: a failed backend save
                  leaves lists, refcounts and active_interfaces unchanged; a
                  backend ask error while reading network interfaces or protect
                  rules fails instead of returning a truncated list
+via-interfaces   VIA= network resolution: direct plus transitive VIA interfaces
+                 in order, deduplicated, with cycles, self-references and
+                 missing or inactive targets skipped without changing refcounts
 pidfile          vrmr_check_pidfile: malformed contents (empty, non-numeric,
                  zero, negative, overflowing) read as stale, never as a live
                  PID 0/-1 that -K would hand to kill()
@@ -177,9 +180,9 @@ gen/help-coverage.sh, gen/docs-consistency.sh, gen/build-manifest.sh,
 gen/installer-cli.sh, gen/help-encoding.sh, gen/list-devices-failure.sh,
 gen/ruleset-harness.sh, gen/po-formats.sh, gen/searchlog.sh,
 gen/config-setup.sh, gen/wizard.sh, gen/init-scripts.sh, gen/man-encoding.sh,
-gen/package-rpm.sh and gen/cli-options.sh). With 64 unit programs, five TUI
+gen/package-rpm.sh and gen/cli-options.sh). With 65 unit programs, five TUI
 programs, three script programs and sixteen drivers,
-`# TOTAL: 88` is not program-count evidence in either direction.
+`# TOTAL: 89` is not program-count evidence in either direction.
 
 Each is a check_PROGRAM and runs under `make check` with no root, no
 iptables, no /etc/vuurmuur and no network. They link libvuurmuur directly, so

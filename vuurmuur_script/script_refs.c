@@ -474,3 +474,183 @@ int script_refs_blocklist_uses(struct vuurmuur_script *vr_script,
     }
     return 0;
 }
+
+struct script_via_snapshot {
+    struct vrmr_zone *net;
+    char **values;
+    size_t count;
+};
+
+static void script_via_snapshots_free(struct script_via_snapshot *snaps,
+        size_t count)
+{
+    for (size_t i = 0; i < count; i++) {
+        for (size_t j = 0; j < snaps[i].count; j++)
+            free(snaps[i].values[j]);
+        free(snaps[i].values);
+    }
+    free(snaps);
+}
+
+static void script_via_snapshots_restore(struct vuurmuur_script *vr_script,
+        struct script_via_snapshot *snaps, size_t count)
+{
+    for (size_t i = 0; i < count; i++) {
+        (void)vrmr_list_cleanup(&snaps[i].net->ViaList);
+        for (size_t j = 0; j < snaps[i].count; j++) {
+            char *copy = NULL;
+
+            if (snaps[i].values[j] == NULL)
+                continue;
+            copy = strdup(snaps[i].values[j]);
+            if (copy != NULL &&
+                    vrmr_list_append(&snaps[i].net->ViaList, copy) == NULL)
+                free(copy);
+        }
+        (void)vrmr_zones_network_save_via(&vr_script->vctx, snaps[i].net);
+    }
+}
+
+static int script_via_matches(const char *value, int type,
+        const char *old_name)
+{
+    if (value == NULL)
+        return (0);
+    if (type == VRMR_TYPE_NETWORK)
+        return (strcmp(value, old_name) == 0);
+    if (type == VRMR_TYPE_ZONE) {
+        const char *dot = strrchr(value, '.');
+
+        return (dot != NULL && strcmp(dot + 1, old_name) == 0);
+    }
+    return (0);
+}
+
+/* Rewrite VIA= network references after a network or zone rename.
+ * For a network rename the full 'network.zone' name is matched; for a zone
+ * rename only the trailing zone part of each VIA value is matched.
+ * On success *snaps holds the pre-rename values so the caller can roll back
+ * if a later step of the rename fails. */
+int script_refs_rewrite_via(struct vuurmuur_script *vr_script, int type,
+        const char *old_name, const char *new_name,
+        struct script_via_snapshot **snaps_out, size_t *snap_count_out)
+{
+    struct script_via_snapshot *snaps = NULL;
+    size_t count = 0;
+    struct vrmr_list_node *znode = NULL;
+
+    assert(vr_script && old_name && new_name);
+    *snaps_out = NULL;
+    *snap_count_out = 0;
+
+    for (znode = vr_script->vctx.zones.list.top; znode;
+            znode = znode->next) {
+        struct vrmr_zone *net = znode->data;
+        struct vrmr_list_node *vnode = NULL;
+        int net_changed = 0;
+        struct script_via_snapshot *grown = NULL;
+
+        if (net == NULL || net->type != VRMR_TYPE_NETWORK)
+            continue;
+
+        for (vnode = net->ViaList.top; vnode; vnode = vnode->next) {
+            if (script_via_matches(vnode->data, type, old_name)) {
+                net_changed = 1;
+                break;
+            }
+        }
+        if (!net_changed)
+            continue;
+
+        grown = realloc(snaps, (count + 1) * sizeof(*snaps));
+        if (grown == NULL) {
+            script_via_snapshots_free(snaps, count);
+            return (-1);
+        }
+        snaps = grown;
+        snaps[count].net = net;
+        snaps[count].count = net->ViaList.len;
+        snaps[count].values = calloc(snaps[count].count, sizeof(char *));
+        if (snaps[count].values == NULL) {
+            script_via_snapshots_free(snaps, count);
+            return (-1);
+        }
+        size_t j = 0;
+        for (vnode = net->ViaList.top; vnode; vnode = vnode->next, j++) {
+            snaps[count].values[j] = strdup(vnode->data);
+            if (snaps[count].values[j] == NULL) {
+                snaps[count].count = j;
+                script_via_snapshots_free(snaps, count + 1);
+                return (-1);
+            }
+        }
+        count++;
+
+        for (vnode = net->ViaList.top; vnode; vnode = vnode->next) {
+            char *value = vnode->data;
+            char replacement[VRMR_MAX_HOST_NET_ZONE] = "";
+            char *copy = NULL;
+
+            if (!script_via_matches(value, type, old_name))
+                continue;
+
+            if (type == VRMR_TYPE_NETWORK) {
+                if (strlcpy(replacement, new_name, sizeof(replacement)) >=
+                        sizeof(replacement))
+                    continue;
+            } else {
+                const char *dot = strrchr(value, '.');
+                size_t prefix = 0;
+
+                if (dot == NULL)
+                    continue;
+                prefix = (size_t)(dot - value) + 1;
+                if (prefix + strlen(new_name) >= sizeof(replacement))
+                    continue;
+                memcpy(replacement, value, prefix);
+                replacement[prefix] = '\0';
+                (void)strlcpy(replacement + prefix, new_name,
+                        sizeof(replacement) - prefix);
+            }
+
+            copy = strdup(replacement);
+            if (copy == NULL) {
+                script_via_snapshots_restore(vr_script, snaps, count);
+                script_via_snapshots_free(snaps, count);
+                vrmr_error(VRS_ERR_COMMAND_FAILED, VR_ERR,
+                        "allocating memory failed");
+                return (-1);
+            }
+            free(value);
+            vnode->data = copy;
+        }
+    }
+
+    for (size_t i = 0; i < count; i++) {
+        if (vrmr_zones_network_save_via(&vr_script->vctx, snaps[i].net) < 0) {
+            vrmr_error(VRS_ERR_COMMAND_FAILED, VR_ERR,
+                    "updating VIA networks of network '%s' failed",
+                    snaps[i].net->name);
+            script_via_snapshots_restore(vr_script, snaps, count);
+            script_via_snapshots_free(snaps, count);
+            return (-1);
+        }
+    }
+
+    *snaps_out = snaps;
+    *snap_count_out = count;
+    return (0);
+}
+
+void script_refs_rollback_via(struct vuurmuur_script *vr_script,
+        struct script_via_snapshot *snaps, size_t count)
+{
+    script_via_snapshots_restore(vr_script, snaps, count);
+    script_via_snapshots_free(snaps, count);
+}
+
+void script_refs_via_snapshots_free(
+        struct script_via_snapshot *snaps, size_t count)
+{
+    script_via_snapshots_free(snaps, count);
+}

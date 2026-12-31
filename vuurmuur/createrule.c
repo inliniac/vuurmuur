@@ -6202,7 +6202,10 @@ int create_network_protect_rules(struct vrmr_config *conf,
                             strcmp(create->danger.source_ip.netmask, "") != 0 &&
                             strcmp(create->danger.type, "") != 0 &&
                             strcmp(create->danger.source, "") != 0) {
-                        for (from_if_node = create->who->InterfaceList.top;
+                        struct vrmr_list *ifaces =
+                                vrmr_zones_effective_interface_list(
+                                        create->who);
+                        for (from_if_node = ifaces != NULL ? ifaces->top : NULL;
                                 from_if_node;
                                 from_if_node = from_if_node->next) {
                             if (!(from_if_ptr = from_if_node->data)) {
@@ -6222,7 +6225,10 @@ int create_network_protect_rules(struct vrmr_config *conf,
                                0) {
                         if (network_active == FALSE)
                             continue;
-                        for (from_if_node = create->who->InterfaceList.top;
+                        struct vrmr_list *ifaces =
+                                vrmr_zones_effective_interface_list(
+                                        create->who);
+                        for (from_if_node = ifaces != NULL ? ifaces->top : NULL;
                                 from_if_node;
                                 from_if_node = from_if_node->next) {
                             if (!(from_if_ptr = from_if_node->data)) {
@@ -6239,7 +6245,10 @@ int create_network_protect_rules(struct vrmr_config *conf,
                                0) {
                         if (network_active == FALSE)
                             continue;
-                        for (from_if_node = create->who->InterfaceList.top;
+                        struct vrmr_list *ifaces =
+                                vrmr_zones_effective_interface_list(
+                                        create->who);
+                        for (from_if_node = ifaces != NULL ? ifaces->top : NULL;
                                 from_if_node;
                                 from_if_node = from_if_node->next) {
                             if (!(from_if_ptr = from_if_node->data)) {

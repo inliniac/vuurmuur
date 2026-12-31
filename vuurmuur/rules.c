@@ -2028,10 +2028,11 @@ static int rulecreate_dst_iface_loop(struct vrmr_ctx *vctx,
         d_node = NULL;
 
         if (create->to->type == VRMR_TYPE_HOST ||
-                create->to->type == VRMR_TYPE_GROUP) {
-            d_node = create->to->network_parent->InterfaceList.top;
-        } else if (create->to->type == VRMR_TYPE_NETWORK) {
-            d_node = create->to->InterfaceList.top;
+                create->to->type == VRMR_TYPE_GROUP ||
+                create->to->type == VRMR_TYPE_NETWORK) {
+            struct vrmr_list *ifaces =
+                    vrmr_zones_effective_interface_list(create->to);
+            d_node = ifaces != NULL ? ifaces->top : NULL;
         } else if (create->to->type == VRMR_TYPE_ZONE) {
             if (net_d_node == NULL)
                 net_d_node = rule->to_network_list.top;
@@ -2039,8 +2040,11 @@ static int rulecreate_dst_iface_loop(struct vrmr_ctx *vctx,
                 net_d_node = net_d_node->next;
 
             if (net_d_node != NULL) {
+                struct vrmr_list *ifaces;
+
                 rule->to_network = (struct vrmr_zone *)net_d_node->data;
-                d_node = rule->to_network->InterfaceList.top;
+                ifaces = vrmr_zones_effective_interface_list(rule->to_network);
+                d_node = ifaces != NULL ? ifaces->top : NULL;
             }
         }
 
@@ -2327,10 +2331,11 @@ static int rulecreate_src_iface_loop(struct vrmr_ctx *vctx,
         d_node = NULL;
 
         if (create->from->type == VRMR_TYPE_HOST ||
-                create->from->type == VRMR_TYPE_GROUP) {
-            d_node = create->from->network_parent->InterfaceList.top;
-        } else if (create->from->type == VRMR_TYPE_NETWORK) {
-            d_node = create->from->InterfaceList.top;
+                create->from->type == VRMR_TYPE_GROUP ||
+                create->from->type == VRMR_TYPE_NETWORK) {
+            struct vrmr_list *ifaces =
+                    vrmr_zones_effective_interface_list(create->from);
+            d_node = ifaces != NULL ? ifaces->top : NULL;
         } else if (create->from->type == VRMR_TYPE_ZONE) {
             if (net_d_node == NULL)
                 net_d_node = rule->from_network_list.top;
@@ -2338,8 +2343,12 @@ static int rulecreate_src_iface_loop(struct vrmr_ctx *vctx,
                 net_d_node = net_d_node->next;
 
             if (net_d_node != NULL) {
+                struct vrmr_list *ifaces;
+
                 rule->from_network = (struct vrmr_zone *)net_d_node->data;
-                d_node = rule->from_network->InterfaceList.top;
+                ifaces =
+                        vrmr_zones_effective_interface_list(rule->from_network);
+                d_node = ifaces != NULL ? ifaces->top : NULL;
             }
         }
 

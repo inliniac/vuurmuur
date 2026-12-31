@@ -562,6 +562,9 @@ int reload_zonedata(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
                     zone_ptr->active = FALSE;
                 }
             } else if (zone_ptr->type == VRMR_TYPE_NETWORK) {
+                /* resolve VIA= before checking validity */
+                (void)vrmr_zones_network_resolve_via(zones, zone_ptr);
+
                 /* check */
                 int check_result = vrmr_zones_check_network(zone_ptr);
                 if (check_result != 1) {
@@ -622,6 +625,50 @@ int reload_zonedata(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
 
             zone_ptr->status = VRMR_ST_REMOVED;
             zone_ptr->active = FALSE;
+            retval = 1;
+        }
+    }
+
+    /* Recompute effective interfaces after any VIA / INTERFACE change and
+     * revalidate every network against the final graph. A VIA-only network
+     * checked earlier in backend order may have been deactivated while its
+     * transit was still inactive, so reactivate it when its configured
+     * ACTIVE=Yes and final interfaces now pass validation. */
+    (void)vrmr_zones_resolve_via(zones);
+    for (struct vrmr_list_node *node = zones->list.top; node;
+            node = node->next) {
+        struct vrmr_zone *net = node->data;
+        int active_res = 0, active_cfg = 0, valid = 0, want_active = 0;
+
+        if (net == NULL || net->type != VRMR_TYPE_NETWORK ||
+                net->status == VRMR_ST_REMOVED)
+            continue;
+
+        active_res = vrmr_check_active(vctx, net->name, net->type);
+        if (active_res < 0) {
+            vrmr_error(-1, "Error", "getting info for network '%s' failed",
+                    net->name);
+            return (-1);
+        }
+        if (active_res == 1 &&
+                (net->zone_parent == NULL || net->zone_parent->active == TRUE))
+            active_cfg = 1;
+        valid = (vrmr_zones_check_network(net) == 1);
+        want_active = (active_cfg == 1 && valid);
+
+        if (want_active && net->active != TRUE) {
+            vrmr_info("Info", "Network '%s' has been activated.",
+                    net->name);
+            net->active = TRUE;
+            net->status = VRMR_ST_ACTIVATED;
+            retval = 1;
+        } else if (!want_active && net->active == TRUE) {
+            vrmr_info("Info",
+                    "Network '%s' has been deactivated because of errors "
+                    "while checking it.",
+                    net->name);
+            net->active = FALSE;
+            net->status = VRMR_ST_DEACTIVATED;
             retval = 1;
         }
     }
@@ -742,6 +789,14 @@ int reload_zonedata_check(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
                 zonedata_free_partial(vrmr_new_zone_ptr);
                 return (-1);
             } else {
+                /* resolve VIA= before validating, so a VIA-only network is
+                 * not deactivated for having no direct interface */
+                if (vrmr_zones_network_resolve_via_overlay(zones,
+                            vrmr_new_zone_ptr) < 0) {
+                    zonedata_free_partial(vrmr_new_zone_ptr);
+                    return (-1);
+                }
+
                 /* check */
                 check_result = vrmr_zones_check_network(vrmr_new_zone_ptr);
 
@@ -834,6 +889,35 @@ int reload_zonedata_check(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
                                                 zone_ptr->name,
                                                 iface_ptr_new->name);
                                         status = VRMR_ST_CHANGED;
+                                    }
+                                }
+                            }
+
+                            /* VIA networks */
+                            if (zone_ptr->ViaList.len !=
+                                    vrmr_new_zone_ptr->ViaList.len) {
+                                vrmr_info("Info",
+                                        "Network '%s': the number of "
+                                        "VIA networks has been changed.",
+                                        zone_ptr->name);
+                                status = VRMR_ST_CHANGED;
+                            } else {
+                                d_node_new = vrmr_new_zone_ptr->ViaList.top;
+                                d_node_orig = zone_ptr->ViaList.top;
+                                for (; d_node_new && d_node_orig;
+                                        d_node_new = d_node_new->next,
+                                        d_node_orig = d_node_orig->next) {
+                                    if (d_node_new->data == NULL ||
+                                            d_node_orig->data == NULL ||
+                                            strcmp(d_node_new->data,
+                                                       d_node_orig->data) !=
+                                                    0) {
+                                        vrmr_info("Info",
+                                                "Network '%s': VIA networks "
+                                                "have been changed.",
+                                                zone_ptr->name);
+                                        status = VRMR_ST_CHANGED;
+                                        break;
                                     }
                                 }
                             }
@@ -1167,6 +1251,8 @@ int reload_zonedata_check(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
         if (zone_ptr->type == VRMR_TYPE_NETWORK) {
             zonedata_release_member_refs(zone_ptr);
             vrmr_list_cleanup(&zone_ptr->InterfaceList);
+            vrmr_list_cleanup(&zone_ptr->ViaList);
+            vrmr_list_cleanup(&zone_ptr->EffectiveInterfaceList);
             vrmr_list_cleanup(&zone_ptr->ProtectList);
         }
 
@@ -1197,6 +1283,8 @@ int reload_zonedata_check(struct vrmr_ctx *vctx, struct vrmr_zones *zones,
         if (vrmr_new_zone_ptr->type == VRMR_TYPE_NETWORK) {
             zonedata_release_member_refs(vrmr_new_zone_ptr);
             vrmr_list_cleanup(&vrmr_new_zone_ptr->InterfaceList);
+            vrmr_list_cleanup(&vrmr_new_zone_ptr->ViaList);
+            vrmr_list_cleanup(&vrmr_new_zone_ptr->EffectiveInterfaceList);
             vrmr_list_cleanup(&vrmr_new_zone_ptr->ProtectList);
         }
 

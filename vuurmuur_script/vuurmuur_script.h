@@ -156,6 +156,13 @@ int script_refs_rewrite_interface_rules(struct vuurmuur_script *,
         const char *old_name, const char *new_name, int *changed);
 int script_refs_rewrite_blocklist(struct vuurmuur_script *, int type,
         const char *old_name, const char *new_name, int *changed);
+struct script_via_snapshot;
+int script_refs_rewrite_via(struct vuurmuur_script *, int type,
+        const char *old_name, const char *new_name,
+        struct script_via_snapshot **snaps, size_t *snap_count);
+void script_refs_rollback_via(struct vuurmuur_script *,
+        struct script_via_snapshot *, size_t);
+void script_refs_via_snapshots_free(struct script_via_snapshot *, size_t);
 int script_refs_rule_uses_zone(struct vuurmuur_script *, const char *name,
         int type);
 int script_refs_rule_uses_service(struct vuurmuur_script *, const char *name);

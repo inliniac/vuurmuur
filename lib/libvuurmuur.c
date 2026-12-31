@@ -83,6 +83,8 @@ void *vrmr_zone_malloc()
 
     vrmr_list_setup(&zone_ptr->GroupList, NULL);
     vrmr_list_setup(&zone_ptr->InterfaceList, NULL);
+    vrmr_list_setup(&zone_ptr->ViaList, free);
+    vrmr_list_setup(&zone_ptr->EffectiveInterfaceList, NULL);
     vrmr_list_setup(&zone_ptr->ProtectList, free);
 
     zone_ptr->type = VRMR_TYPE_UNSET;
@@ -101,6 +103,8 @@ void vrmr_zone_free(struct vrmr_zone *zone_ptr)
 
     if (zone_ptr->type == VRMR_TYPE_NETWORK) {
         (void)vrmr_list_cleanup(&zone_ptr->InterfaceList);
+        (void)vrmr_list_cleanup(&zone_ptr->ViaList);
+        (void)vrmr_list_cleanup(&zone_ptr->EffectiveInterfaceList);
         (void)vrmr_list_cleanup(&zone_ptr->ProtectList);
     }
 

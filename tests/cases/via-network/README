@@ -1,0 +1,3 @@
+world.inet has no directly attached interface; it is reached via modem.inet on
+the wan interface. The generated ruleset should match on wan for rules to
+world.inet, without attaching wan directly to world.inet.

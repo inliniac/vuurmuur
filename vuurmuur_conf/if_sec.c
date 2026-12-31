@@ -2235,7 +2235,8 @@ static int rename_interface(struct vrmr_ctx *vctx,
         struct vrmr_interfaces *interfaces, struct vrmr_zones *zones,
         struct vrmr_rules *rules, char *cur_name_ptr, char *new_name_ptr);
 static int interfaces_section_vrmr_delete_interface(struct vrmr_ctx *vctx,
-        struct vrmr_interfaces *interfaces, char *cur_name_ptr);
+        struct vrmr_interfaces *interfaces, struct vrmr_zones *zones,
+        char *cur_name_ptr);
 
 static int list_model_build(struct iface_list_ctx *ctx)
 {
@@ -2682,7 +2683,7 @@ static int list_key(struct ui_view *view, struct ui_app *app, int ch)
                             vccnf.color_win_note,
                             vccnf.color_win_note_rev | A_BOLD, 0) == 1) {
                     int result = interfaces_section_vrmr_delete_interface(
-                            ctx->vctx, ctx->interfaces, name_buf);
+                            ctx->vctx, ctx->interfaces, ctx->zones, name_buf);
                     if (result < 0) {
                         vrmr_error(-1, VR_ERR,
                                 gettext("deleting interface %s "
@@ -2960,7 +2961,8 @@ rollback:
 }
 
 static int interfaces_section_vrmr_delete_interface(struct vrmr_ctx *vctx,
-        struct vrmr_interfaces *interfaces, char *cur_name_ptr)
+        struct vrmr_interfaces *interfaces, struct vrmr_zones *zones,
+        char *cur_name_ptr)
 {
     int result = 0;
     struct vrmr_interface *iface_ptr = NULL;
@@ -2988,6 +2990,9 @@ static int interfaces_section_vrmr_delete_interface(struct vrmr_ctx *vctx,
     if (result < 0) {
         return (-1);
     }
+
+    /* drop effective interface entries pointing at the freed interface */
+    (void)vrmr_zones_resolve_via(zones);
 
     /* example: "interface 'lan' has been deleted." */
     vrmr_audit("%s '%s' %s.", STR_INTERFACE, save_name, STR_HAS_BEEN_DELETED);
