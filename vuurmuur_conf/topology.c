@@ -33,7 +33,6 @@
 #define OUTER_GAP 2
 #define LABEL_SIZE 64
 #define ADDRESS_TAG_W 3
-#define VIA_RAIL_MIN_WIDTH 110
 #define VIA_LABEL_SIZE (VRMR_MAX_HOST_NET_ZONE + LABEL_SIZE)
 
 struct topology_addresses {
@@ -61,14 +60,23 @@ struct topology_zone {
 
 struct topology_via_ref {
     const char *name;
-    const struct vrmr_zone *target;
+    const struct vrmr_zone **hops;
+    size_t hop_count;
+    const struct vrmr_interface *port;
+    int port_row, port_col, port_width;
+    int end_row, end_col, end_width, end_rows;
     bool resolved;
+};
+
+struct topology_via_search {
+    const struct vrmr_zone *net;
+    size_t parent;
 };
 
 struct topology_network {
     const struct vrmr_zone *net;
     size_t first_via, via_count;
-    int top, left, right, zone_edge, side;
+    int top, left, right;
 };
 
 struct topology_firewall {
@@ -396,34 +404,47 @@ static const struct vrmr_zone *via_target(const struct topology_pane *ctx,
                    ? net : NULL;
 }
 
-/* A target that can only get back to the source provides no continuation.
- * Follow active references without revisiting a network, using layout scratch
- * sized to the number of networks. This is a label, not a routing decision. */
-static bool via_has_attachment(const struct topology_pane *ctx,
-        const struct vrmr_zone *source, const struct vrmr_zone *target,
-        const struct vrmr_zone **queue)
+/* Per configured reference, find one shortest continuation back to a real
+ * attachment. Skip the dependent network and revisit no node. This is a
+ * display of configuration, not a choice of forwarding path. */
+static void resolve_inline_path(const struct topology_pane *ctx,
+        const struct vrmr_zone *source, struct topology_via_ref *ref,
+        struct topology_via_search *queue)
 {
-    if (target == NULL || target == source)
-        return false;
+    const struct vrmr_zone *target = via_target(ctx, ref->name);
+    if (queue == NULL || target == NULL || target == source)
+        return;
     size_t count = 1;
-    queue[0] = target;
+    queue[0] = (struct topology_via_search){.net = target};
     for (size_t i = 0; i < count; i++) {
-        const struct vrmr_zone *net = queue[i];
-        if (net->InterfaceList.len != 0)
-            return true;
+        const struct vrmr_zone *net = queue[i].net;
+        if (net->InterfaceList.top != NULL) {
+            ref->resolved = true;
+            if (ctx->sidebar)
+                return;
+            size_t hops = 1;
+            for (size_t j = i; j != 0; j = queue[j].parent)
+                hops++;
+            ref->hops = calloc(hops, sizeof(*ref->hops));
+            vrmr_fatal_alloc("calloc", ref->hops);
+            ref->hop_count = hops;
+            for (size_t j = 0; j < hops; j++, i = queue[i].parent)
+                ref->hops[j] = queue[i].net;
+            ref->port = net->InterfaceList.top->data;
+            return;
+        }
         for (const struct vrmr_list_node *node = net->ViaList.top;
                 node != NULL; node = node->next) {
             const struct vrmr_zone *next = via_target(ctx, node->data);
             if (next == NULL || next == source)
                 continue;
             size_t j = 0;
-            while (j < count && queue[j] != next)
+            while (j < count && queue[j].net != next)
                 j++;
             if (j == count && count < ctx->network_count)
-                queue[count++] = next;
+                queue[count++] = (struct topology_via_search){next, i};
         }
     }
-    return false;
 }
 
 static void collect_networks(struct topology_pane *ctx, size_t count,
@@ -438,7 +459,7 @@ static void collect_networks(struct topology_pane *ctx, size_t count,
         ctx->via = calloc(via_count, sizeof(*ctx->via));
         vrmr_fatal_alloc("calloc", ctx->via);
     }
-    const struct vrmr_zone **queue = via_count == 0 ? NULL :
+    struct topology_via_search *queue = via_count == 0 ? NULL :
             calloc(count, sizeof(*queue));
     if (via_count != 0)
         vrmr_fatal_alloc("calloc", queue);
@@ -460,10 +481,9 @@ static void collect_networks(struct topology_pane *ctx, size_t count,
             const char *name = v->data;
             if (name == NULL || name[0] == '\0')
                 continue;
-            const struct vrmr_zone *target = via_target(ctx, name);
-            ctx->via[used++] = (struct topology_via_ref){.name = name,
-                    .target = target,
-                    .resolved = via_has_attachment(ctx, net, target, queue)};
+            struct topology_via_ref *ref = &ctx->via[used++];
+            ref->name = name;
+            resolve_inline_path(ctx, net, ref, queue);
         }
         box->via_count = used - box->first_via;
     }
@@ -616,8 +636,6 @@ static size_t zone_box(const struct topology_zone *card, bool show_hosts,
                 box->top = (int)net_top;
                 box->left = nx;
                 box->right = nx + nw - 1;
-                box->side = card->side;
-                box->zone_edge = card->side == 0 ? x : x + w - 1;
             }
             object_label(label, net->network_name, net->active);
             horizontal_edge(
@@ -852,53 +870,104 @@ static size_t plan_diagram(struct topology_zone *cards, size_t count,
     return height;
 }
 
-/* The outside gutter is separate from the solid firewall rails. Only use
- * it for same-bank pairs where the whole dotted segment fits; the labels
- * cover cross-bank references, crowded gutters, and narrow panes. */
-static void draw_via_rails(struct topology_pane *ctx)
+/* The path is laid out in reading order, independent of the two banks of
+ * the zone map. A connector at the beginning of a wrapped row continues the
+ * previous row; nothing cycles back to the firewall or implies an extra port. */
+static size_t inline_path(struct topology_pane *ctx, WINDOW *win, size_t top,
+        const struct vrmr_zone *dependent, struct topology_via_ref *ref)
 {
-    WINDOW *win = ctx->diagram;
-    if (ctx->sidebar || ctx->width < VIA_RAIL_MIN_WIDTH)
-        return;
+    int x = OUTER_GAP, right = ctx->width - OUTER_GAP;
+    size_t row = top, row_height = 0;
+    char port[VRMR_MAX_INTERFACE + 32];
+    const struct vrmr_interface *iface = ref->port;
+    unsigned int extra = ref->hops[0]->InterfaceList.len - 1;
+    if (iface == NULL)
+        snprintf(port, sizeof(port), "%s", gettext("interface"));
+    else if (extra != 0)
+        snprintf(port, sizeof(port), "%s%s +%u", iface->active ? "" : "!",
+                iface->name, extra);
+    else
+        snprintf(port, sizeof(port), "%s%s", iface->active ? "" : "!", iface->name);
+
+    for (size_t i = 0; i < ref->hop_count + 2; i++) {
+        const struct vrmr_zone *net = NULL;
+        if (i > 0)
+            net = i <= ref->hop_count ? ref->hops[i - 1] : dependent;
+        char label[VRMR_MAX_HOST_NET_ZONE + 1];
+        if (net != NULL)
+            snprintf(label, sizeof(label), "%s%s", net->active ? "" : "!", net->name);
+        else
+            (void)strlcpy(label, gettext("FIREWALL"), sizeof(label));
+        int gap = i == 0 ? 0 : (i == 1 ? (int)strlen(port) + 6 : 5);
+        int width = MIN((int)strlen(label) + 4, right - OUTER_GAP - gap);
+        if (x + gap + width > right) {
+            row += row_height + 1;
+            row_height = 0;
+            x = OUTER_GAP;
+        }
+        if (win != NULL && gap != 0) {
+            int y = (int)row + 1;
+            mvwhline(win, y, x, i == 1 ? ACS_HLINE : '.', gap);
+            if (i == 1) {
+                mvwaddch(win, y, x + 2, ' ');
+                mvwaddstr(win, y, x + 3, port);
+                mvwaddch(win, y, x + gap - 3, ' ');
+                ref->port_row = y;
+                ref->port_col = x + 3;
+                ref->port_width = iface == NULL ? 0 :
+                        (int)strlen(iface->name) + !iface->active;
+            }
+        }
+        x += gap;
+        chtype color = net == NULL ? vccnf.color_bgd :
+                (net->active ? vccnf.color_bgd_green : vccnf.color_bgd_yellow);
+        size_t rows = wrapped_label(win, (int)row + 1, x + 2, width - 4,
+                label, color | A_BOLD);
+        if (win != NULL) {
+            horizontal_edge(win, (int)row, x, width, ACS_ULCORNER, ACS_URCORNER);
+            box_sides(win, (int)row + 1, x, width, (int)rows);
+            horizontal_edge(win, (int)(row + rows + 1), x, width,
+                    ACS_LLCORNER, ACS_LRCORNER);
+            if (i == ref->hop_count + 1) {
+                ref->end_row = (int)row + 1;
+                ref->end_col = x;
+                ref->end_width = width - 4;
+                ref->end_rows = (int)rows;
+            }
+        }
+        row_height = MAX(row_height, rows + 2);
+        x += width;
+    }
+    return row - top + row_height;
+}
+
+static size_t inline_paths(struct topology_pane *ctx, WINDOW *win)
+{
+    if (ctx->sidebar)
+        return 0;
+    size_t row = 0;
     for (size_t i = 0; i < ctx->network_count; i++) {
         const struct topology_network *box = &ctx->networks[i];
-        if (box->top < 0)
-            continue;
         for (size_t j = 0; j < box->via_count; j++) {
-            const struct topology_via_ref *ref =
-                    &ctx->via[box->first_via + j];
-            if (!ref->resolved)
+            struct topology_via_ref *ref = &ctx->via[box->first_via + j];
+            if (ref->hop_count == 0)
                 continue;
-            const struct topology_network *target = network_box(ctx, ref->target);
-            if (target == NULL || target->top < 0 || target->side != box->side)
-                continue;
-            int lane = box->side == 0 ? OUTER_GAP - 1 : ctx->width - OUTER_GAP;
-            int first = MIN(box->top, target->top) + 1;
-            int last = MAX(box->top, target->top) + 1;
-            bool clear = true;
-            for (int y = first; y <= last; y++) {
-                chtype ch = mvwinch(win, y, lane) & A_CHARTEXT;
-                if (ch != ' ' && ch != 0) {
-                    clear = false;
-                    break;
-                }
+            if (row == 0) {
+                if (win != NULL)
+                    label_at(win, 0, OUTER_GAP, ctx->width - 2 * OUTER_GAP,
+                            gettext("VIA paths (configured)"));
+                row = 2;
             }
-            if (!clear)
-                continue;
-            wattron(win, vccnf.color_bgd_cyan);
-            mvwvline(win, first, lane, '.', last - first + 1);
-            const struct topology_network *ends[] = {box, target};
-            for (size_t end = 0; end < 2; end++) {
-                const struct topology_network *p = ends[end];
-                int edge = p->side == 0 ? p->left : p->right;
-                int row = p->top + 1;
-                mvwhline(win, row, MIN(lane, edge), '.', abs(lane - edge) + 1);
-                mvwaddch(win, row, p->zone_edge, ACS_PLUS);
-                mvwaddch(win, row, edge, p->side == 0 ? ACS_RTEE : ACS_LTEE);
-            }
-            wattroff(win, vccnf.color_bgd_cyan);
+            row += inline_path(ctx, win, row, box->net, ref) + 1;
         }
     }
+    if (row != 0) {
+        if (win != NULL)
+            label_at(win, (int)row, OUTER_GAP, ctx->width - 2 * OUTER_GAP,
+                    gettext("Zone map"));
+        row += 2;
+    }
+    return row;
 }
 
 static void draw_diagram(struct topology_pane *ctx,
@@ -932,7 +1001,6 @@ static void draw_diagram(struct topology_pane *ctx,
                 routes->compact, NULL, &net_index);
     for (size_t i = 0; i < routes->used; i++)
         draw_link(win, fw, &routes->links[i]);
-    draw_via_rails(ctx);
 
     if (count == 0) {
         const char *msg = gettext("No zones configured");
@@ -946,6 +1014,8 @@ static void topology_clear(struct topology_pane *ctx)
     free(ctx->routes.links);
     ctx->routes = (struct topology_routes){0};
     free(ctx->networks);
+    for (size_t i = 0; i < ctx->via_count; i++)
+        free(ctx->via[i].hops);
     free(ctx->via);
     ctx->networks = NULL;
     ctx->via = NULL;
@@ -1056,6 +1126,7 @@ static void topology_layout_pane(struct topology_pane *ctx, struct ui_rect area)
             cards[i - 1].end = node;
         cards[i++].first = node;
     }
+    count = i;
 
     struct topology_routes routes = {
             .links = calloc(MAX((size_t)1, link_count), sizeof(*routes.links)),
@@ -1067,18 +1138,30 @@ static void topology_layout_pane(struct topology_pane *ctx, struct ui_rect area)
     if (ctx->hosts_hidden)
         height = plan_diagram(
                 cards, count, ctx, &fw, unassigned, false, &has_hosts, &routes);
-    if (height < (size_t)INT_MAX) {
-        ctx->height = (int)height;
+    size_t prefix_rows = inline_paths(ctx, NULL);
+    if (height < (size_t)INT_MAX && prefix_rows < (size_t)INT_MAX - height) {
+        ctx->height = (int)(height + prefix_rows);
         ctx->diagram = newpad(ctx->height, ctx->width);
         if (ctx->diagram != NULL) {
             wbkgd(ctx->diagram, vccnf.color_bgd);
+            (void)inline_paths(ctx, ctx->diagram);
+            fw.top += prefix_rows;
+            fw.bottom += prefix_rows;
+            if (fw.unassigned != 0)
+                fw.unassigned += prefix_rows;
+            for (size_t j = 0; j < count; j++)
+                cards[j].y += prefix_rows;
+            for (size_t j = 0; j < routes.used; j++) {
+                routes.links[j].from += prefix_rows;
+                routes.links[j].to += prefix_rows;
+            }
             draw_diagram(ctx, cards, count, &fw, &routes);
             ctx->firewall = fw;
             ctx->routes = routes;
             routes.links = NULL;
             if (ctx->scroll < 0) {
                 int height = (int)(fw.bottom - fw.top + 1);
-                ctx->scroll =
+                ctx->scroll = prefix_rows != 0 ? 0 :
                         MAX(0, (int)fw.top - MAX(0, ctx->visible - height) / 2);
             }
             ctx->scroll = MIN(ctx->scroll, MAX(0, ctx->height - ctx->visible));
@@ -1452,8 +1535,23 @@ static void paint_indirect(const struct topology_ink *ink,
             box->right - box->left - 6);
     for (int i = 0; i < len; i++)
         flash_cell(ink, box->top, box->left + 4 + i, 0);
-    flash_cell(ink, box->top, box->left + 2,
-            port_marker(accepted, queued, outbound));
+    chtype mark = port_marker(accepted, queued, outbound);
+    flash_cell(ink, box->top, box->left + 2, mark);
+    for (size_t i = 0; i < box->via_count; i++) {
+        const struct topology_via_ref *ref = &pane->via[box->first_via + i];
+        if (ref->end_rows == 0)
+            continue;
+        flash_cell(ink, ref->end_row, ref->end_col, mark);
+        for (int dy = 0; dy < ref->end_rows; dy++) {
+            for (int dx = 0; dx < ref->end_width; dx++)
+                flash_cell(ink, ref->end_row + dy, ref->end_col + 2 + dx, 0);
+        }
+        if (id.observed && id.iface == ref->port && ref->port_width > 0) {
+            flash_cell(ink, ref->port_row, ref->port_col - 1, mark);
+            for (int dx = 0; dx < ref->port_width; dx++)
+                flash_cell(ink, ref->port_row, ref->port_col + dx, 0);
+        }
+    }
 
     if (!id.observed || id.iface == NULL)
         return;
