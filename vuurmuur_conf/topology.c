@@ -33,6 +33,8 @@
 #define OUTER_GAP 2
 #define LABEL_SIZE 64
 #define ADDRESS_TAG_W 3
+#define VIA_RAIL_MIN_WIDTH 110
+#define VIA_LABEL_SIZE (VRMR_MAX_HOST_NET_ZONE + LABEL_SIZE)
 
 struct topology_addresses {
     char v4[LABEL_SIZE], v6[LABEL_SIZE];
@@ -57,6 +59,18 @@ struct topology_zone {
     int x, width, side;
 };
 
+struct topology_via_ref {
+    const char *name;
+    const struct vrmr_zone *target;
+    bool resolved;
+};
+
+struct topology_network {
+    const struct vrmr_zone *net;
+    size_t first_via, via_count;
+    int top, left, right, zone_edge, side;
+};
+
 struct topology_firewall {
     size_t top, bottom, unassigned;
     int x, width;
@@ -69,8 +83,11 @@ struct topology_pane {
     PANEL *panel;
     struct topology_firewall firewall;
     struct topology_routes routes;
+    struct topology_network *networks;
+    struct topology_via_ref *via;
+    size_t network_count, via_count;
     int width, height, visible, scroll;
-    bool hosts_hidden;
+    bool sidebar, hosts_hidden;
     const char *host_marker, *group_marker;
 };
 
@@ -86,6 +103,7 @@ enum topology_mode
 struct topology_link_id {
     const struct vrmr_zone *network;
     const struct vrmr_interface *iface;
+    bool observed;
 };
 
 struct topology_flash {
@@ -350,11 +368,168 @@ static void draw_link(WINDOW *win, const struct topology_firewall *fw,
             !from_left, link->iface);
 }
 
-/* Topology shows the interfaces a network is reachable through, whether
- * attached directly or inherited via VIA=. */
+/* The effective list is for reachability and traffic matching, not for
+ * drawing physical attachments. */
 static const struct vrmr_list *topology_ifaces(const struct vrmr_zone *net)
 {
-    return (vrmr_zones_effective_interface_list((struct vrmr_zone *)net));
+    return vrmr_zones_effective_interface_list((struct vrmr_zone *)net);
+}
+
+static bool has_iface(const struct vrmr_list *list,
+        const struct vrmr_interface *iface)
+{
+    for (const struct vrmr_list_node *n = list == NULL ? NULL : list->top;
+            n != NULL; n = n->next) {
+        if (n->data == iface)
+            return true;
+    }
+    return false;
+}
+
+static const struct vrmr_zone *via_target(const struct topology_pane *ctx,
+        const char *name)
+{
+    if (name == NULL || name[0] == '\0')
+        return NULL;
+    const struct vrmr_zone *net = vrmr_search_zonedata(ctx->zones, name);
+    return net != NULL && net->type == VRMR_TYPE_NETWORK && net->active
+                   ? net : NULL;
+}
+
+/* A target that can only get back to the source provides no continuation.
+ * Follow active references without revisiting a network, using layout scratch
+ * sized to the number of networks. This is a label, not a routing decision. */
+static bool via_has_attachment(const struct topology_pane *ctx,
+        const struct vrmr_zone *source, const struct vrmr_zone *target,
+        const struct vrmr_zone **queue)
+{
+    if (target == NULL || target == source)
+        return false;
+    size_t count = 1;
+    queue[0] = target;
+    for (size_t i = 0; i < count; i++) {
+        const struct vrmr_zone *net = queue[i];
+        if (net->InterfaceList.len != 0)
+            return true;
+        for (const struct vrmr_list_node *node = net->ViaList.top;
+                node != NULL; node = node->next) {
+            const struct vrmr_zone *next = via_target(ctx, node->data);
+            if (next == NULL || next == source)
+                continue;
+            size_t j = 0;
+            while (j < count && queue[j] != next)
+                j++;
+            if (j == count && count < ctx->network_count)
+                queue[count++] = next;
+        }
+    }
+    return false;
+}
+
+static void collect_networks(struct topology_pane *ctx, size_t count,
+        size_t via_count)
+{
+    if (count == 0)
+        return;
+    ctx->networks = calloc(count, sizeof(*ctx->networks));
+    vrmr_fatal_alloc("calloc", ctx->networks);
+    ctx->network_count = count;
+    if (via_count != 0) {
+        ctx->via = calloc(via_count, sizeof(*ctx->via));
+        vrmr_fatal_alloc("calloc", ctx->via);
+    }
+    const struct vrmr_zone **queue = via_count == 0 ? NULL :
+            calloc(count, sizeof(*queue));
+    if (via_count != 0)
+        vrmr_fatal_alloc("calloc", queue);
+
+    size_t i = 0, used = 0;
+    for (const struct vrmr_list_node *node = ctx->zones->list.top; node != NULL;
+            node = node->next) {
+        const struct vrmr_zone *net = node->data;
+        if (net->type != VRMR_TYPE_NETWORK)
+            continue;
+        struct topology_network *box = &ctx->networks[i++];
+        box->net = net;
+        box->top = -1;
+        box->first_via = used;
+        if (ctx->via == NULL)
+            continue;
+        for (const struct vrmr_list_node *v = net->ViaList.top; v != NULL;
+                v = v->next) {
+            const char *name = v->data;
+            if (name == NULL || name[0] == '\0')
+                continue;
+            const struct vrmr_zone *target = via_target(ctx, name);
+            ctx->via[used++] = (struct topology_via_ref){.name = name,
+                    .target = target,
+                    .resolved = via_has_attachment(ctx, net, target, queue)};
+        }
+        box->via_count = used - box->first_via;
+    }
+    ctx->via_count = used;
+    free(queue);
+}
+
+static struct topology_network *network_box(const struct topology_pane *ctx,
+        const struct vrmr_zone *net)
+{
+    for (size_t i = 0; i < ctx->network_count; i++) {
+        if (ctx->networks[i].net == net)
+            return &ctx->networks[i];
+    }
+    return NULL;
+}
+
+/* Keep names readable in narrow panes. Prefer a word boundary but don't
+ * truncate a single long network name. Width counts bytes conservatively. */
+static size_t wrapped_label(WINDOW *win, int y, int x, int width,
+        const char *text, chtype color)
+{
+    size_t rows = 0;
+    if (width <= 0)
+        return 0;
+    while (text[0] != '\0') {
+        int left = (int)strlen(text);
+        int take = MIN(left, width);
+        if (take < left) {
+            while (take > 0 && ((unsigned char)text[take] & 0xc0) == 0x80)
+                take--;
+            for (int j = take; j > 0; j--) {
+                if (text[j] == ' ') {
+                    take = j;
+                    break;
+                }
+            }
+        }
+        if (take == 0)
+            break;
+        if (win != NULL) {
+            wattron(win, color);
+            mvwaddnstr(win, y + (int)rows, x, text, take);
+            wattroff(win, color);
+        }
+        rows++;
+        text += take;
+        while (*text == ' ')
+            text++;
+    }
+    return rows;
+}
+
+static size_t via_label(WINDOW *win, int y, int x, int width,
+        const struct topology_via_ref *ref, size_t more)
+{
+    char text[VIA_LABEL_SIZE];
+    char suffix[32] = "";
+    if (more != 0)
+        snprintf(suffix, sizeof(suffix), " +%zu", more);
+    snprintf(text, sizeof(text), "%s%s%s", ref->name,
+            ref->resolved ? "" : gettext(" (unresolved)"), suffix);
+    char label[sizeof(text) + LABEL_SIZE];
+    snprintf(label, sizeof(label), gettext("via: %s"), text);
+    return wrapped_label(win, y, x, width, label,
+            ref->resolved ? vccnf.color_bgd : vccnf.color_bgd_yellow);
 }
 
 /* Zone objects are stored in hierarchy order: zone, network, hosts/groups,
@@ -381,8 +556,13 @@ static int zone_width(
             const struct vrmr_list *ifaces = topology_ifaces(object);
             if (ifaces == NULL || ifaces->len == 0)
                 width = MAX(width, (int)strlen(gettext("No interface")) + 8);
-            if (object->ViaList.len > 0)
-                width = MAX(width, (int)strlen(gettext("via")) + 14);
+            for (const struct vrmr_list_node *via = object->ViaList.top;
+                    via != NULL; via = via->next) {
+                const char *name = via->data;
+                if (name != NULL)
+                    width = MAX(width,
+                            (int)(strlen(gettext("via: %s")) + strlen(name)) + 6);
+            }
             previous_badge = 0;
         } else if (is_endpoint(object)) {
             *has_hosts = true;
@@ -401,7 +581,7 @@ static int zone_width(
 /* Measurement uses the same rows as painting, including badge wrapping. */
 static size_t zone_box(const struct topology_zone *card, bool show_hosts,
         const struct topology_pane *ctx, int port_room, bool compact,
-        struct topology_routes *routes)
+        struct topology_routes *routes, size_t *net_index)
 {
     const struct vrmr_zone *zone = card->first->data;
     WINDOW *win = routes == NULL ? ctx->diagram : NULL;
@@ -427,7 +607,18 @@ static size_t zone_box(const struct topology_zone *card, bool show_hosts,
         if (net->type != VRMR_TYPE_NETWORK || net->zone_parent != zone)
             continue;
         size_t net_top = row++;
+        /* Cards and the network table use the same zone order. */
+        struct topology_network *box = *net_index < ctx->network_count &&
+                        ctx->networks[*net_index].net == net
+                ? &ctx->networks[(*net_index)++] : network_box(ctx, net);
         if (win != NULL) {
+            if (box != NULL) {
+                box->top = (int)net_top;
+                box->left = nx;
+                box->right = nx + nw - 1;
+                box->side = card->side;
+                box->zone_edge = card->side == 0 ? x : x + w - 1;
+            }
             object_label(label, net->network_name, net->active);
             horizontal_edge(
                     win, (int)net_top, nx, nw, ACS_ULCORNER, ACS_URCORNER);
@@ -443,9 +634,7 @@ static size_t zone_box(const struct topology_zone *card, bool show_hosts,
         size_t addresses = address_lines(win, win != NULL ? (int)row : 0,
                 nx + inset, nw - 2 * inset, false, false, &addr);
         size_t ports = 0;
-        const struct vrmr_list *ifaces = topology_ifaces(net);
-        for (const struct vrmr_list_node *node_if =
-                        ifaces != NULL ? ifaces->top : NULL;
+        for (const struct vrmr_list_node *node_if = net->InterfaceList.top;
                 node_if != NULL; node_if = node_if->next) {
             const struct vrmr_interface *iface = node_if->data;
             if (routes != NULL)
@@ -459,25 +648,24 @@ static size_t zone_box(const struct topology_zone *card, bool show_hosts,
                                        NULL, 0, 0, port_room, false, iface);
         }
         row += MAX(addresses, ports);
-        if (ports == 0) {
+        const struct vrmr_list *effective = topology_ifaces(net);
+        if (effective == NULL || effective->len == 0) {
             if (win != NULL)
                 label_at(
                         win, (int)row, nx + 2, nw - 4, gettext("No interface"));
             row++;
         }
-        if (net->ViaList.len > 0) {
-            const struct vrmr_list_node *vnode = net->ViaList.top;
-            const char *via = vnode != NULL ? vnode->data : NULL;
-
-            if (win != NULL && via != NULL) {
-                char label_via[LABEL_SIZE];
-
-                snprintf(label_via, sizeof(label_via), "%s: %s%s",
-                        gettext("via"), via,
-                        net->ViaList.len > 1 ? " ..." : "");
-                label_at(win, (int)row, nx + 2, nw - 4, label_via);
+        if (box != NULL && box->via_count > 0) {
+            for (size_t i = 0; i < box->via_count; i++) {
+                const struct topology_via_ref *ref =
+                        &ctx->via[box->first_via + i];
+                /* A sidebar shows the first configured target and a count.
+                 * All targets and their status are visible in fullscreen. */
+                if (ctx->sidebar && i > 0)
+                    break;
+                row += via_label(win, (int)row, nx + 1, nw - 2, ref,
+                        ctx->sidebar ? box->via_count - 1 : 0);
             }
-            row++;
         }
 
         int used = 0;
@@ -572,7 +760,7 @@ static size_t place_diagram(struct topology_zone *cards, size_t count,
         size_t unassigned, bool show_hosts, bool *has_hosts,
         struct topology_routes *routes)
 {
-    size_t height[2] = {0}, packed[2] = {0};
+    size_t height[2] = {0}, packed[2] = {0}, net_index = 0;
     int widest[2] = {0};
     int max_width = (ctx->width - fw->width) / 2 - LINK_GAP - OUTER_GAP;
     int room = (fw->width - 5) / 2;
@@ -583,8 +771,8 @@ static size_t place_diagram(struct topology_zone *cards, size_t count,
         int width = zone_width(card, show_hosts, has_hosts);
         card->width = MIN(width, max_width);
         card->first_link = routes->used;
-        card->height =
-                zone_box(card, show_hosts, ctx, room, routes->compact, routes);
+        card->height = zone_box(card, show_hosts, ctx, room, routes->compact,
+                routes, &net_index);
         card->end_link = routes->used;
         int side = height[0] <= height[1] ? 0 : 1;
         card->side = side;
@@ -664,6 +852,55 @@ static size_t plan_diagram(struct topology_zone *cards, size_t count,
     return height;
 }
 
+/* The outside gutter is separate from the solid firewall rails. Only use
+ * it for same-bank pairs where the whole dotted segment fits; the labels
+ * cover cross-bank references, crowded gutters, and narrow panes. */
+static void draw_via_rails(struct topology_pane *ctx)
+{
+    WINDOW *win = ctx->diagram;
+    if (ctx->sidebar || ctx->width < VIA_RAIL_MIN_WIDTH)
+        return;
+    for (size_t i = 0; i < ctx->network_count; i++) {
+        const struct topology_network *box = &ctx->networks[i];
+        if (box->top < 0)
+            continue;
+        for (size_t j = 0; j < box->via_count; j++) {
+            const struct topology_via_ref *ref =
+                    &ctx->via[box->first_via + j];
+            if (!ref->resolved)
+                continue;
+            const struct topology_network *target = network_box(ctx, ref->target);
+            if (target == NULL || target->top < 0 || target->side != box->side)
+                continue;
+            int lane = box->side == 0 ? OUTER_GAP - 1 : ctx->width - OUTER_GAP;
+            int first = MIN(box->top, target->top) + 1;
+            int last = MAX(box->top, target->top) + 1;
+            bool clear = true;
+            for (int y = first; y <= last; y++) {
+                chtype ch = mvwinch(win, y, lane) & A_CHARTEXT;
+                if (ch != ' ' && ch != 0) {
+                    clear = false;
+                    break;
+                }
+            }
+            if (!clear)
+                continue;
+            wattron(win, vccnf.color_bgd_cyan);
+            mvwvline(win, first, lane, '.', last - first + 1);
+            const struct topology_network *ends[] = {box, target};
+            for (size_t end = 0; end < 2; end++) {
+                const struct topology_network *p = ends[end];
+                int edge = p->side == 0 ? p->left : p->right;
+                int row = p->top + 1;
+                mvwhline(win, row, MIN(lane, edge), '.', abs(lane - edge) + 1);
+                mvwaddch(win, row, p->zone_edge, ACS_PLUS);
+                mvwaddch(win, row, edge, p->side == 0 ? ACS_RTEE : ACS_LTEE);
+            }
+            wattroff(win, vccnf.color_bgd_cyan);
+        }
+    }
+}
+
 static void draw_diagram(struct topology_pane *ctx,
         const struct topology_zone *cards, size_t count,
         const struct topology_firewall *fw,
@@ -689,11 +926,13 @@ static void draw_diagram(struct topology_pane *ctx,
             row += (int)interface_lines(win, row, x + 2, w - 4, false, iface);
         }
     }
+    size_t net_index = 0;
     for (size_t i = 0; i < count; i++)
         zone_box(&cards[i], !ctx->hosts_hidden, ctx, (fw->width - 5) / 2,
-                routes->compact, NULL);
+                routes->compact, NULL, &net_index);
     for (size_t i = 0; i < routes->used; i++)
         draw_link(win, fw, &routes->links[i]);
+    draw_via_rails(ctx);
 
     if (count == 0) {
         const char *msg = gettext("No zones configured");
@@ -706,6 +945,11 @@ static void topology_clear(struct topology_pane *ctx)
 {
     free(ctx->routes.links);
     ctx->routes = (struct topology_routes){0};
+    free(ctx->networks);
+    free(ctx->via);
+    ctx->networks = NULL;
+    ctx->via = NULL;
+    ctx->network_count = ctx->via_count = 0;
     if (ctx->diagram != NULL) {
         ui_delwin(ctx->diagram);
         ctx->diagram = NULL;
@@ -729,7 +973,7 @@ static bool topology_pane_fits(struct ui_rect area)
 static void topology_layout_pane(struct topology_pane *ctx, struct ui_rect area)
 {
     struct topology_firewall fw = {0};
-    size_t count = 0, link_count = 0;
+    size_t count = 0, link_count = 0, network_count = 0, via_count = 0;
     bool has_unassigned = false;
     int preferred_width = FIREWALL_MIN_W;
     bool has_hosts = false;
@@ -794,11 +1038,12 @@ static void topology_layout_pane(struct topology_pane *ctx, struct ui_rect area)
         if (object->type == VRMR_TYPE_ZONE)
             count++;
         else if (object->type == VRMR_TYPE_NETWORK) {
-            const struct vrmr_list *ifaces = topology_ifaces(object);
-
-            link_count += ifaces != NULL ? ifaces->len : 0;
+            link_count += object->InterfaceList.len;
+            network_count++;
+            via_count += object->ViaList.len;
         }
     }
+    collect_networks(ctx, network_count, via_count);
     struct topology_zone *cards = calloc(MAX((size_t)1, count), sizeof(*cards));
     vrmr_fatal_alloc("calloc", cards);
     size_t i = 0;
@@ -933,7 +1178,7 @@ static int prefix_rank(
     return -1;
 }
 
-static const struct topology_link *match_log_peer(
+static struct topology_link_id match_log_peer(
         const struct topology_pane *pane, const char *peer, const char *device)
 {
     struct topology_ip ip = topology_ip(peer);
@@ -942,25 +1187,39 @@ static const struct topology_link *match_log_peer(
     if (named != NULL && named->type == VRMR_TYPE_HOST)
         named = named->network_parent;
 
-    const struct topology_link *best = NULL;
+    struct topology_link_id best = {0};
     int best_rank = -1;
-    for (size_t i = 0; i < pane->routes.used; i++) {
-        const struct topology_link *link = &pane->routes.links[i];
-        if (*device != '\0' && strcmp(device, link->iface->device) != 0)
+    bool ambiguous = false, observed = *device != '\0';
+    for (size_t i = 0; i < pane->network_count; i++) {
+        const struct vrmr_zone *net = pane->networks[i].net;
+        if (pane->networks[i].top < 0)
             continue;
-        int rank =
-                link->network == named ? 130 : prefix_rank(link->network, &ip);
-        if (rank < 0 && *device != '\0')
+        int rank = net == named ? 130 : prefix_rank(net, &ip);
+        if (rank < 0 && observed)
             rank = 0;
-        if (rank > best_rank) {
-            best_rank = rank;
-            best = link;
-        } else if (rank == best_rank) {
-            /* An ambiguous match must not light up an arbitrary network. */
-            best = NULL;
+        if (rank < 0 || rank < best_rank)
+            continue;
+        const struct vrmr_list *effective = topology_ifaces(net);
+        for (const struct vrmr_list_node *node =
+                        effective != NULL ? effective->top : NULL;
+                node != NULL; node = node->next) {
+            const struct vrmr_interface *iface = node->data;
+            if (observed && strcmp(device, iface->device) != 0)
+                continue;
+            if (rank > best_rank) {
+                best_rank = rank;
+                best = (struct topology_link_id){net, iface, observed};
+                ambiguous = false;
+            } else if (net != best.network) {
+                /* A shared device alone doesn't identify the network. */
+                ambiguous = true;
+            } else if (best.iface != iface) {
+                /* The network is known; the port is not. */
+                best.iface = NULL;
+            }
         }
     }
-    return best;
+    return ambiguous ? (struct topology_link_id){0} : best;
 }
 
 struct topology_ink {
@@ -1030,16 +1289,10 @@ static void flash_forward(const struct topology_ink *ink,
         flash_cell(ink, first, mid, ACS_HLINE);
 }
 
-static struct topology_link_id link_id(const struct topology_link *link)
-{
-    if (link == NULL)
-        return (struct topology_link_id){0};
-    return (struct topology_link_id){link->network, link->iface};
-}
-
 static bool same_id(struct topology_link_id a, struct topology_link_id b)
 {
-    return a.network == b.network && a.iface == b.iface;
+    return a.network == b.network && a.iface == b.iface &&
+           a.observed == b.observed;
 }
 
 static const struct topology_link *resolve_link(
@@ -1048,7 +1301,7 @@ static const struct topology_link *resolve_link(
     if (id.network != NULL) {
         for (size_t i = 0; i < pane->routes.used; i++) {
             const struct topology_link *link = &pane->routes.links[i];
-            if (same_id(link_id(link), id))
+            if (link->network == id.network && link->iface == id.iface)
                 return link;
         }
     }
@@ -1097,10 +1350,10 @@ static void on_traffic(const struct topology_event *event, void *data)
     bool outbound = out || (!in && !is_firewall_peer(pane, record->to));
     struct topology_link_id from = {0}, to = {0};
     if (inbound)
-        from = link_id(match_log_peer(pane, record->from, event->in));
+        from = match_log_peer(pane, record->from, event->in);
     /* A queued packet can have an out device, but has no verdict yet. */
     if (outbound && (event->kind != TOPOLOGY_QUEUE || !inbound))
-        to = link_id(match_log_peer(pane, record->to, event->out));
+        to = match_log_peer(pane, record->to, event->out);
 
     struct topology_flash *slot = NULL, *empty = NULL, *weakest = NULL;
     for (size_t i = 0; i < MAX_FLASHES; i++) {
@@ -1150,16 +1403,64 @@ static bool forwarded(const struct topology_path *path)
     return path->from != NULL && path->to != NULL && path->from != path->to;
 }
 
+static bool side_overlap(struct topology_link_id a,
+        const struct topology_link *direct_a, struct topology_link_id b,
+        const struct topology_link *direct_b)
+{
+    if (direct_a != NULL && direct_a == direct_b)
+        return true;
+    if (a.network != NULL && a.network == b.network &&
+            direct_a == NULL && direct_b == NULL)
+        return true;
+    return a.iface != NULL && a.iface == b.iface &&
+           ((direct_a == NULL && a.observed) || (direct_b == NULL && b.observed));
+}
+
 static bool paths_overlap(
         const struct topology_path *a, const struct topology_path *b)
 {
-    if ((a->from != NULL && (a->from == b->from || a->from == b->to)) ||
-            (a->to != NULL && (a->to == b->from || a->to == b->to)))
+    if (side_overlap(a->flash->from, a->from, b->flash->from, b->from) ||
+            side_overlap(a->flash->from, a->from, b->flash->to, b->to) ||
+            side_overlap(a->flash->to, a->to, b->flash->from, b->from) ||
+            side_overlap(a->flash->to, a->to, b->flash->to, b->to))
         return true;
     /* Forwarded paths can also collide inside the firewall's center gap. */
     return forwarded(a) && forwarded(b) &&
            MIN(a->from->to, a->to->to) <= MAX(b->from->to, b->to->to) &&
            MIN(b->from->to, b->to->to) <= MAX(a->from->to, a->to->to);
+}
+
+static chtype port_marker(bool accepted, bool queued, bool right)
+{
+    return accepted ? (right ? '>' : '<') : (queued ? 'Q' : 'X');
+}
+
+/* VIA tells us the matched network and the device (only if logged), not
+ * which transit rail carried the packet. Color only the card and port. */
+static void paint_indirect(const struct topology_ink *ink,
+        struct topology_link_id id, bool outbound, bool accepted, bool queued)
+{
+    const struct topology_pane *pane = ink->pane;
+    if (id.network == NULL || id.network->ViaList.len == 0)
+        return;
+    const struct topology_network *box = network_box(pane, id.network);
+    if (box == NULL || box->top < 0)
+        return;
+    int len = MIN((int)strlen(id.network->network_name) + !id.network->active,
+            box->right - box->left - 6);
+    for (int i = 0; i < len; i++)
+        flash_cell(ink, box->top, box->left + 4 + i, 0);
+    flash_cell(ink, box->top, box->left + 2,
+            port_marker(accepted, queued, outbound));
+
+    if (!id.observed || id.iface == NULL)
+        return;
+    for (size_t i = 0; i < pane->routes.used; i++) {
+        const struct topology_link *link = &pane->routes.links[i];
+        if (link->iface == id.iface)
+            flash_cell(ink, (int)link->to, firewall_port(&pane->firewall, link),
+                    port_marker(accepted, queued, (link->side == 1) == outbound));
+    }
 }
 
 static void paint_path(
@@ -1173,8 +1474,12 @@ static void paint_path(
                                         : vccnf.color_bgd_red)};
     if (path->from != NULL)
         flash_rail(&ink, path->from);
+    else
+        paint_indirect(&ink, path->flash->from, false, accepted, queued);
     if (!queued && path->to != NULL && path->to != path->from)
         flash_rail(&ink, path->to);
+    else if (path->to == NULL)
+        paint_indirect(&ink, path->flash->to, true, accepted, queued);
     if (forwarded(path)) {
         flash_forward(&ink, path->from, path->to, accepted);
         if (!accepted)
@@ -1183,9 +1488,8 @@ static void paint_path(
     const struct topology_link *port = path->to != NULL ? path->to : path->from;
     if (port != NULL) {
         bool right = (port->side == 1) == (path->to != NULL);
-        chtype marker = accepted ? (right ? '>' : '<') : (queued ? 'Q' : 'X');
         flash_cell(&ink, (int)port->to, firewall_port(&pane->firewall, port),
-                marker);
+                port_marker(accepted, queued, right));
     }
 }
 
@@ -1547,6 +1851,7 @@ void topology_sidebar_layout(struct topology_sidebar *side, struct ui_app *app,
         side->pane = calloc(1, sizeof(*side->pane));
         vrmr_fatal_alloc("calloc", side->pane);
         topology_init_pane(side->pane, zones, interfaces);
+        side->pane->sidebar = true;
     }
     topology_layout_pane(side->pane, topology_sidebar_rect(app, list_right));
     if (!topology_sidebar_visible(side)) {
@@ -1555,7 +1860,42 @@ void topology_sidebar_layout(struct topology_sidebar *side, struct ui_app *app,
     }
 }
 
-void topology_sidebar_draw(struct topology_sidebar *side, bool active)
+static size_t interface_summary(const struct topology_pane *pane,
+        WINDOW *win, int row, const struct vrmr_interface *iface)
+{
+    const char *direct = NULL, *inherited = NULL;
+    size_t direct_count = 0, inherited_count = 0;
+    if (iface == NULL || pane->via_count == 0)
+        return 0;
+    for (size_t i = 0; i < pane->network_count; i++) {
+        const struct vrmr_zone *net = pane->networks[i].net;
+        if (has_iface(&net->InterfaceList, iface)) {
+            if (direct_count++ == 0)
+                direct = net->name;
+        } else if (has_iface(topology_ifaces(net), iface)) {
+            if (inherited_count++ == 0)
+                inherited = net->name;
+        }
+    }
+    if (inherited == NULL)
+        return 0;
+
+    char line[VIA_LABEL_SIZE + VRMR_MAX_INTERFACE], suffix[32] = "";
+    if (direct_count > 1)
+        snprintf(suffix, sizeof(suffix), " +%zu", direct_count - 1);
+    snprintf(line, sizeof(line), gettext("%s: direct %s%s"), iface->name,
+            direct != NULL ? direct : gettext("none"), suffix);
+    size_t rows = wrapped_label(win, row, 2, pane->width - 2, line, vccnf.color_bgd);
+    suffix[0] = '\0';
+    if (inherited_count > 1)
+        snprintf(suffix, sizeof(suffix), " +%zu", inherited_count - 1);
+    snprintf(line, sizeof(line), gettext("via %s%s"), inherited, suffix);
+    return rows + wrapped_label(win, row + (int)rows, 2, pane->width - 2,
+                          line, vccnf.color_bgd);
+}
+
+void topology_sidebar_draw(struct topology_sidebar *side, bool active,
+        const struct vrmr_interface *iface)
 {
     if (!topology_sidebar_visible(side))
         return;
@@ -1567,7 +1907,18 @@ void topology_sidebar_draw(struct topology_sidebar *side, bool active)
     if (panel_hidden(pane->panel))
         show_panel(pane->panel);
 
-    int w = pane->width + 2, footer = pane->visible + 1;
+    int w = pane->width + 2, footer = getmaxy(pane->window) - 1;
+    int height = footer - 1;
+    size_t summary = interface_summary(pane, NULL, 0, iface);
+    if (summary >= (size_t)height)
+        summary = 0;
+    if (summary != 0 || pane->visible != height) {
+        for (int row = 1; row < footer; row++)
+            mvwhline(pane->window, row, 1, ' ', pane->width);
+    }
+    pane->visible = height - (int)summary;
+    if (pane->diagram != NULL)
+        pane->scroll = MIN(pane->scroll, MAX(0, pane->height - pane->visible));
     edge_title(pane->window, 0, 0, w, gettext("Network Topology"),
             side->focused ? vccnf.color_bgd_rev : vccnf.color_bgd, false);
     mvwhline(pane->window, footer, 1, ACS_HLINE, w - 2);
@@ -1583,6 +1934,8 @@ void topology_sidebar_draw(struct topology_sidebar *side, bool active)
     else
         label_at(
                 pane->window, 1, 2, w - 4, gettext("Unable to draw topology."));
+    if (summary != 0)
+        (void)interface_summary(pane, pane->window, footer - (int)summary, iface);
 }
 
 bool topology_sidebar_key(struct topology_sidebar *side, struct ui_app *app,

@@ -410,7 +410,8 @@ bool topology_sidebar_fits(const struct ui_app *, int list_right);
 void topology_sidebar_layout(struct topology_sidebar *, struct ui_app *,
         int list_right, const struct vrmr_zones *,
         const struct vrmr_interfaces *);
-void topology_sidebar_draw(struct topology_sidebar *, bool active);
+void topology_sidebar_draw(struct topology_sidebar *, bool active,
+        const struct vrmr_interface *);
 bool topology_sidebar_key(struct topology_sidebar *, struct ui_app *,
         int min_list_right, int ch);
 WINDOW *topology_sidebar_focus(const struct topology_sidebar *, WINDOW *list);

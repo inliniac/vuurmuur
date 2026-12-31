@@ -7236,7 +7236,7 @@ static void zones_list_draw(struct ui_view *view, struct ui_app *app)
     struct zones_list_ctx *ctx = view->ctx;
     struct zones_section_state *state = ctx->state;
     bool active = ui_app_top(app) == view;
-    topology_sidebar_draw(&ctx->topology, active);
+    topology_sidebar_draw(&ctx->topology, active, NULL);
     if (!active)
         return;
     if (state->z_top != NULL && !item_visible(state->z_top))

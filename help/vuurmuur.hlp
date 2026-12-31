@@ -933,10 +933,17 @@ F11: apply changes.
 F12: help.
 
 The read-only Topology view (press t in the main menu) shows which interfaces
-connect each network to the firewall. Network boxes show IPv4 and IPv6
-prefixes. Each firewall port lists its addresses below the interface name:
-4 marks IPv4 (green), and 6 marks IPv6 (magenta). Badges mark hosts and groups
-when there is room. Use the arrow keys, Page Up or Page Down to scroll.
+are attached to each network. Solid lines mark direct attachments. VIA
+networks show their configured transit names; a dotted line marks a logical
+continuation when there is room. An unresolved label means the named target
+provides no usable continuation. The side panes show compact VIA labels;
++N counts additional targets. The Interfaces pane shows the selected
+interface's direct and inherited network associations when it has both.
+
+Network boxes show IPv4 and IPv6 prefixes. Each firewall port lists its
+addresses below the interface name: 4 marks IPv4 (green), and 6 marks IPv6
+(magenta). Badges mark hosts and groups when there is room. Use the arrow
+keys, Page Up or Page Down to scroll.
 
 The main Topology view follows new traffic log entries. Press a to cycle
 through Drops only (default), Drops + queues, and All actions:
@@ -945,10 +952,12 @@ DROP/REJECT: red links with an X at the firewall.
 NFQUEUE/QUEUE: yellow link with a Q at the firewall, without an onward leg.
 ACCEPT: green links with an arrow in the direction of traffic.
 
-When both ends of a forwarded drop or accept can be identified, the view
+When both ends of a forwarded drop or accept have a direct link, the view
 connects them through the firewall. Drops take priority on shared links. A
-host uses its network's link. The view shows logged decisions, not delivery
-or the verdict of a queued packet. The side panes remain configuration-only.
+host uses its network's link. For a VIA peer, only the matched network and
+the interface named in the log are highlighted; the log does not establish a
+transit path. The view shows logged decisions, not delivery or the verdict
+of a queued packet. The side panes remain configuration-only.
 
 Recent Traffic shows matching records below the diagram in the same format as
 Logview. Records stay in this pane after the highlight fades. Press l to hide

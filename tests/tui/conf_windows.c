@@ -1030,35 +1030,195 @@ static int setup_topology_addresses(const char *root)
             0);
 }
 
-/* dmznet reaches home.lan through its VIA reference, so its effective
- * interface list (dmz + lan) is larger than its direct InterfaceList. */
+/* Only modem.inet attaches to wan. world.inet can use it through VIA, but
+ * must not acquire its own firewall port. */
 static int setup_topology_via(const char *root)
 {
-    char path[PATH_MAX] = "";
-
-    if (snprintf(path, sizeof(path),
-                "%s/state/zones/dmz/networks/dmznet/network.config",
-                root) >= (int)sizeof(path))
-        return -1;
-    return write_test_file(path, "VIA=\"home.lan\"\n", 1);
+    static const struct {
+        const char *path;
+        const char *data;
+    } files[] = {
+            {"interfaces/wan.conf",
+                    "ACTIVE=\"Yes\"\nIPADDRESS=\"198.51.100.1\"\n"
+                    "DEVICE=\"eth2\"\nVIRTUAL=\"No\"\n"},
+            {"zones/inet/zone.config", "ACTIVE=\"Yes\"\n"},
+            {"zones/inet/networks/modem/network.config",
+                    "ACTIVE=\"Yes\"\nNETWORK=\"198.51.100.0\"\n"
+                    "NETMASK=\"255.255.255.0\"\nINTERFACE=\"wan\"\n"},
+            {"zones/inet/networks/world/network.config",
+                    "ACTIVE=\"Yes\"\nNETWORK=\"0.0.0.0\"\n"
+                    "NETMASK=\"0.0.0.0\"\nINTERFACE=\"\"\nVIA=\"modem."
+                    "inet\"\n"},
+    };
+    for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
+        char path[PATH_MAX];
+        if (snprintf(path, sizeof(path), "%s/state/%s", root, files[i].path) >=
+                (int)sizeof(path))
+            return -1;
+        char *base = strrchr(path, '/');
+        *base = '\0';
+        if (make_test_dir(path) != 0)
+            return -1;
+        *base = '/';
+        if (write_test_file(path, files[i].data, 0) != 0)
+            return -1;
+    }
+    return 0;
 }
+
+static int topology_via_has_dots(struct tui_session *s)
+{
+    /* The outer-gutter path crosses the zone edge at a '+'; IP addresses
+     * and network.zone names cannot be mistaken for its dotted end. */
+    return tui_session_contains(s, ".+.+") || tui_session_contains(s, "+.+.");
+}
+
+static int has_via_label(const struct tui_screen *scr, const char *wanted);
 
 static void case_topology_via(struct tui_session *s, const char *tests_dir,
         int update)
 {
-    (void)tests_dir;
-    (void)update;
-
     tui_session_send(s, "t");
     (void)tui_session_expect(s, "Network Topology", "via topology opens");
-    (void)tui_session_expect(s, "FIREWALL", "via topology shows firewall");
-    (void)tui_session_expect(s, "via: home.lan", "via topology shows VIA link");
-    (void)tui_session_expect(s, "lan (tui0) +",
-            "via topology draws the inherited LAN link");
+    (void)tui_session_expect(s, "-- modem ", "direct attachment is visible");
+    (void)tui_session_expect(s, "-- world ", "VIA-only endpoint is visible");
+    tui_session_quiet(s);
+    tap_ok(has_via_label(&s->scr, "via:modem.inet"),
+            "full VIA label is visible (wrapped if needed)");
+    char *screen = tui_screen_snapshot(&s->scr);
+    const char *port = screen == NULL ? NULL : strstr(screen, "wan (eth2)");
+    tap_ok(port != NULL && strstr(port + 1, "wan (eth2)") == NULL,
+            "only the direct modem attachment has a wan port");
+    free(screen);
+    tap_int_eq("VIA dots are only drawn in the wide fullscreen gutter",
+            topology_via_has_dots(s), s->cols == 135);
     SNAP("topology-via");
     tui_session_send(s, TUI_F10);
     (void)tui_session_expect(s, "Main Menu", "F10 closes via topology");
+}
+
+static void case_topology_via_sidebars(
+        struct tui_session *s, const char *tests_dir, int update)
+{
+    (void)tests_dir;
+    (void)update;
+    if (s->cols == 80)
+        tap_int_eq("widen for the topology sidebars",
+                tui_session_resize(s, 40, 135), 0);
+    tui_session_send(s, TUI_F7);
+    (void)tui_session_expect(s, "Network Topology", "Zones shows its sidebar");
     tui_session_quiet(s);
+    tap_ok(has_via_label(&s->scr, "via:modem.inet"), "Zones shows the VIA label");
+    tap_ok(!topology_via_has_dots(s), "Zones sidebar uses labels, not dots");
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_expect(s, "Main Menu", "Zones closes");
+
+    tui_session_main_item(s, 3);
+    (void)tui_session_expect(s, "Network Topology", "Interfaces shows its sidebar");
+    tui_session_quiet(s);
+    tap_ok(has_via_label(&s->scr, "via:modem.inet"),
+            "Interfaces shows the same VIA label");
+    tap_ok(!topology_via_has_dots(s), "Interfaces uses labels, not dots");
+    (void)tui_session_absolutely_not_contains(
+            s, "via world.inet", "wan summary is absent before selection");
+    tui_session_send(s, TUI_END);
+    (void)tui_session_expect(s, "wan: direct modem.inet", "wan direct summary");
+    (void)tui_session_expect(
+            s, "via world.inet", "wan VIA reachability summary");
+    tui_session_send(s, TUI_HOME);
+    (void)tui_session_expect_absent(s, "via world.inet", 2000,
+            "VIA summary follows interface selection");
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_expect(s, "Main Menu", "Interfaces closes");
+}
+
+#define INACTIVE_VIA_NETWORK "inactive-uplink-reference"
+#define INACTIVE_VIA_TARGET INACTIVE_VIA_NETWORK ".inet"
+
+static int setup_topology_via_labels(const char *root)
+{
+    char dir[PATH_MAX], path[PATH_MAX];
+    if (setup_topology_via(root) != 0 ||
+            snprintf(dir, sizeof(dir), "%s/state/zones/inet/networks/"
+                INACTIVE_VIA_NETWORK, root) >= (int)sizeof(dir) ||
+            make_test_dir(dir) != 0 ||
+            snprintf(path, sizeof(path), "%s/network.config", dir) >=
+                    (int)sizeof(path) ||
+            write_test_file(path, "ACTIVE=\"No\"\nNETWORK=\"192.0.2.0\"\n"
+                    "NETMASK=\"255.255.255.0\"\nINTERFACE=\"lan\"\n", 0) != 0 ||
+            snprintf(path, sizeof(path),
+                    "%s/state/zones/inet/networks/world/network.config",
+                    root) >= (int)sizeof(path))
+        return -1;
+    return write_test_file(path,
+            "ACTIVE=\"Yes\"\nNETWORK=\"0.0.0.0\"\nNETMASK=\"0.0.0.0\"\n"
+            "INTERFACE=\"\"\nVIA=\"" INACTIVE_VIA_TARGET
+            "\"\nVIA=\"modem.inet\"\n",
+            0);
+}
+
+/* VIA continuations start at the label column. Check the full text across
+ * rows without fixing the wrap points or allowing dropped name characters. */
+static int has_via_label(const struct tui_screen *scr, const char *wanted)
+{
+    size_t len = strlen(wanted);
+    for (int y = 0; y < scr->rows; y++) {
+        const char *start = strstr(scr->cells[y], "via:");
+        if (start == NULL)
+            continue;
+        int x = (int)(start - scr->cells[y]);
+        size_t used = 0;
+        int matches = 1;
+        for (int row = y; row < scr->rows && matches; row++) {
+            for (const char *p = scr->cells[row] + x; *p != '|' && *p != '\0';
+                    p++) {
+                if (*p == ' ')
+                    continue;
+                if (*p != wanted[used]) {
+                    matches = 0;
+                    break;
+                }
+                if (++used == len)
+                    return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+static void case_topology_via_labels(
+        struct tui_session *s, const char *tests_dir, int update)
+{
+    (void)tests_dir;
+    (void)update;
+    tui_session_send(s, "t");
+    (void)tui_session_expect(s, "Recent Traffic", "multi-VIA topology opens");
+    if (s->cols == 80) {
+        tui_session_send(s, "l");
+        (void)tui_session_expect_absent(s, "Recent Traffic", 2000,
+                "make room for wrapped labels at 80 columns");
+        tui_session_send(s, TUI_END);
+    }
+    tui_session_quiet(s);
+    tap_ok(has_via_label(&s->scr, "via:modem.inet"),
+            "fullscreen shows the second target");
+    tap_ok(has_via_label(&s->scr, "via:" INACTIVE_VIA_TARGET "(unresolved)"),
+            "fullscreen wraps the inactive VIA target without truncation");
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_expect(s, "Main Menu", "multi-VIA topology closes");
+
+    if (s->cols == 80)
+        tap_int_eq("widen for the topology sidebar",
+                tui_session_resize(s, 40, 135), 0);
+    tui_session_send(s, TUI_F7);
+    (void)tui_session_expect(s, "+1", "sidebar counts the additional target");
+    tui_session_quiet(s);
+    tap_ok(has_via_label(&s->scr, "via:" INACTIVE_VIA_TARGET "(unresolved)+1"),
+            "sidebar wraps the full VIA name, status and count");
+    tap_ok(!has_via_label(&s->scr, "via:modem.inet"),
+            "sidebar does not repeat the extra target");
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_expect(s, "Main Menu", "multi-VIA sidebar closes");
 }
 
 static void case_topology(
@@ -1270,6 +1430,110 @@ static void case_topology_live(
             s, "\x1b[31m\x1b[44mx", "destination rail is red");
     tui_session_send(s, TUI_F10);
     (void)tui_session_expect(s, "Main Menu", "can exit during a flash");
+}
+
+enum topology_via_flash
+{
+    TOPOLOGY_VIA_TITLE = 1,
+    TOPOLOGY_VIA_PORT = 2,
+    TOPOLOGY_VIA_RAIL = 4,
+};
+
+/* The canonical grid drops color. Inspect the xterm foreground and ACS mode
+ * of each redraw run so a colored rail also fails when the terminal keeps
+ * the existing color across cursor moves or changes character sets. */
+static unsigned topology_via_drop_ink(const struct tui_session *s)
+{
+    const unsigned char *p = s->raw, *end = p + s->raw_len;
+    int red = 0, acs = 0;
+    unsigned ink = 0;
+
+    while (p < end) {
+        unsigned char ch = *p++;
+        if (ch == '\x1b' && p < end) {
+            if (*p == '(' && end - p >= 2) {
+                acs = p[1] == '0';
+                p += 2;
+            } else if (*p++ == '[') {
+                const unsigned char *params = p;
+                while (p < end && (*p < '@' || *p > '~'))
+                    p++;
+                if (p == end)
+                    break;
+                if (*p == 'm') {
+                    unsigned sgr = 0;
+                    for (const unsigned char *q = params; q <= p; q++) {
+                        if (*q >= '0' && *q <= '9')
+                            sgr = sgr * 10 + (*q - '0');
+                        else if (*q == ';' || q == p) {
+                            if (sgr == 0 || (sgr >= 30 && sgr <= 39))
+                                red = sgr == 31;
+                            sgr = 0;
+                        }
+                    }
+                }
+                p++;
+            }
+        } else if (ch == '\x0e' || ch == '\x0f') {
+            acs = ch == '\x0e';
+        } else if (red && ch >= ' ' && ch <= '~') {
+            if (acs || ch == '.')
+                ink |= TOPOLOGY_VIA_RAIL;
+            else if (ch == 'X')
+                ink |= TOPOLOGY_VIA_PORT;
+            else if (ch == 'w' && end - p >= 4 && memcmp(p, "orld", 4) == 0)
+                ink |= TOPOLOGY_VIA_TITLE;
+        }
+    }
+    return ink;
+}
+
+static void case_topology_via_live(
+        struct tui_session *s, const char *tests_dir, int update)
+{
+    (void)tests_dir;
+    (void)update;
+    static const struct {
+        const char *record, *recent;
+    } traffic[] = {
+            {"Oct  3 12:35:10: DROP service ICMP from world.inet to "
+             "firewall(wan), prefix: \"x\" (in: eth2 203.0.113.9 -> "
+             "198.51.100.1 ICMP len:64 ttl:64)\n",
+                    "DROP ICMP  world.inet -> firewall(wan)"},
+            {"Oct  3 12:35:11: DROP service ICMP from firewall(wan) to "
+             "203.0.113.9, prefix: \"x\" (out: eth2 198.51.100.1 -> "
+             "203.0.113.9 ICMP len:64 ttl:64)\n",
+                    "DROP ICMP  firewall(wan) -> 203.0.113.9"},
+    };
+    char path[PATH_MAX];
+    if (snprintf(path, sizeof(path), "%s/log/traffic.log", s->fx.root) >=
+            (int)sizeof(path)) {
+        tap_ok(0, "traffic log path fits");
+        return;
+    }
+    tui_session_send(s, "t");
+    (void)tui_session_expect(s, "-- world ", "live VIA topology opens");
+    (void)tui_session_expect(s, "wan (eth2) +", "wan port starts unmarked");
+    for (size_t i = 0; i < sizeof(traffic) / sizeof(traffic[0]); i++) {
+        tui_session_quiet(s);
+        s->raw_len = 0;
+        tap_int_eq("append a drop for a VIA-only endpoint",
+                write_test_file(path, traffic[i].record, 1), 0);
+        (void)tui_session_expect(s, traffic[i].recent, "VIA drop is logged");
+        (void)tui_session_expect(
+                s, "wan (eth2) X", "drop marks the observed wan port");
+        (void)tui_session_expect(s, "+-X world ", "drop marks the VIA network card");
+        unsigned ink = topology_via_drop_ink(s);
+        tap_ok((ink & TOPOLOGY_VIA_TITLE) != 0,
+                "VIA endpoint title flashes red");
+        tap_ok((ink & TOPOLOGY_VIA_PORT) != 0, "observed wan port flashes red");
+        tap_ok((ink & TOPOLOGY_VIA_RAIL) == 0,
+                "neither the solid modem rail nor the VIA dots flash red");
+        (void)tui_session_expect_absent(
+                s, "wan (eth2) X", 4000, "VIA drop flash expires");
+    }
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_expect(s, "Main Menu", "live VIA topology closes");
 }
 
 static void case_topology_live_follow(
@@ -1803,6 +2067,11 @@ int main(void)
             {"traffic-volume", case_traffic_volume, NULL},
             {"topology", case_topology, NULL},
             {"topology-via", case_topology_via, setup_topology_via},
+            {"topology-via-sidebars", case_topology_via_sidebars,
+                    setup_topology_via},
+            {"topology-via-labels", case_topology_via_labels,
+                    setup_topology_via_labels},
+            {"topology-via-live", case_topology_via_live, setup_topology_via},
             {"topology-overflow", case_topology_overflow, setup_topology_overflow},
             {"topology-dense", case_topology_dense, setup_topology_dense},
             {"topology-live", case_topology_live, setup_topology_live},

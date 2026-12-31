@@ -2546,7 +2546,10 @@ static void list_draw(struct ui_view *view, struct ui_app *app)
 {
     struct iface_list_ctx *ctx = view->ctx;
 
-    topology_sidebar_draw(&ctx->topology, ui_app_top(app) == view);
+    ITEM *item = ctx->menu != NULL ? current_item(ctx->menu) : NULL;
+    const struct vrmr_interface *iface = item != NULL
+            ? vrmr_search_interface(ctx->interfaces, item_name(item)) : NULL;
+    topology_sidebar_draw(&ctx->topology, ui_app_top(app) == view, iface);
     if (ctx->menu == NULL)
         return;
     if (ctx->top != NULL && !item_visible(ctx->top))
