@@ -1219,7 +1219,9 @@ static struct topology_link_id match_log_peer(
             }
         }
     }
-    return ambiguous ? (struct topology_link_id){0} : best;
+    if (ambiguous)
+        return (struct topology_link_id){0};
+    return best;
 }
 
 struct topology_ink {
