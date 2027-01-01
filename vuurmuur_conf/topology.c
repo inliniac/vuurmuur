@@ -65,6 +65,8 @@ struct topology_via_ref {
     const char *name;
     const struct vrmr_zone *target;
     size_t distance;
+    int *wire;
+    size_t wire_count;
 };
 
 struct topology_via_search {
@@ -1157,7 +1159,7 @@ static void graph_mark(WINDOW *win, const struct graph_grid *grid, int cell,
  * If the canvas has no clear wire, keep the target visible in the card label. */
 static void graph_wire(WINDOW *win, struct graph_grid *grid,
         const struct topology_network *transit, const struct topology_network *dependent,
-        int owner)
+        struct topology_via_ref *ref, int owner)
 {
     struct graph_socket from[4], to[4];
     graph_sockets(grid, transit, from);
@@ -1177,11 +1179,21 @@ static void graph_wire(WINDOW *win, struct graph_grid *grid,
         for (size_t k = 0; k < 4; k++) {
             if (at != to[k].outer)
                 continue;
+            size_t length = 3; /* first dot and the two junctions */
             int cursor = at;
+            while (grid->previous[cursor] != cursor) {
+                length++;
+                cursor = grid->previous[cursor];
+            }
+            ref->wire = calloc(length, sizeof(*ref->wire));
             wattron(win, vccnf.color_bgd_cyan);
+            size_t used = 0;
+            cursor = at;
             while (true) {
                 graph_mark(win, grid, cursor, '.');
                 grid->occupied[cursor] = owner;
+                if (ref->wire != NULL)
+                    ref->wire[used++] = cursor;
                 if (grid->previous[cursor] == cursor)
                     break;
                 cursor = grid->previous[cursor];
@@ -1189,10 +1201,15 @@ static void graph_wire(WINDOW *win, struct graph_grid *grid,
             for (size_t start = 0; start < 4; start++) {
                 if (cursor == from[start].outer) {
                     graph_mark(win, grid, from[start].border, ACS_PLUS);
+                    if (ref->wire != NULL)
+                        ref->wire[used++] = from[start].border;
                     break;
                 }
             }
             graph_mark(win, grid, to[k].border, ACS_PLUS);
+            if (ref->wire != NULL)
+                ref->wire[used++] = to[k].border;
+            ref->wire_count = used;
             wattroff(win, vccnf.color_bgd_cyan);
             return;
         }
@@ -1233,7 +1250,7 @@ static void graph_draw_via(struct topology_pane *ctx)
         for (size_t i = 0; i < ctx->network_count; i++) {
             const struct topology_network *dependent = &ctx->networks[i];
             for (size_t j = 0; j < dependent->via_count; j++) {
-                const struct topology_via_ref *ref = &ctx->via[dependent->first_via + j];
+                struct topology_via_ref *ref = &ctx->via[dependent->first_via + j];
                 if (ref->distance == 0)
                     continue;
                 const struct topology_network *transit = network_box(ctx, ref->target);
@@ -1242,7 +1259,7 @@ static void graph_draw_via(struct topology_pane *ctx)
                 size_t index = (size_t)(transit - ctx->networks);
                 if ((index == dependent->parent) != (pass == 0))
                     continue;
-                graph_wire(win, &grid, transit, dependent, (int)index + 1);
+                graph_wire(win, &grid, transit, dependent, ref, (int)index + 1);
             }
         }
     }
@@ -1320,6 +1337,8 @@ static void topology_clear(struct topology_pane *ctx)
     free(ctx->routes.links);
     ctx->routes = (struct topology_routes){0};
     free(ctx->networks);
+    for (size_t i = 0; i < ctx->via_count; i++)
+        free(ctx->via[i].wire);
     free(ctx->via);
     ctx->networks = NULL;
     ctx->via = NULL;
@@ -1752,6 +1771,48 @@ static const struct topology_link *resolve_link(
     return NULL;
 }
 
+/* Treat the logged device as a filter, not evidence that a specific
+ * configured next hop carried the packet. Count alternatives even when
+ * the layout couldn't draw one of them. */
+static const struct topology_via_ref *via_hop_for(
+        const struct topology_pane *pane, struct topology_link_id id)
+{
+    const struct topology_network *box = network_box(pane, id.network);
+    if (box == NULL)
+        return NULL;
+    const struct topology_via_ref *only = NULL;
+    for (size_t i = 0; i < box->via_count; i++) {
+        const struct topology_via_ref *ref = &pane->via[box->first_via + i];
+        if (ref->distance == 0 || ref->target == NULL ||
+                !has_iface(topology_ifaces(ref->target), id.iface))
+            continue;
+        if (only != NULL && only->target != ref->target)
+            return NULL;
+        if (only == NULL || only->wire_count == 0)
+            only = ref;
+    }
+    return only;
+}
+
+static const struct topology_link *via_drop_link(
+        const struct topology_pane *pane, struct topology_link_id id)
+{
+    if (!pane->integrated || !id.observed || id.network == NULL || id.iface == NULL)
+        return NULL;
+    /* Do not paint half a route. Every logical hop must be unique and
+     * visible in the map, and the walk must finish at a direct attachment. */
+    for (size_t i = 0; i < pane->network_count; i++) {
+        const struct topology_link *direct = resolve_link(pane, id);
+        if (direct != NULL)
+            return direct;
+        const struct topology_via_ref *ref = via_hop_for(pane, id);
+        if (ref == NULL || ref->wire_count == 0)
+            return NULL;
+        id.network = ref->target;
+    }
+    return NULL;
+}
+
 static bool mode_shows(enum topology_mode mode, enum topology_action kind)
 {
     return kind == TOPOLOGY_DROP || mode == TOPOLOGY_MODE_ALL ||
@@ -1831,7 +1892,7 @@ static void on_traffic(const struct topology_event *event, void *data)
 struct topology_path {
     const struct topology_flash *flash;
     const struct topology_link *from, *to;
-    bool painted;
+    bool from_via, to_via, painted;
 };
 
 static int compare_paths(const void *p, const void *q)
@@ -1882,8 +1943,46 @@ static chtype port_marker(bool accepted, bool queued, bool right)
     return accepted ? (right ? '>' : '<') : (queued ? 'Q' : 'X');
 }
 
-/* VIA tells us the matched network and the device (only if logged), not
- * which transit rail carried the packet. Color only the card and port. */
+static void flash_graph_title(const struct topology_ink *ink,
+        const struct topology_network *box, chtype mark)
+{
+    char title[VRMR_MAX_HOST_NET_ZONE + 1];
+    snprintf(title, sizeof(title), "%s%s", box->net->active ? "" : "!", box->net->name);
+    int room = box->right - box->left - 3;
+    size_t rows = wrapped_label(NULL, 0, 0, room, title, 0);
+    if (mark != 0)
+        flash_cell(ink, box->top + 1, box->left + 1, mark);
+    for (size_t y = 0; y < rows; y++) {
+        for (int x = 0; x < room; x++)
+            flash_cell(ink, box->top + 1 + (int)y, box->left + 2 + x, 0);
+    }
+}
+
+/* The route was already validated by via_drop_link(). The coordinates are
+ * from the current pad, so a resize never reuses a stale wire. */
+static void flash_via_drop(const struct topology_ink *ink,
+        struct topology_link_id id, const struct topology_link *direct)
+{
+    const struct topology_pane *pane = ink->pane;
+    if (direct == NULL || pane->width <= 0)
+        return;
+    for (size_t hop = 0; hop < pane->network_count && id.network != direct->network; hop++) {
+        const struct topology_via_ref *ref = via_hop_for(pane, id);
+        if (ref == NULL || ref->wire_count == 0)
+            return;
+        for (size_t i = 0; i < ref->wire_count; i++) {
+            int cell = ref->wire[i];
+            flash_cell(ink, cell / pane->width, cell % pane->width, 0);
+        }
+        id.network = ref->target;
+        const struct topology_network *transit = network_box(pane, id.network);
+        if (transit != NULL && transit->top >= 0)
+            flash_graph_title(ink, transit, 0);
+    }
+}
+
+/* Mark the endpoint and any logged port even when the configured route is
+ * unavailable or ambiguous. */
 static void paint_indirect(const struct topology_ink *ink,
         struct topology_link_id id, bool outbound, bool accepted, bool queued)
 {
@@ -1895,16 +1994,7 @@ static void paint_indirect(const struct topology_ink *ink,
         return;
     chtype mark = port_marker(accepted, queued, outbound);
     if (pane->integrated) {
-        char title[VRMR_MAX_HOST_NET_ZONE + 1];
-        snprintf(title, sizeof(title), "%s%s", id.network->active ? "" : "!",
-                id.network->name);
-        int room = box->right - box->left - 3;
-        size_t rows = wrapped_label(NULL, 0, 0, room, title, 0);
-        flash_cell(ink, box->top + 1, box->left + 1, mark);
-        for (size_t y = 0; y < rows; y++) {
-            for (int x = 0; x < room; x++)
-                flash_cell(ink, box->top + 1 + (int)y, box->left + 2 + x, 0);
-        }
+        flash_graph_title(ink, box, mark);
     } else {
         int len = MIN((int)strlen(id.network->network_name) + !id.network->active,
                 box->right - box->left - 6);
@@ -1934,11 +2024,15 @@ static void paint_path(
                                         : vccnf.color_bgd_red)};
     if (path->from != NULL)
         flash_rail(&ink, path->from);
-    else
+    if (path->from_via)
+        flash_via_drop(&ink, path->flash->from, path->from);
+    if (path->from == NULL || path->from_via)
         paint_indirect(&ink, path->flash->from, false, accepted, queued);
     if (!queued && path->to != NULL && path->to != path->from)
         flash_rail(&ink, path->to);
-    else if (path->to == NULL)
+    if (path->to_via)
+        flash_via_drop(&ink, path->flash->to, path->to);
+    if (path->to == NULL || path->to_via)
         paint_indirect(&ink, path->flash->to, true, accepted, queued);
     if (crosses_firewall(path, pane->integrated)) {
         flash_forward(&ink, path->from, path->to, accepted);
@@ -1960,10 +2054,22 @@ static void topology_paint_flashes(const struct topology_fullscreen *ctx)
     size_t count = 0;
     for (size_t i = 0; i < MAX_FLASHES; i++) {
         const struct topology_flash *flash = &ctx->flashes[i];
-        if (flash->until != 0)
-            paths[count++] = (struct topology_path){.flash = flash,
-                    .from = resolve_link(pane, flash->from),
-                    .to = resolve_link(pane, flash->to)};
+        if (flash->until == 0)
+            continue;
+        struct topology_path *path = &paths[count++];
+        *path = (struct topology_path){.flash = flash,
+                .from = resolve_link(pane, flash->from),
+                .to = resolve_link(pane, flash->to)};
+        if (flash->kind == TOPOLOGY_DROP) {
+            if (path->from == NULL) {
+                path->from = via_drop_link(pane, flash->from);
+                path->from_via = path->from != NULL;
+            }
+            if (path->to == NULL) {
+                path->to = via_drop_link(pane, flash->to);
+                path->to_via = path->to != NULL;
+            }
+        }
     }
     if (count == 0)
         return;

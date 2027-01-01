@@ -1639,17 +1639,20 @@ enum topology_via_flash
 {
     TOPOLOGY_VIA_TITLE = 1,
     TOPOLOGY_VIA_PORT = 2,
-    TOPOLOGY_VIA_RAIL = 4,
+    TOPOLOGY_VIA_SOLID = 4,
+    TOPOLOGY_VIA_DOTS = 8,
 };
 
 /* The canonical grid drops color. Inspect the xterm foreground and ACS mode
  * of each redraw run so a colored rail also fails when the terminal keeps
  * the existing color across cursor moves or changes character sets. */
-static unsigned topology_via_drop_ink(const struct tui_session *s)
+static unsigned topology_via_drop_ink(const struct tui_session *s, size_t *dots)
 {
     const unsigned char *p = s->raw, *end = p + s->raw_len;
     int red = 0, acs = 0;
     unsigned ink = 0;
+    if (dots != NULL)
+        *dots = 0;
 
     while (p < end) {
         unsigned char ch = *p++;
@@ -1680,9 +1683,17 @@ static unsigned topology_via_drop_ink(const struct tui_session *s)
         } else if (ch == '\x0e' || ch == '\x0f') {
             acs = ch == '\x0e';
         } else if (red && ch >= ' ' && ch <= '~') {
-            if (acs || (ch == '.' && p < end && *p == '.'))
-                ink |= TOPOLOGY_VIA_RAIL;
-            else if (ch == 'X')
+            /* ACS q/x are straight rail segments, not the Via junctions.
+             * A wrapped dotted edge may emit only one dot before a cursor
+             * move. Don't count the dot inside a qualified network name. */
+            if (acs && (ch == 'q' || ch == 'x'))
+                ink |= TOPOLOGY_VIA_SOLID;
+            else if (!acs && ch == '.' &&
+                    (p == end || *p == '.' || *p <= ' ' || *p == '\x1b')) {
+                ink |= TOPOLOGY_VIA_DOTS;
+                if (dots != NULL)
+                    (*dots)++;
+            } else if (ch == 'X')
                 ink |= TOPOLOGY_VIA_PORT;
             else if (ch == 'w' && end - p >= 4 && memcmp(p, "orld", 4) == 0)
                 ink |= TOPOLOGY_VIA_TITLE;
@@ -1725,18 +1736,35 @@ static void case_topology_via_live(
         (void)tui_session_expect(s, traffic[i].recent, "VIA drop is logged");
         (void)tui_session_expect(s, "wan (eth2) X", "drop marks the logged wan interface");
         (void)tui_session_expect(s, "Xworld.inet", "drop marks the dependent card");
-        unsigned ink = topology_via_drop_ink(s);
+        unsigned ink = topology_via_drop_ink(s, NULL);
         tap_ok((ink & TOPOLOGY_VIA_TITLE) != 0,
                 "VIA endpoint title flashes red");
         tap_ok((ink & TOPOLOGY_VIA_PORT) != 0, "observed wan port flashes red");
-        tap_ok((ink & TOPOLOGY_VIA_RAIL) == 0,
-                "neither the solid modem rail nor the VIA dots flash red");
+        tap_ok((ink & TOPOLOGY_VIA_SOLID) != 0,
+                "drop highlight runs along the solid modem attachment");
+        tap_ok((ink & TOPOLOGY_VIA_DOTS) != 0,
+                "drop highlight continues along the configured VIA wire");
         (void)tui_session_expect_absent(
                 s, "wan (eth2) X", 4000, "VIA drop flash expires");
     }
+    (void)tui_session_expect_absent(s, "Xworld.inet", 4000,
+            "previous endpoint flash expires");
+    s->raw_len = 0;
+    tap_int_eq("append a VIA drop with no logged device",
+            write_test_file(path,
+                    "Oct  3 12:35:12: DROP service ICMP from world.inet to "
+                    "firewall(wan), prefix: \"x\" (203.0.113.9 -> "
+                    "198.51.100.1 ICMP len:64 ttl:64)\n", 1), 0);
+    (void)tui_session_expect(s, "Xworld.inet", "the unqualified drop marks its endpoint");
+    (void)tui_session_absolutely_not_contains(s, "wan (eth2) X",
+            "a device not present in the log is not highlighted");
+    tap_ok((topology_via_drop_ink(s, NULL) & (TOPOLOGY_VIA_DOTS | TOPOLOGY_VIA_SOLID)) == 0,
+            "route is not highlighted without the logged device");
+    (void)tui_session_expect_absent(s, "Xworld.inet", 4000,
+            "unqualified drop flash expires");
     tap_int_eq("append a drop between direct ports on opposite banks",
             write_test_file(path,
-                    "Oct  3 12:35:12: DROP service ICMP from 10.1.0.30 to "
+                    "Oct  3 12:35:13: DROP service ICMP from 10.1.0.30 to "
                     "198.51.100.30, prefix: \"x\" (in: tui1 out: eth2 10.1.0.30 -> "
                     "198.51.100.30 ICMP len:64 ttl:64)\n", 1), 0);
     (void)tui_session_expect(s, "DROP ICMP  10.1.0.30 -> 198.51.100.30",
@@ -1747,6 +1775,74 @@ static void case_topology_via_live(
             "a drop between opposite direct ports is marked inside the firewall");
     tui_session_send(s, TUI_F10);
     (void)tui_session_expect(s, "Main Menu", "live VIA topology closes");
+}
+
+static int setup_topology_via_ambiguous(const char *root)
+{
+    if (setup_topology_via(root) != 0 ||
+            write_via_fixture(root, "zones/dmz/networks/backup/network.config",
+                    "ACTIVE=\"Yes\"\nNETWORK=\"192.0.2.0\"\n"
+                    "NETMASK=\"255.255.255.0\"\nINTERFACE=\"wan\"\n") != 0)
+        return -1;
+    return write_via_fixture(root, "zones/inet/networks/world/network.config",
+            "ACTIVE=\"Yes\"\nNETWORK=\"0.0.0.0\"\nNETMASK=\"0.0.0.0\"\n"
+            "INTERFACE=\"\"\nVIA=\"modem.dmz\"\nVIA=\"backup.dmz\"\n");
+}
+
+static void exercise_via_drop(struct tui_session *s, bool transitive)
+{
+    char path[PATH_MAX];
+    if (snprintf(path, sizeof(path), "%s/log/traffic.log", s->fx.root) >=
+            (int)sizeof(path)) {
+        tap_ok(0, "traffic log path fits");
+        return;
+    }
+    tui_session_send(s, "t");
+    (void)tui_session_expect(s, "wan (eth2)", "drop map opens at the port");
+    if (transitive && s->cols == 80) {
+        tui_session_send(s, "l");
+        (void)tui_session_expect_absent(s, "Recent Traffic", 2000,
+                "make room for both wrapped VIA hops");
+        tui_session_send(s, TUI_DOWN);
+    }
+    (void)tui_session_expect(s, "world.inet", "dependent card is on screen");
+    tui_session_quiet(s);
+    s->raw_len = 0;
+    tap_int_eq("append a drop on the logged wan port",
+            write_test_file(path,
+                    "Oct  3 12:35:10: DROP service ICMP from world.inet to "
+                    "firewall(wan), prefix: \"x\" (in: eth2 203.0.113.9 -> "
+                    "198.51.100.1 ICMP len:64 ttl:64)\n", 1), 0);
+    (void)tui_session_expect(s, "Xworld.inet", "dependent card flashes");
+    (void)tui_session_expect(s, "wan (eth2) X", "logged port flashes");
+    tui_session_quiet(s);
+    size_t dots;
+    unsigned ink = topology_via_drop_ink(s, &dots);
+    if (transitive) {
+        tap_ok(dots >= 2 && (ink & TOPOLOGY_VIA_SOLID) != 0,
+                "both VIA hops and the solid attachment flash");
+    } else {
+        tap_ok((ink & (TOPOLOGY_VIA_DOTS | TOPOLOGY_VIA_SOLID)) == 0,
+                "same-port alternatives are not painted as one guessed route");
+    }
+    tui_session_send(s, TUI_F10);
+    (void)tui_session_expect(s, "Main Menu", "can close during a VIA drop");
+}
+
+static void case_topology_via_drop_transitive(
+        struct tui_session *s, const char *tests_dir, int update)
+{
+    (void)tests_dir;
+    (void)update;
+    exercise_via_drop(s, true);
+}
+
+static void case_topology_via_drop_ambiguous(
+        struct tui_session *s, const char *tests_dir, int update)
+{
+    (void)tests_dir;
+    (void)update;
+    exercise_via_drop(s, false);
 }
 
 static void case_topology_live_follow(
@@ -2285,6 +2381,10 @@ int main(void)
             {"topology-via-labels", case_topology_via_labels,
                     setup_topology_via_labels},
             {"topology-via-live", case_topology_via_live, setup_topology_via},
+            {"topology-via-drop-transitive", case_topology_via_drop_transitive,
+                    setup_topology_via_chain},
+            {"topology-via-drop-ambiguous", case_topology_via_drop_ambiguous,
+                    setup_topology_via_ambiguous},
             {"topology-via-chain", case_topology_via_chain,
                     setup_topology_via_chain},
             {"topology-via-branches", case_topology_via_branches,

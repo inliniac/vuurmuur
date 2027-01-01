@@ -957,12 +957,13 @@ DROP/REJECT: red links with an X at the firewall.
 NFQUEUE/QUEUE: yellow link with a Q at the firewall, without an onward leg.
 ACCEPT: green links with an arrow in the direction of traffic.
 
-When both ends of a forwarded drop or accept have a direct link, the view
-connects them through the firewall. Drops take priority on shared links. A
-host uses its network's link. For a VIA peer, only the matched network and
-the interface named in the log are highlighted; the log does not establish a
-transit path. The view shows logged decisions, not delivery or the verdict
-of a queued packet. The side panes remain configuration-only.
+When the view can match both sides of forwarded traffic, it can connect them
+through the firewall. Drops take priority on shared links. A host uses its
+network's link. For a drop to or from a VIA network, the dotted VIA steps and
+the solid attachment flash if they make one configured path to the logged
+interface. If the path is ambiguous or not drawn, only the known endpoint
+and port flash. This shows a configuration match, not proof of the packet's
+transit route. The side panes remain configuration-only.
 
 Recent Traffic shows matching records below the diagram in the same format as
 Logview. Records stay in this pane after the highlight fades. Press l to hide
