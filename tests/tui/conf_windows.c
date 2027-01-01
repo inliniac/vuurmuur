@@ -1070,9 +1070,8 @@ static int setup_topology_via(const char *root)
     return 0;
 }
 
-#define GRAPH_VIA "wan (eth2) +------+ modem.dmz       +.....+ world.inet"
-
 static int has_via_label(const struct tui_screen *scr, const char *wanted);
+static bool card_has_dotted_socket(const struct tui_screen *scr, const char *name);
 
 static int row_of(const struct tui_screen *scr, const char *name)
 {
@@ -1081,6 +1080,14 @@ static int row_of(const struct tui_screen *scr, const char *name)
             return row;
     }
     return -1;
+}
+
+static int column_of(const struct tui_screen *scr, const char *name)
+{
+    int row = row_of(scr, name);
+    if (row < 0)
+        return -1;
+    return (int)(strstr(scr->cells[row], name) - scr->cells[row]);
 }
 
 static bool appears_once(const char *screen, const char *needle)
@@ -1109,10 +1116,27 @@ static void case_topology_via(struct tui_session *s, const char *tests_dir,
 {
     tui_session_send(s, "t");
     (void)tui_session_expect(s, "Network Topology", "via topology opens");
-    (void)tui_session_expect(s, GRAPH_VIA,
-            "real firewall port and cross-zone network cards share one chain");
+    (void)tui_session_expect(s, "wan (eth2)", "real firewall port is visible");
+    (void)tui_session_expect(s, "world.inet", "cross-zone dependent card is visible");
     (void)tui_session_expect(s, "dmznet.dmz", "unrelated network is in the same map");
     tui_session_quiet(s);
+    int fw = column_of(&s->scr, "FIREWALL");
+    int left = column_of(&s->scr, "dmznet.dmz");
+    int modem = column_of(&s->scr, "modem.dmz");
+    int world = column_of(&s->scr, "world.inet");
+    tap_ok(fw >= 0 && abs(fw + 4 - s->cols / 2) <= 1,
+            "firewall is centered on the screen");
+    tap_ok(left >= 0 && left < fw && modem > fw && world > fw,
+            "both banks render and the VIA chain stays on its transit bank");
+    tap_ok(card_has_dotted_socket(&s->scr, "modem.dmz") &&
+                    card_has_dotted_socket(&s->scr, "world.inet"),
+            "real transit and dependent cards are connected by a dotted wire");
+    int a = row_of(&s->scr, "modem.dmz"), b = row_of(&s->scr, "world.inet");
+    if (s->cols == 80)
+        tap_ok(a >= 0 && b > a, "narrow chain wraps within the right bank");
+    else
+        tap_ok(a >= 0 && b == a && world > modem,
+                "wide chain places the dependent outward on the same row");
     char *screen = tui_screen_snapshot(&s->scr);
     tap_ok(appears_once(screen, "FIREWALL") && appears_once(screen, "wan (eth2)") &&
                     appears_once(screen, "+ modem.dmz") && appears_once(screen, "world.inet"),
@@ -1193,11 +1217,12 @@ static int setup_topology_via_labels(const char *root)
 
 /* VIA continuations start at the label column. Check the full text across
  * rows without fixing the wrap points or allowing dropped name characters. */
-static int has_via_label(const struct tui_screen *scr, const char *wanted)
+static int has_wrapped_text(const struct tui_screen *scr, const char *prefix,
+        const char *wanted)
 {
     size_t len = strlen(wanted);
     for (int y = 0; y < scr->rows; y++) {
-        const char *start = strstr(scr->cells[y], "via:");
+        const char *start = strstr(scr->cells[y], prefix);
         if (start == NULL)
             continue;
         int x = (int)(start - scr->cells[y]);
@@ -1220,13 +1245,20 @@ static int has_via_label(const struct tui_screen *scr, const char *wanted)
     return 0;
 }
 
+static int has_via_label(const struct tui_screen *scr, const char *wanted)
+{
+    return has_wrapped_text(scr, "via:", wanted);
+}
+
 static void case_topology_via_labels(
         struct tui_session *s, const char *tests_dir, int update)
 {
     (void)tests_dir;
     (void)update;
     tui_session_send(s, "t");
-    (void)tui_session_expect(s, ".....+ world.inet",
+    (void)tui_session_expect(s, "world.inet", "dependent card appears");
+    tui_session_quiet(s);
+    tap_ok(card_has_dotted_socket(&s->scr, "world.inet"),
             "the resolved target connects to the same dependent card");
     tui_session_send(s, "l");
     (void)tui_session_expect_absent(s, "Recent Traffic", 2000,
@@ -1283,35 +1315,23 @@ static void case_topology_via_chain(
     (void)update;
     tui_session_send(s, "t");
     (void)tui_session_expect(s, "wan (eth2)", "transitive map opens at the port");
-    if (s->cols == 80) {
-        tui_session_send(s, "l");
-        (void)tui_session_expect_absent(s, "Recent Traffic", 2000,
-                "make room for the wrapped chain");
-        (void)tui_session_expect(s, "world.inet", "last card fits below its transit");
-        tui_session_quiet(s);
-        int modem = row_of(&s->scr, "modem.dmz");
-        int relay = row_of(&s->scr, RELAY_TARGET);
-        int world = row_of(&s->scr, "world.inet");
-        tap_ok(modem >= 0 && modem < relay && relay < world,
-                "wrap keeps all fully qualified cards in chain order");
-        tap_ok(has_wire_between(&s->scr, modem, relay) &&
+    tui_session_send(s, "l");
+    (void)tui_session_expect_absent(s, "Recent Traffic", 2000,
+            "make room for the wrapped chain");
+    if (s->cols == 80)
+        tui_session_send(s, TUI_DOWN);
+    (void)tui_session_expect(s, "world.inet", "last card fits below its transit");
+    tui_session_quiet(s);
+    int modem = row_of(&s->scr, "modem.dmz");
+    int relay = row_of(&s->scr, "relay-with-a");
+    int world = row_of(&s->scr, "world.inet");
+    tap_ok(modem >= 0 && modem < relay && relay < world,
+            "wrapped cards stay in chain order within one bank");
+    tap_ok(has_wrapped_text(&s->scr, "relay-with-a", RELAY_TARGET),
+            "wrapped transit title keeps its full network name");
+    tap_ok(has_wire_between(&s->scr, modem, relay) &&
                     has_wire_between(&s->scr, relay, world),
-                "both wrapped continuations have dotted wires in the map");
-    } else {
-        (void)tui_session_expect(s, "world.inet", "last card is visible");
-        int modem = row_of(&s->scr, "modem.dmz");
-        int relay = row_of(&s->scr, RELAY_TARGET);
-        int world = row_of(&s->scr, "world.inet");
-        tap_ok(modem >= 0 && modem == relay && modem == world,
-                "wide map places both transits and the dependent on one row");
-        if (modem >= 0) {
-            const char *row = s->scr.cells[modem];
-            const char *first = strstr(row, "modem.dmz");
-            const char *next = first == NULL ? NULL : strstr(first, RELAY_TARGET);
-            tap_ok(next != NULL && strstr(next, "world.inet") != NULL,
-                    "wide chain reads outward from the firewall");
-        }
-    }
+            "both wrapped continuations have dotted wires in the map");
     tui_session_send(s, TUI_F10);
     (void)tui_session_expect(s, "Main Menu", "transitive topology closes");
 }
@@ -1324,7 +1344,11 @@ static int setup_topology_via_branches(const char *root)
                     "NETMASK=\"255.255.255.0\"\nINTERFACE=\"wan\"\n") != 0 ||
             write_via_fixture(root, "zones/inet/networks/spare/network.config",
                     "ACTIVE=\"Yes\"\nNETWORK=\"203.0.113.0\"\nNETMASK=\"255.255.255.0\"\n"
-                    "INTERFACE=\"\"\nVIA=\"modem.dmz\"\n") != 0)
+                    "INTERFACE=\"\"\nVIA=\"modem.dmz\"\n") != 0 ||
+            write_via_fixture(root, "zones/inet/networks/mirror/network.config",
+                    "ACTIVE=\"Yes\"\nNETWORK=\"203.0.113.64\"\n"
+                    "NETMASK=\"255.255.255.192\"\n"
+                    "INTERFACE=\"\"\nVIA=\"home.lan\"\n") != 0)
         return -1;
     return write_via_fixture(root, "zones/inet/networks/world/network.config",
             "ACTIVE=\"Yes\"\nNETWORK=\"0.0.0.0\"\nNETMASK=\"0.0.0.0\"\n"
@@ -1390,6 +1414,12 @@ static void case_topology_via_branches(
     if (!wired)
         tui_screen_dump(&s->scr, "VIA branches");
     tap_ok(wired, "fan-out and the second configured parent connect to real cards");
+    int mirror = column_of(&s->scr, "mirror.inet");
+    int home = column_of(&s->scr, "home.lan");
+    int fw = column_of(&s->scr, "FIREWALL");
+    tap_ok(mirror >= 0 && mirror < home && home < fw &&
+                    card_has_dotted_socket(&s->scr, "mirror.inet"),
+            "left-hand chain reads outward from the centered firewall");
     tui_session_send(s, TUI_F10);
     (void)tui_session_expect(s, "Main Menu", "branch map closes");
 }
@@ -1685,7 +1715,8 @@ static void case_topology_via_live(
         return;
     }
     tui_session_send(s, "t");
-    (void)tui_session_expect(s, GRAPH_VIA, "live VIA chain opens unmarked");
+    (void)tui_session_expect(s, "world.inet", "live VIA endpoint is visible");
+    (void)tui_session_expect(s, "wan (eth2) +", "live port starts unmarked");
     for (size_t i = 0; i < sizeof(traffic) / sizeof(traffic[0]); i++) {
         tui_session_quiet(s);
         s->raw_len = 0;
@@ -1703,6 +1734,17 @@ static void case_topology_via_live(
         (void)tui_session_expect_absent(
                 s, "wan (eth2) X", 4000, "VIA drop flash expires");
     }
+    tap_int_eq("append a drop between direct ports on opposite banks",
+            write_test_file(path,
+                    "Oct  3 12:35:12: DROP service ICMP from 10.1.0.30 to "
+                    "198.51.100.30, prefix: \"x\" (in: tui1 out: eth2 10.1.0.30 -> "
+                    "198.51.100.30 ICMP len:64 ttl:64)\n", 1), 0);
+    (void)tui_session_expect(s, "DROP ICMP  10.1.0.30 -> 198.51.100.30",
+            "forwarded drop is logged");
+    (void)tui_session_expect(s, "X", "forwarded drop marks the firewall");
+    int mark = column_of(&s->scr, "X");
+    tap_ok(mark >= 0 && abs(mark - s->cols / 2) <= 1,
+            "a drop between opposite direct ports is marked inside the firewall");
     tui_session_send(s, TUI_F10);
     (void)tui_session_expect(s, "Main Menu", "live VIA topology closes");
 }

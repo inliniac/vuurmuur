@@ -933,11 +933,12 @@ F11: apply changes.
 F12: help.
 
 The read-only Topology view (press t in the main menu) shows which interfaces
-are attached to each network. With resolved VIA references, the main map
-places transit and dependent network cards together, even across zones.
-Each network appears once, with its fully qualified name. Solid lines mark
-direct attachments; dotted links mark configured VIA steps. Long branches
-wrap within the map. Where no wire fits, the VIA label remains visible.
+are attached to each network. With resolved VIA references, the main map keeps
+the firewall centered and places network groups on both sides. A dependent
+network sits outward from its transit network, even across zones. Each network
+appears once, with its fully qualified name. Solid lines mark direct
+attachments; dotted links mark configured VIA steps. Long branches wrap within
+their side of the map. Where no wire fits, the VIA label remains visible.
 
 An unresolved label means the named target provides no usable continuation.
 The side panes retain the compact zone map and VIA labels; +N counts

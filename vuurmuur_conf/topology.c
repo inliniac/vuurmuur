@@ -34,7 +34,7 @@
 #define LABEL_SIZE 64
 #define ADDRESS_TAG_W 3
 #define VIA_LABEL_SIZE (VRMR_MAX_HOST_NET_ZONE + LABEL_SIZE)
-#define GRAPH_PORT_GAP 6
+#define GRAPH_PORT_GAP 5
 #define GRAPH_VIA_GAP 5
 #define NO_NETWORK SIZE_MAX
 
@@ -76,8 +76,8 @@ struct topology_network {
     const struct vrmr_zone *net;
     const struct vrmr_list_node *node;
     size_t first_via, via_count, depth;
-    size_t parent, child, sibling;
-    int top, left, right, bottom;
+    size_t parent, child, sibling, group;
+    int top, left, right, bottom, bank;
 };
 
 struct topology_firewall {
@@ -342,7 +342,7 @@ static int firewall_port(
 }
 
 static void draw_link(WINDOW *win, const struct topology_firewall *fw,
-        const struct topology_link *link, bool integrated)
+        const struct topology_link *link)
 {
     bool from_left = link->side == 0;
     int from = (int)link->from, to = (int)link->to;
@@ -372,7 +372,7 @@ static void draw_link(WINDOW *win, const struct topology_firewall *fw,
     mvwaddch(win, from, link->network_x, from_left ? ACS_LTEE : ACS_RTEE);
 
     wattroff(win, color);
-    int room = integrated ? fw->width - 4 : (fw->width - 5) / 2;
+    int room = (fw->width - 5) / 2;
     interface_lines(win, to, from_left ? fw_port + 2 : fw_port - 1 - room,
             room, !from_left, link->iface);
 }
@@ -459,7 +459,8 @@ static void collect_networks(struct topology_pane *ctx, size_t count,
         const struct vrmr_zone *net = node->data;
         if (net->type != VRMR_TYPE_NETWORK)
             continue;
-        struct topology_network *box = &ctx->networks[i++];
+        struct topology_network *box = &ctx->networks[i];
+        box->group = i++;
         box->net = net;
         box->node = node;
         box->top = -1;
@@ -891,6 +892,61 @@ static void graph_parents(struct topology_pane *ctx)
     }
 }
 
+static size_t graph_group(struct topology_pane *ctx, size_t i)
+{
+    size_t root = i;
+    while (ctx->networks[root].group != root)
+        root = ctx->networks[root].group;
+    while (i != root) {
+        size_t next = ctx->networks[i].group;
+        ctx->networks[i].group = root;
+        i = next;
+    }
+    return root;
+}
+
+/* Roots with a shared direct interface belong on the same bank. This also
+ * handles a network that indirectly joins two groups by attaching to both
+ * interfaces. The placement is independent of VIA's reachability rules. */
+static void graph_groups(struct topology_pane *ctx, size_t link_count)
+{
+    struct graph_port_owner {
+        const struct vrmr_interface *iface;
+        size_t network;
+    };
+    struct graph_port_owner *ports = calloc(MAX((size_t)1, link_count), sizeof(*ports));
+    vrmr_fatal_alloc("calloc", ports);
+    size_t used = 0;
+    for (size_t i = 0; i < ctx->network_count; i++) {
+        const struct vrmr_zone *net = ctx->networks[i].net;
+        for (const struct vrmr_list_node *node = net->InterfaceList.top;
+                node != NULL; node = node->next) {
+            size_t j = 0;
+            while (j < used && ports[j].iface != node->data)
+                j++;
+            if (j == used) {
+                ports[used++] = (struct graph_port_owner){node->data, i};
+            } else {
+                size_t a = graph_group(ctx, i);
+                size_t b = graph_group(ctx, ports[j].network);
+                ctx->networks[a].group = b;
+            }
+        }
+    }
+    for (size_t i = 0; i < ctx->network_count; i++)
+        (void)graph_group(ctx, i);
+    free(ports);
+}
+
+static void graph_bank_bounds(const struct topology_pane *ctx,
+        const struct topology_firewall *fw, int first[2], int end[2])
+{
+    first[0] = OUTER_GAP;
+    end[0] = fw->x - GRAPH_PORT_GAP;
+    first[1] = fw->x + fw->width + GRAPH_PORT_GAP;
+    end[1] = ctx->width - OUTER_GAP;
+}
+
 static int graph_card_width(const struct topology_pane *ctx,
         const struct topology_network *box, int capacity)
 {
@@ -958,12 +1014,15 @@ static void graph_attach(struct topology_routes *routes,
         const struct topology_firewall *fw, const struct topology_network *box,
         size_t *next_port)
 {
+    bool left = box->bank == 0;
+    int edge = left ? box->right : box->left;
+    int port = left ? fw->x : fw->x + fw->width - 1;
     size_t from = (size_t)box->top + 1;
     for (const struct vrmr_list_node *node = box->net->InterfaceList.top;
             node != NULL; node = node->next, from++) {
         const struct vrmr_interface *iface = node->data;
         size_t to = 0;
-        int bend = fw->x + fw->width + 1 + (int)(routes->used % 3);
+        int bend = port + (left ? -1 : 1) * (2 + (int)(routes->used % 3));
         for (size_t i = 0; i < routes->used; i++) {
             if (routes->links[i].iface == iface) {
                 to = routes->links[i].to;
@@ -973,11 +1032,12 @@ static void graph_attach(struct topology_routes *routes,
         }
         if (to == 0) {
             to = MAX(from, *next_port);
-            *next_port = to + interface_lines(NULL, 0, 0, fw->width - 4, true, iface);
+            *next_port = to + interface_lines(NULL, 0, 0, (fw->width - 5) / 2,
+                                      !left, iface);
         }
         routes->links[routes->used++] = (struct topology_link){.network = box->net,
-                .iface = iface, .from = from, .to = to, .network_x = box->left,
-                .zone_x = box->left, .bend_x = bend, .side = 1};
+                .iface = iface, .from = from, .to = to, .network_x = edge,
+                .zone_x = edge, .bend_x = bend, .side = box->bank};
     }
 }
 
@@ -988,26 +1048,37 @@ static size_t graph_layout(struct topology_pane *ctx, struct topology_firewall *
         struct topology_routes *routes, size_t unassigned, bool show_hosts,
         bool *has_hosts)
 {
-    const int first = fw->x + fw->width + GRAPH_PORT_GAP;
-    const int end = ctx->width - OUTER_GAP;
-    size_t next_row = 0, next_port = 1;
+    int first[2], end[2];
+    graph_bank_bounds(ctx, fw, first, end);
+    size_t next_row[2] = {0, 0}, next_port[2] = {1, 1};
     routes->used = 0;
     fw->top = 0;
+    for (size_t i = 0; i < ctx->network_count; i++)
+        ctx->networks[i].bank = -1;
     for (int pass = 0; pass < 2; pass++) {
         for (size_t root = 0; root < ctx->network_count; root++) {
             const struct topology_network *r = &ctx->networks[root];
             if (r->parent != NO_NETWORK || (r->child != NO_NETWORK) != (pass == 0))
                 continue;
+            struct topology_network *group = &ctx->networks[r->group];
+            if (group->bank < 0) {
+                size_t left = MAX(next_row[0], next_port[0]);
+                size_t right = MAX(next_row[1], next_port[1]);
+                group->bank = left < right ? 0 : 1;
+            }
+            int bank = group->bank;
             size_t i = root;
             for (;;) {
                 struct topology_network *box = &ctx->networks[i];
-                int width = graph_card_width(ctx, box, end - first);
-                box->left = first;
-                box->top = (int)next_row;
+                int width = graph_card_width(ctx, box, end[bank] - first[bank]);
+                box->bank = bank;
+                box->left = bank == 0 ? end[0] - width : first[1];
+                box->top = (int)next_row[bank];
                 if (box->parent != NO_NETWORK) {
                     const struct topology_network *parent = &ctx->networks[box->parent];
-                    int x = parent->right + 1 + GRAPH_VIA_GAP;
-                    if (x + width <= end) {
+                    int x = bank == 0 ? parent->left - GRAPH_VIA_GAP - width :
+                            parent->right + 1 + GRAPH_VIA_GAP;
+                    if (x >= first[bank] && x + width <= end[bank]) {
                         box->left = x;
                         if (parent->child == i)
                             box->top = parent->top;
@@ -1015,11 +1086,11 @@ static size_t graph_layout(struct topology_pane *ctx, struct topology_firewall *
                 }
                 box->right = box->left + width - 1;
                 size_t height = graph_card(ctx, box, NULL, show_hosts, has_hosts);
-                next_row = MAX(next_row, (size_t)box->top + height + 1);
-                if (next_row >= (size_t)INT_MAX)
-                    return next_row;
+                next_row[bank] = MAX(next_row[bank], (size_t)box->top + height + 1);
+                if (next_row[bank] >= (size_t)INT_MAX)
+                    return next_row[bank];
                 box->bottom = box->top + (int)height - 1;
-                graph_attach(routes, fw, box, &next_port);
+                graph_attach(routes, fw, box, &next_port[bank]);
                 if (box->child != NO_NETWORK) {
                     i = box->child;
                     continue;
@@ -1032,9 +1103,10 @@ static size_t graph_layout(struct topology_pane *ctx, struct topology_firewall *
             }
         }
     }
-    fw->unassigned = unassigned == 0 ? 0 : next_port;
-    fw->bottom = MAX((size_t)2, next_port + (unassigned == 0 ? 0 : unassigned + 1));
-    return MAX(next_row, fw->bottom + 1);
+    size_t port_end = MAX(next_port[0], next_port[1]);
+    fw->unassigned = unassigned == 0 ? 0 : port_end;
+    fw->bottom = MAX((size_t)2, port_end + (unassigned == 0 ? 0 : unassigned + 1));
+    return MAX(MAX(next_row[0], next_row[1]), fw->bottom + 1);
 }
 
 struct graph_grid {
@@ -1232,7 +1304,7 @@ static void draw_diagram(struct topology_pane *ctx,
                     routes->compact, NULL, &net_index);
     }
     for (size_t i = 0; i < routes->used; i++)
-        draw_link(win, fw, &routes->links[i], ctx->integrated);
+        draw_link(win, fw, &routes->links[i]);
     if (ctx->integrated)
         graph_draw_via(ctx);
 
@@ -1270,8 +1342,19 @@ static void topology_clear(struct topology_pane *ctx)
 /* Networks have their own graph cards. Keep an empty zone as a single
  * unconnected box, not as a second container around any network card. */
 static size_t graph_empty_zones(const struct topology_pane *ctx,
-        struct topology_zone *cards, size_t count, int left, size_t height)
+        const struct topology_firewall *fw, struct topology_zone *cards,
+        size_t count, size_t height)
 {
+    if (height >= (size_t)INT_MAX)
+        return height;
+    int first[2], end[2];
+    graph_bank_bounds(ctx, fw, first, end);
+    size_t next_row[2] = {0, 0};
+    for (size_t i = 0; i < ctx->network_count; i++) {
+        const struct topology_network *box = &ctx->networks[i];
+        if (box->bank >= 0)
+            next_row[box->bank] = MAX(next_row[box->bank], (size_t)box->bottom + 2);
+    }
     for (size_t i = 0; i < count && height < (size_t)INT_MAX; i++) {
         struct topology_zone *card = &cards[i];
         const struct vrmr_zone *zone = card->first->data;
@@ -1288,11 +1371,13 @@ static size_t graph_empty_zones(const struct topology_pane *ctx,
             continue;
         int label = (int)MAX(strlen(zone->zone_name) + !zone->active,
                 strlen(gettext("No networks")));
-        card->x = left;
-        card->y = height;
-        card->width = MIN(MAX(ZONE_MIN_W, label + 7), ctx->width - OUTER_GAP - left);
+        int bank = next_row[0] <= next_row[1] ? 0 : 1;
+        card->width = MIN(MAX(ZONE_MIN_W, label + 7), end[bank] - first[bank]);
+        card->x = bank == 0 ? end[0] - card->width : first[1];
+        card->y = next_row[bank];
         card->height = 3;
-        height += card->height + 1;
+        next_row[bank] += card->height + 1;
+        height = MAX(height, next_row[bank]);
     }
     return height;
 }
@@ -1341,7 +1426,9 @@ static void topology_layout_pane(struct topology_pane *ctx, struct ui_rect area)
         if (addr_width != 0)
             addr_width += ADDRESS_TAG_W;
         int len = MAX((int)strlen(label), addr_width);
-        graph_width = MAX(graph_width, len + 4);
+        char port_label[LABEL_SIZE];
+        interface_label(port_label, iface, LABEL_SIZE - 1);
+        graph_width = MAX(graph_width, 2 * (int)strlen(port_label) + 5);
         if (iface->refcnt_network == 0) {
             preferred_width = MAX(preferred_width, len + 4);
             has_unassigned = true;
@@ -1380,11 +1467,12 @@ static void topology_layout_pane(struct topology_pane *ctx, struct ui_rect area)
     collect_networks(ctx, network_count, via_count);
     if (ctx->integrated) {
         graph_parents(ctx);
-        fw.x = OUTER_GAP;
+        graph_groups(ctx, link_count);
         if (has_unassigned)
             graph_width = MAX(graph_width,
                     (int)strlen(gettext("Unassigned interfaces")) + 7);
         fw.width = MIN(graph_width, ctx->width / 3);
+        fw.x = (ctx->width - fw.width) / 2;
         unassigned = 0;
         for (const struct vrmr_list_node *node = ctx->interfaces->list.top;
                 node != NULL; node = node->next) {
@@ -1421,8 +1509,7 @@ static void topology_layout_pane(struct topology_pane *ctx, struct ui_rect area)
                 : plan_diagram(cards, count, ctx, &fw, unassigned, false, &has_hosts, &routes);
     }
     if (ctx->integrated)
-        height = graph_empty_zones(ctx, cards, count,
-                fw.x + fw.width + GRAPH_PORT_GAP, height);
+        height = graph_empty_zones(ctx, &fw, cards, count, height);
     if (height < (size_t)INT_MAX) {
         ctx->height = (int)height;
         ctx->diagram = newpad(ctx->height, ctx->width);
@@ -1755,9 +1842,10 @@ static int compare_paths(const void *p, const void *q)
     return flash_precedes(b->flash, a->flash) ? 1 : 0;
 }
 
-static bool forwarded(const struct topology_path *path)
+static bool crosses_firewall(const struct topology_path *path, bool integrated)
 {
-    return path->from != NULL && path->to != NULL && path->from != path->to;
+    return path->from != NULL && path->to != NULL && path->from != path->to &&
+           (!integrated || path->from->side != path->to->side);
 }
 
 static bool side_overlap(struct topology_link_id a,
@@ -1784,7 +1872,7 @@ static bool paths_overlap(const struct topology_path *a,
             side_overlap(a->flash->to, a->to, b->flash->to, b->to))
         return true;
     /* Forwarded paths can also collide inside the firewall's center gap. */
-    return !integrated && forwarded(a) && forwarded(b) &&
+    return crosses_firewall(a, integrated) && crosses_firewall(b, integrated) &&
            MIN(a->from->to, a->to->to) <= MAX(b->from->to, b->to->to) &&
            MIN(b->from->to, b->to->to) <= MAX(a->from->to, a->to->to);
 }
@@ -1852,7 +1940,7 @@ static void paint_path(
         flash_rail(&ink, path->to);
     else if (path->to == NULL)
         paint_indirect(&ink, path->flash->to, true, accepted, queued);
-    if (forwarded(path) && !pane->integrated) {
+    if (crosses_firewall(path, pane->integrated)) {
         flash_forward(&ink, path->from, path->to, accepted);
         if (!accepted)
             return;
