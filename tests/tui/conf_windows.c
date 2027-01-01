@@ -1777,16 +1777,40 @@ static void case_topology_via_live(
     (void)tui_session_expect(s, "Main Menu", "live VIA topology closes");
 }
 
+static int setup_topology_via_backup(const char *root)
+{
+    if (setup_topology_via(root) != 0)
+        return -1;
+    return write_via_fixture(root, "zones/dmz/networks/backup/network.config",
+            "ACTIVE=\"Yes\"\nNETWORK=\"192.0.2.0\"\n"
+            "NETMASK=\"255.255.255.0\"\nINTERFACE=\"wan\"\n");
+}
+
 static int setup_topology_via_ambiguous(const char *root)
 {
-    if (setup_topology_via(root) != 0 ||
-            write_via_fixture(root, "zones/dmz/networks/backup/network.config",
-                    "ACTIVE=\"Yes\"\nNETWORK=\"192.0.2.0\"\n"
-                    "NETMASK=\"255.255.255.0\"\nINTERFACE=\"wan\"\n") != 0)
+    if (setup_topology_via_backup(root) != 0)
         return -1;
     return write_via_fixture(root, "zones/inet/networks/world/network.config",
             "ACTIVE=\"Yes\"\nNETWORK=\"0.0.0.0\"\nNETMASK=\"0.0.0.0\"\n"
             "INTERFACE=\"\"\nVIA=\"modem.dmz\"\nVIA=\"backup.dmz\"\n");
+}
+
+static int setup_topology_via_ambiguous_transit(const char *root)
+{
+    if (setup_topology_via_backup(root) != 0)
+        return -1;
+    return write_via_fixture(root, "zones/dmz/networks/modem/network.config",
+            "ACTIVE=\"Yes\"\nNETWORK=\"198.51.100.0\"\n"
+            "NETMASK=\"255.255.255.0\"\nINTERFACE=\"wan\"\nVIA=\"backup.dmz\"\n");
+}
+
+static int setup_topology_via_ambiguous_endpoint(const char *root)
+{
+    if (setup_topology_via(root) != 0)
+        return -1;
+    return write_via_fixture(root, "zones/inet/networks/world/network.config",
+            "ACTIVE=\"Yes\"\nNETWORK=\"0.0.0.0\"\nNETMASK=\"0.0.0.0\"\n"
+            "INTERFACE=\"wan\"\nVIA=\"modem.dmz\"\n");
 }
 
 static void exercise_via_drop(struct tui_session *s, bool transitive)
@@ -1807,6 +1831,8 @@ static void exercise_via_drop(struct tui_session *s, bool transitive)
     }
     (void)tui_session_expect(s, "world.inet", "dependent card is on screen");
     tui_session_quiet(s);
+    const char *port_mark = tui_screen_contains(&s->scr, "+ wan (eth2)")
+                                    ? "X wan (eth2)" : "wan (eth2) X";
     s->raw_len = 0;
     tap_int_eq("append a drop on the logged wan port",
             write_test_file(path,
@@ -1814,7 +1840,7 @@ static void exercise_via_drop(struct tui_session *s, bool transitive)
                     "firewall(wan), prefix: \"x\" (in: eth2 203.0.113.9 -> "
                     "198.51.100.1 ICMP len:64 ttl:64)\n", 1), 0);
     (void)tui_session_expect(s, "Xworld.inet", "dependent card flashes");
-    (void)tui_session_expect(s, "wan (eth2) X", "logged port flashes");
+    (void)tui_session_expect(s, port_mark, "logged port flashes");
     tui_session_quiet(s);
     size_t dots;
     unsigned ink = topology_via_drop_ink(s, &dots);
@@ -2385,6 +2411,10 @@ int main(void)
                     setup_topology_via_chain},
             {"topology-via-drop-ambiguous", case_topology_via_drop_ambiguous,
                     setup_topology_via_ambiguous},
+            {"topology-via-drop-ambiguous-transit", case_topology_via_drop_ambiguous,
+                    setup_topology_via_ambiguous_transit},
+            {"topology-via-drop-ambiguous-endpoint", case_topology_via_drop_ambiguous,
+                    setup_topology_via_ambiguous_endpoint},
             {"topology-via-chain", case_topology_via_chain,
                     setup_topology_via_chain},
             {"topology-via-branches", case_topology_via_branches,

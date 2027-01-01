@@ -1774,43 +1774,53 @@ static const struct topology_link *resolve_link(
 /* Treat the logged device as a filter, not evidence that a specific
  * configured next hop carried the packet. Count alternatives even when
  * the layout couldn't draw one of them. */
-static const struct topology_via_ref *via_hop_for(
-        const struct topology_pane *pane, struct topology_link_id id)
+static bool via_hop_for(const struct topology_pane *pane,
+        struct topology_link_id id, const struct topology_via_ref **only)
 {
+    *only = NULL;
     const struct topology_network *box = network_box(pane, id.network);
     if (box == NULL)
-        return NULL;
-    const struct topology_via_ref *only = NULL;
+        return true;
     for (size_t i = 0; i < box->via_count; i++) {
         const struct topology_via_ref *ref = &pane->via[box->first_via + i];
         if (ref->distance == 0 || ref->target == NULL ||
                 !has_iface(topology_ifaces(ref->target), id.iface))
             continue;
-        if (only != NULL && only->target != ref->target)
-            return NULL;
-        if (only == NULL || only->wire_count == 0)
-            only = ref;
+        if (*only != NULL && (*only)->target != ref->target)
+            return false;
+        if (*only == NULL || (*only)->wire_count == 0)
+            *only = ref;
     }
-    return only;
+    return true;
 }
 
 static const struct topology_link *via_drop_link(
         const struct topology_pane *pane, struct topology_link_id id)
 {
-    if (!pane->integrated || !id.observed || id.network == NULL || id.iface == NULL)
-        return NULL;
-    /* Do not paint half a route. Every logical hop must be unique and
-     * visible in the map, and the walk must finish at a direct attachment. */
+    /* Do not paint half a route. Each hop must be unique and drawn, and
+     * the walk must finish at an attachment with no other same-port hop. */
     for (size_t i = 0; i < pane->network_count; i++) {
-        const struct topology_link *direct = resolve_link(pane, id);
-        if (direct != NULL)
-            return direct;
-        const struct topology_via_ref *ref = via_hop_for(pane, id);
-        if (ref == NULL || ref->wire_count == 0)
+        const struct topology_via_ref *ref;
+        if (!via_hop_for(pane, id, &ref))
+            return NULL;
+        if (ref == NULL)
+            return resolve_link(pane, id);
+        if (has_iface(&id.network->InterfaceList, id.iface) || ref->wire_count == 0)
             return NULL;
         id.network = ref->target;
     }
     return NULL;
+}
+
+static const struct topology_link *resolve_flash_link(const struct topology_pane *pane,
+        struct topology_link_id id, enum topology_action kind, bool *via)
+{
+    if (kind != TOPOLOGY_DROP || !pane->integrated || !id.observed ||
+            id.network == NULL || id.iface == NULL || id.network->ViaList.len == 0)
+        return resolve_link(pane, id);
+    const struct topology_link *link = via_drop_link(pane, id);
+    *via = link != NULL && link->network != id.network;
+    return link;
 }
 
 static bool mode_shows(enum topology_mode mode, enum topology_action kind)
@@ -1967,8 +1977,8 @@ static void flash_via_drop(const struct topology_ink *ink,
     if (direct == NULL || pane->width <= 0)
         return;
     for (size_t hop = 0; hop < pane->network_count && id.network != direct->network; hop++) {
-        const struct topology_via_ref *ref = via_hop_for(pane, id);
-        if (ref == NULL || ref->wire_count == 0)
+        const struct topology_via_ref *ref;
+        if (!via_hop_for(pane, id, &ref) || ref == NULL || ref->wire_count == 0)
             return;
         for (size_t i = 0; i < ref->wire_count; i++) {
             int cell = ref->wire[i];
@@ -2057,19 +2067,9 @@ static void topology_paint_flashes(const struct topology_fullscreen *ctx)
         if (flash->until == 0)
             continue;
         struct topology_path *path = &paths[count++];
-        *path = (struct topology_path){.flash = flash,
-                .from = resolve_link(pane, flash->from),
-                .to = resolve_link(pane, flash->to)};
-        if (flash->kind == TOPOLOGY_DROP) {
-            if (path->from == NULL) {
-                path->from = via_drop_link(pane, flash->from);
-                path->from_via = path->from != NULL;
-            }
-            if (path->to == NULL) {
-                path->to = via_drop_link(pane, flash->to);
-                path->to_via = path->to != NULL;
-            }
-        }
+        *path = (struct topology_path){.flash = flash};
+        path->from = resolve_flash_link(pane, flash->from, flash->kind, &path->from_via);
+        path->to = resolve_flash_link(pane, flash->to, flash->kind, &path->to_via);
     }
     if (count == 0)
         return;
